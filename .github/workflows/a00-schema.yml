@@ -221,3 +221,16 @@ jobs:
           test "$(cat "$out"/expense-* | grep -cx ready)" = 6
           test "$(psql_ci -c "SELECT count(*) FROM scc.\"Expense\" WHERE id='$req' AND kind='GENERAL'")" = 1
           echo 'A04 concurrent canonical expense retry PASS'
+
+      - name: Verify A04 actual API and PostgreSQL application driver in isolated CI
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          SCC_ISOLATED_EXPENSE_URL: postgresql://scc_app_login:isolated-a04-driver@127.0.0.1:5432/scc
+        run: |
+          set -euo pipefail
+          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
+          psql_ci -c "ALTER ROLE scc_app_login LOGIN PASSWORD 'isolated-a04-driver';"
+          trap 'psql_ci -c "ALTER ROLE scc_app_login NOLOGIN PASSWORD NULL;"' EXIT
+          npm ci --prefix apps/api
+          npm run build --prefix apps/api
+          node apps/api/tests/expense-driver-integration.mjs

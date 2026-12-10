@@ -21,11 +21,26 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision}:{acc
   if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่ออินเทอร์เน็ต');return false;}
   lock.current=true;const n=++seq.current;const ctrl=new AbortController();abort.current=ctrl;setBusy(true);setError('');setNotice('');
   try{
-   const r=await fetch('/api/expenses/'+(payload.action==='record'?'record':'list'),{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:payload}),cache:'no-store',signal:ctrl.signal});
+   const read=payload.action==='list';
+   const request=()=>fetch('/api/expenses/'+(read?'list':'record'),{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:payload}),cache:'no-store',signal:ctrl.signal});
+   let r:Response;let retried=false;
+   try{r=await request();}catch(e){
+    if(!read||ctrl.signal.aborted||!navigator.onLine)throw e;
+    await new Promise(resolve=>setTimeout(resolve,600));
+    if(ctrl.signal.aborted||n!==seq.current)return false;
+    retried=true;r=await request();
+   }
+   // The list endpoint has no business write effect. Retry once, never automatically retry recording.
+   if(read&&!retried&&[502,503,504].includes(r.status)&&!ctrl.signal.aborted&&navigator.onLine){
+    await new Promise(resolve=>setTimeout(resolve,600));
+    if(ctrl.signal.aborted||n!==seq.current)return false;
+    r=await request();
+   }
    if(n!==seq.current)return false;
    if(!r.ok){
-    if(r.status===401||r.status===403){setData(null);setDraft(null);pending.current=null;}
-    if(r.status===400){pending.current=null;throw Error('ตรวจสอบหมวด วันที่ และยอดเงิน');}
+    if(r.status===401||r.status===403){setData(null);setDraft(null);pending.current=null;throw Error(r.status===401?'เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง (401)':'ไม่สามารถเข้าถึงบัญชีค่าใช้จ่ายของรถนี้ (403)');}
+    if(r.status===400){pending.current=null;throw Error(read?'ช่วงเวลาหรือขอบเขตไม่ถูกต้อง (400)':'ตรวจสอบหมวด วันที่ และยอดเงิน');}
+    if(read){let reason='บริการตอบกลับไม่สำเร็จ';try{const body=await r.json();if(body?.error==='identity_unavailable')reason='ระบบยืนยันตัวตนไม่พร้อม';else if(body?.error==='expenses_unavailable')reason='ระบบอ่านบัญชีค่าใช้จ่ายไม่พร้อม';}catch{}throw Error(reason+' ('+r.status+') กรุณากดอัปเดตค่าใช้จ่าย');}
     throw Error('ยังไม่สามารถยืนยันผล กรุณาตรวจสอบและลองรายการเดิม');
    }
    const d=await r.json() as Snapshot;

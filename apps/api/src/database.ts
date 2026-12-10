@@ -52,8 +52,9 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
    try{const {rows}=await pool.query('SELECT scc.personal_expenses($1::uuid,$2::uuid,$3::uuid,$4::jsonb) AS result',[subject,session,vehicle,JSON.stringify(details)]);
     const r=rows[0]?.result;
     if(r?.status==='ready'&&r.vehicleId===vehicle.toLowerCase()&&Array.isArray(r.entries)&&Array.isArray(r.totals)&&Array.isArray(r.categories)&&Array.isArray(r.byCategory)&&Array.isArray(r.byVehicle))return r as ExpenseResult;
+    if(r?.status!=='denied'&&r?.status!=='invalid')console.warn('A04 expense database result unavailable',{stage:'result_shape'});
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
-   }catch{return {status:'unavailable'};}
+   }catch(e){const code=e&&typeof e==='object'&&'code' in e&&typeof e.code==='string'&&(/^[A-Z0-9]{5}$/.test(e.code)||['ECONNRESET','ECONNREFUSED','ETIMEDOUT','EPIPE','ENOTFOUND'].includes(e.code))?e.code:'unknown';console.warn('A04 expense database unavailable',{stage:'query',code});return {status:'unavailable'};}
   },vehicleIdentifiers:async(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown):Promise<IdentifierResult>=>{
    if(!codec)return {status:'unavailable'};
    const id=vehicle.toLowerCase();

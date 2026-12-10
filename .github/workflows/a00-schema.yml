@@ -49,8 +49,8 @@ jobs:
         run: |
           set -euo pipefail
           test -f prisma/migrations/20261210_initial/migration.sql
-          test -f prisma/migrations/20261210_02_insurance_commerce/migration.sql
-          test -f prisma/migrations/20261210_03_fleet_access/migration.sql
+          test -f prisma/migrations/20261210_m02_insurance_commerce/migration.sql
+          test -f prisma/migrations/20261210_m03_fleet_access/migration.sql
           test -f prisma/migrations/migration_lock.toml
           npx --no-install prisma migrate deploy
           npx --no-install prisma migrate status

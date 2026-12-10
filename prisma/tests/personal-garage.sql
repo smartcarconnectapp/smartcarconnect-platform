@@ -55,10 +55,16 @@ DO $test$ BEGIN
  IF EXISTS(SELECT 1 FROM scc."Vehicle" WHERE id IN ('20000000-0000-4000-8000-000000000011','20000000-0000-4000-8000-000000000012') AND ("makeId" IS NOT NULL OR "modelId" IS NOT NULL OR "variantId" IS NOT NULL)) THEN RAISE EXCEPTION 'unverified catalog mutation'; END IF;
  IF has_function_privilege('anon','scc.personal_garage(uuid,uuid,text,uuid,jsonb)','EXECUTE') OR has_function_privilege('authenticated','scc.personal_garage(uuid,uuid,text,uuid,jsonb)','EXECUTE') OR has_function_privilege('service_role','scc.personal_garage(uuid,uuid,text,uuid,jsonb)','EXECUTE') THEN RAISE EXCEPTION 'unexpected public grant'; END IF;
 END $test$;
+UPDATE scc."GarageMembership" SET status='REVOKED',"revokedAt"=now() WHERE "userId"=(SELECT id FROM scc."AppUser" WHERE "authSubject"='00000000-0000-4000-8000-000000000011');
+SET LOCAL ROLE scc_app_login;
+DO $test$ BEGIN
+ IF scc.personal_garage('00000000-0000-4000-8000-000000000011','10000000-0000-4000-8000-000000000011','list',NULL,NULL)->>'status'<>'denied' OR scc.personal_vehicle_identifiers('00000000-0000-4000-8000-000000000011','10000000-0000-4000-8000-000000000011','20000000-0000-4000-8000-000000000011','read',NULL)->>'status'<>'denied' THEN RAISE EXCEPTION 'revoked owner admitted'; END IF;
+END $test$;
+RESET ROLE;
+UPDATE scc."GarageMembership" SET status='ACTIVE',"revokedAt"=NULL WHERE "userId"=(SELECT id FROM scc."AppUser" WHERE "authSubject"='00000000-0000-4000-8000-000000000011');
 DELETE FROM auth.sessions WHERE id='10000000-0000-4000-8000-000000000011';
 SET LOCAL ROLE scc_app_login;
 DO $test$ BEGIN IF scc.personal_garage('00000000-0000-4000-8000-000000000011','10000000-0000-4000-8000-000000000011','list',NULL,NULL)->>'status'<>'denied' THEN RAISE EXCEPTION 'revoked session admitted'; END IF; END $test$;
 RESET ROLE;
-UPDATE scc."GarageMembership" SET status='REVOKED',"revokedAt"=now() WHERE "userId"=(SELECT id FROM scc."AppUser" WHERE "authSubject"='00000000-0000-4000-8000-000000000012');
 ROLLBACK;
 SELECT 'A02 isolated garage boundary PASS' AS evidence;

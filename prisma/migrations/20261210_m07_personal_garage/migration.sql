@@ -91,8 +91,9 @@ BEGIN
  WHERE ga.kind='PERSONAL' AND ga."createdById"=u AND gm."userId"=u AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL AND ve.id=p_vehicle AND ve.status='ACTIVE' FOR SHARE OF gm,ve,op;
  IF NOT FOUND THEN RETURN jsonb_build_object('status','denied'); END IF;
  IF p_action='write' THEN
-  IF p_payload IS NULL OR jsonb_typeof(p_payload)<>'object' OR (SELECT count(*) FROM jsonb_each(p_payload))<>3 OR NOT(p_payload ?& ARRAY['registrationCiphertext','vinCiphertext','keyVersion']) OR p_payload->>'keyVersion' IS DISTINCT FROM 'v1'
-   OR EXISTS(SELECT 1 FROM jsonb_each(p_payload) j WHERE j.key<>'keyVersion' AND (jsonb_typeof(j.value) NOT IN ('null','string') OR (jsonb_typeof(j.value)='string' AND ((j.value#>>'{}') !~ '^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{2,512}$'))))
+  IF p_payload IS NULL OR jsonb_typeof(p_payload)<>'object' THEN RETURN jsonb_build_object('status','invalid'); END IF;
+  IF (SELECT count(*) FROM jsonb_each(p_payload))<>3 OR NOT(p_payload ?& ARRAY['registrationCiphertext','vinCiphertext','keyVersion']) OR p_payload->>'keyVersion' IS DISTINCT FROM 'v1'
+   OR EXISTS(SELECT 1 FROM jsonb_each(p_payload) j WHERE j.key<>'keyVersion' AND (jsonb_typeof(j.value) NOT IN ('null','string') OR (jsonb_typeof(j.value)='string' AND (length(j.value#>>'{}')>555 OR (j.value#>>'{}') !~ '^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{2,}$'))))
   THEN RETURN jsonb_build_object('status','invalid'); END IF;
   INSERT INTO scc."VehiclePrivateIdentifier"(id,"vehicleId","registrationCiphertext","vinCiphertext","keyVersion","updatedAt")
   VALUES(gen_random_uuid(),p_vehicle,p_payload->>'registrationCiphertext',p_payload->>'vinCiphertext','v1',now_at)

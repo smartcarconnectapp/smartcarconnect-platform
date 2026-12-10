@@ -12,13 +12,15 @@ const expected=names.map(n=>n+'|'+createHash('sha256').update(readFileSync(join(
 const temp=mkdtempSync(join(tmpdir(),'scc-a02-'));
 const pw=randomBytes(32).toString('hex');console.log('::add-mask::'+pw);
 const clean={...process.env};for(const k of ['SCC_DEV_ADMIN_URL','SCC_DEV_CA_PEM','GH_TOKEN','MIGRATION_DATABASE_URL','DATABASE_URL'])delete clean[k];
-let admin,ca,changed=false;
+let admin,ca,changed=false,stage='preflight';
+function failureClass(stderr){const s=String(stderr||'').toLowerCase();return /password authentication failed|password has expired|invalid password/.test(s)?'AUTHENTICATION':/tenant or user not found|role .* does not exist/.test(s)?'POOLER_OR_ROLE':/certificate|ssl error|tls error/.test(s)?'TLS':/timeout|timed out|connection refused|could not translate host|network is unreachable/.test(s)?'NETWORK':/permission denied|insufficient privilege/.test(s)?'PRIVILEGE':'OTHER';}
+assert.equal(failureClass('password authentication failed'),'AUTHENTICATION');assert.equal(failureClass('certificate verify failed'),'TLS');
 function run(cmd,args,env=clean,input='',allow=false){
  const p=spawnSync(cmd,args,{env,input,encoding:'utf8',maxBuffer:4*1024*1024});
  if(p.error)throw Error(cmd+' could not execute');
- if(p.status!==0&&!allow){console.error(cmd+' exited '+p.status);if(!hosted)console.error(p.stderr);throw Error(cmd+' failed');}return p;
+ if(p.status!==0&&!allow){console.error(stage+': '+cmd+' exited '+p.status+' class='+failureClass(p.stderr));if(!hosted)console.error(p.stderr);throw Error(cmd+' failed');}return p;
 }
-function pgEnv(u){return {...clean,PGHOST:u.hostname,PGPORT:u.port||'5432',PGDATABASE:u.pathname.slice(1),PGUSER:decodeURIComponent(u.username),PGPASSWORD:decodeURIComponent(u.password),PGSSLMODE:hosted?'verify-full':'disable',...(hosted?{PGSSLROOTCERT:ca}:{})};}
+function pgEnv(u){return {...clean,PGHOST:u.hostname,PGPORT:u.port||'5432',PGDATABASE:u.pathname.slice(1),PGUSER:decodeURIComponent(u.username),PGPASSWORD:decodeURIComponent(u.password),PGCONNECT_TIMEOUT:'10',PGSSLMODE:hosted?'verify-full':'disable',...(hosted?{PGSSLROOTCERT:ca}:{})};}
 function query(u,sql,allow=false){return run('psql',['-X','-qAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=terse'],pgEnv(u),sql,allow);}
 function scalar(u,sql){return query(u,sql).stdout.trim();}
 function history(u){return scalar(u,"SELECT migration_name||'|'||checksum FROM scc_migration._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name;").split('\n');}
@@ -69,14 +71,18 @@ try{
  const identities=hosted?scalar(admin,'SELECT count(*) FROM auth.identities'):null;
  console.log('Exact six-migration baseline and restricted owner verified');
  if(hosted)await checkSource();
+ if(!hosted){query(admin,"ALTER ROLE scc_migration_login VALID UNTIL '1970-01-01 00:00:00+00';");assert.equal(scalar(admin,"SELECT (rolvaliduntil <= now())::int FROM pg_roles WHERE rolname='scc_migration_login'"),'1');}
+ stage='bounded migration login';
  const verifier=scram(pw);console.log('::add-mask::'+verifier);
  // Never rotate, disable, or use the live application credential.
- changed=true;query(admin,"ALTER ROLE scc_migration_login LOGIN PASSWORD '"+verifier+"';");
+ const deadline=scalar(admin,"SELECT to_char((clock_timestamp()+interval '15 minutes') AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')||'+00'");assert(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\+00$/.test(deadline));
+ changed=true;query(admin,"ALTER ROLE scc_migration_login LOGIN PASSWORD '"+verifier+"' VALID UNTIL '"+deadline+"';");
+ assert.equal(scalar(admin,"SELECT (rolcanlogin AND rolvaliduntil > now() AND rolvaliduntil <= now()+interval '15 minutes')::int FROM pg_roles WHERE rolname='scc_migration_login'"),'1');console.log('Bounded migration login validity verified');stage='migration-role connection';
  const m=new URL(admin);m.username='scc_migration_login'+(hosted?'.'+ref:'');m.password=pw;m.search='';
  assert.equal(scalar(m,'SELECT current_user'),'scc_migration_login');
  if(hosted)await checkSource();
- prisma(m,['migrate','deploy']);prisma(m,['migrate','status']);prisma(m,['migrate','deploy']);
- assert.deepEqual(history(m),expected,'seven exact Prisma history rows required');inventory();
+ stage='native Prisma migration';prisma(m,['migrate','deploy']);prisma(m,['migrate','status']);prisma(m,['migrate','deploy']);
+ stage='post-migration verification';assert.deepEqual(history(m),expected,'seven exact Prisma history rows required');inventory();
  assert.equal(scalar(admin,"SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.proname IN ('identity_admit','identity_account_request','personal_garage','personal_vehicle_identifiers') AND p.prosecdef AND pg_get_userbyid(p.proowner)='scc_migration_login'"),'4');
  assert.equal(scalar(admin,"SELECT (has_function_privilege('scc_app_login','scc.personal_garage(uuid,uuid,text,uuid,jsonb)','EXECUTE') AND has_function_privilege('scc_app_login','scc.personal_vehicle_identifiers(uuid,uuid,uuid,text,jsonb)','EXECUTE') AND has_function_privilege('scc_app_login','scc.identity_admit(uuid,uuid)','EXECUTE') AND NOT has_function_privilege('scc_app_login','scc_auth_private.is_live_session(uuid,uuid)','EXECUTE'))::int"),'1');
  assert.equal(scalar(admin,"SELECT count(*) FROM pg_roles r WHERE r.rolname IN ('anon','authenticated','service_role','scc_runtime') AND (has_function_privilege(r.oid,'scc.personal_garage(uuid,uuid,text,uuid,jsonb)','EXECUTE') OR has_function_privilege(r.oid,'scc.personal_vehicle_identifiers(uuid,uuid,uuid,text,jsonb)','EXECUTE'))"),'0');
@@ -90,6 +96,6 @@ try{
 
 }finally{
  try{
-  if(changed){query(admin,'ALTER ROLE scc_migration_login NOLOGIN PASSWORD NULL;');assert.equal(scalar(admin,"SELECT rolcanlogin::int FROM pg_roles WHERE rolname='scc_migration_login'"),'0');assert.equal(scalar(admin,"SELECT rolcanlogin::int FROM pg_roles WHERE rolname='scc_app_login'"),'1');console.log('Migration credential invalidated; active application login preserved');}
+  if(changed){stage='migration credential cleanup';query(admin,"ALTER ROLE scc_migration_login NOLOGIN PASSWORD NULL VALID UNTIL '1970-01-01 00:00:00+00';");assert.equal(scalar(admin,"SELECT (rolvaliduntil <= now())::int FROM pg_roles WHERE rolname='scc_migration_login'"),'1');assert.equal(scalar(admin,"SELECT rolcanlogin::int FROM pg_roles WHERE rolname='scc_migration_login'"),'0');assert.equal(scalar(admin,"SELECT rolcanlogin::int FROM pg_roles WHERE rolname='scc_app_login'"),'1');console.log('Migration credential invalidated; active application login preserved');}
  }finally{rmSync(temp,{recursive:true,force:true});}
 }

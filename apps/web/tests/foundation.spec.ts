@@ -6,7 +6,9 @@ test('responsive Thai shell and actual API readiness, offline and reconnect',asy
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  const manifest=await page.request.get('/manifest.webmanifest');expect(manifest.ok()).toBe(true);expect((await manifest.json()).display).toBe('standalone');
  expect((await page.request.get('/icons/icon-192.png')).ok()).toBe(true);
- await context.setOffline(true);await page.reload();await expect(page.getByRole('heading',{name:'ดูแลรถในที่เดียว'})).toBeVisible();await expect(page.getByRole('status')).toHaveText(/ออฟไลน์/);
+ const precache=await page.evaluate(async()=>{const keys=(await caches.keys()).filter(k=>k.startsWith('scc-shell-'));return (await Promise.all(keys.map(async k=>(await (await caches.open(k)).keys()).map(r=>new URL(r.url).pathname)))).flat();});
+ expect(precache).toContain('/index.html');expect(precache.some(p=>p.endsWith('.js'))).toBe(true);
+ await context.setOffline(true);const offline=await page.reload();expect(offline?.fromServiceWorker()).toBe(true);expect(offline?.ok()).toBe(true);await expect(page.getByRole('heading',{name:'ดูแลรถในที่เดียว'})).toBeVisible();await expect(page.getByRole('status')).toHaveText(/ออฟไลน์/);
  await context.setOffline(false);await expect(page.getByRole('status')).toHaveText('เชื่อมต่อฐานข้อมูลแล้ว',{timeout:20000});
 });
 

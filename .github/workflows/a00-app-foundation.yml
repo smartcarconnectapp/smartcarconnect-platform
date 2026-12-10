@@ -39,7 +39,7 @@ jobs:
       - name: Install app dependencies
         run: |
           for app in apps/api apps/web; do
-            if [ ! -f "$app/package-lock.json" ]; then npm --prefix "$app" install --package-lock-only --ignore-scripts; fi
+            test -f "$app/package-lock.json"
             npm --prefix "$app" ci
           done
       - name: Check installed dependency advisories
@@ -56,6 +56,9 @@ jobs:
           cd apps/web
           npx --no-install playwright install --with-deps chromium
           npm test
+      - name: Verify committed app locks unchanged
+        if: always()
+        run: git diff --exit-code -- apps/api/package-lock.json apps/web/package-lock.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

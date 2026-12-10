@@ -9,11 +9,24 @@ function chunk(t,b){const name=Buffer.from(t),n=Buffer.alloc(4),c=Buffer.alloc(4
 function icon(size,file){const h=Buffer.alloc(13);h.writeUInt32BE(size);h.writeUInt32BE(size,4);h[8]=8;h[9]=2;const rows=Buffer.alloc(size*(size*3+1));for(let y=0;y<size;y++)for(let x=0;x<size;x++){const a=x/size,b=y/size;const roof=b>.30&&b<.44&&a>.31+(0.44-b)*.3&&a<.69-(0.44-b)*.3;const body=a>.24&&a<.76&&b>=.44&&b<.65;const wheel=((a>.28&&a<.36)||(a>.64&&a<.72))&&b>=.65&&b<.72;const window=a>.35&&a<.65&&b>.35&&b<.43;const fg=(roof||body||wheel)&&!window;const i=y*(size*3+1)+1+x*3;rows[i]=fg?15:25;rows[i+1]=fg?23:195;rows[i+2]=fg?42:154;}writeFileSync(join(dir,'icons',file),Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',deflateSync(rows)),chunk('IEND',Buffer.alloc(0))]));}
 icon(192,'icon-192.png');icon(512,'icon-512.png');icon(512,'maskable-512.png');
 function walk(path,prefix=''){return readdirSync(path,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(join(path,e.name),prefix+e.name+'/'):[prefix+e.name]);}
-const files=walk(dir).filter(p=>p!=='sw.js').sort();const hash=createHash('sha256');for(const p of files){hash.update(p);hash.update(readFileSync(join(dir,p)));}const cache='scc-shell-'+hash.digest('hex').slice(0,16);
+const files=walk(dir).filter(p=>p!=='sw.js').sort();const hash=createHash('sha256');hash.update('scc-shell-v2');for(const p of files){hash.update(p);hash.update(readFileSync(join(dir,p)));}const cache='scc-shell-'+hash.digest('hex').slice(0,16);
 const urls=files.map(p=>'/'+p);
 writeFileSync(join(dir,'sw.js'),`const CACHE=${JSON.stringify(cache)}, ASSETS=${JSON.stringify(urls)};
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS))));
 self.addEventListener('message',e=>{if(e.data?.type==='ACTIVATE_UPDATE')self.skipWaiting();});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('scc-shell-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
-self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==self.location.origin||u.pathname.startsWith('/api/'))return;if(e.request.mode==='navigate'){e.respondWith(fetch(e.request).catch(()=>caches.open(CACHE).then(c=>c.match('/index.html'))));return;}if(ASSETS.includes(u.pathname))e.respondWith(caches.open(CACHE).then(async c=>(await c.match(e.request))||fetch(e.request)));});
+// Serve a consistent, immutable build shell from the active worker's own cache.
+// No arbitrary HTML, authenticated data, API, or cross-origin response is cached.
+self.addEventListener('fetch',e=>{
+ const u=new URL(e.request.url);
+ if(e.request.method!=='GET'||u.origin!==self.location.origin||u.pathname.startsWith('/api/'))return;
+ const shell=e.request.mode==='navigate'&&(u.pathname==='/'||u.pathname==='/index.html');
+ const key=shell?'/index.html':u.pathname;
+ if(!shell&&!ASSETS.includes(key))return;
+ e.respondWith((async()=>{
+  const cache=await caches.open(CACHE);
+  const cached=await cache.match(new URL(key,self.location.origin).href,{ignoreVary:true});
+  return cached||fetch(e.request);
+ })());
+});
 `);

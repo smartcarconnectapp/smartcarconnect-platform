@@ -45,10 +45,12 @@ jobs:
         run: |
           npm run schema:validate
           npm run schema:generate
-      - name: Replay committed initial migration
+      - name: Replay committed migrations
         run: |
           set -euo pipefail
           test -f prisma/migrations/20261210_initial/migration.sql
+          test -f prisma/migrations/20261210_02_insurance_commerce/migration.sql
+          test -f prisma/migrations/20261210_03_fleet_access/migration.sql
           test -f prisma/migrations/migration_lock.toml
           npx --no-install prisma migrate deploy
           npx --no-install prisma migrate status
@@ -61,9 +63,13 @@ jobs:
           set -euo pipefail
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'SELECT version();'
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c "SELECT count(*) AS tables FROM pg_tables WHERE schemaname='scc';"
-          test "$(docker exec "$PG_CONTAINER" psql -X -At -U scc -d scc -c "SELECT count(*) FROM pg_tables WHERE schemaname='scc';")" = 100
+          test "$(docker exec "$PG_CONTAINER" psql -X -At -U scc -d scc -c "SELECT count(*) FROM pg_tables WHERE schemaname='scc';")" = 114
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c "SELECT contype,count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace WHERE n.nspname='scc' GROUP BY contype ORDER BY contype;"
       - name: Test existing financial and vehicle scope constraints
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/baseline-integrity.sql
+      - name: Test insurance and fleet relational integrity
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/insurance-fleet-integrity.sql

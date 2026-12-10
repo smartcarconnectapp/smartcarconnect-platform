@@ -212,6 +212,12 @@ model AppUser {
   supportAccessGrantViaRequester SupportAccessGrant[] @relation("SupportAccessGrant_requesterId")
   supportAccessGrantViaApprovedByUser SupportAccessGrant[] @relation("SupportAccessGrant_approvedByUserId")
   vehicleDocumentExpiriesRecorded VehicleDocumentExpiry[] @relation("VehicleDocumentExpiry_recordedById")
+  insuranceQuoteRequestViaRequester InsuranceQuoteRequest[] @relation("InsuranceQuoteRequest_requesterId")
+  insuranceReferralViaRequester InsuranceReferral[] @relation("InsuranceReferral_requesterId")
+  fleetMembershipViaUser FleetMembership[] @relation("FleetMembership_userId")
+  fleetMembershipViaGrantedBy FleetMembership[] @relation("FleetMembership_grantedById")
+  fleetDriverAssignmentViaUser FleetDriverAssignment[] @relation("FleetDriverAssignment_userId")
+  fleetDriverAssignmentViaAssignedBy FleetDriverAssignment[] @relation("FleetDriverAssignment_assignedById")
   @@schema("scc")
 }
 // D01
@@ -239,6 +245,8 @@ model Consent {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   user AppUser @relation("Consent_userId", fields: [userId], references: [id], onDelete: Restrict)
   @@index([userId, purpose, grantedAt])
+  insuranceReferralViaConsent InsuranceReferral[] @relation("InsuranceReferral_consentId")
+  @@unique([id, userId], map: "consent_id_user_key")
   @@schema("scc")
 }
 // D02
@@ -254,6 +262,10 @@ model Garage {
   vehicleViaGarage Vehicle[] @relation("Vehicle_garageId")
   vehicleOwnershipPeriodViaGarage VehicleOwnershipPeriod[] @relation("VehicleOwnershipPeriod_garageId")
   serviceProviderViaOrganizationGarage ServiceProvider[] @relation("ServiceProvider_organizationGarageId")
+  fleetOrganizationViaGarage FleetOrganization? @relation("FleetOrganization_garageId")
+  fleetMembershipViaGarage FleetMembership[] @relation("FleetMembership_garageId")
+  fleetDriverAssignmentViaGarage FleetDriverAssignment[] @relation("FleetDriverAssignment_garageId")
+  @@unique([id, kind], map: "garage_id_kind_key")
   @@schema("scc")
 }
 // D02
@@ -393,6 +405,9 @@ model Vehicle {
   vehicleComplianceExpenseViaVehicle VehicleComplianceExpense[] @relation("VehicleComplianceExpense_vehicleId")
   vehicleComplianceAttachmentViaVehicle VehicleComplianceAttachment[] @relation("VehicleComplianceAttachment_vehicleId")
   @@index([garageId, status])
+  insuranceQuoteRequestViaVehicle InsuranceQuoteRequest[] @relation("InsuranceQuoteRequest_vehicleId")
+  insuranceReferralViaVehicle InsuranceReferral[] @relation("InsuranceReferral_vehicleId")
+  fleetDriverAssignmentViaVehicle FleetDriverAssignment[] @relation("FleetDriverAssignment_vehicleId")
   @@schema("scc")
 }
 // D02
@@ -461,6 +476,10 @@ model VehicleOwnershipPeriod {
   @@unique([id, vehicleId])
   @@index([vehicleId, startedAt])
   @@index([garageId, startedAt])
+  insuranceQuoteRequestViaPeriod InsuranceQuoteRequest[] @relation("InsuranceQuoteRequest_periodId")
+  insuranceReferralViaPeriod InsuranceReferral[] @relation("InsuranceReferral_periodId")
+  fleetDriverAssignmentViaPeriod FleetDriverAssignment[] @relation("FleetDriverAssignment_periodId")
+  @@unique([id, vehicleId, garageId], map: "ownership_id_vehicle_garage_key")
   @@schema("scc")
 }
 // D04
@@ -491,6 +510,8 @@ model OdometerRecord {
   // Native SQL unique constraint: vehicleId + non-null idempotencyKey
   @@unique([id, vehicleId, periodId])
   @@index([vehicleId, periodId, occurredAt])
+  driverAssignmentId String? @db.Uuid
+  driverAssignment FleetDriverAssignment? @relation("OdometerRecord_driverAssignmentId", fields: [driverAssignmentId], references: [id], onDelete: Restrict, map: "OdometerRecord_driverAssignmentId_fkey")
   @@schema("scc")
 }
 // D04
@@ -556,6 +577,8 @@ model Expense {
   @@unique([id, vehicleId, periodId])
   @@index([vehicleId, periodId, occurredAt])
   @@index([categoryId, occurredAt])
+  driverAssignmentId String? @db.Uuid
+  driverAssignment FleetDriverAssignment? @relation("Expense_driverAssignmentId", fields: [driverAssignmentId], references: [id], onDelete: Restrict, map: "Expense_driverAssignmentId_fkey")
   @@schema("scc")
 }
 // D06
@@ -636,6 +659,10 @@ model EvidenceSource {
   sellerEvidenceViaEvidence SellerEvidence[] @relation("SellerEvidence_evidenceId")
   recommendationViaEvidence Recommendation[] @relation("Recommendation_evidenceId")
   catalogReviewViaEvidence CatalogReview[] @relation("CatalogReview_evidenceId")
+  insuranceCommercePartnerViaLicenseEvidence InsuranceCommercePartner[] @relation("InsuranceCommercePartner_licenseEvidenceId")
+  insurancePartnerAgreementViaEvidence InsurancePartnerAgreement[] @relation("InsurancePartnerAgreement_evidenceId")
+  insurancePlanViaEvidence InsurancePlan[] @relation("InsurancePlan_evidenceId")
+  insuranceQuoteViaEvidence InsuranceQuote[] @relation("InsuranceQuote_evidenceId")
   @@schema("scc")
 }
 // D09
@@ -1063,6 +1090,7 @@ model VehicleDocumentExpiry {
   @@unique([id, vehicleId, periodId, type])
   @@unique([id, vehicleId, periodId])
   @@index([vehicleId, periodId, expiresOn])
+  insuranceQuoteRequestViaRenewalExpiry InsuranceQuoteRequest[] @relation("InsuranceQuoteRequest_renewalExpiryId")
   @@schema("scc")
 }
 // D08
@@ -1819,6 +1847,7 @@ model PlatformOperator {
   auditEvents AuditEvent[] @relation("AuditEvent_platformOperatorId")
   @@index([authorityKind, status])
   @@unique([id, userId])
+  insurancePartnerAgreementViaAuthorizedBy InsurancePartnerAgreement[] @relation("InsurancePartnerAgreement_authorizedById")
   @@schema("scc")
 }
 // D16 — Platform Owner
@@ -2116,6 +2145,8 @@ model InsuranceProvider {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   vehicleInsurancePolicyViaProvider VehicleInsurancePolicy[] @relation("VehicleInsurancePolicy_providerId")
+  insuranceCommercePartnerViaProvider InsuranceCommercePartner[] @relation("InsuranceCommercePartner_providerId")
+  insurancePlanViaProvider InsurancePlan[] @relation("InsurancePlan_providerId")
   @@schema("scc")
 }
 // D08/D06 — Vehicle Compliance & Insurance
@@ -2192,5 +2223,413 @@ model VehicleComplianceAttachment {
   expiry VehicleDocumentExpiry @relation("VehicleComplianceAttachment_expiryId", fields: [expiryId], references: [id], onDelete: Restrict)
   attachment Attachment @relation("VehicleComplianceAttachment_attachmentId", fields: [attachmentId], references: [id], onDelete: Restrict)
   @@unique([expiryId, attachmentId])
+  @@schema("scc")
+}
+
+enum InsurancePartnerKind {
+  INSURER
+  BROKER
+  OTHER
+  @@schema("scc")
+}
+
+enum InsuranceAgreementState {
+  DRAFT
+  AUTHORIZED
+  SUSPENDED
+  ENDED
+  @@schema("scc")
+}
+
+enum InsuranceQuoteState {
+  DRAFT
+  AVAILABLE
+  WITHDRAWN
+  EXPIRED
+  @@schema("scc")
+}
+
+enum InsuranceRequestState {
+  DRAFT
+  REQUESTED
+  COMPLETED
+  CANCELLED
+  @@schema("scc")
+}
+
+enum InsuranceReferralState {
+  DRAFT
+  REFERRED
+  CONVERTED
+  CANCELLED
+  @@schema("scc")
+}
+
+enum InsuranceCommissionState {
+  ESTIMATED
+  PENDING
+  APPROVED
+  REVERSED
+  @@schema("scc")
+}
+
+enum FleetRole {
+  OWNER
+  FLEET_MANAGER
+  FINANCE
+  DRIVER
+  @@schema("scc")
+}
+
+// insurance extension
+model InsuranceCommercePartner {
+  id String @id @default(uuid()) @db.Uuid
+  code String
+  displayName String
+  kind InsurancePartnerKind @default(OTHER)
+  providerId String? @db.Uuid
+  licenseReference String?
+  licenseScope String?
+  licenseExpiresOn DateTime? @db.Date
+  licenseEvidenceId String? @db.Uuid
+  licenseVerifiedAt DateTime? @db.Timestamptz(3)
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  provider InsuranceProvider? @relation("InsuranceCommercePartner_providerId", fields: [providerId], references: [id], onDelete: Restrict, map: "InsuranceCommercePartner_providerId_fkey")
+  licenseEvidence EvidenceSource? @relation("InsuranceCommercePartner_licenseEvidenceId", fields: [licenseEvidenceId], references: [id], onDelete: Restrict, map: "InsuranceCommercePartner_licenseEvidenceId_fkey")
+  insurancePartnerAgreementViaPartner InsurancePartnerAgreement[] @relation("InsurancePartnerAgreement_partnerId")
+  insuranceQuoteViaPartner InsuranceQuote[] @relation("InsuranceQuote_partnerId")
+  insuranceReferralViaPartner InsuranceReferral[] @relation("InsuranceReferral_partnerId")
+  insuranceCommissionEventViaPartner InsuranceCommissionEvent[] @relation("InsuranceCommissionEvent_partnerId")
+  insuranceCommissionPayoutViaPartner InsuranceCommissionPayout[] @relation("InsuranceCommissionPayout_partnerId")
+  insurancePayoutAllocationViaPartner InsurancePayoutAllocation[] @relation("InsurancePayoutAllocation_partnerId")
+  @@unique([code], map: "InsuranceCommercePartner_code_key")
+  @@index([status, licenseExpiresOn], map: "InsuranceCommercePartner_status_licenseExpiresOn_idx")
+  @@schema("scc")
+}
+
+// insurance extension
+model InsurancePartnerAgreement {
+  id String @id @default(uuid()) @db.Uuid
+  partnerId String @db.Uuid
+  version Int
+  channel String
+  state InsuranceAgreementState @default(DRAFT)
+  effectiveFrom DateTime? @db.Date
+  effectiveTo DateTime? @db.Date
+  evidenceId String? @db.Uuid
+  authorizedById String? @db.Uuid
+  authorizedAt DateTime? @db.Timestamptz(3)
+  quoteDistributionAllowed Boolean @default(false)
+  referralAllowed Boolean @default(false)
+  dataSharingAllowed Boolean @default(false)
+  remunerationAllowed Boolean @default(false)
+  remunerationTerms String?
+  approvedLandingUrl String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  partner InsuranceCommercePartner @relation("InsurancePartnerAgreement_partnerId", fields: [partnerId], references: [id], onDelete: Restrict, map: "InsurancePartnerAgreement_partnerId_fkey")
+  evidence EvidenceSource? @relation("InsurancePartnerAgreement_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict, map: "InsurancePartnerAgreement_evidenceId_fkey")
+  authorizedBy PlatformOperator? @relation("InsurancePartnerAgreement_authorizedById", fields: [authorizedById], references: [id], onDelete: Restrict, map: "InsurancePartnerAgreement_authorizedById_fkey")
+  insuranceQuoteViaAgreement InsuranceQuote[] @relation("InsuranceQuote_agreementId")
+  insuranceReferralViaAgreement InsuranceReferral[] @relation("InsuranceReferral_agreementId")
+  insuranceCommissionEventViaAgreement InsuranceCommissionEvent[] @relation("InsuranceCommissionEvent_agreementId")
+  @@unique([partnerId, version], map: "InsurancePartnerAgreement_partnerId_version_key")
+  @@unique([id, partnerId], map: "InsurancePartnerAgreement_id_partnerId_key")
+  @@index([partnerId, state, effectiveTo], map: "InsurancePartnerAgreement_partnerId_state_effectiveTo_idx")
+  @@schema("scc")
+}
+
+// insurance extension
+model InsurancePlan {
+  id String @id @default(uuid()) @db.Uuid
+  providerId String @db.Uuid
+  code String
+  version Int
+  type VehicleComplianceType
+  name String
+  coverageClass String?
+  terms Json
+  evidenceId String @db.Uuid
+  status CatalogStatus @default(DRAFT)
+  effectiveFrom DateTime? @db.Date
+  effectiveTo DateTime? @db.Date
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  provider InsuranceProvider @relation("InsurancePlan_providerId", fields: [providerId], references: [id], onDelete: Restrict, map: "InsurancePlan_providerId_fkey")
+  evidence EvidenceSource @relation("InsurancePlan_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict, map: "InsurancePlan_evidenceId_fkey")
+  insuranceQuoteViaPlan InsuranceQuote[] @relation("InsuranceQuote_planId")
+  @@unique([providerId, code, version], map: "InsurancePlan_providerId_code_version_key")
+  @@unique([id, type], map: "InsurancePlan_id_type_key")
+  @@index([type, status], map: "InsurancePlan_type_status_idx")
+  @@schema("scc")
+}
+
+// insurance extension
+model InsuranceQuoteRequest {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  requesterId String @db.Uuid
+  type VehicleComplianceType
+  desiredStartOn DateTime? @db.Date
+  renewalExpiryId String? @db.Uuid
+  coverageNeeds Json?
+  state InsuranceRequestState @default(DRAFT)
+  idempotencyKey String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("InsuranceQuoteRequest_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict, map: "InsuranceQuoteRequest_vehicleId_fkey")
+  period VehicleOwnershipPeriod @relation("InsuranceQuoteRequest_periodId", fields: [periodId], references: [id], onDelete: Restrict, map: "InsuranceQuoteRequest_periodId_fkey")
+  requester AppUser @relation("InsuranceQuoteRequest_requesterId", fields: [requesterId], references: [id], onDelete: Restrict, map: "InsuranceQuoteRequest_requesterId_fkey")
+  renewalExpiry VehicleDocumentExpiry? @relation("InsuranceQuoteRequest_renewalExpiryId", fields: [renewalExpiryId], references: [id], onDelete: Restrict, map: "InsuranceQuoteRequest_renewalExpiryId_fkey")
+  insuranceQuoteViaRequest InsuranceQuote[] @relation("InsuranceQuote_requestId")
+  insuranceComparisonSessionViaRequest InsuranceComparisonSession[] @relation("InsuranceComparisonSession_requestId")
+  insuranceComparisonItemViaRequest InsuranceComparisonItem[] @relation("InsuranceComparisonItem_requestId")
+  insuranceReferralViaRequest InsuranceReferral[] @relation("InsuranceReferral_requestId")
+  @@unique([requesterId, idempotencyKey], map: "InsuranceQuoteRequest_requesterId_idempotencyKey_key")
+  @@unique([id, vehicleId, periodId, type, requesterId], map: "InsuranceQuoteRequest_id_vehicleId_periodId_type_requ_de64ba8a")
+  @@unique([id, type], map: "InsuranceQuoteRequest_id_type_key")
+  @@index([vehicleId, periodId, state], map: "InsuranceQuoteRequest_vehicleId_periodId_state_idx")
+  @@schema("scc")
+}
+
+// insurance extension
+model InsuranceQuote {
+  id String @id @default(uuid()) @db.Uuid
+  requestId String @db.Uuid
+  partnerId String @db.Uuid
+  agreementId String @db.Uuid
+  planId String @db.Uuid
+  type VehicleComplianceType
+  externalQuoteKey String
+  premium Decimal @db.Decimal(18,2)
+  currency String @default("THB") @db.Char(3)
+  insuredAmount Decimal? @db.Decimal(18,2)
+  deductible Decimal? @db.Decimal(18,2)
+  coverageFrom DateTime? @db.Date
+  coverageTo DateTime? @db.Date
+  observedAt DateTime @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  termsSnapshot Json
+  evidenceId String @db.Uuid
+  state InsuranceQuoteState @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  request InsuranceQuoteRequest @relation("InsuranceQuote_requestId", fields: [requestId], references: [id], onDelete: Restrict, map: "InsuranceQuote_requestId_fkey")
+  partner InsuranceCommercePartner @relation("InsuranceQuote_partnerId", fields: [partnerId], references: [id], onDelete: Restrict, map: "InsuranceQuote_partnerId_fkey")
+  agreement InsurancePartnerAgreement @relation("InsuranceQuote_agreementId", fields: [agreementId], references: [id], onDelete: Restrict, map: "InsuranceQuote_agreementId_fkey")
+  plan InsurancePlan @relation("InsuranceQuote_planId", fields: [planId], references: [id], onDelete: Restrict, map: "InsuranceQuote_planId_fkey")
+  evidence EvidenceSource @relation("InsuranceQuote_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict, map: "InsuranceQuote_evidenceId_fkey")
+  insuranceComparisonItemViaQuote InsuranceComparisonItem[] @relation("InsuranceComparisonItem_quoteId")
+  insuranceReferralViaQuote InsuranceReferral[] @relation("InsuranceReferral_quoteId")
+  @@unique([partnerId, externalQuoteKey], map: "InsuranceQuote_partnerId_externalQuoteKey_key")
+  @@unique([id, requestId], map: "InsuranceQuote_id_requestId_key")
+  @@unique([id, requestId, partnerId, agreementId], map: "InsuranceQuote_id_requestId_partnerId_agreementId_key")
+  @@index([requestId, state, expiresAt], map: "InsuranceQuote_requestId_state_expiresAt_idx")
+  @@schema("scc")
+}
+
+// insurance extension
+model InsuranceComparisonSession {
+  id String @id @default(uuid()) @db.Uuid
+  requestId String @db.Uuid
+  criteriaVersion String
+  criteria Json
+  evaluatedAt DateTime @db.Timestamptz(3)
+  marketScopeNote String
+  commercialDisclosureVersion String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  request InsuranceQuoteRequest @relation("InsuranceComparisonSession_requestId", fields: [requestId], references: [id], onDelete: Restrict, map: "InsuranceComparisonSession_requestId_fkey")
+  insuranceComparisonItemViaSession InsuranceComparisonItem[] @relation("InsuranceComparisonItem_sessionId")
+  @@unique([id, requestId], map: "InsuranceComparisonSession_id_requestId_key")
+  @@index([requestId, evaluatedAt], map: "InsuranceComparisonSession_requestId_evaluatedAt_idx")
+  @@schema("scc")
+}
+
+// insurance extension
+model InsuranceComparisonItem {
+  id String @id @default(uuid()) @db.Uuid
+  sessionId String @db.Uuid
+  requestId String @db.Uuid
+  quoteId String @db.Uuid
+  rank Int
+  rationale String
+  limitations String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  session InsuranceComparisonSession @relation("InsuranceComparisonItem_sessionId", fields: [sessionId], references: [id], onDelete: Restrict, map: "InsuranceComparisonItem_sessionId_fkey")
+  request InsuranceQuoteRequest @relation("InsuranceComparisonItem_requestId", fields: [requestId], references: [id], onDelete: Restrict, map: "InsuranceComparisonItem_requestId_fkey")
+  quote InsuranceQuote @relation("InsuranceComparisonItem_quoteId", fields: [quoteId], references: [id], onDelete: Restrict, map: "InsuranceComparisonItem_quoteId_fkey")
+  @@unique([sessionId, rank], map: "InsuranceComparisonItem_sessionId_rank_key")
+  @@unique([sessionId, quoteId], map: "InsuranceComparisonItem_sessionId_quoteId_key")
+  @@schema("scc")
+}
+
+// insurance extension
+model InsuranceReferral {
+  id String @id @default(uuid()) @db.Uuid
+  requestId String @db.Uuid
+  quoteId String @db.Uuid
+  partnerId String @db.Uuid
+  agreementId String @db.Uuid
+  requesterId String @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  type VehicleComplianceType
+  consentId String? @db.Uuid
+  sharesPersonalData Boolean @default(false)
+  trackingCode String
+  disclosureVersion String
+  state InsuranceReferralState @default(DRAFT)
+  referredAt DateTime? @db.Timestamptz(3)
+  convertedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  request InsuranceQuoteRequest @relation("InsuranceReferral_requestId", fields: [requestId], references: [id], onDelete: Restrict, map: "InsuranceReferral_requestId_fkey")
+  quote InsuranceQuote @relation("InsuranceReferral_quoteId", fields: [quoteId], references: [id], onDelete: Restrict, map: "InsuranceReferral_quoteId_fkey")
+  partner InsuranceCommercePartner @relation("InsuranceReferral_partnerId", fields: [partnerId], references: [id], onDelete: Restrict, map: "InsuranceReferral_partnerId_fkey")
+  agreement InsurancePartnerAgreement @relation("InsuranceReferral_agreementId", fields: [agreementId], references: [id], onDelete: Restrict, map: "InsuranceReferral_agreementId_fkey")
+  requester AppUser @relation("InsuranceReferral_requesterId", fields: [requesterId], references: [id], onDelete: Restrict, map: "InsuranceReferral_requesterId_fkey")
+  vehicle Vehicle @relation("InsuranceReferral_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict, map: "InsuranceReferral_vehicleId_fkey")
+  period VehicleOwnershipPeriod @relation("InsuranceReferral_periodId", fields: [periodId], references: [id], onDelete: Restrict, map: "InsuranceReferral_periodId_fkey")
+  consent Consent? @relation("InsuranceReferral_consentId", fields: [consentId], references: [id], onDelete: Restrict, map: "InsuranceReferral_consentId_fkey")
+  insuranceCommissionEventViaReferral InsuranceCommissionEvent[] @relation("InsuranceCommissionEvent_referralId")
+  @@unique([trackingCode], map: "InsuranceReferral_trackingCode_key")
+  @@unique([id, partnerId, agreementId], map: "InsuranceReferral_id_partnerId_agreementId_key")
+  @@index([requesterId, state], map: "InsuranceReferral_requesterId_state_idx")
+  @@index([partnerId, state], map: "InsuranceReferral_partnerId_state_idx")
+  @@schema("scc")
+}
+
+// insurance extension
+model InsuranceCommissionEvent {
+  id String @id @default(uuid()) @db.Uuid
+  referralId String @db.Uuid
+  partnerId String @db.Uuid
+  agreementId String @db.Uuid
+  externalEventKey String
+  state InsuranceCommissionState
+  amount Decimal @db.Decimal(18,2)
+  currency String @default("THB") @db.Char(3)
+  occurredAt DateTime @db.Timestamptz(3)
+  reversesEventId String? @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  referral InsuranceReferral @relation("InsuranceCommissionEvent_referralId", fields: [referralId], references: [id], onDelete: Restrict, map: "InsuranceCommissionEvent_referralId_fkey")
+  partner InsuranceCommercePartner @relation("InsuranceCommissionEvent_partnerId", fields: [partnerId], references: [id], onDelete: Restrict, map: "InsuranceCommissionEvent_partnerId_fkey")
+  agreement InsurancePartnerAgreement @relation("InsuranceCommissionEvent_agreementId", fields: [agreementId], references: [id], onDelete: Restrict, map: "InsuranceCommissionEvent_agreementId_fkey")
+  reversesEvent InsuranceCommissionEvent? @relation("InsuranceCommissionEvent_reversesEventId", fields: [reversesEventId], references: [id], onDelete: Restrict, map: "InsuranceCommissionEvent_reversesEventId_fkey")
+  insuranceCommissionEventViaReversesEvent InsuranceCommissionEvent[] @relation("InsuranceCommissionEvent_reversesEventId")
+  insurancePayoutAllocationViaCommissionEvent InsurancePayoutAllocation[] @relation("InsurancePayoutAllocation_commissionEventId")
+  @@unique([partnerId, externalEventKey], map: "InsuranceCommissionEvent_partnerId_externalEventKey_key")
+  @@unique([id, partnerId, currency], map: "InsuranceCommissionEvent_id_partnerId_currency_key")
+  @@unique([id, referralId, partnerId, agreementId, currency], map: "InsuranceCommissionEvent_id_referralId_partnerId_agre_bd75b0fd")
+  @@index([partnerId, state, occurredAt], map: "InsuranceCommissionEvent_partnerId_state_occurredAt_idx")
+  @@schema("scc")
+}
+
+// insurance extension
+model InsuranceCommissionPayout {
+  id String @id @default(uuid()) @db.Uuid
+  partnerId String @db.Uuid
+  externalPayoutKey String
+  amount Decimal @db.Decimal(18,2)
+  currency String @default("THB") @db.Char(3)
+  status PayoutStatus
+  paidAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  partner InsuranceCommercePartner @relation("InsuranceCommissionPayout_partnerId", fields: [partnerId], references: [id], onDelete: Restrict, map: "InsuranceCommissionPayout_partnerId_fkey")
+  insurancePayoutAllocationViaPayout InsurancePayoutAllocation[] @relation("InsurancePayoutAllocation_payoutId")
+  @@unique([partnerId, externalPayoutKey], map: "InsuranceCommissionPayout_partnerId_externalPayoutKey_key")
+  @@unique([id, partnerId, currency], map: "InsuranceCommissionPayout_id_partnerId_currency_key")
+  @@index([partnerId, status, paidAt], map: "InsuranceCommissionPayout_partnerId_status_paidAt_idx")
+  @@schema("scc")
+}
+
+// insurance extension
+model InsurancePayoutAllocation {
+  id String @id @default(uuid()) @db.Uuid
+  payoutId String @db.Uuid
+  commissionEventId String @db.Uuid
+  partnerId String @db.Uuid
+  amount Decimal @db.Decimal(18,2)
+  currency String @default("THB") @db.Char(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  payout InsuranceCommissionPayout @relation("InsurancePayoutAllocation_payoutId", fields: [payoutId], references: [id], onDelete: Restrict, map: "InsurancePayoutAllocation_payoutId_fkey")
+  commissionEvent InsuranceCommissionEvent @relation("InsurancePayoutAllocation_commissionEventId", fields: [commissionEventId], references: [id], onDelete: Restrict, map: "InsurancePayoutAllocation_commissionEventId_fkey")
+  partner InsuranceCommercePartner @relation("InsurancePayoutAllocation_partnerId", fields: [partnerId], references: [id], onDelete: Restrict, map: "InsurancePayoutAllocation_partnerId_fkey")
+  @@unique([payoutId, commissionEventId], map: "InsurancePayoutAllocation_payoutId_commissionEventId_key")
+  @@schema("scc")
+}
+
+// fleet extension
+model FleetOrganization {
+  id String @id @default(uuid()) @db.Uuid
+  garageId String @db.Uuid
+  garageKind GarageKind @default(ORGANIZATION)
+  legalName String?
+  displayName String
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  garage Garage @relation("FleetOrganization_garageId", fields: [garageId], references: [id], onDelete: Restrict, map: "FleetOrganization_garageId_fkey")
+  @@unique([garageId], map: "FleetOrganization_garageId_key")
+  @@schema("scc")
+}
+
+// fleet extension
+model FleetMembership {
+  id String @id @default(uuid()) @db.Uuid
+  garageId String @db.Uuid
+  userId String @db.Uuid
+  role FleetRole
+  status MembershipStatus @default(ACTIVE)
+  joinedAt DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  grantedById String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  garage Garage @relation("FleetMembership_garageId", fields: [garageId], references: [id], onDelete: Restrict, map: "FleetMembership_garageId_fkey")
+  user AppUser @relation("FleetMembership_userId", fields: [userId], references: [id], onDelete: Restrict, map: "FleetMembership_userId_fkey")
+  grantedBy AppUser @relation("FleetMembership_grantedById", fields: [grantedById], references: [id], onDelete: Restrict, map: "FleetMembership_grantedById_fkey")
+  fleetDriverAssignmentViaMembership FleetDriverAssignment[] @relation("FleetDriverAssignment_membershipId")
+  @@unique([garageId, userId], map: "FleetMembership_garageId_userId_key")
+  @@unique([id, garageId, userId], map: "FleetMembership_id_garageId_userId_key")
+  @@index([userId, status], map: "FleetMembership_userId_status_idx")
+  @@index([garageId, role, status], map: "FleetMembership_garageId_role_status_idx")
+  @@schema("scc")
+}
+
+// fleet extension
+model FleetDriverAssignment {
+  id String @id @default(uuid()) @db.Uuid
+  membershipId String @db.Uuid
+  garageId String @db.Uuid
+  userId String @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  assignedById String @db.Uuid
+  startsAt DateTime @db.Timestamptz(3)
+  endsAt DateTime? @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  reason String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  membership FleetMembership @relation("FleetDriverAssignment_membershipId", fields: [membershipId], references: [id], onDelete: Restrict, map: "FleetDriverAssignment_membershipId_fkey")
+  garage Garage @relation("FleetDriverAssignment_garageId", fields: [garageId], references: [id], onDelete: Restrict, map: "FleetDriverAssignment_garageId_fkey")
+  user AppUser @relation("FleetDriverAssignment_userId", fields: [userId], references: [id], onDelete: Restrict, map: "FleetDriverAssignment_userId_fkey")
+  vehicle Vehicle @relation("FleetDriverAssignment_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict, map: "FleetDriverAssignment_vehicleId_fkey")
+  period VehicleOwnershipPeriod @relation("FleetDriverAssignment_periodId", fields: [periodId], references: [id], onDelete: Restrict, map: "FleetDriverAssignment_periodId_fkey")
+  assignedBy AppUser @relation("FleetDriverAssignment_assignedById", fields: [assignedById], references: [id], onDelete: Restrict, map: "FleetDriverAssignment_assignedById_fkey")
+  expenseViaDriverAssignment Expense[] @relation("Expense_driverAssignmentId")
+  odometerRecordViaDriverAssignment OdometerRecord[] @relation("OdometerRecord_driverAssignmentId")
+  @@unique([id, vehicleId, periodId, userId], map: "FleetDriverAssignment_id_vehicleId_periodId_userId_key")
+  @@index([garageId, userId, startsAt], map: "FleetDriverAssignment_garageId_userId_startsAt_idx")
+  @@index([vehicleId, periodId, startsAt], map: "FleetDriverAssignment_vehicleId_periodId_startsAt_idx")
   @@schema("scc")
 }

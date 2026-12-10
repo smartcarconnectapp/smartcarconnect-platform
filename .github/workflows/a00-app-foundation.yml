@@ -1,0 +1,70 @@
+name: A00 integrated app foundation
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: a00-app-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: scc
+          POSTGRES_PASSWORD: isolated-ci-only
+          POSTGRES_DB: scc
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U scc -d scc"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://scc:isolated-ci-only@127.0.0.1:5432/scc
+      DATABASE_URL: postgresql://scc:isolated-ci-only@127.0.0.1:5432/scc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install app dependencies
+        run: |
+          for app in apps/api apps/web; do
+            test -f "$app/package-lock.json"
+            npm --prefix "$app" ci
+          done
+      - name: Check installed dependency advisories
+        run: |
+          npm --prefix apps/api audit --audit-level=high
+          npm --prefix apps/web audit --audit-level=high
+      - name: API build and boundary tests
+        run: |
+          npm --prefix apps/api run build
+          npm --prefix apps/api test
+      - name: Web build and browser integration
+        run: |
+          npm --prefix apps/web run build
+          cd apps/web
+          npx --no-install playwright install --with-deps chromium
+          npm test
+      - name: Verify committed app locks unchanged
+        if: always()
+        run: git diff --exit-code -- apps/api/package-lock.json apps/web/package-lock.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a00-app-lockfiles
+          path: |
+            apps/api/package-lock.json
+            apps/web/package-lock.json
+          retention-days: 1
+          if-no-files-found: error

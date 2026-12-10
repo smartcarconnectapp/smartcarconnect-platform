@@ -1,0 +1,2196 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+datasource db {
+  provider = "postgresql"
+  schemas  = ["scc"]
+}
+enum UserStatus {
+  ACTIVE
+  DISABLED
+  DELETED
+  @@schema("scc")
+}
+enum GarageKind {
+  PERSONAL
+  FAMILY
+  ORGANIZATION
+  @@schema("scc")
+}
+enum AccessRole {
+  OWNER
+  EDITOR
+  VIEWER
+  @@schema("scc")
+}
+enum MembershipStatus {
+  ACTIVE
+  REVOKED
+  @@schema("scc")
+}
+enum CatalogStatus {
+  DRAFT
+  ACTIVE
+  RETIRED
+  @@schema("scc")
+}
+enum VehicleStatus {
+  ACTIVE
+  ARCHIVED
+  TRANSFERRED
+  @@schema("scc")
+}
+enum ObservationSource {
+  MANUAL
+  RECEIPT
+  IMPORT
+  SENSOR
+  CALCULATED
+  @@schema("scc")
+}
+enum VerificationStatus {
+  UNVERIFIED
+  VERIFIED
+  REJECTED
+  @@schema("scc")
+}
+enum ExpenseKind {
+  GENERAL
+  FUEL
+  CHARGING
+  SERVICE
+  COMPLIANCE
+  @@schema("scc")
+}
+enum RecordStatus {
+  ACTIVE
+  VOIDED
+  ARCHIVED
+  @@schema("scc")
+}
+enum CostComponent {
+  PRINCIPAL
+  INTEREST
+  OTHER
+  @@schema("scc")
+}
+enum PartKind {
+  OEM
+  AFTERMARKET
+  UNKNOWN
+  @@schema("scc")
+}
+enum ServiceLineType {
+  PART
+  LABOR
+  OTHER
+  @@schema("scc")
+}
+enum MaintenanceTrigger {
+  DISTANCE
+  TIME
+  EITHER
+  CONDITION
+  @@schema("scc")
+}
+enum MaintenanceState {
+  UNKNOWN
+  NOT_DUE
+  DUE_SOON
+  DUE
+  INSPECT
+  @@schema("scc")
+}
+enum NotificationChannel {
+  IN_APP
+  WEB_PUSH
+  LINE
+  EMAIL
+  @@schema("scc")
+}
+enum ReminderState {
+  PENDING
+  SENT
+  CANCELLED
+  @@schema("scc")
+}
+enum DeliveryState {
+  PENDING
+  SENT
+  FAILED
+  @@schema("scc")
+}
+enum OfferAvailability {
+  UNKNOWN
+  AVAILABLE
+  UNAVAILABLE
+  @@schema("scc")
+}
+enum CommissionStatus {
+  ESTIMATED
+  PENDING
+  APPROVED
+  REVERSED
+  PAID
+  @@schema("scc")
+}
+enum PayoutStatus {
+  PENDING
+  PAID
+  REVERSED
+  @@schema("scc")
+}
+enum ExtractionKind {
+  RECEIPT
+  ODOMETER
+  VOICE
+  @@schema("scc")
+}
+enum ExtractionState {
+  PENDING
+  REVIEWED
+  ACCEPTED
+  REJECTED
+  FAILED
+  @@schema("scc")
+}
+enum BookingStatus {
+  REQUESTED
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+  @@schema("scc")
+}
+enum TransferState {
+  DRAFT
+  PENDING
+  ACCEPTED
+  COMPLETED
+  CANCELLED
+  EXPIRED
+  @@schema("scc")
+}
+enum RequestState {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+  @@schema("scc")
+}
+// D01
+model AppUser {
+  id String @id @default(uuid()) @db.Uuid
+  authSubject String? @unique @db.Uuid
+  displayName String?
+  locale String @default("th-TH")
+  status UserStatus @default(ACTIVE)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  userPreferenceViaUser UserPreference? @relation("UserPreference_userId")
+  consentViaUser Consent[] @relation("Consent_userId")
+  garageViaCreatedBy Garage[] @relation("Garage_createdById")
+  garageMembershipViaUser GarageMembership[] @relation("GarageMembership_userId")
+  vehicleMembershipViaUser VehicleMembership[] @relation("VehicleMembership_userId")
+  odometerRecordViaRecordedBy OdometerRecord[] @relation("OdometerRecord_recordedById")
+  expenseViaRecordedBy Expense[] @relation("Expense_recordedById")
+  serviceRecordViaRecordedBy ServiceRecord[] @relation("ServiceRecord_recordedById")
+  attachmentViaOwnerUser Attachment[] @relation("Attachment_ownerUserId")
+  notificationPreferenceViaUser NotificationPreference[] @relation("NotificationPreference_userId")
+  reminderViaRecipient Reminder[] @relation("Reminder_recipientId")
+  extractionResultViaReviewedBy ExtractionResult[] @relation("ExtractionResult_reviewedById")
+  serviceBookingViaRequestedBy ServiceBooking[] @relation("ServiceBooking_requestedById")
+  bookingStatusEventViaActor BookingStatusEvent[] @relation("BookingStatusEvent_actorId")
+  vehicleTransferViaFromOwner VehicleTransfer[] @relation("VehicleTransfer_fromOwnerId")
+  vehicleTransferViaTargetAccount VehicleTransfer[] @relation("VehicleTransfer_targetAccountId")
+  exportRequestViaUser ExportRequest[] @relation("ExportRequest_userId")
+  deletionRequestViaUser DeletionRequest[] @relation("DeletionRequest_userId")
+  auditEventViaActor AuditEvent[] @relation("AuditEvent_actorId")
+  platformOperatorViaUser PlatformOperator? @relation("PlatformOperator_userId")
+  supportCaseViaRequester SupportCase[] @relation("SupportCase_requesterId")
+  supportAccessGrantViaRequester SupportAccessGrant[] @relation("SupportAccessGrant_requesterId")
+  supportAccessGrantViaApprovedByUser SupportAccessGrant[] @relation("SupportAccessGrant_approvedByUserId")
+  vehicleDocumentExpiriesRecorded VehicleDocumentExpiry[] @relation("VehicleDocumentExpiry_recordedById")
+  @@schema("scc")
+}
+// D01
+model UserPreference {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @unique @db.Uuid
+  lastVehicleId String? @db.Uuid
+  timezone String @default("Asia/Bangkok")
+  locale String @default("th-TH")
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  user AppUser @relation("UserPreference_userId", fields: [userId], references: [id], onDelete: Restrict)
+  lastVehicle Vehicle? @relation("UserPreference_lastVehicleId", fields: [lastVehicleId], references: [id], onDelete: Restrict)
+  @@schema("scc")
+}
+// D01
+model Consent {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  purpose String
+  policyVersion String
+  grantedAt DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  user AppUser @relation("Consent_userId", fields: [userId], references: [id], onDelete: Restrict)
+  @@index([userId, purpose, grantedAt])
+  @@schema("scc")
+}
+// D02
+model Garage {
+  id String @id @default(uuid()) @db.Uuid
+  kind GarageKind
+  name String
+  createdById String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  createdBy AppUser @relation("Garage_createdById", fields: [createdById], references: [id], onDelete: Restrict)
+  garageMembershipViaGarage GarageMembership[] @relation("GarageMembership_garageId")
+  vehicleViaGarage Vehicle[] @relation("Vehicle_garageId")
+  vehicleOwnershipPeriodViaGarage VehicleOwnershipPeriod[] @relation("VehicleOwnershipPeriod_garageId")
+  serviceProviderViaOrganizationGarage ServiceProvider[] @relation("ServiceProvider_organizationGarageId")
+  @@schema("scc")
+}
+// D02
+model GarageMembership {
+  id String @id @default(uuid()) @db.Uuid
+  garageId String @db.Uuid
+  userId String @db.Uuid
+  role AccessRole
+  status MembershipStatus @default(ACTIVE)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  garage Garage @relation("GarageMembership_garageId", fields: [garageId], references: [id], onDelete: Restrict)
+  user AppUser @relation("GarageMembership_userId", fields: [userId], references: [id], onDelete: Restrict)
+  @@unique([garageId, userId])
+  @@index([userId, status])
+  @@schema("scc")
+}
+// D03
+model VehicleMake {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  name String
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicleModelViaMake VehicleModel[] @relation("VehicleModel_makeId")
+  engineViaMake Engine[] @relation("Engine_makeId")
+  vehicleViaMake Vehicle[] @relation("Vehicle_makeId")
+  @@schema("scc")
+}
+// D03
+model VehicleModel {
+  id String @id @default(uuid()) @db.Uuid
+  makeId String @db.Uuid
+  code String
+  name String
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  make VehicleMake @relation("VehicleModel_makeId", fields: [makeId], references: [id], onDelete: Restrict)
+  vehicleVariantViaModel VehicleVariant[] @relation("VehicleVariant_modelId")
+  vehicleViaModel Vehicle[] @relation("Vehicle_modelId")
+  @@unique([makeId, code])
+  @@unique([id, makeId])
+  @@schema("scc")
+}
+// D03
+model Engine {
+  id String @id @default(uuid()) @db.Uuid
+  makeId String @db.Uuid
+  code String
+  fuelType String?
+  displacementCc Int?
+  description String?
+  evidenceId String? @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  make VehicleMake @relation("Engine_makeId", fields: [makeId], references: [id], onDelete: Restrict)
+  evidence EvidenceSource? @relation("Engine_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict)
+  vehicleVariantViaEngine VehicleVariant[] @relation("VehicleVariant_engineId")
+  @@unique([makeId, code])
+  @@schema("scc")
+}
+// D03
+model VehicleVariant {
+  id String @id @default(uuid()) @db.Uuid
+  modelId String @db.Uuid
+  engineId String? @db.Uuid
+  code String
+  market String
+  yearFrom Int?
+  yearTo Int?
+  transmission String?
+  drivetrain String?
+  bodyType String?
+  energyType String?
+  evidenceId String? @db.Uuid
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  model VehicleModel @relation("VehicleVariant_modelId", fields: [modelId], references: [id], onDelete: Restrict)
+  engine Engine? @relation("VehicleVariant_engineId", fields: [engineId], references: [id], onDelete: Restrict)
+  evidence EvidenceSource? @relation("VehicleVariant_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict)
+  vehicleViaVariant Vehicle[] @relation("Vehicle_variantId")
+  partCompatibilityViaVariant PartCompatibility[] @relation("PartCompatibility_variantId")
+  lubricantRequirementViaVariant LubricantRequirement[] @relation("LubricantRequirement_variantId")
+  maintenanceRuleApplicabilityViaVariant MaintenanceRuleApplicability[] @relation("MaintenanceRuleApplicability_variantId")
+  kitApplicabilityViaVariant KitApplicability[] @relation("KitApplicability_variantId")
+  catalogReviewViaVehicleVariant CatalogReview[] @relation("CatalogReview_vehicleVariantId")
+  @@unique([modelId, market, code])
+  @@unique([id, modelId])
+  @@schema("scc")
+}
+// D02
+model Vehicle {
+  id String @id @default(uuid()) @db.Uuid
+  garageId String @db.Uuid
+  makeId String? @db.Uuid
+  modelId String? @db.Uuid
+  variantId String? @db.Uuid
+  modelYear Int?
+  nickname String?
+  status VehicleStatus @default(ACTIVE)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  userPreferenceViaLastVehicle UserPreference[] @relation("UserPreference_lastVehicleId")
+  garage Garage @relation("Vehicle_garageId", fields: [garageId], references: [id], onDelete: Restrict)
+  make VehicleMake? @relation("Vehicle_makeId", fields: [makeId], references: [id], onDelete: Restrict)
+  model VehicleModel? @relation("Vehicle_modelId", fields: [modelId], references: [id], onDelete: Restrict)
+  variant VehicleVariant? @relation("Vehicle_variantId", fields: [variantId], references: [id], onDelete: Restrict)
+  vehiclePrivateIdentifierViaVehicle VehiclePrivateIdentifier? @relation("VehiclePrivateIdentifier_vehicleId")
+  vehicleMembershipViaVehicle VehicleMembership[] @relation("VehicleMembership_vehicleId")
+  vehicleOwnershipPeriodViaVehicle VehicleOwnershipPeriod[] @relation("VehicleOwnershipPeriod_vehicleId")
+  odometerRecordViaVehicle OdometerRecord[] @relation("OdometerRecord_vehicleId")
+  usageEstimateViaVehicle UsageEstimate[] @relation("UsageEstimate_vehicleId")
+  expenseViaVehicle Expense[] @relation("Expense_vehicleId")
+  fuelRecordViaVehicle FuelRecord[] @relation("FuelRecord_vehicleId")
+  chargingRecordViaVehicle ChargingRecord[] @relation("ChargingRecord_vehicleId")
+  serviceRecordViaVehicle ServiceRecord[] @relation("ServiceRecord_vehicleId")
+  serviceExpenseLinkViaVehicle ServiceExpenseLink[] @relation("ServiceExpenseLink_vehicleId")
+  vehicleMaintenanceScheduleViaVehicle VehicleMaintenanceSchedule[] @relation("VehicleMaintenanceSchedule_vehicleId")
+  attachmentViaVehicle Attachment[] @relation("Attachment_vehicleId")
+  vehicleDocumentExpiryViaVehicle VehicleDocumentExpiry[] @relation("VehicleDocumentExpiry_vehicleId")
+  reminderViaVehicle Reminder[] @relation("Reminder_vehicleId")
+  recommendationViaVehicle Recommendation[] @relation("Recommendation_vehicleId")
+  expenseAttachmentViaVehicle ExpenseAttachment[] @relation("ExpenseAttachment_vehicleId")
+  serviceAttachmentViaVehicle ServiceAttachment[] @relation("ServiceAttachment_vehicleId")
+  serviceBookingViaVehicle ServiceBooking[] @relation("ServiceBooking_vehicleId")
+  vehicleTransferViaVehicle VehicleTransfer[] @relation("VehicleTransfer_vehicleId")
+  transferServiceDisclosureViaVehicle TransferServiceDisclosure[] @relation("TransferServiceDisclosure_vehicleId")
+  transferOdometerDisclosureViaVehicle TransferOdometerDisclosure[] @relation("TransferOdometerDisclosure_vehicleId")
+  supportAccessGrantViaVehicle SupportAccessGrant[] @relation("SupportAccessGrant_vehicleId")
+  vehicleTaxRecordViaVehicle VehicleTaxRecord[] @relation("VehicleTaxRecord_vehicleId")
+  vehicleInsurancePolicyViaVehicle VehicleInsurancePolicy[] @relation("VehicleInsurancePolicy_vehicleId")
+  vehicleInspectionRecordViaVehicle VehicleInspectionRecord[] @relation("VehicleInspectionRecord_vehicleId")
+  vehicleComplianceExpenseViaVehicle VehicleComplianceExpense[] @relation("VehicleComplianceExpense_vehicleId")
+  vehicleComplianceAttachmentViaVehicle VehicleComplianceAttachment[] @relation("VehicleComplianceAttachment_vehicleId")
+  @@index([garageId, status])
+  @@schema("scc")
+}
+// D02
+model VehiclePrivateIdentifier {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @unique @db.Uuid
+  registrationCiphertext String?
+  vinCiphertext String?
+  keyVersion String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("VehiclePrivateIdentifier_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  @@schema("scc")
+}
+// D02
+model VehicleMembership {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  userId String @db.Uuid
+  role AccessRole
+  status MembershipStatus @default(ACTIVE)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("VehicleMembership_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  user AppUser @relation("VehicleMembership_userId", fields: [userId], references: [id], onDelete: Restrict)
+  @@unique([vehicleId, userId])
+  @@index([userId, status])
+  @@schema("scc")
+}
+// D15
+model VehicleOwnershipPeriod {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  garageId String @db.Uuid
+  startedAt DateTime @db.Timestamptz(3)
+  endedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("VehicleOwnershipPeriod_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  garage Garage @relation("VehicleOwnershipPeriod_garageId", fields: [garageId], references: [id], onDelete: Restrict)
+  odometerRecordViaPeriod OdometerRecord[] @relation("OdometerRecord_periodId")
+  usageEstimateViaPeriod UsageEstimate[] @relation("UsageEstimate_periodId")
+  expenseViaPeriod Expense[] @relation("Expense_periodId")
+  fuelRecordViaPeriod FuelRecord[] @relation("FuelRecord_periodId")
+  chargingRecordViaPeriod ChargingRecord[] @relation("ChargingRecord_periodId")
+  serviceRecordViaPeriod ServiceRecord[] @relation("ServiceRecord_periodId")
+  serviceExpenseLinkViaPeriod ServiceExpenseLink[] @relation("ServiceExpenseLink_periodId")
+  vehicleMaintenanceScheduleViaPeriod VehicleMaintenanceSchedule[] @relation("VehicleMaintenanceSchedule_periodId")
+  attachmentViaPeriod Attachment[] @relation("Attachment_periodId")
+  vehicleDocumentExpiryViaPeriod VehicleDocumentExpiry[] @relation("VehicleDocumentExpiry_periodId")
+  reminderViaPeriod Reminder[] @relation("Reminder_periodId")
+  recommendationViaPeriod Recommendation[] @relation("Recommendation_periodId")
+  expenseAttachmentViaPeriod ExpenseAttachment[] @relation("ExpenseAttachment_periodId")
+  serviceAttachmentViaPeriod ServiceAttachment[] @relation("ServiceAttachment_periodId")
+  serviceBookingViaPeriod ServiceBooking[] @relation("ServiceBooking_periodId")
+  vehicleTransferViaPeriod VehicleTransfer[] @relation("VehicleTransfer_periodId")
+  transferServiceDisclosureViaPeriod TransferServiceDisclosure[] @relation("TransferServiceDisclosure_periodId")
+  transferOdometerDisclosureViaPeriod TransferOdometerDisclosure[] @relation("TransferOdometerDisclosure_periodId")
+  supportAccessGrantViaPeriod SupportAccessGrant[] @relation("SupportAccessGrant_periodId")
+  vehicleTaxRecordViaPeriod VehicleTaxRecord[] @relation("VehicleTaxRecord_periodId")
+  vehicleInsurancePolicyViaPeriod VehicleInsurancePolicy[] @relation("VehicleInsurancePolicy_periodId")
+  vehicleInspectionRecordViaPeriod VehicleInspectionRecord[] @relation("VehicleInspectionRecord_periodId")
+  vehicleComplianceExpenseViaPeriod VehicleComplianceExpense[] @relation("VehicleComplianceExpense_periodId")
+  vehicleComplianceAttachmentViaPeriod VehicleComplianceAttachment[] @relation("VehicleComplianceAttachment_periodId")
+  @@unique([id, vehicleId])
+  @@index([vehicleId, startedAt])
+  @@index([garageId, startedAt])
+  @@schema("scc")
+}
+// D04
+model OdometerRecord {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  occurredAt DateTime @db.Timestamptz(3)
+  valueKm Int
+  source ObservationSource
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  recordedById String @db.Uuid
+  correctionOfId String? @db.Uuid
+  idempotencyKey String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("OdometerRecord_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("OdometerRecord_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  recordedBy AppUser @relation("OdometerRecord_recordedById", fields: [recordedById], references: [id], onDelete: Restrict)
+  correctionOf OdometerRecord? @relation("OdometerRecord_correctionOfId", fields: [correctionOfId], references: [id], onDelete: Restrict)
+  odometerRecordViaCorrectionOf OdometerRecord[] @relation("OdometerRecord_correctionOfId")
+  usageEstimateViaBaselineRecord UsageEstimate[] @relation("UsageEstimate_baselineRecordId")
+  fuelRecordViaOdometerRecord FuelRecord[] @relation("FuelRecord_odometerRecordId")
+  chargingRecordViaOdometerRecord ChargingRecord[] @relation("ChargingRecord_odometerRecordId")
+  serviceRecordViaOdometerRecord ServiceRecord[] @relation("ServiceRecord_odometerRecordId")
+  vehicleMaintenanceScheduleViaLastOdometerRecord VehicleMaintenanceSchedule[] @relation("VehicleMaintenanceSchedule_lastOdometerRecordId")
+  transferOdometerDisclosureViaOdometerRecord TransferOdometerDisclosure[] @relation("TransferOdometerDisclosure_odometerRecordId")
+  // Native SQL unique constraint: vehicleId + non-null idempotencyKey
+  @@unique([id, vehicleId, periodId])
+  @@index([vehicleId, periodId, occurredAt])
+  @@schema("scc")
+}
+// D04
+model UsageEstimate {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  baselineRecordId String @db.Uuid
+  estimatedAt DateTime @db.Timestamptz(3)
+  estimatedKm Int
+  method String
+  methodVersion String
+  confidence Decimal? @db.Decimal(5,4)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("UsageEstimate_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("UsageEstimate_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  baselineRecord OdometerRecord @relation("UsageEstimate_baselineRecordId", fields: [baselineRecordId], references: [id], onDelete: Restrict)
+  @@index([vehicleId, periodId, estimatedAt])
+  @@schema("scc")
+}
+// D06
+model ExpenseCategory {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  name String
+  parentId String? @db.Uuid
+  status CatalogStatus @default(ACTIVE)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  parent ExpenseCategory? @relation("ExpenseCategory_parentId", fields: [parentId], references: [id], onDelete: Restrict)
+  expenseCategoryViaParent ExpenseCategory[] @relation("ExpenseCategory_parentId")
+  expenseViaCategory Expense[] @relation("Expense_categoryId")
+  @@schema("scc")
+}
+// D06
+model Expense {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  categoryId String @db.Uuid
+  occurredAt DateTime @db.Timestamptz(3)
+  amount Decimal @db.Decimal(18,2)
+  currency String @default("THB") @db.Char(3)
+  kind ExpenseKind @default(GENERAL)
+  note String?
+  recordedById String @db.Uuid
+  status RecordStatus @default(ACTIVE)
+  idempotencyKey String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("Expense_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("Expense_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  category ExpenseCategory @relation("Expense_categoryId", fields: [categoryId], references: [id], onDelete: Restrict)
+  recordedBy AppUser @relation("Expense_recordedById", fields: [recordedById], references: [id], onDelete: Restrict)
+  expenseCostBreakdownViaExpense ExpenseCostBreakdown[] @relation("ExpenseCostBreakdown_expenseId")
+  fuelRecordViaExpense FuelRecord? @relation("FuelRecord_expenseId")
+  chargingRecordViaExpense ChargingRecord? @relation("ChargingRecord_expenseId")
+  serviceExpenseLinkViaExpense ServiceExpenseLink? @relation("ServiceExpenseLink_expenseId")
+  expenseAttachmentViaExpense ExpenseAttachment[] @relation("ExpenseAttachment_expenseId")
+  // Native SQL unique constraint: vehicleId + non-null idempotencyKey
+  vehicleComplianceExpenseViaExpense VehicleComplianceExpense? @relation("VehicleComplianceExpense_expenseId")
+  @@unique([id, vehicleId, periodId])
+  @@index([vehicleId, periodId, occurredAt])
+  @@index([categoryId, occurredAt])
+  @@schema("scc")
+}
+// D06
+model ExpenseCostBreakdown {
+  id String @id @default(uuid()) @db.Uuid
+  expenseId String @db.Uuid
+  kind CostComponent
+  amount Decimal @db.Decimal(18,2)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  expense Expense @relation("ExpenseCostBreakdown_expenseId", fields: [expenseId], references: [id], onDelete: Restrict)
+  @@unique([expenseId, kind])
+  @@schema("scc")
+}
+// D05
+model FuelRecord {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  expenseId String @unique @db.Uuid
+  odometerRecordId String? @db.Uuid
+  fuelType String?
+  litres Decimal? @db.Decimal(12,4)
+  unitPrice Decimal? @db.Decimal(12,4)
+  fullTank Boolean?
+  station String?
+  quantitySource ObservationSource?
+  note String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("FuelRecord_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("FuelRecord_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  expense Expense @relation("FuelRecord_expenseId", fields: [expenseId], references: [id], onDelete: Restrict)
+  odometerRecord OdometerRecord? @relation("FuelRecord_odometerRecordId", fields: [odometerRecordId], references: [id], onDelete: Restrict)
+  @@schema("scc")
+}
+// D05
+model ChargingRecord {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  expenseId String @unique @db.Uuid
+  odometerRecordId String? @db.Uuid
+  kWh Decimal? @db.Decimal(12,4)
+  unitPrice Decimal? @db.Decimal(12,4)
+  station String?
+  chargingMode String?
+  quantitySource ObservationSource?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("ChargingRecord_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("ChargingRecord_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  expense Expense @relation("ChargingRecord_expenseId", fields: [expenseId], references: [id], onDelete: Restrict)
+  odometerRecord OdometerRecord? @relation("ChargingRecord_odometerRecordId", fields: [odometerRecordId], references: [id], onDelete: Restrict)
+  @@schema("scc")
+}
+// D03/D09
+model EvidenceSource {
+  id String @id @default(uuid()) @db.Uuid
+  title String
+  publisher String?
+  reference String
+  observedAt DateTime @db.Timestamptz(3)
+  version String?
+  rightsNote String?
+  reviewStatus VerificationStatus @default(UNVERIFIED)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  engineViaEvidence Engine[] @relation("Engine_evidenceId")
+  vehicleVariantViaEvidence VehicleVariant[] @relation("VehicleVariant_evidenceId")
+  oEMReferenceViaEvidence OEMReference[] @relation("OEMReference_evidenceId")
+  partCrossReferenceViaEvidence PartCrossReference[] @relation("PartCrossReference_evidenceId")
+  partCompatibilityViaEvidence PartCompatibility[] @relation("PartCompatibility_evidenceId")
+  lubricantRequirementViaEvidence LubricantRequirement[] @relation("LubricantRequirement_evidenceId")
+  partLubricantSpecificationViaEvidence PartLubricantSpecification[] @relation("PartLubricantSpecification_evidenceId")
+  maintenanceRuleViaEvidence MaintenanceRule[] @relation("MaintenanceRule_evidenceId")
+  productViaPartEvidence Product[] @relation("Product_partEvidenceId")
+  sellerEvidenceViaEvidence SellerEvidence[] @relation("SellerEvidence_evidenceId")
+  recommendationViaEvidence Recommendation[] @relation("Recommendation_evidenceId")
+  catalogReviewViaEvidence CatalogReview[] @relation("CatalogReview_evidenceId")
+  @@schema("scc")
+}
+// D09
+model Manufacturer {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  name String
+  status CatalogStatus @default(ACTIVE)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  partViaManufacturer Part[] @relation("Part_manufacturerId")
+  oEMReferenceViaManufacturer OEMReference[] @relation("OEMReference_manufacturerId")
+  productViaManufacturer Product[] @relation("Product_manufacturerId")
+  @@schema("scc")
+}
+// D09
+model PartCategory {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  name String
+  parentId String? @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  parent PartCategory? @relation("PartCategory_parentId", fields: [parentId], references: [id], onDelete: Restrict)
+  partCategoryViaParent PartCategory[] @relation("PartCategory_parentId")
+  partViaCategory Part[] @relation("Part_categoryId")
+  kitRequirementViaPartCategory KitRequirement[] @relation("KitRequirement_partCategoryId")
+  @@schema("scc")
+}
+// D09
+model Part {
+  id String @id @default(uuid()) @db.Uuid
+  manufacturerId String @db.Uuid
+  categoryId String @db.Uuid
+  partCode String
+  normalizedCode String
+  name String
+  kind PartKind
+  specVersion String?
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  manufacturer Manufacturer @relation("Part_manufacturerId", fields: [manufacturerId], references: [id], onDelete: Restrict)
+  category PartCategory @relation("Part_categoryId", fields: [categoryId], references: [id], onDelete: Restrict)
+  oEMReferenceViaPart OEMReference[] @relation("OEMReference_partId")
+  partCrossReferenceViaFromPart PartCrossReference[] @relation("PartCrossReference_fromPartId")
+  partCrossReferenceViaToPart PartCrossReference[] @relation("PartCrossReference_toPartId")
+  partCompatibilityViaPart PartCompatibility[] @relation("PartCompatibility_partId")
+  partLubricantSpecificationViaPart PartLubricantSpecification[] @relation("PartLubricantSpecification_partId")
+  serviceLineViaPart ServiceLine[] @relation("ServiceLine_partId")
+  kitRequirementViaPart KitRequirement[] @relation("KitRequirement_partId")
+  productViaPart Product[] @relation("Product_partId")
+  recommendationItemViaPart RecommendationItem[] @relation("RecommendationItem_partId")
+  catalogReviewViaPart CatalogReview[] @relation("CatalogReview_partId")
+  @@unique([manufacturerId, normalizedCode])
+  @@index([categoryId, status])
+  @@schema("scc")
+}
+// D09
+model OEMReference {
+  id String @id @default(uuid()) @db.Uuid
+  partId String @db.Uuid
+  manufacturerId String @db.Uuid
+  code String
+  evidenceId String @db.Uuid
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  part Part @relation("OEMReference_partId", fields: [partId], references: [id], onDelete: Restrict)
+  manufacturer Manufacturer @relation("OEMReference_manufacturerId", fields: [manufacturerId], references: [id], onDelete: Restrict)
+  evidence EvidenceSource @relation("OEMReference_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict)
+  @@unique([partId, manufacturerId, code])
+  @@schema("scc")
+}
+// D09
+model PartCrossReference {
+  id String @id @default(uuid()) @db.Uuid
+  fromPartId String @db.Uuid
+  toPartId String @db.Uuid
+  relationType String
+  evidenceId String @db.Uuid
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  fromPart Part @relation("PartCrossReference_fromPartId", fields: [fromPartId], references: [id], onDelete: Restrict)
+  toPart Part @relation("PartCrossReference_toPartId", fields: [toPartId], references: [id], onDelete: Restrict)
+  evidence EvidenceSource @relation("PartCrossReference_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict)
+  @@unique([fromPartId, toPartId, relationType, evidenceId])
+  @@schema("scc")
+}
+// D09
+model PartCompatibility {
+  id String @id @default(uuid()) @db.Uuid
+  partId String @db.Uuid
+  variantId String @db.Uuid
+  evidenceId String @db.Uuid
+  conditions String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  verifiedAt DateTime? @db.Timestamptz(3)
+  validFrom DateTime? @db.Date
+  validTo DateTime? @db.Date
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  part Part @relation("PartCompatibility_partId", fields: [partId], references: [id], onDelete: Restrict)
+  variant VehicleVariant @relation("PartCompatibility_variantId", fields: [variantId], references: [id], onDelete: Restrict)
+  evidence EvidenceSource @relation("PartCompatibility_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict)
+  catalogReviewViaPartCompatibility CatalogReview[] @relation("CatalogReview_partCompatibilityId")
+  @@unique([partId, variantId, evidenceId])
+  @@index([variantId, verificationStatus])
+  @@schema("scc")
+}
+// D09
+model LubricantSpecification {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  fluidType String
+  viscosity String?
+  standard String?
+  description String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  lubricantRequirementViaSpecification LubricantRequirement[] @relation("LubricantRequirement_specificationId")
+  partLubricantSpecificationViaSpecification PartLubricantSpecification[] @relation("PartLubricantSpecification_specificationId")
+  kitRequirementViaSpecification KitRequirement[] @relation("KitRequirement_specificationId")
+  @@schema("scc")
+}
+// D08
+model MaintenanceTask {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  name String
+  category String
+  status CatalogStatus @default(ACTIVE)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  lubricantRequirementViaTask LubricantRequirement[] @relation("LubricantRequirement_taskId")
+  maintenanceRuleViaTask MaintenanceRule[] @relation("MaintenanceRule_taskId")
+  serviceTaskCompletionViaTask ServiceTaskCompletion[] @relation("ServiceTaskCompletion_taskId")
+  vehicleMaintenanceScheduleViaTask VehicleMaintenanceSchedule[] @relation("VehicleMaintenanceSchedule_taskId")
+  kitTemplateViaTask KitTemplate[] @relation("KitTemplate_taskId")
+  serviceOfferingViaTask ServiceOffering[] @relation("ServiceOffering_taskId")
+  @@schema("scc")
+}
+// D09
+model LubricantRequirement {
+  id String @id @default(uuid()) @db.Uuid
+  variantId String @db.Uuid
+  taskId String @db.Uuid
+  specificationId String @db.Uuid
+  evidenceId String @db.Uuid
+  quantity Decimal? @db.Decimal(12,4)
+  unit String
+  condition String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  variant VehicleVariant @relation("LubricantRequirement_variantId", fields: [variantId], references: [id], onDelete: Restrict)
+  task MaintenanceTask @relation("LubricantRequirement_taskId", fields: [taskId], references: [id], onDelete: Restrict)
+  specification LubricantSpecification @relation("LubricantRequirement_specificationId", fields: [specificationId], references: [id], onDelete: Restrict)
+  evidence EvidenceSource @relation("LubricantRequirement_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict)
+  @@unique([variantId, taskId, specificationId, evidenceId])
+  @@schema("scc")
+}
+// D09
+model PartLubricantSpecification {
+  id String @id @default(uuid()) @db.Uuid
+  partId String @db.Uuid
+  specificationId String @db.Uuid
+  evidenceId String @db.Uuid
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  part Part @relation("PartLubricantSpecification_partId", fields: [partId], references: [id], onDelete: Restrict)
+  specification LubricantSpecification @relation("PartLubricantSpecification_specificationId", fields: [specificationId], references: [id], onDelete: Restrict)
+  evidence EvidenceSource @relation("PartLubricantSpecification_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict)
+  @@unique([partId, specificationId, evidenceId])
+  @@schema("scc")
+}
+// D14
+model ServiceProvider {
+  id String @id @default(uuid()) @db.Uuid
+  name String
+  organizationGarageId String? @db.Uuid
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  organizationGarage Garage? @relation("ServiceProvider_organizationGarageId", fields: [organizationGarageId], references: [id], onDelete: Restrict)
+  serviceLocationViaProvider ServiceLocation[] @relation("ServiceLocation_providerId")
+  catalogReviewViaServiceProvider CatalogReview[] @relation("CatalogReview_serviceProviderId")
+  @@schema("scc")
+}
+// D14
+model ServiceLocation {
+  id String @id @default(uuid()) @db.Uuid
+  providerId String @db.Uuid
+  name String
+  address String?
+  region String?
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  provider ServiceProvider @relation("ServiceLocation_providerId", fields: [providerId], references: [id], onDelete: Restrict)
+  serviceRecordViaProviderLocation ServiceRecord[] @relation("ServiceRecord_providerLocationId")
+  serviceOfferingViaLocation ServiceOffering[] @relation("ServiceOffering_locationId")
+  serviceBookingViaLocation ServiceBooking[] @relation("ServiceBooking_locationId")
+  @@index([providerId, status])
+  @@schema("scc")
+}
+// D07
+model ServiceRecord {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  performedAt DateTime @db.Timestamptz(3)
+  workType String
+  odometerRecordId String? @db.Uuid
+  providerLocationId String? @db.Uuid
+  summary String?
+  recordedById String @db.Uuid
+  status RecordStatus @default(ACTIVE)
+  idempotencyKey String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("ServiceRecord_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("ServiceRecord_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  odometerRecord OdometerRecord? @relation("ServiceRecord_odometerRecordId", fields: [odometerRecordId], references: [id], onDelete: Restrict)
+  providerLocation ServiceLocation? @relation("ServiceRecord_providerLocationId", fields: [providerLocationId], references: [id], onDelete: Restrict)
+  recordedBy AppUser @relation("ServiceRecord_recordedById", fields: [recordedById], references: [id], onDelete: Restrict)
+  serviceLineViaServiceRecord ServiceLine[] @relation("ServiceLine_serviceRecordId")
+  serviceExpenseLinkViaServiceRecord ServiceExpenseLink[] @relation("ServiceExpenseLink_serviceRecordId")
+  warrantyViaServiceRecord Warranty[] @relation("Warranty_serviceRecordId")
+  serviceTaskCompletionViaServiceRecord ServiceTaskCompletion[] @relation("ServiceTaskCompletion_serviceRecordId")
+  vehicleMaintenanceScheduleViaLastServiceRecord VehicleMaintenanceSchedule[] @relation("VehicleMaintenanceSchedule_lastServiceRecordId")
+  serviceAttachmentViaServiceRecord ServiceAttachment[] @relation("ServiceAttachment_serviceRecordId")
+  transferServiceDisclosureViaServiceRecord TransferServiceDisclosure[] @relation("TransferServiceDisclosure_serviceRecordId")
+  // Native SQL unique constraint: vehicleId + non-null idempotencyKey
+  @@unique([id, vehicleId, periodId])
+  @@index([vehicleId, periodId, performedAt])
+  @@schema("scc")
+}
+// D07
+model ServiceLine {
+  id String @id @default(uuid()) @db.Uuid
+  serviceRecordId String @db.Uuid
+  lineType ServiceLineType
+  partId String? @db.Uuid
+  description String
+  quantity Decimal? @db.Decimal(12,4)
+  unitCost Decimal? @db.Decimal(18,2)
+  currency String? @db.Char(3)
+  brandSnapshot String?
+  codeSnapshot String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  serviceRecord ServiceRecord @relation("ServiceLine_serviceRecordId", fields: [serviceRecordId], references: [id], onDelete: Restrict)
+  part Part? @relation("ServiceLine_partId", fields: [partId], references: [id], onDelete: Restrict)
+  warrantyViaServiceLine Warranty[] @relation("Warranty_serviceLineId")
+  @@index([serviceRecordId])
+  @@schema("scc")
+}
+// D07
+model ServiceExpenseLink {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  serviceRecordId String @db.Uuid
+  expenseId String @unique @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("ServiceExpenseLink_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("ServiceExpenseLink_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  serviceRecord ServiceRecord @relation("ServiceExpenseLink_serviceRecordId", fields: [serviceRecordId], references: [id], onDelete: Restrict)
+  expense Expense @relation("ServiceExpenseLink_expenseId", fields: [expenseId], references: [id], onDelete: Restrict)
+  @@index([serviceRecordId])
+  @@schema("scc")
+}
+// D07
+model Warranty {
+  id String @id @default(uuid()) @db.Uuid
+  serviceRecordId String? @db.Uuid
+  serviceLineId String? @db.Uuid
+  startsOn DateTime? @db.Date
+  endsOn DateTime? @db.Date
+  terms String?
+  providerRef String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  serviceRecord ServiceRecord? @relation("Warranty_serviceRecordId", fields: [serviceRecordId], references: [id], onDelete: Restrict)
+  serviceLine ServiceLine? @relation("Warranty_serviceLineId", fields: [serviceLineId], references: [id], onDelete: Restrict)
+  @@index([endsOn])
+  @@schema("scc")
+}
+// D08
+model MaintenanceRule {
+  id String @id @default(uuid()) @db.Uuid
+  taskId String @db.Uuid
+  revision Int
+  evidenceId String @db.Uuid
+  effectiveFrom DateTime? @db.Date
+  effectiveTo DateTime? @db.Date
+  kmInterval Int?
+  monthInterval Int?
+  triggerType MaintenanceTrigger
+  conditionNotes String?
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  task MaintenanceTask @relation("MaintenanceRule_taskId", fields: [taskId], references: [id], onDelete: Restrict)
+  evidence EvidenceSource @relation("MaintenanceRule_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict)
+  maintenanceRuleApplicabilityViaRule MaintenanceRuleApplicability[] @relation("MaintenanceRuleApplicability_ruleId")
+  vehicleMaintenanceScheduleViaRule VehicleMaintenanceSchedule[] @relation("VehicleMaintenanceSchedule_ruleId")
+  catalogReviewViaMaintenanceRule CatalogReview[] @relation("CatalogReview_maintenanceRuleId")
+  @@unique([taskId, revision])
+  @@unique([id, taskId])
+  @@schema("scc")
+}
+// D08
+model MaintenanceRuleApplicability {
+  id String @id @default(uuid()) @db.Uuid
+  ruleId String @db.Uuid
+  variantId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  rule MaintenanceRule @relation("MaintenanceRuleApplicability_ruleId", fields: [ruleId], references: [id], onDelete: Restrict)
+  variant VehicleVariant @relation("MaintenanceRuleApplicability_variantId", fields: [variantId], references: [id], onDelete: Restrict)
+  @@unique([ruleId, variantId])
+  @@index([variantId])
+  @@schema("scc")
+}
+// D08
+model ServiceTaskCompletion {
+  id String @id @default(uuid()) @db.Uuid
+  serviceRecordId String @db.Uuid
+  taskId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  serviceRecord ServiceRecord @relation("ServiceTaskCompletion_serviceRecordId", fields: [serviceRecordId], references: [id], onDelete: Restrict)
+  task MaintenanceTask @relation("ServiceTaskCompletion_taskId", fields: [taskId], references: [id], onDelete: Restrict)
+  @@unique([serviceRecordId, taskId])
+  @@schema("scc")
+}
+// D08
+model VehicleMaintenanceSchedule {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  taskId String @db.Uuid
+  ruleId String? @db.Uuid
+  lastServiceRecordId String? @db.Uuid
+  lastOdometerRecordId String? @db.Uuid
+  dueDate DateTime? @db.Date
+  dueKm Int?
+  state MaintenanceState @default(UNKNOWN)
+  calculationVersion String
+  computedAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("VehicleMaintenanceSchedule_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("VehicleMaintenanceSchedule_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  task MaintenanceTask @relation("VehicleMaintenanceSchedule_taskId", fields: [taskId], references: [id], onDelete: Restrict)
+  rule MaintenanceRule? @relation("VehicleMaintenanceSchedule_ruleId", fields: [ruleId], references: [id], onDelete: Restrict)
+  lastServiceRecord ServiceRecord? @relation("VehicleMaintenanceSchedule_lastServiceRecordId", fields: [lastServiceRecordId], references: [id], onDelete: Restrict)
+  lastOdometerRecord OdometerRecord? @relation("VehicleMaintenanceSchedule_lastOdometerRecordId", fields: [lastOdometerRecordId], references: [id], onDelete: Restrict)
+  reminderViaSchedule Reminder[] @relation("Reminder_scheduleId")
+  @@unique([vehicleId, periodId, taskId])
+  @@unique([id, vehicleId, periodId])
+  @@index([dueDate, state])
+  @@schema("scc")
+}
+// D13
+model Attachment {
+  id String @id @default(uuid()) @db.Uuid
+  ownerUserId String @db.Uuid
+  vehicleId String? @db.Uuid
+  periodId String? @db.Uuid
+  storageObjectKey String @unique
+  contentType String
+  sizeBytes BigInt
+  checksum String?
+  status RecordStatus @default(ACTIVE)
+  retentionClass String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  ownerUser AppUser @relation("Attachment_ownerUserId", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  vehicle Vehicle? @relation("Attachment_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod? @relation("Attachment_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  vehicleDocumentExpiryViaEvidenceAttachment VehicleDocumentExpiry[] @relation("VehicleDocumentExpiry_evidenceAttachmentId")
+  expenseAttachmentViaAttachment ExpenseAttachment[] @relation("ExpenseAttachment_attachmentId")
+  serviceAttachmentViaAttachment ServiceAttachment[] @relation("ServiceAttachment_attachmentId")
+  receiptViaAttachment Receipt? @relation("Receipt_attachmentId")
+  extractionResultViaAttachment ExtractionResult[] @relation("ExtractionResult_attachmentId")
+  // Native SQL unique constraint: id + vehicleId + periodId
+  vehicleComplianceAttachmentViaAttachment VehicleComplianceAttachment[] @relation("VehicleComplianceAttachment_attachmentId")
+  @@index([ownerUserId, status])
+  @@schema("scc")
+}
+// D08
+model VehicleDocumentExpiry {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  type VehicleComplianceType
+  expiresOn DateTime? @db.Date
+  evidenceAttachmentId String? @db.Uuid
+  status RecordStatus @default(ACTIVE)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("VehicleDocumentExpiry_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("VehicleDocumentExpiry_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  evidenceAttachment Attachment? @relation("VehicleDocumentExpiry_evidenceAttachmentId", fields: [evidenceAttachmentId], references: [id], onDelete: Restrict)
+  reminderViaExpiry Reminder[] @relation("Reminder_expiryId")
+  vehicleTaxRecordViaExpiry VehicleTaxRecord? @relation("VehicleTaxRecord_expiryId")
+  vehicleInsurancePolicyViaExpiry VehicleInsurancePolicy? @relation("VehicleInsurancePolicy_expiryId")
+  vehicleInspectionRecordViaExpiry VehicleInspectionRecord? @relation("VehicleInspectionRecord_expiryId")
+  vehicleComplianceExpenseViaExpiry VehicleComplianceExpense[] @relation("VehicleComplianceExpense_expiryId")
+  vehicleComplianceAttachmentViaExpiry VehicleComplianceAttachment[] @relation("VehicleComplianceAttachment_expiryId")
+  recordedById String? @db.Uuid
+  recordedBy AppUser? @relation("VehicleDocumentExpiry_recordedById", fields: [recordedById], references: [id], onDelete: Restrict)
+  effectiveFrom DateTime? @db.Date
+  supersedesId String? @unique @db.Uuid
+  supersedes VehicleDocumentExpiry? @relation("VehicleDocumentExpiry_supersedesId", fields: [supersedesId], references: [id], onDelete: Restrict)
+  supersededBy VehicleDocumentExpiry? @relation("VehicleDocumentExpiry_supersedesId")
+  note String?
+  @@unique([id, vehicleId, periodId, type])
+  @@unique([id, vehicleId, periodId])
+  @@index([vehicleId, periodId, expiresOn])
+  @@schema("scc")
+}
+// D08
+model NotificationPreference {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  category String
+  channel NotificationChannel
+  enabled Boolean @default(false)
+  quietStart String?
+  quietEnd String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  user AppUser @relation("NotificationPreference_userId", fields: [userId], references: [id], onDelete: Restrict)
+  @@unique([userId, category, channel])
+  @@schema("scc")
+}
+// D08
+model Reminder {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String? @db.Uuid
+  periodId String? @db.Uuid
+  scheduleId String? @db.Uuid
+  expiryId String? @db.Uuid
+  recipientId String @db.Uuid
+  dueAt DateTime @db.Timestamptz(3)
+  state ReminderState @default(PENDING)
+  dedupeKey String @unique
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle? @relation("Reminder_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod? @relation("Reminder_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  schedule VehicleMaintenanceSchedule? @relation("Reminder_scheduleId", fields: [scheduleId], references: [id], onDelete: Restrict)
+  expiry VehicleDocumentExpiry? @relation("Reminder_expiryId", fields: [expiryId], references: [id], onDelete: Restrict)
+  recipient AppUser @relation("Reminder_recipientId", fields: [recipientId], references: [id], onDelete: Restrict)
+  notificationDeliveryViaReminder NotificationDelivery[] @relation("NotificationDelivery_reminderId")
+  @@index([recipientId, state, dueAt])
+  @@schema("scc")
+}
+// D08
+model NotificationDelivery {
+  id String @id @default(uuid()) @db.Uuid
+  reminderId String @db.Uuid
+  channel NotificationChannel
+  attempt Int
+  status DeliveryState
+  providerMessageId String?
+  sentAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  reminder Reminder @relation("NotificationDelivery_reminderId", fields: [reminderId], references: [id], onDelete: Restrict)
+  @@unique([reminderId, channel, attempt])
+  @@schema("scc")
+}
+// D10
+model KitTemplate {
+  id String @id @default(uuid()) @db.Uuid
+  taskId String @db.Uuid
+  version Int
+  name String
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  task MaintenanceTask @relation("KitTemplate_taskId", fields: [taskId], references: [id], onDelete: Restrict)
+  kitRequirementViaTemplate KitRequirement[] @relation("KitRequirement_templateId")
+  kitApplicabilityViaTemplate KitApplicability[] @relation("KitApplicability_templateId")
+  recommendationViaTemplate Recommendation[] @relation("Recommendation_templateId")
+  recommendationItemViaTemplate RecommendationItem[] @relation("RecommendationItem_templateId")
+  catalogReviewViaKitTemplate CatalogReview[] @relation("CatalogReview_kitTemplateId")
+  @@unique([taskId, version])
+  @@schema("scc")
+}
+// D10
+model KitRequirement {
+  id String @id @default(uuid()) @db.Uuid
+  templateId String @db.Uuid
+  partCategoryId String? @db.Uuid
+  partId String? @db.Uuid
+  specificationId String? @db.Uuid
+  quantity Decimal? @db.Decimal(12,4)
+  unit String
+  requiredFlag Boolean @default(true)
+  condition String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  template KitTemplate @relation("KitRequirement_templateId", fields: [templateId], references: [id], onDelete: Restrict)
+  partCategory PartCategory? @relation("KitRequirement_partCategoryId", fields: [partCategoryId], references: [id], onDelete: Restrict)
+  part Part? @relation("KitRequirement_partId", fields: [partId], references: [id], onDelete: Restrict)
+  specification LubricantSpecification? @relation("KitRequirement_specificationId", fields: [specificationId], references: [id], onDelete: Restrict)
+  recommendationItemViaRequirement RecommendationItem[] @relation("RecommendationItem_requirementId")
+  @@unique([id, templateId])
+  @@index([templateId])
+  @@schema("scc")
+}
+// D10
+model KitApplicability {
+  id String @id @default(uuid()) @db.Uuid
+  templateId String @db.Uuid
+  variantId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  template KitTemplate @relation("KitApplicability_templateId", fields: [templateId], references: [id], onDelete: Restrict)
+  variant VehicleVariant @relation("KitApplicability_variantId", fields: [variantId], references: [id], onDelete: Restrict)
+  @@unique([templateId, variantId])
+  @@schema("scc")
+}
+// D11
+model Marketplace {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  name String
+  status CatalogStatus @default(ACTIVE)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  sellerViaMarketplace Seller[] @relation("Seller_marketplaceId")
+  offerViaMarketplace Offer[] @relation("Offer_marketplaceId")
+  affiliateAccountViaMarketplace AffiliateAccount[] @relation("AffiliateAccount_marketplaceId")
+  affiliateLinkViaMarketplace AffiliateLink[] @relation("AffiliateLink_marketplaceId")
+  affiliateOrderViaMarketplace AffiliateOrder[] @relation("AffiliateOrder_marketplaceId")
+  affiliateOrderLineViaMarketplace AffiliateOrderLine[] @relation("AffiliateOrderLine_marketplaceId")
+  @@schema("scc")
+}
+// D11
+model Seller {
+  id String @id @default(uuid()) @db.Uuid
+  marketplaceId String @db.Uuid
+  externalSellerId String
+  displayName String
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  marketplace Marketplace @relation("Seller_marketplaceId", fields: [marketplaceId], references: [id], onDelete: Restrict)
+  offerViaSeller Offer[] @relation("Offer_sellerId")
+  sellerEvidenceViaSeller SellerEvidence[] @relation("SellerEvidence_sellerId")
+  catalogReviewViaSeller CatalogReview[] @relation("CatalogReview_sellerId")
+  @@unique([marketplaceId, externalSellerId])
+  @@unique([id, marketplaceId])
+  @@schema("scc")
+}
+// D11
+model Product {
+  id String @id @default(uuid()) @db.Uuid
+  manufacturerId String? @db.Uuid
+  title String
+  partId String? @db.Uuid
+  partEvidenceId String? @db.Uuid
+  partVerificationStatus VerificationStatus @default(UNVERIFIED)
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  manufacturer Manufacturer? @relation("Product_manufacturerId", fields: [manufacturerId], references: [id], onDelete: Restrict)
+  part Part? @relation("Product_partId", fields: [partId], references: [id], onDelete: Restrict)
+  partEvidence EvidenceSource? @relation("Product_partEvidenceId", fields: [partEvidenceId], references: [id], onDelete: Restrict)
+  offerViaProduct Offer[] @relation("Offer_productId")
+  catalogReviewViaProduct CatalogReview[] @relation("CatalogReview_productId")
+  @@index([partId])
+  @@schema("scc")
+}
+// D11
+model Offer {
+  id String @id @default(uuid()) @db.Uuid
+  marketplaceId String @db.Uuid
+  sellerId String @db.Uuid
+  productId String @db.Uuid
+  externalItemId String
+  externalVariantKey String @default("")
+  currency String @db.Char(3)
+  url String
+  availability OfferAvailability @default(UNKNOWN)
+  observedAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  marketplace Marketplace @relation("Offer_marketplaceId", fields: [marketplaceId], references: [id], onDelete: Restrict)
+  seller Seller @relation("Offer_sellerId", fields: [sellerId], references: [id], onDelete: Restrict)
+  product Product @relation("Offer_productId", fields: [productId], references: [id], onDelete: Restrict)
+  priceSnapshotViaOffer PriceSnapshot[] @relation("PriceSnapshot_offerId")
+  recommendationItemViaOffer RecommendationItem[] @relation("RecommendationItem_offerId")
+  affiliateLinkViaOffer AffiliateLink[] @relation("AffiliateLink_offerId")
+  affiliateOrderLineViaOffer AffiliateOrderLine[] @relation("AffiliateOrderLine_offerId")
+  catalogReviewViaOffer CatalogReview[] @relation("CatalogReview_offerId")
+  @@unique([marketplaceId, sellerId, externalItemId, externalVariantKey])
+  @@unique([id, marketplaceId])
+  @@index([productId, availability])
+  @@schema("scc")
+}
+// D11
+model PriceSnapshot {
+  id String @id @default(uuid()) @db.Uuid
+  offerId String @db.Uuid
+  observedAt DateTime @db.Timestamptz(3)
+  price Decimal @db.Decimal(18,2)
+  shipping Decimal? @db.Decimal(18,2)
+  currency String @db.Char(3)
+  source String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  offer Offer @relation("PriceSnapshot_offerId", fields: [offerId], references: [id], onDelete: Restrict)
+  @@index([offerId, observedAt])
+  @@schema("scc")
+}
+// D11
+model SellerEvidence {
+  id String @id @default(uuid()) @db.Uuid
+  sellerId String @db.Uuid
+  evidenceId String @db.Uuid
+  status VerificationStatus @default(UNVERIFIED)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  seller Seller @relation("SellerEvidence_sellerId", fields: [sellerId], references: [id], onDelete: Restrict)
+  evidence EvidenceSource @relation("SellerEvidence_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict)
+  @@unique([sellerId, evidenceId])
+  @@schema("scc")
+}
+// D10
+model Recommendation {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  templateId String @db.Uuid
+  evaluatedAt DateTime @db.Timestamptz(3)
+  evidenceId String? @db.Uuid
+  status VerificationStatus @default(UNVERIFIED)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("Recommendation_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("Recommendation_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  template KitTemplate @relation("Recommendation_templateId", fields: [templateId], references: [id], onDelete: Restrict)
+  evidence EvidenceSource? @relation("Recommendation_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict)
+  recommendationItemViaRecommendation RecommendationItem[] @relation("RecommendationItem_recommendationId")
+  @@unique([id, templateId])
+  @@index([vehicleId, periodId, evaluatedAt])
+  @@schema("scc")
+}
+// D10
+model RecommendationItem {
+  id String @id @default(uuid()) @db.Uuid
+  recommendationId String @db.Uuid
+  templateId String @db.Uuid
+  requirementId String @db.Uuid
+  partId String? @db.Uuid
+  offerId String? @db.Uuid
+  quantity Decimal? @db.Decimal(12,4)
+  rationale String?
+  status VerificationStatus @default(UNVERIFIED)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  recommendation Recommendation @relation("RecommendationItem_recommendationId", fields: [recommendationId], references: [id], onDelete: Restrict)
+  template KitTemplate @relation("RecommendationItem_templateId", fields: [templateId], references: [id], onDelete: Restrict)
+  requirement KitRequirement @relation("RecommendationItem_requirementId", fields: [requirementId], references: [id], onDelete: Restrict)
+  part Part? @relation("RecommendationItem_partId", fields: [partId], references: [id], onDelete: Restrict)
+  offer Offer? @relation("RecommendationItem_offerId", fields: [offerId], references: [id], onDelete: Restrict)
+  @@index([recommendationId])
+  @@schema("scc")
+}
+// D11
+model AffiliateAccount {
+  id String @id @default(uuid()) @db.Uuid
+  marketplaceId String @db.Uuid
+  externalAccountRef String
+  status CatalogStatus @default(DRAFT)
+  channelAuthorizationStatus VerificationStatus @default(UNVERIFIED)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  marketplace Marketplace @relation("AffiliateAccount_marketplaceId", fields: [marketplaceId], references: [id], onDelete: Restrict)
+  affiliateLinkViaAccount AffiliateLink[] @relation("AffiliateLink_accountId")
+  affiliateOrderViaAccount AffiliateOrder[] @relation("AffiliateOrder_accountId")
+  affiliateOrderLineViaAccount AffiliateOrderLine[] @relation("AffiliateOrderLine_accountId")
+  commissionEventViaAccount CommissionEvent[] @relation("CommissionEvent_accountId")
+  affiliatePayoutViaAccount AffiliatePayout[] @relation("AffiliatePayout_accountId")
+  payoutAllocationViaAccount PayoutAllocation[] @relation("PayoutAllocation_accountId")
+  @@unique([marketplaceId, externalAccountRef])
+  @@unique([id, marketplaceId])
+  @@schema("scc")
+}
+// D11
+model AffiliateLink {
+  id String @id @default(uuid()) @db.Uuid
+  accountId String @db.Uuid
+  marketplaceId String @db.Uuid
+  offerId String @db.Uuid
+  shortUrl String
+  opaqueTrackingCode String @unique
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  account AffiliateAccount @relation("AffiliateLink_accountId", fields: [accountId], references: [id], onDelete: Restrict)
+  marketplace Marketplace @relation("AffiliateLink_marketplaceId", fields: [marketplaceId], references: [id], onDelete: Restrict)
+  offer Offer @relation("AffiliateLink_offerId", fields: [offerId], references: [id], onDelete: Restrict)
+  clickEventViaLink ClickEvent[] @relation("ClickEvent_linkId")
+  @@index([offerId, status])
+  @@schema("scc")
+}
+// D11
+model ClickEvent {
+  id String @id @default(uuid()) @db.Uuid
+  linkId String @db.Uuid
+  occurredAt DateTime @db.Timestamptz(3)
+  anonymousCorrelation String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  link AffiliateLink @relation("ClickEvent_linkId", fields: [linkId], references: [id], onDelete: Restrict)
+  @@index([linkId, occurredAt])
+  @@schema("scc")
+}
+// D11
+model AffiliateOrder {
+  id String @id @default(uuid()) @db.Uuid
+  accountId String @db.Uuid
+  marketplaceId String @db.Uuid
+  externalOrderId String
+  status String
+  observedAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  account AffiliateAccount @relation("AffiliateOrder_accountId", fields: [accountId], references: [id], onDelete: Restrict)
+  marketplace Marketplace @relation("AffiliateOrder_marketplaceId", fields: [marketplaceId], references: [id], onDelete: Restrict)
+  affiliateOrderLineViaOrder AffiliateOrderLine[] @relation("AffiliateOrderLine_orderId")
+  @@unique([accountId, externalOrderId])
+  @@unique([id, accountId, marketplaceId])
+  @@schema("scc")
+}
+// D11
+model AffiliateOrderLine {
+  id String @id @default(uuid()) @db.Uuid
+  orderId String @db.Uuid
+  accountId String @db.Uuid
+  marketplaceId String @db.Uuid
+  externalLineId String
+  offerId String? @db.Uuid
+  eligibleAmount Decimal? @db.Decimal(18,2)
+  currency String @db.Char(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  order AffiliateOrder @relation("AffiliateOrderLine_orderId", fields: [orderId], references: [id], onDelete: Restrict)
+  account AffiliateAccount @relation("AffiliateOrderLine_accountId", fields: [accountId], references: [id], onDelete: Restrict)
+  marketplace Marketplace @relation("AffiliateOrderLine_marketplaceId", fields: [marketplaceId], references: [id], onDelete: Restrict)
+  offer Offer? @relation("AffiliateOrderLine_offerId", fields: [offerId], references: [id], onDelete: Restrict)
+  commissionEventViaOrderLine CommissionEvent[] @relation("CommissionEvent_orderLineId")
+  @@unique([orderId, externalLineId])
+  @@unique([id, accountId, currency])
+  @@schema("scc")
+}
+// D11
+model CommissionEvent {
+  id String @id @default(uuid()) @db.Uuid
+  orderLineId String @db.Uuid
+  accountId String @db.Uuid
+  providerEventKey String
+  status CommissionStatus
+  amount Decimal @db.Decimal(18,2)
+  currency String @db.Char(3)
+  occurredAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  orderLine AffiliateOrderLine @relation("CommissionEvent_orderLineId", fields: [orderLineId], references: [id], onDelete: Restrict)
+  account AffiliateAccount @relation("CommissionEvent_accountId", fields: [accountId], references: [id], onDelete: Restrict)
+  payoutAllocationViaCommissionEvent PayoutAllocation[] @relation("PayoutAllocation_commissionEventId")
+  @@unique([accountId, providerEventKey])
+  @@unique([id, accountId, currency])
+  @@index([accountId, status, occurredAt])
+  @@schema("scc")
+}
+// D11
+model AffiliatePayout {
+  id String @id @default(uuid()) @db.Uuid
+  accountId String @db.Uuid
+  externalPayoutId String
+  currency String @db.Char(3)
+  paidAt DateTime? @db.Timestamptz(3)
+  amount Decimal @db.Decimal(18,2)
+  status PayoutStatus
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  account AffiliateAccount @relation("AffiliatePayout_accountId", fields: [accountId], references: [id], onDelete: Restrict)
+  payoutAllocationViaPayout PayoutAllocation[] @relation("PayoutAllocation_payoutId")
+  @@unique([accountId, externalPayoutId])
+  @@unique([id, accountId, currency])
+  @@schema("scc")
+}
+// D11
+model PayoutAllocation {
+  id String @id @default(uuid()) @db.Uuid
+  payoutId String @db.Uuid
+  commissionEventId String @db.Uuid
+  accountId String @db.Uuid
+  currency String @db.Char(3)
+  amount Decimal @db.Decimal(18,2)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  payout AffiliatePayout @relation("PayoutAllocation_payoutId", fields: [payoutId], references: [id], onDelete: Restrict)
+  commissionEvent CommissionEvent @relation("PayoutAllocation_commissionEventId", fields: [commissionEventId], references: [id], onDelete: Restrict)
+  account AffiliateAccount @relation("PayoutAllocation_accountId", fields: [accountId], references: [id], onDelete: Restrict)
+  @@unique([payoutId, commissionEventId])
+  @@schema("scc")
+}
+// D13
+model ExpenseAttachment {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  expenseId String @db.Uuid
+  attachmentId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("ExpenseAttachment_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("ExpenseAttachment_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  expense Expense @relation("ExpenseAttachment_expenseId", fields: [expenseId], references: [id], onDelete: Restrict)
+  attachment Attachment @relation("ExpenseAttachment_attachmentId", fields: [attachmentId], references: [id], onDelete: Restrict)
+  @@unique([expenseId, attachmentId])
+  @@schema("scc")
+}
+// D13
+model ServiceAttachment {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  serviceRecordId String @db.Uuid
+  attachmentId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("ServiceAttachment_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("ServiceAttachment_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  serviceRecord ServiceRecord @relation("ServiceAttachment_serviceRecordId", fields: [serviceRecordId], references: [id], onDelete: Restrict)
+  attachment Attachment @relation("ServiceAttachment_attachmentId", fields: [attachmentId], references: [id], onDelete: Restrict)
+  @@unique([serviceRecordId, attachmentId])
+  @@schema("scc")
+}
+// D13
+model Receipt {
+  id String @id @default(uuid()) @db.Uuid
+  attachmentId String @unique @db.Uuid
+  status RecordStatus @default(ACTIVE)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  attachment Attachment @relation("Receipt_attachmentId", fields: [attachmentId], references: [id], onDelete: Restrict)
+  extractionResultViaReceipt ExtractionResult[] @relation("ExtractionResult_receiptId")
+  @@schema("scc")
+}
+// D13
+model ExtractionResult {
+  id String @id @default(uuid()) @db.Uuid
+  attachmentId String @db.Uuid
+  receiptId String? @db.Uuid
+  kind ExtractionKind
+  engine String
+  engineVersion String
+  proposedPayload Json?
+  confidence Decimal? @db.Decimal(5,4)
+  status ExtractionState @default(PENDING)
+  reviewedById String? @db.Uuid
+  reviewedAt DateTime? @db.Timestamptz(3)
+  idempotencyKey String @unique
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  attachment Attachment @relation("ExtractionResult_attachmentId", fields: [attachmentId], references: [id], onDelete: Restrict)
+  receipt Receipt? @relation("ExtractionResult_receiptId", fields: [receiptId], references: [id], onDelete: Restrict)
+  reviewedBy AppUser? @relation("ExtractionResult_reviewedById", fields: [reviewedById], references: [id], onDelete: Restrict)
+  @@index([attachmentId, status])
+  @@schema("scc")
+}
+// D14
+model ServiceOffering {
+  id String @id @default(uuid()) @db.Uuid
+  locationId String @db.Uuid
+  taskId String? @db.Uuid
+  name String
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  location ServiceLocation @relation("ServiceOffering_locationId", fields: [locationId], references: [id], onDelete: Restrict)
+  task MaintenanceTask? @relation("ServiceOffering_taskId", fields: [taskId], references: [id], onDelete: Restrict)
+  serviceBookingViaOffering ServiceBooking[] @relation("ServiceBooking_offeringId")
+  @@unique([id, locationId])
+  @@index([locationId, status])
+  @@schema("scc")
+}
+// D14
+model ServiceBooking {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  locationId String @db.Uuid
+  offeringId String? @db.Uuid
+  requestedById String @db.Uuid
+  scheduledAt DateTime? @db.Timestamptz(3)
+  timezone String @default("Asia/Bangkok")
+  status BookingStatus @default(REQUESTED)
+  idempotencyKey String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("ServiceBooking_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("ServiceBooking_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  location ServiceLocation @relation("ServiceBooking_locationId", fields: [locationId], references: [id], onDelete: Restrict)
+  offering ServiceOffering? @relation("ServiceBooking_offeringId", fields: [offeringId], references: [id], onDelete: Restrict)
+  requestedBy AppUser @relation("ServiceBooking_requestedById", fields: [requestedById], references: [id], onDelete: Restrict)
+  bookingStatusEventViaBooking BookingStatusEvent[] @relation("BookingStatusEvent_bookingId")
+  // Native SQL unique constraint: vehicleId + non-null idempotencyKey
+  @@index([locationId, scheduledAt])
+  @@index([vehicleId, periodId, status])
+  @@schema("scc")
+}
+// D14
+model BookingStatusEvent {
+  id String @id @default(uuid()) @db.Uuid
+  bookingId String @db.Uuid
+  status BookingStatus
+  occurredAt DateTime @db.Timestamptz(3)
+  actorId String? @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  booking ServiceBooking @relation("BookingStatusEvent_bookingId", fields: [bookingId], references: [id], onDelete: Restrict)
+  actor AppUser? @relation("BookingStatusEvent_actorId", fields: [actorId], references: [id], onDelete: Restrict)
+  @@index([bookingId, occurredAt])
+  @@schema("scc")
+}
+// D15
+model VehicleTransfer {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  fromOwnerId String @db.Uuid
+  targetAccountId String? @db.Uuid
+  state TransferState @default(DRAFT)
+  expiresAt DateTime? @db.Timestamptz(3)
+  approvedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("VehicleTransfer_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("VehicleTransfer_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  fromOwner AppUser @relation("VehicleTransfer_fromOwnerId", fields: [fromOwnerId], references: [id], onDelete: Restrict)
+  targetAccount AppUser? @relation("VehicleTransfer_targetAccountId", fields: [targetAccountId], references: [id], onDelete: Restrict)
+  transferServiceDisclosureViaTransfer TransferServiceDisclosure[] @relation("TransferServiceDisclosure_transferId")
+  transferOdometerDisclosureViaTransfer TransferOdometerDisclosure[] @relation("TransferOdometerDisclosure_transferId")
+  @@unique([id, vehicleId, periodId])
+  @@index([vehicleId, state])
+  @@schema("scc")
+}
+// D15
+model TransferServiceDisclosure {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  transferId String @db.Uuid
+  serviceRecordId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("TransferServiceDisclosure_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("TransferServiceDisclosure_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  transfer VehicleTransfer @relation("TransferServiceDisclosure_transferId", fields: [transferId], references: [id], onDelete: Restrict)
+  serviceRecord ServiceRecord @relation("TransferServiceDisclosure_serviceRecordId", fields: [serviceRecordId], references: [id], onDelete: Restrict)
+  @@unique([transferId, serviceRecordId])
+  @@schema("scc")
+}
+// D15
+model TransferOdometerDisclosure {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  transferId String @db.Uuid
+  odometerRecordId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("TransferOdometerDisclosure_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("TransferOdometerDisclosure_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  transfer VehicleTransfer @relation("TransferOdometerDisclosure_transferId", fields: [transferId], references: [id], onDelete: Restrict)
+  odometerRecord OdometerRecord @relation("TransferOdometerDisclosure_odometerRecordId", fields: [odometerRecordId], references: [id], onDelete: Restrict)
+  @@unique([transferId, odometerRecordId])
+  @@schema("scc")
+}
+// D15
+model ExportRequest {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  scope String
+  state RequestState @default(PENDING)
+  requestedAt DateTime @default(now()) @db.Timestamptz(3)
+  completedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  user AppUser @relation("ExportRequest_userId", fields: [userId], references: [id], onDelete: Restrict)
+  @@index([userId, state])
+  @@schema("scc")
+}
+// D15
+model DeletionRequest {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  scope String
+  state RequestState @default(PENDING)
+  requestedAt DateTime @default(now()) @db.Timestamptz(3)
+  completedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  user AppUser @relation("DeletionRequest_userId", fields: [userId], references: [id], onDelete: Restrict)
+  @@index([userId, state])
+  @@schema("scc")
+}
+// D16
+model AuditEvent {
+  id String @id @default(uuid()) @db.Uuid
+  actorId String? @db.Uuid
+  action String
+  entityType String
+  entityRef String?
+  occurredAt DateTime @db.Timestamptz(3)
+  requestId String?
+  safeMetadata Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  actor AppUser? @relation("AuditEvent_actorId", fields: [actorId], references: [id], onDelete: Restrict)
+  platformOperatorId String? @db.Uuid
+  platformOperator PlatformOperator? @relation("AuditEvent_platformOperatorId", fields: [platformOperatorId], references: [id], onDelete: Restrict)
+  @@index([entityType, entityRef, occurredAt])
+  @@schema("scc")
+}
+// D16
+model ImportBatch {
+  id String @id @default(uuid()) @db.Uuid
+  source String
+  externalBatchKey String
+  observedAt DateTime @db.Timestamptz(3)
+  status RequestState @default(PENDING)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  importRowResultViaBatch ImportRowResult[] @relation("ImportRowResult_batchId")
+  @@unique([source, externalBatchKey])
+  @@schema("scc")
+}
+// D16
+model ImportRowResult {
+  id String @id @default(uuid()) @db.Uuid
+  batchId String @db.Uuid
+  rowKey String
+  status RequestState
+  failureReason String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  batch ImportBatch @relation("ImportRowResult_batchId", fields: [batchId], references: [id], onDelete: Restrict)
+  @@unique([batchId, rowKey])
+  @@schema("scc")
+}
+enum PlatformOperatorState {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  REVOKED
+  @@schema("scc")
+}
+enum PlatformAuthorityKind {
+  OWNER
+  STAFF
+  @@schema("scc")
+}
+enum PlatformAssignmentState {
+  ACTIVE
+  REVOKED
+  @@schema("scc")
+}
+enum PlatformTransferState {
+  PENDING
+  ACCEPTED
+  COMPLETED
+  CANCELLED
+  EXPIRED
+  @@schema("scc")
+}
+enum PlatformEnvironment {
+  DEV
+  STAGING
+  PRODUCTION
+  @@schema("scc")
+}
+enum PlatformReleaseState {
+  DRAFT
+  SCHEDULED
+  ACTIVE
+  PAUSED
+  RETIRED
+  @@schema("scc")
+}
+enum PlatformReviewState {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+  @@schema("scc")
+}
+enum SupportCaseState {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+  @@schema("scc")
+}
+enum SupportAccessScope {
+  VEHICLE_METADATA
+  SERVICE_HISTORY
+  EXPENSE_SUMMARY
+  ATTACHMENT_METADATA
+  @@schema("scc")
+}
+enum SupportGrantState {
+  PENDING
+  ACTIVE
+  REVOKED
+  @@schema("scc")
+}
+enum PlatformCostState {
+  DRAFT
+  INCURRED
+  PAID
+  VOIDED
+  @@schema("scc")
+}
+enum PlatformIncidentState {
+  OPEN
+  INVESTIGATING
+  MITIGATED
+  RESOLVED
+  @@schema("scc")
+}
+enum PlatformContentState {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model PlatformOperator {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @unique @db.Uuid
+  authorityKind PlatformAuthorityKind @default(STAFF)
+  status PlatformOperatorState @default(INVITED)
+  activatedAt DateTime? @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  user AppUser @relation("PlatformOperator_userId", fields: [userId], references: [id], onDelete: Restrict)
+  platformRolePermissionViaGrantedBy PlatformRolePermission[] @relation("PlatformRolePermission_grantedById")
+  platformRoleAssignmentViaOperator PlatformRoleAssignment[] @relation("PlatformRoleAssignment_operatorId")
+  platformRoleAssignmentViaGrantedBy PlatformRoleAssignment[] @relation("PlatformRoleAssignment_grantedById")
+  platformRoleAssignmentViaRevokedBy PlatformRoleAssignment[] @relation("PlatformRoleAssignment_revokedById")
+  platformOwnershipTransferViaFromOperator PlatformOwnershipTransfer[] @relation("PlatformOwnershipTransfer_fromOperatorId")
+  platformOwnershipTransferViaToOperator PlatformOwnershipTransfer[] @relation("PlatformOwnershipTransfer_toOperatorId")
+  platformSettingViaChangedBy PlatformSetting[] @relation("PlatformSetting_changedById")
+  featureReleaseViaChangedBy FeatureRelease[] @relation("FeatureRelease_changedById")
+  catalogReviewViaReviewer CatalogReview[] @relation("CatalogReview_reviewerId")
+  supportCaseViaAssignedOperator SupportCase[] @relation("SupportCase_assignedOperatorId")
+  supportAccessGrantViaOperator SupportAccessGrant[] @relation("SupportAccessGrant_operatorId")
+  supportAccessGrantViaRevokedBy SupportAccessGrant[] @relation("SupportAccessGrant_revokedById")
+  platformOperatingCostViaRecordedBy PlatformOperatingCost[] @relation("PlatformOperatingCost_recordedById")
+  platformIncidentViaAssignedOperator PlatformIncident[] @relation("PlatformIncident_assignedOperatorId")
+  platformContentViaChangedBy PlatformContent[] @relation("PlatformContent_changedById")
+  auditEvents AuditEvent[] @relation("AuditEvent_platformOperatorId")
+  @@index([authorityKind, status])
+  @@unique([id, userId])
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model PlatformRole {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  name String
+  description String?
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  platformRolePermissionViaRole PlatformRolePermission[] @relation("PlatformRolePermission_roleId")
+  platformRoleAssignmentViaRole PlatformRoleAssignment[] @relation("PlatformRoleAssignment_roleId")
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model PlatformPermission {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  description String
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  platformRolePermissionViaPermission PlatformRolePermission[] @relation("PlatformRolePermission_permissionId")
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model PlatformRolePermission {
+  id String @id @default(uuid()) @db.Uuid
+  roleId String @db.Uuid
+  permissionId String @db.Uuid
+  grantedById String @db.Uuid
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  role PlatformRole @relation("PlatformRolePermission_roleId", fields: [roleId], references: [id], onDelete: Restrict)
+  permission PlatformPermission @relation("PlatformRolePermission_permissionId", fields: [permissionId], references: [id], onDelete: Restrict)
+  grantedBy PlatformOperator @relation("PlatformRolePermission_grantedById", fields: [grantedById], references: [id], onDelete: Restrict)
+  @@index([roleId, revokedAt])
+  @@index([permissionId])
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model PlatformRoleAssignment {
+  id String @id @default(uuid()) @db.Uuid
+  operatorId String @db.Uuid
+  roleId String @db.Uuid
+  grantedById String @db.Uuid
+  revokedById String? @db.Uuid
+  state PlatformAssignmentState @default(ACTIVE)
+  startsAt DateTime @db.Timestamptz(3)
+  expiresAt DateTime? @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  reason String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  operator PlatformOperator @relation("PlatformRoleAssignment_operatorId", fields: [operatorId], references: [id], onDelete: Restrict)
+  role PlatformRole @relation("PlatformRoleAssignment_roleId", fields: [roleId], references: [id], onDelete: Restrict)
+  grantedBy PlatformOperator @relation("PlatformRoleAssignment_grantedById", fields: [grantedById], references: [id], onDelete: Restrict)
+  revokedBy PlatformOperator? @relation("PlatformRoleAssignment_revokedById", fields: [revokedById], references: [id], onDelete: Restrict)
+  @@index([operatorId, state, expiresAt])
+  @@index([roleId, state])
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model PlatformOwnershipTransfer {
+  id String @id @default(uuid()) @db.Uuid
+  fromOperatorId String @db.Uuid
+  toOperatorId String @db.Uuid
+  state PlatformTransferState @default(PENDING)
+  expiresAt DateTime @db.Timestamptz(3)
+  acceptedAt DateTime? @db.Timestamptz(3)
+  completedAt DateTime? @db.Timestamptz(3)
+  reason String
+  requestKey String @unique
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  fromOperator PlatformOperator @relation("PlatformOwnershipTransfer_fromOperatorId", fields: [fromOperatorId], references: [id], onDelete: Restrict)
+  toOperator PlatformOperator @relation("PlatformOwnershipTransfer_toOperatorId", fields: [toOperatorId], references: [id], onDelete: Restrict)
+  @@index([state, expiresAt])
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model PlatformSetting {
+  id String @id @default(uuid()) @db.Uuid
+  key String
+  environment PlatformEnvironment
+  version Int
+  value Json
+  state PlatformContentState @default(DRAFT)
+  changedById String @db.Uuid
+  publishedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  changedBy PlatformOperator @relation("PlatformSetting_changedById", fields: [changedById], references: [id], onDelete: Restrict)
+  @@unique([key, environment, version])
+  @@index([key, environment, state])
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model FeatureRelease {
+  id String @id @default(uuid()) @db.Uuid
+  featureKey String
+  environment PlatformEnvironment
+  version Int
+  state PlatformReleaseState @default(DRAFT)
+  rolloutPercent Int @default(0)
+  startsAt DateTime? @db.Timestamptz(3)
+  endsAt DateTime? @db.Timestamptz(3)
+  changedById String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  changedBy PlatformOperator @relation("FeatureRelease_changedById", fields: [changedById], references: [id], onDelete: Restrict)
+  @@unique([featureKey, environment, version])
+  @@index([environment, state])
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model CatalogReview {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleVariantId String? @db.Uuid
+  partId String? @db.Uuid
+  partCompatibilityId String? @db.Uuid
+  maintenanceRuleId String? @db.Uuid
+  kitTemplateId String? @db.Uuid
+  sellerId String? @db.Uuid
+  productId String? @db.Uuid
+  offerId String? @db.Uuid
+  serviceProviderId String? @db.Uuid
+  evidenceId String @db.Uuid
+  reviewerId String @db.Uuid
+  state PlatformReviewState @default(PENDING)
+  targetDigest String
+  reason String
+  decidedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicleVariant VehicleVariant? @relation("CatalogReview_vehicleVariantId", fields: [vehicleVariantId], references: [id], onDelete: Restrict)
+  part Part? @relation("CatalogReview_partId", fields: [partId], references: [id], onDelete: Restrict)
+  partCompatibility PartCompatibility? @relation("CatalogReview_partCompatibilityId", fields: [partCompatibilityId], references: [id], onDelete: Restrict)
+  maintenanceRule MaintenanceRule? @relation("CatalogReview_maintenanceRuleId", fields: [maintenanceRuleId], references: [id], onDelete: Restrict)
+  kitTemplate KitTemplate? @relation("CatalogReview_kitTemplateId", fields: [kitTemplateId], references: [id], onDelete: Restrict)
+  seller Seller? @relation("CatalogReview_sellerId", fields: [sellerId], references: [id], onDelete: Restrict)
+  product Product? @relation("CatalogReview_productId", fields: [productId], references: [id], onDelete: Restrict)
+  offer Offer? @relation("CatalogReview_offerId", fields: [offerId], references: [id], onDelete: Restrict)
+  serviceProvider ServiceProvider? @relation("CatalogReview_serviceProviderId", fields: [serviceProviderId], references: [id], onDelete: Restrict)
+  evidence EvidenceSource @relation("CatalogReview_evidenceId", fields: [evidenceId], references: [id], onDelete: Restrict)
+  reviewer PlatformOperator @relation("CatalogReview_reviewerId", fields: [reviewerId], references: [id], onDelete: Restrict)
+  @@index([state, createdAt])
+  @@index([reviewerId, createdAt])
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model SupportCase {
+  id String @id @default(uuid()) @db.Uuid
+  requesterId String @db.Uuid
+  assignedOperatorId String? @db.Uuid
+  subject String
+  state SupportCaseState @default(OPEN)
+  category String
+  resolvedAt DateTime? @db.Timestamptz(3)
+  closedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  requester AppUser @relation("SupportCase_requesterId", fields: [requesterId], references: [id], onDelete: Restrict)
+  assignedOperator PlatformOperator? @relation("SupportCase_assignedOperatorId", fields: [assignedOperatorId], references: [id], onDelete: Restrict)
+  supportAccessGrantViaCase SupportAccessGrant[] @relation("SupportAccessGrant_caseId")
+  @@unique([id, requesterId])
+  @@index([requesterId, state])
+  @@index([assignedOperatorId, state])
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model SupportAccessGrant {
+  id String @id @default(uuid()) @db.Uuid
+  caseId String @db.Uuid
+  requesterId String @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  operatorId String @db.Uuid
+  approvedByUserId String? @db.Uuid
+  revokedById String? @db.Uuid
+  scope SupportAccessScope
+  state SupportGrantState @default(PENDING)
+  reason String
+  startsAt DateTime @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  approvedAt DateTime? @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  case SupportCase @relation("SupportAccessGrant_caseId", fields: [caseId], references: [id], onDelete: Restrict)
+  requester AppUser @relation("SupportAccessGrant_requesterId", fields: [requesterId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation("SupportAccessGrant_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("SupportAccessGrant_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  operator PlatformOperator @relation("SupportAccessGrant_operatorId", fields: [operatorId], references: [id], onDelete: Restrict)
+  approvedByUser AppUser? @relation("SupportAccessGrant_approvedByUserId", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  revokedBy PlatformOperator? @relation("SupportAccessGrant_revokedById", fields: [revokedById], references: [id], onDelete: Restrict)
+  @@index([operatorId, state, expiresAt])
+  @@index([caseId, state])
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model PlatformOperatingCost {
+  id String @id @default(uuid()) @db.Uuid
+  category String
+  description String
+  amount Decimal @db.Decimal(18,2)
+  currency String @default("THB") @db.Char(3)
+  incurredOn DateTime @db.Date
+  paidOn DateTime? @db.Date
+  state PlatformCostState @default(DRAFT)
+  externalReference String?
+  idempotencyKey String @unique
+  recordedById String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  recordedBy PlatformOperator @relation("PlatformOperatingCost_recordedById", fields: [recordedById], references: [id], onDelete: Restrict)
+  @@index([incurredOn, currency, state])
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model PlatformIncident {
+  id String @id @default(uuid()) @db.Uuid
+  title String
+  category String
+  severity Int
+  state PlatformIncidentState @default(OPEN)
+  detectedAt DateTime @db.Timestamptz(3)
+  resolvedAt DateTime? @db.Timestamptz(3)
+  assignedOperatorId String? @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  assignedOperator PlatformOperator? @relation("PlatformIncident_assignedOperatorId", fields: [assignedOperatorId], references: [id], onDelete: Restrict)
+  @@index([state, detectedAt])
+  @@schema("scc")
+}
+// D16 — Platform Owner
+model PlatformContent {
+  id String @id @default(uuid()) @db.Uuid
+  key String
+  locale String
+  version Int
+  title String
+  body String
+  state PlatformContentState @default(DRAFT)
+  publishedAt DateTime? @db.Timestamptz(3)
+  changedById String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  changedBy PlatformOperator @relation("PlatformContent_changedById", fields: [changedById], references: [id], onDelete: Restrict)
+  @@unique([key, locale, version])
+  @@index([key, locale, state])
+  @@schema("scc")
+}
+enum VehicleComplianceType {
+  ROAD_TAX
+  COMPULSORY_INSURANCE
+  VOLUNTARY_INSURANCE
+  INSPECTION
+  OTHER
+  @@schema("scc")
+}
+enum VehicleInspectionOutcome {
+  UNKNOWN
+  PASSED
+  FAILED
+  @@schema("scc")
+}
+// D08/D06 — Vehicle Compliance & Insurance
+model VehicleTaxRecord {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  expiryId String @unique @db.Uuid
+  type VehicleComplianceType @default(ROAD_TAX)
+  paidOn DateTime? @db.Date
+  taxYear Int?
+  officeName String?
+  note String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("VehicleTaxRecord_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("VehicleTaxRecord_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  expiry VehicleDocumentExpiry @relation("VehicleTaxRecord_expiryId", fields: [expiryId], references: [id], onDelete: Restrict)
+  @@index([vehicleId, periodId, paidOn])
+  @@schema("scc")
+}
+// D08/D06 — Vehicle Compliance & Insurance
+model InsuranceProvider {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique
+  name String
+  status CatalogStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicleInsurancePolicyViaProvider VehicleInsurancePolicy[] @relation("VehicleInsurancePolicy_providerId")
+  @@schema("scc")
+}
+// D08/D06 — Vehicle Compliance & Insurance
+model VehicleInsurancePolicy {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  expiryId String @unique @db.Uuid
+  type VehicleComplianceType
+  providerId String? @db.Uuid
+  providerNameSnapshot String?
+  planName String?
+  policyNumberCiphertext String?
+  keyVersion String?
+  insuredAmount Decimal? @db.Decimal(18,2)
+  deductible Decimal? @db.Decimal(18,2)
+  currency String? @db.Char(3)
+  coverageNotes String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("VehicleInsurancePolicy_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("VehicleInsurancePolicy_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  expiry VehicleDocumentExpiry @relation("VehicleInsurancePolicy_expiryId", fields: [expiryId], references: [id], onDelete: Restrict)
+  provider InsuranceProvider? @relation("VehicleInsurancePolicy_providerId", fields: [providerId], references: [id], onDelete: Restrict)
+  @@index([vehicleId, periodId, type])
+  @@schema("scc")
+}
+// D08/D06 — Vehicle Compliance & Insurance
+model VehicleInspectionRecord {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  expiryId String @unique @db.Uuid
+  type VehicleComplianceType @default(INSPECTION)
+  inspectedOn DateTime? @db.Date
+  outcome VehicleInspectionOutcome @default(UNKNOWN)
+  stationName String?
+  note String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("VehicleInspectionRecord_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("VehicleInspectionRecord_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  expiry VehicleDocumentExpiry @relation("VehicleInspectionRecord_expiryId", fields: [expiryId], references: [id], onDelete: Restrict)
+  @@index([vehicleId, periodId, inspectedOn])
+  @@schema("scc")
+}
+// D08/D06 — Vehicle Compliance & Insurance
+model VehicleComplianceExpense {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  expiryId String @db.Uuid
+  expenseId String @unique @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("VehicleComplianceExpense_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("VehicleComplianceExpense_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  expiry VehicleDocumentExpiry @relation("VehicleComplianceExpense_expiryId", fields: [expiryId], references: [id], onDelete: Restrict)
+  expense Expense @relation("VehicleComplianceExpense_expenseId", fields: [expenseId], references: [id], onDelete: Restrict)
+  @@index([expiryId])
+  @@schema("scc")
+}
+// D08/D06 — Vehicle Compliance & Insurance
+model VehicleComplianceAttachment {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  expiryId String @db.Uuid
+  attachmentId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("VehicleComplianceAttachment_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("VehicleComplianceAttachment_periodId", fields: [periodId], references: [id], onDelete: Restrict)
+  expiry VehicleDocumentExpiry @relation("VehicleComplianceAttachment_expiryId", fields: [expiryId], references: [id], onDelete: Restrict)
+  attachment Attachment @relation("VehicleComplianceAttachment_attachmentId", fields: [attachmentId], references: [id], onDelete: Restrict)
+  @@unique([expiryId, attachmentId])
+  @@schema("scc")
+}

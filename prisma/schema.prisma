@@ -897,6 +897,7 @@ model ServiceRecord {
   periodId String @db.Uuid
   performedAt DateTime @db.Timestamptz(3)
   workType String
+  providerSnapshot String?
   odometerRecordId String? @db.Uuid
   providerLocationId String? @db.Uuid
   summary String?

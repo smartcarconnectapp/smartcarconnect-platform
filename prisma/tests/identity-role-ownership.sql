@@ -39,3 +39,11 @@ ALTER FUNCTION scc.check_expense_parent() OWNER TO scc_migration_login;
 ALTER FUNCTION scc.check_expense_child() OWNER TO scc_migration_login;
 ALTER FUNCTION scc.personal_usage(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.personal_expenses(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;
+
+-- A05: same restricted owner as DEV.
+ALTER TABLE scc."ServiceRecord" OWNER TO scc_migration_login;
+ALTER TABLE scc."ServiceLine" OWNER TO scc_migration_login;
+ALTER TABLE scc."Warranty" OWNER TO scc_migration_login;
+ALTER TABLE scc."MaintenanceTask" OWNER TO scc_migration_login;
+ALTER TABLE scc."ServiceTaskCompletion" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.personal_services(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;

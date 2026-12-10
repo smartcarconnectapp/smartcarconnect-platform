@@ -234,3 +234,4 @@ jobs:
           npm ci --prefix apps/api
           npm run build --prefix apps/api
           node apps/api/tests/expense-driver-integration.mjs
+          node apps/api/tests/service-driver-integration.mjs

@@ -6,6 +6,17 @@ const choices:{id:Provider;name:string}[]=[{id:'google',name:'Google'},{id:'cust
 type Config={url:string;publishableKey:string;providers:Provider[];manualLinking:boolean};
 type Phase='loading'|'guest'|'verifying'|'verified'|'offline'|'unavailable';
 type Connected={client:SupabaseClient;config:Config};
+const identityConflictNotice='ไม่สามารถเชื่อมบัญชีได้ เนื่องจากช่องทางนี้เชื่อมกับบัญชี SmartCarConnect อยู่แล้ว กรุณาใช้บัญชีเดิมของช่องทางนั้น หรือลองเชื่อมบัญชีอื่น';
+const authFailureNotice='การยืนยันตัวตนไม่สำเร็จ กรุณาลองใหม่';
+function callbackNotice(){
+ // Read redirect errors before the auth SDK processes the URL. Never display raw provider messages.
+ const url=new URL(window.location.href);
+ const params=[url.searchParams,new URLSearchParams(url.hash.slice(1))];
+ for(const p of params){
+  if(p.get('error_code')==='identity_already_exists'||/^Identity is already linked(?: to another user)?$/i.test(p.get('error_description')??''))return identityConflictNotice;
+ }
+ return params.some(p=>p.has('error')||p.has('error_code')||p.has('error_description'))?authFailureNotice:'';
+}
 let authPromise:Promise<Connected>|undefined;
 function connect(){
  if(!authPromise)authPromise=(async()=>{
@@ -18,7 +29,7 @@ function connect(){
  return authPromise;
 }
 export function IdentityPanel(){
- const [phase,setPhase]=useState<Phase>('loading'),[config,setConfig]=useState<Config|null>(null),[linked,setLinked]=useState<Provider[]>([]),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
+ const [phase,setPhase]=useState<Phase>('loading'),[config,setConfig]=useState<Config|null>(null),[linked,setLinked]=useState<Provider[]>([]),[notice,setNotice]=useState(callbackNotice),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
  const client=useRef<SupabaseClient|null>(null),version=useRef(0);
  useEffect(()=>{
   let active=true;let unsubscribe:(()=>void)|undefined;let controller:AbortController|undefined;
@@ -60,7 +71,7 @@ export function IdentityPanel(){
    const options={redirectTo:window.location.origin+'/'};
    const r=link?await client.current.auth.linkIdentity({provider:p,options}):await client.current.auth.signInWithOAuth({provider:p,options});
    if(r.error)throw r.error;
-  }catch{setNotice('ยังไม่สามารถเริ่มการยืนยันตัวตนได้ กรุณาลองใหม่');}
+  }catch(e){setNotice(e&&typeof e==='object'&&'code' in e&&e.code==='identity_already_exists'?identityConflictNotice:'ยังไม่สามารถเริ่มการยืนยันตัวตนได้ กรุณาลองใหม่');}
   finally{setBusy(false);}
  }
  async function logout(){

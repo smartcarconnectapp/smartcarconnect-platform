@@ -51,6 +51,8 @@ BEGIN
   ELSE
    BEGIN
     INSERT INTO scc."Expense"(id,"vehicleId","periodId","categoryId","occurredAt",amount,currency,kind,note,"recordedById","idempotencyKey","updatedAt") VALUES(event_id,p_vehicle,pid,cat,when_at,amt,'THB','GENERAL',note_text,u,idem,statement_timestamp());
+    SET CONSTRAINTS scc.expense_detail_required IMMEDIATE;
+    SET CONSTRAINTS scc.expense_detail_required DEFERRED;
    EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','invalid'); END;
   END IF;
  END IF;

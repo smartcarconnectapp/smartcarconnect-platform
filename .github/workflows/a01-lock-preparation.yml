@@ -1,0 +1,46 @@
+name: A01 isolated dependency lock preparation
+on:
+  push:
+    branches: [a01/identity-lock-qualification]
+permissions:
+  contents: read
+concurrency:
+  group: a01-identity-lock
+  cancel-in-progress: true
+jobs:
+  lock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate only the required SDK lock
+        run: |
+          cp apps/web/package-lock.json /tmp/scc-previous-lock.json
+          npm --prefix apps/web install --package-lock-only --ignore-scripts --no-audit --no-fund
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import crypto from 'node:crypto';
+          const before=JSON.parse(fs.readFileSync('/tmp/scc-previous-lock.json','utf8'));
+          const raw=fs.readFileSync('apps/web/package-lock.json','utf8');
+          const after=JSON.parse(raw);
+          const oldPackages=before.packages,newPackages=after.packages;
+          const delta=Object.entries(newPackages).filter(([k,v])=>JSON.stringify(oldPackages[k])!==JSON.stringify(v));
+          const removed=Object.keys(oldPackages).filter(k=>!(k in newPackages));
+          console.log('A01_LOCK_TOP '+JSON.stringify(Object.fromEntries(Object.entries(after).filter(([k])=>k!=='packages'))));
+          console.log('A01_LOCK_ORDER '+JSON.stringify(Object.keys(newPackages)));
+          console.log('A01_LOCK_REMOVED '+JSON.stringify(removed));
+          for(const entry of delta)console.log('A01_LOCK_ENTRY '+JSON.stringify(entry));
+          console.log('A01_LOCK_SHA256 '+crypto.createHash('sha256').update(raw).digest('hex'));
+          console.log('A01_LOCK_CHANGED '+delta.length);
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a01-web-lock
+          path: apps/web/package-lock.json
+          retention-days: 1
+          if-no-files-found: error

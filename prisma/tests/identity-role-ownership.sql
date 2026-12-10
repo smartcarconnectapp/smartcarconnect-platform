@@ -38,3 +38,4 @@ ALTER FUNCTION scc.assert_expense_detail(uuid) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.check_expense_parent() OWNER TO scc_migration_login;
 ALTER FUNCTION scc.check_expense_child() OWNER TO scc_migration_login;
 ALTER FUNCTION scc.personal_usage(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.personal_expenses(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;

@@ -17,7 +17,7 @@ const date=(s:string)=>new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',
 const number=(v:number)=>Number(v).toLocaleString('th-TH',{maximumFractionDigits:4});
 type Draft={id:string;kind:Kind;when:string;amount:string;quantity:string;unitPrice:string;km:string;fuelType:string;fullTank:string;station:string;note:string;resetReason:string;chargingMode:string;correctionOfId?:string};
 const fresh=(kind:Kind,record?:Odo):Draft=>({id:crypto.randomUUID(),kind,when:today(),amount:'',quantity:'',unitPrice:'',km:record?String(record.valueKm):'',fuelType:'',fullTank:'',station:'',note:'',resetReason:'',chargingMode:'',correctionOfId:record?.id});
-export function UsagePanel({access,vehicleId,vehicleName}:{access:GarageAccess;vehicleId:string;vehicleName:string}){
+export function UsagePanel({access,vehicleId,vehicleName,onSaved}:{access:GarageAccess;vehicleId:string;vehicleName:string;onSaved?:()=>void}){
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[advanced,setAdvanced]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const request=useRef<AbortController|null>(null),seq=useRef(0),locked=useRef(false),pendingPayload=useRef<Record<string,unknown>|null>(null);
  async function call(payload:Record<string,unknown>){
@@ -63,7 +63,7 @@ export function UsagePanel({access,vehicleId,vehicleName}:{access:GarageAccess;v
    }
    pendingPayload.current=payload;
   }
-  if(await call(payload)){pendingPayload.current=null;setDraft(null);setNotice('บันทึกการใช้งานสำเร็จ');}
+  if(await call(payload)){pendingPayload.current=null;setDraft(null);setNotice('บันทึกการใช้งานสำเร็จ');onSaved?.();}
  }
  const field=(label:string,key:keyof Draft,options:{required?:boolean;numeric?:boolean;maxLength?:number}={})=><label className="block space-y-1"><span className="text-sm">{label}</span><input className={inputClass} value={String(draft?.[key]??'')} required={options.required} maxLength={options.maxLength??120} inputMode={options.numeric?'decimal':'text'} disabled={busy||!!pendingPayload.current} onChange={e=>change(key,e.target.value)}/></label>;
  const isEnergy=draft?.kind==='fuel'||draft?.kind==='charging';

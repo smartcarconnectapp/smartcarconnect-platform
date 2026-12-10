@@ -44,5 +44,18 @@ UPDATE auth.sessions SET not_after=statement_timestamp()-interval '1 second' WHE
 SET LOCAL ROLE scc_app_login;
 DO $test$ BEGIN IF scc.identity_admit('00000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002')->>'status'<>'denied' THEN RAISE EXCEPTION 'expired session admitted'; END IF; END $test$;
 RESET ROLE;
+UPDATE auth.sessions SET not_after=NULL WHERE id='10000000-0000-4000-8000-000000000002';
+UPDATE auth.users SET banned_until=statement_timestamp()+interval '1 hour' WHERE id='00000000-0000-4000-8000-000000000002';
+SET LOCAL ROLE scc_app_login;
+DO $test$ BEGIN IF scc.identity_admit('00000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002')->>'status'<>'denied' THEN RAISE EXCEPTION 'banned user admitted'; END IF; END $test$;
+RESET ROLE;
+UPDATE auth.users SET banned_until=NULL,is_anonymous=true WHERE id='00000000-0000-4000-8000-000000000002';
+SET LOCAL ROLE scc_app_login;
+DO $test$ BEGIN IF scc.identity_admit('00000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002')->>'status'<>'denied' THEN RAISE EXCEPTION 'anonymous user admitted'; END IF; END $test$;
+RESET ROLE;
+UPDATE auth.users SET is_anonymous=false,deleted_at=statement_timestamp() WHERE id='00000000-0000-4000-8000-000000000002';
+SET LOCAL ROLE scc_app_login;
+DO $test$ BEGIN IF scc.identity_admit('00000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002')->>'status'<>'denied' THEN RAISE EXCEPTION 'deleted provider user admitted'; END IF; END $test$;
+RESET ROLE;
 ROLLBACK;
 SELECT 'A01 isolated identity boundary PASS' AS evidence;

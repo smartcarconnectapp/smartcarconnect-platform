@@ -95,7 +95,42 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/lifecycle-analytics.sql
+      - name: Qualify the actual restricted identity function owner
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/identity-role-ownership.sql
       - name: Test A01 provider session and private identity operations
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/identity-boundary.sql
+      - name: Verify concurrent first-login and request idempotency
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -qAt -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
+          subject='00000000-0000-4000-8000-000000000003'
+          session='10000000-0000-4000-8000-000000000003'
+          psql_ci -c "INSERT INTO auth.users(id) VALUES('$subject'); INSERT INTO auth.sessions(id,user_id) VALUES('$session','$subject');"
+          out="$(mktemp -d)"
+          trap 'rm -rf "$out"' EXIT
+          pids=()
+          for i in 1 2 3 4 5 6; do
+            psql_ci -c "SET ROLE scc_app_login; SELECT scc.identity_admit('$subject','$session')->>'accountId';" > "$out/login-$i" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          test "$(cat "$out"/login-* | grep -Ec '^[0-9a-f-]{36}$')" = 6
+          test "$(cat "$out"/login-* | sort -u | wc -l)" = 1
+          test "$(psql_ci -c "SELECT count(*) FROM scc.\"AppUser\" WHERE \"authSubject\"='$subject'")" = 1
+          test "$(psql_ci -c "SELECT count(*) FROM scc.\"UserPreference\" WHERE \"userId\"=(SELECT id FROM scc.\"AppUser\" WHERE \"authSubject\"='$subject')")" = 1
+          pids=()
+          for i in 1 2 3 4 5 6; do
+            psql_ci -c "SET ROLE scc_app_login; SELECT scc.identity_account_request('$subject','$session','delete')->>'requestId';" > "$out/request-$i" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          test "$(cat "$out"/request-* | grep -Ec '^[0-9a-f-]{36}$')" = 6
+          test "$(cat "$out"/request-* | sort -u | wc -l)" = 1
+          test "$(psql_ci -c "SELECT count(*) FROM scc.\"DeletionRequest\" WHERE \"userId\"=(SELECT id FROM scc.\"AppUser\" WHERE \"authSubject\"='$subject')")" = 1
+          echo 'A01 concurrent projection/request PASS'

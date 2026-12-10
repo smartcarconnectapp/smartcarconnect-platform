@@ -56,9 +56,10 @@ test('verified session keeps account controls out of home and accessible in prof
   }
   await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,latestActual:null,latestEstimate:null,odometer:[],estimates:[],energy:entries,metrics:null,historyLimit:100}});
  });
- const expenseRows:Record<string,any[]>={};let firstExpenseResponseLost=true;let expenseRequestId:string|undefined;
+ const expenseRows:Record<string,any[]>={};let firstExpenseResponseLost=true;let firstExpenseListUnavailable=true;let expenseRequestId:string|undefined;
  await page.route('**/api/expenses/*',async route=>{
   const {vehicleId,details}=route.request().postDataJSON();const rows=expenseRows[vehicleId]??(expenseRows[vehicleId]=[]);
+  if(details.action==='list'&&firstExpenseListUnavailable){firstExpenseListUnavailable=false;await route.fulfill({status:503,json:{error:'expenses_unavailable'}});return;}
   if(details.action==='record'){
    if(firstExpenseResponseLost){expenseRequestId=details.requestId;rows.push({id:expenseRequestId,vehicleId,vehicleName:'รถหลัก',occurredAt:details.occurredAt,amount:details.amount,currency:'THB',kind:'GENERAL',category:details.category,categoryName:'ล้างรถ',note:null});firstExpenseResponseLost=false;await route.fulfill({status:503,json:{error:'expenses_unavailable'}});return;}
    expect(details.requestId).toBe(expenseRequestId);

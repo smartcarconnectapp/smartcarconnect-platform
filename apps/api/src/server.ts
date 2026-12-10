@@ -35,17 +35,18 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
     const config=identity?.config();return config?send(200,config):send(503,{error:'identity_unconfigured'});
   }
   if(expenseAction){
+    const fail=(status:number,error:string,stage:string)=>{console.warn('A04 expense request rejected',{action:path==='/api/expenses/list'?'list':'record',status,stage});return send(status,{error});};
     const verified=await identity?.verify(req.headers.authorization);
-    if(!verified||verified.kind==='unavailable')return send(503,{error:'identity_unavailable'});
-    if(verified.kind!=='verified')return send(401,{error:'identity_required'});
+    if(!verified||verified.kind==='unavailable')return fail(503,'identity_unavailable','identity');
+    if(verified.kind!=='verified')return fail(401,'identity_required','identity');
     const body=await readGarageBody(req);
-    if(!body||!body.details||typeof body.details!=='object'||Array.isArray(body.details))return send(400,{error:'invalid_expense'});
+    if(!body||!body.details||typeof body.details!=='object'||Array.isArray(body.details))return fail(400,'invalid_expense','input');
     const action=(body.details as Record<string,unknown>).action;
-    if(action!==(path==='/api/expenses/list'?'list':'record'))return send(400,{error:'invalid_expense'});
+    if(action!==(path==='/api/expenses/list'?'list':'record'))return fail(400,'invalid_expense','input');
     const result=await db.personalExpenses?.(verified.subject,verified.sessionId,body.vehicleId,body.details);
-    if(!result||result.status==='unavailable')return send(503,{error:'expenses_unavailable'});
-    if(result.status==='denied')return send(403,{error:'expense_denied'});
-    if(result.status==='invalid')return send(400,{error:'invalid_expense'});
+    if(!result||result.status==='unavailable')return fail(503,'expenses_unavailable','database');
+    if(result.status==='denied')return fail(403,'expense_denied','scope');
+    if(result.status==='invalid')return fail(400,'invalid_expense','input');
     return send(200,result);
   }
   if(usageAction){

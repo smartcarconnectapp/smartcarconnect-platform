@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
 import type {Identity} from './identity.js';
-import type {AccountIdentity,AccountRequest,DatabaseHealth,GarageAction,GarageResult} from './database.js';
+import type {AccountIdentity,AccountRequest,DatabaseHealth,GarageAction,GarageResult,IdentifierResult} from './database.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function readGarageBody(req:import('node:http').IncomingMessage):Promise<{vehicleId:string;details:unknown}|null>{
  try{
@@ -12,7 +12,7 @@ async function readGarageBody(req:import('node:http').IncomingMessage):Promise<{
   return {vehicleId:data.vehicleId,details:data.details??null};
  }catch{return null;}
 }
-export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>},revision:string,identity?:Identity) {
+export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity) {
  return createServer(async(req,res)=>{
   res.setHeader('Content-Type','application/json; charset=utf-8');
   res.setHeader('Cache-Control','no-store');
@@ -21,7 +21,8 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
   const path=req.url?.split('?')[0];
   const identityMutation=path==='/api/identity/session'||path==='/api/identity/requests/export'||path==='/api/identity/requests/delete';
   const garageAction:GarageAction|undefined=path==='/api/garage'? 'list':path==='/api/garage/vehicles/create'?'create':path==='/api/garage/vehicles/edit'?'edit':path==='/api/garage/vehicles/select'?'select':path==='/api/garage/vehicles/archive'?'archive':path==='/api/garage/vehicles/restore'?'restore':undefined;
-  if((identityMutation||(garageAction&&garageAction!=='list'))?req.method!=='POST':req.method!=='GET')return send(405,{error:'method_not_allowed'});
+  const identifierAction=path==='/api/garage/identifiers/read'?'read':path==='/api/garage/identifiers/write'?'write':undefined;
+  if((identityMutation||identifierAction||(garageAction&&garageAction!=='list'))?req.method!=='POST':req.method!=='GET')return send(405,{error:'method_not_allowed'});
   if(identityMutation&&(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)!==0))return send(400,{error:'unexpected_request_body'});
   if(path==='/api/health/live')return send(200,{status:'live',service:'smartcarconnect-api',revision});
   if(path==='/api/health/ready'){
@@ -30,6 +31,18 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
   }
   if(path==='/api/identity/config'){
     const config=identity?.config();return config?send(200,config):send(503,{error:'identity_unconfigured'});
+  }
+  if(identifierAction){
+    const verified=await identity?.verify(req.headers.authorization);
+    if(!verified||verified.kind==='unavailable')return send(503,{error:'identity_unavailable'});
+    if(verified.kind!=='verified')return send(401,{error:'identity_required'});
+    const body=await readGarageBody(req);
+    if(!body||(identifierAction==='read'&&body.details!==null))return send(400,{error:'invalid_vehicle'});
+    const result=await db.vehicleIdentifiers?.(verified.subject,verified.sessionId,body.vehicleId,identifierAction,body.details);
+    if(!result||result.status==='unavailable')return send(503,{error:'identifiers_unavailable'});
+    if(result.status==='denied')return send(403,{error:'garage_denied'});
+    if(result.status==='invalid')return send(400,{error:'invalid_identifier'});
+    return send(200,result);
   }
   if(garageAction){
     const verified=await identity?.verify(req.headers.authorization);

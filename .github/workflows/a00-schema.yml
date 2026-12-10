@@ -139,3 +139,31 @@ jobs:
           test "$(cat "$out"/request-* | sort -u | wc -l)" = 1
           test "$(psql_ci -c "SELECT count(*) FROM scc.\"DeletionRequest\" WHERE \"userId\"=(SELECT id FROM scc.\"AppUser\" WHERE \"authSubject\"='$subject')")" = 1
           echo 'A01 concurrent projection/request PASS'
+
+      - name: Verify concurrent personal garage creation and retried vehicle UUID
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -qAt -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
+          subject='00000000-0000-4000-8000-000000000004'
+          session='10000000-0000-4000-8000-000000000004'
+          a='20000000-0000-4000-8000-000000000004'
+          b='20000000-0000-4000-8000-000000000005'
+          psql_ci -c "INSERT INTO auth.users(id) VALUES('$subject'); INSERT INTO auth.sessions(id,user_id) VALUES('$session','$subject');"
+          psql_ci -c "SET ROLE scc_app_login; SELECT scc.identity_admit('$subject','$session')->>'status';"
+          out="$(mktemp -d)"
+          trap 'rm -rf "$out"' EXIT
+          pids=()
+          for i in 1 2 3 4 5 6; do
+            vehicle="$a"; if (( i % 2 == 0 )); then vehicle="$b"; fi
+            psql_ci -c "SET ROLE scc_app_login; SELECT scc.personal_garage('$subject','$session','create','$vehicle',jsonb_build_object('nickname','CI retry'))->>'status';" > "$out/create-$i" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          test "$(cat "$out"/create-* | grep -cx ready)" = 6
+          test "$(psql_ci -c "SELECT count(*) FROM scc.\"Garage\" WHERE \"createdById\"=(SELECT id FROM scc.\"AppUser\" WHERE \"authSubject\"='$subject')")" = 1
+          test "$(psql_ci -c "SELECT count(*) FROM scc.\"Vehicle\" WHERE id IN ('$a','$b')")" = 2
+          test "$(psql_ci -c "SELECT count(*) FROM scc.\"VehicleOwnershipPeriod\" WHERE \"vehicleId\" IN ('$a','$b')")" = 2
+          test "$(psql_ci -c "SELECT count(*) FROM scc.\"GarageMembership\" WHERE \"userId\"=(SELECT id FROM scc.\"AppUser\" WHERE \"authSubject\"='$subject') AND role='OWNER' AND status='ACTIVE'")" = 1
+          echo 'A02 concurrent garage/vehicle retry PASS'

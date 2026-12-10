@@ -1,13 +1,16 @@
 import pg from 'pg';
+import {createVehicleIdentifierCodec,parseIdentifierPayload} from './vehicle-identifiers.js';
 const { Pool } = pg;
 export type DatabaseHealth = {status:'ready'|'unavailable'|'unconfigured'};
 export type AccountIdentity={status:'active';accountId:string;locale:string;timezone:string}|{status:'denied'|'unavailable'};
 export type AccountRequest={status:'queued';requestId:string}|{status:'denied'|'unavailable'};
 export type GarageAction='list'|'create'|'edit'|'select'|'archive'|'restore';
-export type GarageResult={status:'ready';garageId:string|null;selectedVehicleId:string|null;vehicles:unknown[]}|{status:'invalid'|'denied'|'unavailable'};
+export type GarageResult={status:'ready';garageId:string|null;selectedVehicleId:string|null;vehicles:unknown[];catalog?:unknown;privateAvailable?:boolean}|{status:'invalid'|'denied'|'unavailable'};
+export type IdentifierResult={status:'ready';registration:string|null;vin:string|null}|{status:'invalid'|'denied'|'unavailable'};
 export function createDatabase(env: NodeJS.ProcessEnv) {
+  const codec=createVehicleIdentifierCodec(env.SCC_VEHICLE_IDENTIFIER_KEY_V1);
   const url=env.DATABASE_URL;
-  if (!url) return {health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),close:async()=>{}};
+  if (!url) return {health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),close:async()=>{}};
   const parsed=new URL(url);
   if (!['postgres:','postgresql:'].includes(parsed.protocol)) throw new Error('Invalid database protocol');
   if (env.SCC_ENV==='dev') {
@@ -34,7 +37,24 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
   },personalGarage:async(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown):Promise<GarageResult>=>{
    try{const {rows}=await pool.query('SELECT scc.personal_garage($1::uuid,$2::uuid,$3::text,$4::uuid,$5::jsonb) AS result',[subject,session,action,vehicle,details===null?null:JSON.stringify(details)]);
     const r=rows[0]?.result;
-    if(r?.status==='ready'&&Array.isArray(r.vehicles))return {status:'ready',garageId:r.garageId??null,selectedVehicleId:r.selectedVehicleId??null,vehicles:r.vehicles};
+    if(r?.status==='ready'&&Array.isArray(r.vehicles))return {status:'ready',garageId:r.garageId??null,selectedVehicleId:r.selectedVehicleId??null,vehicles:r.vehicles,catalog:r.catalog,privateAvailable:!!codec};
+    return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
+   }catch{return {status:'unavailable'};}
+  },vehicleIdentifiers:async(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown):Promise<IdentifierResult>=>{
+   if(!codec)return {status:'unavailable'};
+   const id=vehicle.toLowerCase();
+   try{
+    let payload:null|{registrationCiphertext:string|null;vinCiphertext:string|null;keyVersion:string}=null;
+    if(action==='write'){
+     const parsed=parseIdentifierPayload(details);if(!parsed)return {status:'invalid'};
+     payload={registrationCiphertext:codec.encrypt(id,'registration',parsed.registration),vinCiphertext:codec.encrypt(id,'vin',parsed.vin),keyVersion:'v1'};
+    }
+    const {rows}=await pool.query('SELECT scc.personal_vehicle_identifiers($1::uuid,$2::uuid,$3::uuid,$4::text,$5::jsonb) AS result',[subject,session,id,action,payload===null?null:JSON.stringify(payload)]);
+    const r=rows[0]?.result;
+    if(r?.status==='ready'){
+     if((r.registrationCiphertext!==null||r.vinCiphertext!==null)&&r.keyVersion!=='v1')return {status:'unavailable'};
+     return {status:'ready',registration:codec.decrypt(id,'registration',r.registrationCiphertext),vin:codec.decrypt(id,'vin',r.vinCiphertext)};
+    }
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
    }catch{return {status:'unavailable'};}
   },close:async()=>{await pool.end();}};

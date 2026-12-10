@@ -16,3 +16,11 @@ ALTER TABLE scc."GarageMembership" OWNER TO scc_migration_login;
 ALTER TABLE scc."Vehicle" OWNER TO scc_migration_login;
 ALTER TABLE scc."VehicleOwnershipPeriod" OWNER TO scc_migration_login;
 ALTER FUNCTION scc.personal_garage(uuid,uuid,text,uuid,jsonb) OWNER TO scc_migration_login;
+
+ALTER TABLE scc."VehiclePrivateIdentifier" OWNER TO scc_migration_login;
+ALTER TABLE scc."VehicleMake" OWNER TO scc_migration_login;
+ALTER TABLE scc."VehicleModel" OWNER TO scc_migration_login;
+ALTER TABLE scc."VehicleVariant" OWNER TO scc_migration_login;
+ALTER TABLE scc."Engine" OWNER TO scc_migration_login;
+ALTER TABLE scc."EvidenceSource" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.personal_vehicle_identifiers(uuid,uuid,uuid,text,jsonb) OWNER TO scc_migration_login;

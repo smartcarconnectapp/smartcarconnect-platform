@@ -373,6 +373,8 @@ model Vehicle {
   enteredModel String?
   enteredVariant String?
   enteredEngine String?
+  enteredTransmission String?
+  enteredDrivetrain String?
   enteredVehicleType String?
   status VehicleStatus @default(ACTIVE)
   createdAt DateTime @default(now()) @db.Timestamptz(3)

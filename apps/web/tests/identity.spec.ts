@@ -35,7 +35,19 @@ test('verified session keeps account controls out of home and accessible in prof
   const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
   localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'facebook'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
  });
- await page.route('**/api/garage',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:'ready',garageId:null,selectedVehicleId:null,vehicles:[]})}));
+ const cars:any[]=[];let selected:string|null=null;let privateData={registration:null as string|null,vin:null as string|null};
+ const snapshot=()=>({status:'ready',garageId:cars.length?'garage-fixture':null,selectedVehicleId:selected,vehicles:cars,privateAvailable:true,catalog:{makes:[],models:[],variants:[]}});
+ await page.route('**/api/garage',r=>r.fulfill({json:snapshot()}));
+ await page.route('**/api/garage/vehicles/*',async r=>{
+  const {vehicleId,details}=r.request().postDataJSON(),action=r.request().url().split('/').at(-1);
+  if(action==='create'){if(!cars.some(v=>v.id===vehicleId))cars.push({...details,id:vehicleId,periodId:'period-'+vehicleId,status:'ACTIVE'});selected=vehicleId;}
+  else if(action==='edit')Object.assign(cars.find(v=>v.id===vehicleId),details);
+  else if(action==='select')selected=vehicleId;
+  else if(action==='archive'){cars.find(v=>v.id===vehicleId).status='ARCHIVED';if(selected===vehicleId)selected=cars.find(v=>v.status==='ACTIVE')?.id??null;}
+  else if(action==='restore')cars.find(v=>v.id===vehicleId).status='ACTIVE';
+  await r.fulfill({json:snapshot()});
+ });
+ await page.route('**/api/garage/identifiers/*',async r=>{if(r.request().url().endsWith('/write'))privateData=r.request().postDataJSON().details;await r.fulfill({json:{status:'ready',...privateData}});});
  await page.setViewportSize({width:390,height:844});
  const verified=page.waitForResponse(r=>r.url().endsWith('/api/identity/session')&&r.status()===200);
  await page.goto('/');await verified;
@@ -56,7 +68,24 @@ test('verified session keeps account controls out of home and accessible in prof
  await expect(page.getByRole('heading',{name:'ยังไม่มีรถในโรงรถ'})).toBeVisible();
  await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
  await expect(page.getByText('บัญชีที่เชื่อมต่อ: Facebook')).toBeVisible();
- await context.setOffline(true);
- await expect(page.getByText(/ออฟไลน์ — สำรวจหน้าแอปได้/)).toBeVisible();
+ await page.getByRole('button',{name:'กลับหน้าหลัก'}).click();
+ await page.getByRole('button',{name:'เพิ่มรถ'}).click();
+ await page.getByLabel('ยี่ห้อ',{exact:true}).fill('Toyota');await page.getByLabel('รุ่น',{exact:true}).fill('Fortuner');await page.getByLabel('ปี ค.ศ.').fill('2008');
+ await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
+ await expect(page.getByRole('heading',{name:'Toyota Fortuner'})).toBeVisible();
+ await page.getByRole('button',{name:'เพิ่มรถ'}).click();await page.getByLabel('ชื่อรถ').fill('รถคันที่สอง');await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
+ await expect(page.getByRole('heading',{name:'รถคันที่สอง'})).toBeVisible();
+ const first=page.locator('article').filter({has:page.getByRole('heading',{name:'Toyota Fortuner'})});
+ await first.getByRole('button',{name:'เลือกรถ'}).click();await expect(first.getByRole('button',{name:'รถที่เลือก'})).toBeVisible();
+ await first.getByRole('button',{name:'แก้ไข'}).click();await page.getByLabel('ชื่อรถ').fill('รถหลัก');await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
+ await expect(page.getByRole('heading',{name:'รถหลัก'})).toBeVisible();
+ const primary=page.locator('article').filter({has:page.getByRole('heading',{name:'รถหลัก'})});
+ await primary.getByRole('button',{name:'ข้อมูลส่วนตัว'}).click();await page.getByLabel('ทะเบียนรถ').fill('TEST-123');await page.getByLabel('เลขตัวถัง / VIN').fill('TESTVIN123');
+ await page.getByRole('button',{name:'บันทึกข้อมูลส่วนตัว'}).click();await expect(page.getByRole('heading',{name:'รถหลัก'})).toBeVisible();
+ await expect(page.getByText('TEST-123')).toHaveCount(0);
+ await page.reload();await expect(primary.getByRole('button',{name:'รถที่เลือก'})).toBeVisible();
+ await primary.getByRole('button',{name:'ข้อมูลส่วนตัว'}).click();await expect(page.getByLabel('ทะเบียนรถ')).toHaveValue('TEST-123');
+ await context.setOffline(true);await expect(page.getByText(/ออฟไลน์ — สำรวจหน้าแอปได้/)).toBeVisible();
+ await expect(page.getByLabel('ทะเบียนรถ')).toHaveCount(0);await expect(page.getByRole('heading',{name:'รถหลัก'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'ออกจากระบบทุกอุปกรณ์'})).toHaveCount(0);
 });

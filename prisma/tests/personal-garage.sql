@@ -1,6 +1,11 @@
 BEGIN;
 INSERT INTO auth.users(id) VALUES('00000000-0000-4000-8000-000000000011'),('00000000-0000-4000-8000-000000000012');
 INSERT INTO auth.sessions(id,user_id) VALUES('10000000-0000-4000-8000-000000000011','00000000-0000-4000-8000-000000000011'),('10000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000012');
+
+INSERT INTO scc."VehicleMake"(id,code,name,status,"updatedAt") VALUES('30000000-0000-4000-8000-000000000011','ci-make','CI Make','ACTIVE',now()),('30000000-0000-4000-8000-000000000012','ci-make2','CI Other','ACTIVE',now());
+INSERT INTO scc."VehicleModel"(id,"makeId",code,name,status,"updatedAt") VALUES('31000000-0000-4000-8000-000000000011','30000000-0000-4000-8000-000000000011','ci-model','CI Model','ACTIVE',now());
+INSERT INTO scc."EvidenceSource"(id,title,reference,"observedAt","reviewStatus","updatedAt") VALUES('32000000-0000-4000-8000-000000000011','isolated fixture','urn:ci:fixture',now(),'VERIFIED',now());
+INSERT INTO scc."VehicleVariant"(id,"modelId",code,market,"yearFrom","yearTo","evidenceId",status,"updatedAt") VALUES('33000000-0000-4000-8000-000000000011','31000000-0000-4000-8000-000000000011','ci-variant','TH',2000,2010,'32000000-0000-4000-8000-000000000011','ACTIVE',now()),('33000000-0000-4000-8000-000000000012','31000000-0000-4000-8000-000000000011','ci-unverified','TH',2000,2010,NULL,'ACTIVE',now());
 SET LOCAL ROLE scc_app_login;
 DO $test$
 DECLARE a uuid:='00000000-0000-4000-8000-000000000011'; b uuid:='00000000-0000-4000-8000-000000000012'; sa uuid:='10000000-0000-4000-8000-000000000011'; sb uuid:='10000000-0000-4000-8000-000000000012'; v uuid:='20000000-0000-4000-8000-000000000011'; w uuid:='20000000-0000-4000-8000-000000000012'; d jsonb:='{"make":"Toyota","model":"Fortuner","modelYear":2008,"vehicleType":"CAR"}'; r jsonb; g uuid; pid uuid;
@@ -24,6 +29,23 @@ BEGIN
  IF scc.personal_garage(b,sb,'edit',v,d)->>'status'<>'denied' OR scc.personal_garage(b,sb,'create',v,d)->>'status'<>'denied' OR scc.personal_garage(b,sb,'select',v,NULL)->>'status'<>'denied' OR scc.personal_garage(b,sb,'archive',v,NULL)->>'status'<>'denied' THEN RAISE EXCEPTION 'foreign mutation'; END IF;
  IF scc.personal_garage(a,sb,'list',NULL,NULL)->>'status'<>'denied' THEN RAISE EXCEPTION 'foreign session'; END IF;
  IF scc.personal_garage(a,sa,'create',gen_random_uuid(),'{"nickname":"x","garageId":"x"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'client garage injection'; END IF;
+
+ r:=scc.personal_garage(a,sa,'list',NULL,NULL);
+ IF jsonb_array_length(r->'catalog'->'variants')<>1 THEN RAISE EXCEPTION 'catalog evidence selection'; END IF;
+ IF scc.personal_garage(a,sa,'edit',v,'{"makeId":"30000000-0000-4000-8000-000000000012","modelId":"31000000-0000-4000-8000-000000000011"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'cross make model'; END IF;
+ IF scc.personal_garage(a,sa,'edit',v,'{"makeId":"30000000-0000-4000-8000-000000000011","modelId":"31000000-0000-4000-8000-000000000011","variantId":"33000000-0000-4000-8000-000000000012"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'unverified variant'; END IF;
+ IF scc.personal_garage(a,sa,'edit',v,'{"makeId":"30000000-0000-4000-8000-000000000011","modelId":"31000000-0000-4000-8000-000000000011","variantId":"33000000-0000-4000-8000-000000000011","modelYear":2020}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'year mismatch'; END IF;
+ r:=scc.personal_garage(a,sa,'edit',v,'{"makeId":"30000000-0000-4000-8000-000000000011","modelId":"31000000-0000-4000-8000-000000000011","variantId":"33000000-0000-4000-8000-000000000011","modelYear":2008}');
+ IF r->>'status'<>'ready' OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'vehicles') x WHERE x->>'id'=v::text AND x->>'catalogVariant'='ci-variant') THEN RAISE EXCEPTION 'valid catalog selection'; END IF;
+ IF scc.personal_garage(a,sa,'edit',v,d)->>'status'<>'ready' THEN RAISE EXCEPTION 'manual fallback'; END IF;
+ r:=scc.personal_vehicle_identifiers(a,sa,v,'read',NULL);
+ IF r->>'status'<>'ready' OR r->>'registrationCiphertext' IS NOT NULL THEN RAISE EXCEPTION 'empty identifiers'; END IF;
+ IF scc.personal_vehicle_identifiers(a,sa,v,'write','{"registrationCiphertext":"plaintext","vinCiphertext":null,"keyVersion":"v1"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'plaintext accepted'; END IF;
+ r:=scc.personal_vehicle_identifiers(a,sa,v,'write','{"registrationCiphertext":"v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA.AAAA","vinCiphertext":null,"keyVersion":"v1"}');
+ IF r->>'status'<>'ready' OR r->>'registrationCiphertext' IS DISTINCT FROM 'v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA.AAAA' THEN RAISE EXCEPTION 'encrypted storage'; END IF;
+ IF scc.personal_vehicle_identifiers(b,sb,v,'read',NULL)->>'status'<>'denied' OR scc.personal_vehicle_identifiers(b,sb,v,'write','{"registrationCiphertext":null,"vinCiphertext":null,"keyVersion":"v1"}')->>'status'<>'denied' THEN RAISE EXCEPTION 'foreign private identifiers'; END IF;
+ IF scc.personal_garage(a,sa,'list',NULL,NULL)::text LIKE '%registrationCiphertext%' THEN RAISE EXCEPTION 'list private leak'; END IF;
+ BEGIN PERFORM id FROM scc."VehiclePrivateIdentifier"; RAISE EXCEPTION 'raw identifier access'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM id FROM scc."Vehicle";RAISE EXCEPTION 'raw vehicle access';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
 END $test$;
 RESET ROLE;
@@ -37,5 +59,6 @@ DELETE FROM auth.sessions WHERE id='10000000-0000-4000-8000-000000000011';
 SET LOCAL ROLE scc_app_login;
 DO $test$ BEGIN IF scc.personal_garage('00000000-0000-4000-8000-000000000011','10000000-0000-4000-8000-000000000011','list',NULL,NULL)->>'status'<>'denied' THEN RAISE EXCEPTION 'revoked session admitted'; END IF; END $test$;
 RESET ROLE;
+UPDATE scc."GarageMembership" SET status='REVOKED',"revokedAt"=now() WHERE "userId"=(SELECT id FROM scc."AppUser" WHERE "authSubject"='00000000-0000-4000-8000-000000000012');
 ROLLBACK;
 SELECT 'A02 isolated garage boundary PASS' AS evidence;

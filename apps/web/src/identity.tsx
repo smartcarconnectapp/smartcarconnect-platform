@@ -28,13 +28,14 @@ function connect(){
  })().catch(e=>{authPromise=undefined;throw e;});
  return authPromise;
 }
-export function IdentityPanel({profileOpen=false}:{profileOpen?:boolean}){
+export type GarageAccess={accountId:string;token:string};
+export function IdentityPanel({profileOpen=false,onGarageAccess}:{profileOpen?:boolean;onGarageAccess?:(access:GarageAccess|null)=>void}){
  const [phase,setPhase]=useState<Phase>('loading'),[config,setConfig]=useState<Config|null>(null),[linked,setLinked]=useState<Provider[]>([]),[notice,setNotice]=useState(callbackNotice),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
  const client=useRef<SupabaseClient|null>(null),version=useRef(0);
  useEffect(()=>{
   let active=true;let unsubscribe:(()=>void)|undefined;let controller:AbortController|undefined;
   function verify(session:Session|null){
-   const seq=++version.current;controller?.abort();setLinked([]);
+   const seq=++version.current;controller?.abort();setLinked([]);onGarageAccess?.(null);
    if(!active)return;
    if(!navigator.onLine){setPhase('offline');return;}
    if(!session){setPhase('guest');return;}
@@ -44,11 +45,11 @@ export function IdentityPanel({profileOpen=false}:{profileOpen?:boolean}){
     if(!r.ok){setPhase(r.status===401?'guest':'unavailable');if(r.status===401)setNotice('เซสชันไม่ผ่านการตรวจสอบ กรุณาเข้าสู่ระบบอีกครั้ง');return;}
     const j=await r.json();
     if(!active||seq!==version.current)return;
-    if(j.status!=='active'||!Array.isArray(j.providers)){setPhase('unavailable');return;}
-    setLinked(j.providers.filter((p:unknown)=>choices.some(x=>x.id===p)));setPhase('verified');
+    if(j.status!=='active'||typeof j.accountId!=='string'||!Array.isArray(j.providers)){setPhase('unavailable');return;}
+    setLinked(j.providers.filter((p:unknown)=>choices.some(x=>x.id===p)));setPhase('verified');onGarageAccess?.({accountId:j.accountId,token:session.access_token});
    }).catch(()=>{if(active&&seq===version.current)setPhase(navigator.onLine?'unavailable':'offline');});
   }
-  const offline=()=>{++version.current;controller?.abort();setLinked([]);setPhase('offline');};
+  const offline=()=>{++version.current;controller?.abort();setLinked([]);onGarageAccess?.(null);setPhase('offline');};
   const online=()=>setRetry(n=>n+1);
   window.addEventListener('offline',offline);window.addEventListener('online',online);
   if(navigator.onLine){setPhase('loading');void connect().then(({client:c,config:cfg})=>{
@@ -57,7 +58,7 @@ export function IdentityPanel({profileOpen=false}:{profileOpen?:boolean}){
    unsubscribe=()=>data.subscription.unsubscribe();
   }).catch(()=>{if(active)setPhase(navigator.onLine?'unavailable':'offline');});}else offline();
   return()=>{active=false;++version.current;controller?.abort();unsubscribe?.();window.removeEventListener('offline',offline);window.removeEventListener('online',online);};
- },[retry]);
+ },[retry,onGarageAccess]);
  async function login(p:Provider,link=false){
   if(!client.current||!navigator.onLine||!config?.providers.includes(p)||busy||(link&&(phase!=='verified'||!config.manualLinking||!profileOpen)))return;
   setBusy(true);setNotice('');
@@ -77,7 +78,7 @@ export function IdentityPanel({profileOpen=false}:{profileOpen?:boolean}){
  async function logout(){
   if(phase!=='verified'||!client.current||busy||!navigator.onLine||!profileOpen)return;
   setBusy(true);setNotice('');
-  try{const {error}=await client.current.auth.signOut({scope:'global'});if(error)throw error;setLinked([]);setPhase('guest');}
+  try{const {error}=await client.current.auth.signOut({scope:'global'});if(error)throw error;setLinked([]);onGarageAccess?.(null);setPhase('guest');}
   catch{setNotice('ยังไม่สามารถยืนยันการออกจากระบบได้ กรุณาลองใหม่');}
   finally{setBusy(false);}
  }

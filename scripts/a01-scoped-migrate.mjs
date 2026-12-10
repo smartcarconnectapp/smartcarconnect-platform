@@ -13,12 +13,28 @@ const temp=mkdtempSync(join(tmpdir(),'scc-a01-'));
 
 const clean={...process.env};for(const k of ['SCC_DEV_ADMIN_URL','SCC_DEV_MIGRATION_URL','SCC_DEV_CA_PEM','GH_TOKEN','MIGRATION_DATABASE_URL','DATABASE_URL'])delete clean[k];
 let ca;
+function classifyFailure(cmd,stderr){
+ const s=String(stderr??'');
+ if(/password authentication failed|invalid password|SCRAM.*(?:failed|error)/i.test(s))return 'AUTHENTICATION_REJECTED';
+ if(/tenant or user not found|user not found|role .* does not exist/i.test(s))return 'POOLER_IDENTITY_NOT_FOUND';
+ if(/not permitted to log in|not allowed to log in|password.*expired/i.test(s))return 'LOGIN_NOT_PERMITTED';
+ if(/certificate|SSL error|TLS error|server does not support SSL/i.test(s))return 'TLS_VERIFICATION_FAILED';
+ if(/timeout expired|timed out|timeout|connection refused|network is unreachable|no route to host/i.test(s))return 'CONNECTION_UNAVAILABLE';
+ if(/could not translate host|name or service not known/i.test(s))return 'DNS_UNAVAILABLE';
+ if(/permission denied|insufficient privilege/i.test(s))return 'DATABASE_PERMISSION_DENIED';
+ if(/P1000/.test(s))return 'AUTHENTICATION_REJECTED';
+ if(/P1001|P1002/.test(s))return 'CONNECTION_UNAVAILABLE';
+ if(/P1011/.test(s))return 'TLS_VERIFICATION_FAILED';
+ return cmd==='psql'?'UNCLASSIFIED_PSQL_FAILURE':'UNCLASSIFIED_TOOL_FAILURE';
+}
+// Synthetic diagnostic cases contain no credentials. Never emit raw hosted stderr.
+for(const [sample,category] of [['FATAL: password authentication failed','AUTHENTICATION_REJECTED'],['FATAL: Tenant or user not found','POOLER_IDENTITY_NOT_FOUND'],['certificate verify failed','TLS_VERIFICATION_FAILED'],['connection timed out','CONNECTION_UNAVAILABLE'],['permission denied','DATABASE_PERMISSION_DENIED'],['unexpected text','UNCLASSIFIED_PSQL_FAILURE']])assert.equal(classifyFailure('psql',sample),category);
 function run(cmd,args,env=clean,input='',allow=false){
  const p=spawnSync(cmd,args,{env,input,encoding:'utf8',maxBuffer:4*1024*1024});
  if(p.error)throw Error(cmd+' could not execute');
- if(p.status!==0&&!allow){console.error(cmd+' exited '+p.status);if(!hosted)console.error(p.stderr);throw Error(cmd+' failed');}return p;
+ if(p.status!==0&&!allow){console.error(cmd+' exited '+p.status);if(!hosted)console.error(p.stderr);else console.error('SCC_SAFE_DIAGNOSTIC='+classifyFailure(cmd,p.stderr));throw Error(cmd+' failed');}return p;
 }
-function pgEnv(u){return {...clean,PGHOST:u.hostname,PGPORT:u.port||'5432',PGDATABASE:u.pathname.slice(1),PGUSER:decodeURIComponent(u.username),PGPASSWORD:decodeURIComponent(u.password),PGSSLMODE:hosted?'verify-full':'disable',...(hosted?{PGSSLROOTCERT:ca}:{})};}
+function pgEnv(u){return {...clean,PGHOST:u.hostname,PGPORT:u.port||'5432',PGDATABASE:u.pathname.slice(1),PGUSER:decodeURIComponent(u.username),PGPASSWORD:decodeURIComponent(u.password),PGCONNECT_TIMEOUT:'10',PGSSLMODE:hosted?'verify-full':'disable',...(hosted?{PGSSLROOTCERT:ca}:{})};}
 function query(u,sql,allow=false){return run('psql',['-X','-qAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=terse'],pgEnv(u),sql,allow);}
 function scalar(u,sql){return query(u,sql).stdout.trim();}
 function history(u){return scalar(u,"SELECT migration_name||'|'||checksum FROM scc_migration._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name;").split('\n');}
@@ -59,7 +75,7 @@ try{
  if(hosted){
   await checkSource();assert(!process.env.SCC_DEV_ADMIN_URL,'admin credential must not be provided');
   assert(process.env.SCC_DEV_MIGRATION_URL&&process.env.SCC_DEV_CA_PEM,'scoped delivery secrets required');
-  m=new URL(process.env.SCC_DEV_MIGRATION_URL);
+  try{m=new URL(process.env.SCC_DEV_MIGRATION_URL);}catch{throw Error('SCC_SAFE_DIAGNOSTIC=INVALID_MIGRATION_URL');}
   assert(['postgres:','postgresql:'].includes(m.protocol)&&m.hostname==='aws-0-ap-southeast-2.pooler.supabase.com'&&m.port==='5432'&&m.pathname==='/postgres'&&decodeURIComponent(m.username)==='scc_migration_login.'+ref&&m.password&&!m.search&&!m.hash,'wrong DEV migration endpoint');
   console.log('::add-mask::'+decodeURIComponent(m.password));
   ca=join(temp,'ca.pem');new X509Certificate(process.env.SCC_DEV_CA_PEM);writeFileSync(ca,process.env.SCC_DEV_CA_PEM,{mode:0o600});

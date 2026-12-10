@@ -6,7 +6,7 @@ const transient=new Set([5,6,7,18,28,52,55,56,92]);
 const retryStatus=new Set([408,429,500,502,503,504]);
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function getJson(path,{runner=spawnSync,delay=pause,token=process.env.GH_TOKEN}={}){
- assert(typeof token==='string'&&/^[a-zA-Z0-9_]+$/.test(token),'GitHub token missing or invalid');
+ assert(typeof token==='string'&&token.length>0&&!/[^\x21-\x7e]/.test(token),'GitHub token missing or unsafe header characters');
  assert(/^\/(branches\/main|pulls\/7|actions\/runs\/\d+|actions\/runs\?event=push&head_sha=[a-f0-9]{40})$/.test(path),'unapproved read endpoint');
  const env={...process.env};for(const k of ['GH_TOKEN','GITHUB_TOKEN','SCC_DEV_ADMIN_URL','SCC_DEV_CA_PEM','DATABASE_URL','MIGRATION_DATABASE_URL'])delete env[k];
  for(let attempt=1;attempt<=3;attempt++){
@@ -53,7 +53,9 @@ async function selfTest(){
  calls=0;await assert.rejects(getJson('/branches/main',{...opts,runner:()=>{calls++;return {status:0,stdout:'{}\n403'};}}),/HTTP 403/);assert.equal(calls,1);
  calls=0;await assert.rejects(getJson('/branches/main',{...opts,runner:()=>{calls++;return {status:56};}}),/three attempts/);assert.equal(calls,3);
  calls=0;await assert.rejects(getJson('/branches/main',{...opts,runner:()=>{calls++;return {status:60};}}),/curl exit 60/);assert.equal(calls,1);
- console.log('PASS bounded transient recovery, permanent denial, exhaustion and TLS rejection');
+ calls=0;await getJson('/branches/main',{...opts,token:'synthetic.jwt-like_token+part/==',runner:(_cmd,_args,options)=>{calls++;assert(options.input.startsWith('Authorization: Bearer synthetic.jwt-like_token+part/==\n'));return {status:0,stdout:'{}\n200'};}});assert.equal(calls,1);
+ for(const token of ['', 'invalid\nX-Injected:yes','invalid\r','invalid token','invalid\t']){calls=0;await assert.rejects(getJson('/branches/main',{...opts,token,runner:()=>{calls++;throw Error('must not execute');}}),/unsafe header characters/);assert.equal(calls,0);}
+ console.log('PASS bounded transient recovery, permanent denial, exhaustion, TLS rejection, opaque token and header safety');
 }
 if(process.argv[2]==='--self-test')await selfTest();
 if(process.argv[2]==='--source')await checkSource();

@@ -1,9 +1,11 @@
 import pg from 'pg';
 const { Pool } = pg;
 export type DatabaseHealth = {status:'ready'|'unavailable'|'unconfigured'};
+export type AccountIdentity={status:'active';accountId:string;locale:string;timezone:string}|{status:'denied'|'unavailable'};
+export type AccountRequest={status:'queued';requestId:string}|{status:'denied'|'unavailable'};
 export function createDatabase(env: NodeJS.ProcessEnv) {
   const url=env.DATABASE_URL;
-  if (!url) return {health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),close:async()=>{}};
+  if (!url) return {health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),close:async()=>{}};
   const parsed=new URL(url);
   if (!['postgres:','postgresql:'].includes(parsed.protocol)) throw new Error('Invalid database protocol');
   if (env.SCC_ENV==='dev') {
@@ -15,5 +17,17 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
   return {health:async():Promise<DatabaseHealth>=>{
     try {const r=await pool.query('SELECT 1 AS ok');return {status:r.rows[0]?.ok===1?'ready':'unavailable'};}
     catch {return {status:'unavailable'};}
+  },
+  establishIdentity:async(subject:string,session:string):Promise<AccountIdentity>=>{
+   try{const {rows}=await pool.query('SELECT scc.identity_admit($1::uuid,$2::uuid) AS result',[subject,session]);const r=rows[0]?.result;
+    if(r?.status==='active'&&typeof r.accountId==='string'&&typeof r.locale==='string'&&typeof r.timezone==='string')return {status:'active',accountId:r.accountId,locale:r.locale,timezone:r.timezone};
+    return {status:r?.status==='denied'?'denied':'unavailable'};
+   }catch{return {status:'unavailable'};}
+  },
+  requestAccountControl:async(subject:string,session:string,kind:'export'|'delete'):Promise<AccountRequest>=>{
+   try{const {rows}=await pool.query('SELECT scc.identity_account_request($1::uuid,$2::uuid,$3::text) AS result',[subject,session,kind]);const r=rows[0]?.result;
+    if(r?.status==='queued'&&typeof r.requestId==='string')return {status:'queued',requestId:r.requestId};
+    return {status:r?.status==='denied'?'denied':'unavailable'};
+   }catch{return {status:'unavailable'};}
   },close:async()=>{await pool.end();}};
 }

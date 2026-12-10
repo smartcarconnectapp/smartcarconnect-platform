@@ -28,12 +28,12 @@ export function IdentityPanel(){
    if(!navigator.onLine){setPhase('offline');return;}
    if(!session){setPhase('guest');return;}
    setPhase('verifying');controller=new AbortController();
-   void fetch('/api/identity/verify',{headers:{Authorization:'Bearer '+session.access_token},cache:'no-store',signal:controller.signal}).then(async r=>{
+   void fetch('/api/identity/session',{method:'POST',headers:{Authorization:'Bearer '+session.access_token},cache:'no-store',signal:controller.signal}).then(async r=>{
     if(!active||seq!==version.current)return;
     if(!r.ok){setPhase(r.status===401?'guest':'unavailable');if(r.status===401)setNotice('เซสชันไม่ผ่านการตรวจสอบ กรุณาเข้าสู่ระบบอีกครั้ง');return;}
     const j=await r.json();
     if(!active||seq!==version.current)return;
-    if(j.status!=='provider_verified'||!Array.isArray(j.providers)){setPhase('unavailable');return;}
+    if(j.status!=='active'||!Array.isArray(j.providers)){setPhase('unavailable');return;}
     setLinked(j.providers.filter((p:unknown)=>choices.some(x=>x.id===p)));setPhase('verified');
    }).catch(()=>{if(active&&seq===version.current)setPhase(navigator.onLine?'unavailable':'offline');});
   }
@@ -51,6 +51,12 @@ export function IdentityPanel(){
   if(!client.current||!navigator.onLine||!config?.providers.includes(p)||busy)return;
   setBusy(true);setNotice('');
   try{
+   if(link){
+    const {data}=await client.current.auth.getSession();
+    if(!data.session)throw new Error('session required');
+    const check=await fetch('/api/identity/session',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'});
+    if(!check.ok)throw new Error('identity required');
+   }
    const options={redirectTo:window.location.origin+'/'};
    const r=link?await client.current.auth.linkIdentity({provider:p,options}):await client.current.auth.signInWithOAuth({provider:p,options});
    if(r.error)throw r.error;
@@ -64,17 +70,29 @@ export function IdentityPanel(){
   catch{setNotice('ยังไม่สามารถยืนยันการออกจากระบบได้ กรุณาลองใหม่');}
   finally{setBusy(false);}
  }
+ async function requestAccount(kind:'export'|'delete'){
+  if(phase!=='verified'||!client.current||busy||!navigator.onLine)return;
+  if(kind==='delete'&&!window.confirm('ส่งคำขอลบบัญชีและข้อมูลส่วนตัวหรือไม่? การส่งคำขอยังไม่ลบข้อมูลทันที'))return;
+  setBusy(true);setNotice('');
+  try{
+   const {data}=await client.current.auth.getSession();if(!data.session)throw new Error('session required');
+   const r=await fetch('/api/identity/requests/'+kind,{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'});
+   if(r.status!==202||(await r.json()).status!=='queued')throw new Error('request rejected');
+   setNotice(kind==='delete'?'บันทึกคำขอลบบัญชีแล้ว ยังไม่ได้ลบข้อมูล':'บันทึกคำขอรับข้อมูลแล้ว ยังไม่ได้สร้างไฟล์ส่งออก');
+  }catch{setNotice('ยังไม่สามารถบันทึกคำขอได้ กรุณาลองใหม่');}finally{setBusy(false);}
+ }
  const ready=phase==='guest';
  return <section aria-label="บัญชี SmartCarConnect" className="rounded-2xl border border-border bg-surface p-5 space-y-3">
   <h2 className="text-lg font-semibold">บัญชี SmartCarConnect</h2>
-  <p className="text-sm text-muted-foreground">{phase==='verified'?'ยืนยันตัวตนกับผู้ให้บริการแล้ว · ยังไม่เปิดการบันทึกข้อมูลรถ':phase==='offline'?'ออฟไลน์ — สำรวจหน้าแอปได้ แต่ยังยืนยันบัญชีไม่ได้':phase==='verifying'?'กำลังตรวจสอบตัวตน':phase==='loading'?'กำลังเตรียมระบบสมาชิก':phase==='unavailable'?'ระบบสมาชิกยังไม่พร้อม กรุณาลองใหม่':'เข้าสู่ระบบได้โดยไม่ต้องสร้างรหัสผ่านใหม่'}</p>
+  <p className="text-sm text-muted-foreground">{phase==='verified'?'เข้าสู่ระบบแล้ว · ยังไม่เปิดการบันทึกข้อมูลรถ':phase==='offline'?'ออฟไลน์ — สำรวจหน้าแอปได้ แต่ยังยืนยันบัญชีไม่ได้':phase==='verifying'?'กำลังตรวจสอบตัวตน':phase==='loading'?'กำลังเตรียมระบบสมาชิก':phase==='unavailable'?'ระบบสมาชิกยังไม่พร้อม กรุณาลองใหม่':'เข้าสู่ระบบได้โดยไม่ต้องสร้างรหัสผ่านใหม่'}</p>
   {phase==='verified'?<>
    <p className="text-sm">บัญชีที่เชื่อมต่อ: {choices.filter(x=>linked.includes(x.id)).map(x=>x.name).join(', ')}</p>
    {config?.manualLinking&&choices.filter(x=>config.providers.includes(x.id)&&!linked.includes(x.id)).map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={busy} onClick={()=>void login(x.id,true)}>เชื่อมบัญชี {x.name}</Button>)}
    <Button className="w-full" disabled={busy} onClick={()=>void logout()}>ออกจากระบบทุกอุปกรณ์</Button>
+   <div className="flex flex-wrap gap-4 pt-2 text-sm"><button type="button" disabled={busy} className="text-action-ink underline" onClick={()=>void requestAccount('export')}>ขอรับข้อมูลบัญชี</button><button type="button" disabled={busy} className="text-error underline" onClick={()=>void requestAccount('delete')}>ส่งคำขอลบบัญชี</button></div>
   </>:<>
    {choices.map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={!ready||busy||!config?.providers.includes(x.id)} onClick={()=>void login(x.id)}>เข้าสู่ระบบด้วย {x.name}</Button>)}
-   <p className="text-xs text-muted-foreground">สำรวจแอปแบบผู้เยี่ยมชมได้โดยไม่ต้องสมัคร ยังไม่บันทึกข้อมูลส่วนตัว</p>
+   <p className="text-xs text-muted-foreground">สำรวจแอปแบบผู้เยี่ยมชมได้โดยไม่ต้องสมัคร ยังไม่บันทึกข้อมูลส่วนตัว</p><p className="text-xs text-muted-foreground">หากเข้าใช้ไม่ได้ ให้กู้คืนบัญชีที่ผู้ให้บริการเดิม หรือใช้บัญชีที่เคยเชื่อมไว้</p>
   </>}
   {(phase==='unavailable'||phase==='guest')&&<button type="button" className="text-sm font-medium text-action-ink underline" onClick={()=>setRetry(n=>n+1)}>ตรวจสอบระบบสมาชิกอีกครั้ง</button>}
   {notice&&<p className="text-sm text-muted-foreground" aria-live="polite">{notice}</p>}

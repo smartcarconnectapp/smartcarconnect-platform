@@ -30,14 +30,25 @@ test('verified provider identity has subject and session, not mutable metadata o
  for(const altered of [{...user,id:session},{...user,is_anonymous:true},{...user,identities:[{provider:'email'}]}])assert.equal((await createIdentity(env,async()=>result(altered)).verify('Bearer '+t)).kind,'unauthorized');
  assert.equal((await createIdentity(env,async()=>{throw new Error('fixture outage')}).verify('Bearer '+t)).kind,'unavailable');
 });
-test('HTTP does not expose subject, token, metadata or cached identity; no authorization implied',async()=>{
- const api=createApi({health:async()=>({status:'ready'})},'fixture',createIdentity(env,async()=>result(user)));
+test('HTTP requires provider verification AND current database admission',async()=>{
+ let admitted='active';let called=0;
+ const db={health:async()=>({status:'ready'}),establishIdentity:async(s,ss)=>{
+  assert.equal(s,subject);assert.equal(ss,session);called++;
+  return admitted==='active'?{status:'active',accountId:'account-fixture',locale:'th-TH',timezone:'Asia/Bangkok'}:{status:admitted};
+ },requestAccountControl:async(s,ss,k)=>{assert.equal(s,subject);assert.equal(ss,session);assert.equal(k,'delete');return {status:'queued',requestId:'request-fixture'};}};
+ const api=createApi(db,'fixture',createIdentity(env,async()=>result(user)));
  await new Promise(r=>api.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+api.address().port;
+ const send=(path='/api/identity/session',t=token())=>fetch(base+path,{method:'POST',headers:{Authorization:'Bearer '+t}});
  try{
-  assert.equal((await fetch(base+'/api/identity/verify')).status,401);
-  const verified=await fetch(base+'/api/identity/verify',{headers:{Authorization:'Bearer '+token()}});
-  assert.equal(verified.status,200);assert.equal(verified.headers.get('cache-control'),'no-store');
-  assert.deepEqual(await verified.json(),{status:'provider_verified',providers:['google']});
+  assert.equal((await fetch(base+'/api/identity/session')).status,405);
+  assert.equal((await fetch(base+'/api/identity/session',{method:'POST'})).status,401);
+  assert.equal(called,0);
+  const verified=await send();assert.equal(verified.status,200);assert.equal(verified.headers.get('cache-control'),'no-store');
+  assert.deepEqual(await verified.json(),{status:'active',accountId:'account-fixture',locale:'th-TH',timezone:'Asia/Bangkok',providers:['google']});
+  admitted='denied';assert.equal((await send()).status,401);
+  admitted='unavailable';assert.equal((await send()).status,503);
+  assert.equal((await fetch(base+'/api/identity/session',{method:'POST',headers:{Authorization:'Bearer '+token()},body:'{}'})).status,400);
+  const q=await send('/api/identity/requests/delete');assert.equal(q.status,202);assert.deepEqual(await q.json(),{status:'queued',requestId:'request-fixture'});
   assert.equal((await fetch(base+'/api/vehicles',{headers:{Authorization:'Bearer '+token()}})).status,404);
  }finally{await new Promise(r=>api.close(r));}
 });

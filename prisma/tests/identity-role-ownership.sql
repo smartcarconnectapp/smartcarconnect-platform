@@ -24,3 +24,17 @@ ALTER TABLE scc."VehicleVariant" OWNER TO scc_migration_login;
 ALTER TABLE scc."Engine" OWNER TO scc_migration_login;
 ALTER TABLE scc."EvidenceSource" OWNER TO scc_migration_login;
 ALTER FUNCTION scc.personal_vehicle_identifiers(uuid,uuid,uuid,text,jsonb) OWNER TO scc_migration_login;
+
+-- A03: exercise the same non-BYPASSRLS migration owner as actual DEV.
+ALTER TABLE scc."OdometerRecord" OWNER TO scc_migration_login;
+ALTER TABLE scc."UsageEstimate" OWNER TO scc_migration_login;
+ALTER TABLE scc."ExpenseCategory" OWNER TO scc_migration_login;
+ALTER TABLE scc."Expense" OWNER TO scc_migration_login;
+ALTER TABLE scc."FuelRecord" OWNER TO scc_migration_login;
+ALTER TABLE scc."ChargingRecord" OWNER TO scc_migration_login;
+ALTER TABLE scc."ServiceExpenseLink" OWNER TO scc_migration_login;
+ALTER TABLE scc."VehicleComplianceExpense" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.assert_expense_detail(uuid) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.check_expense_parent() OWNER TO scc_migration_login;
+ALTER FUNCTION scc.check_expense_child() OWNER TO scc_migration_login;
+ALTER FUNCTION scc.personal_usage(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;

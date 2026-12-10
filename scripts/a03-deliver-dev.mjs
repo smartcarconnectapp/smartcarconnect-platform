@@ -71,6 +71,14 @@ try{
  const protectedTables=['AppUser','UserPreference','Garage','GarageMembership','Vehicle','VehicleOwnershipPeriod','VehiclePrivateIdentifier'];
  // Compare digests inside the isolated process; never emit row contents or digests.
  function snapshot(){return protectedTables.map(t=>scalar(admin,'SELECT md5(coalesce(string_agg(to_jsonb(x)::text,\'\' ORDER BY id),\'\')) FROM scc."'+t+'" x'));}
+ if(!hosted){
+  const subject='00000000-0000-4000-8000-000000000071',session='10000000-0000-4000-8000-000000000071',vehicle='20000000-0000-4000-8000-000000000071';
+  query(admin,"INSERT INTO auth.users(id) VALUES('"+subject+"'); INSERT INTO auth.sessions(id,user_id) VALUES('"+session+"','"+subject+"');");
+  assert.equal(scalar(admin,"SET ROLE scc_app_login; SELECT scc.identity_admit('"+subject+"','"+session+"')->>'status';"),'active');
+  assert.equal(scalar(admin,"SET ROLE scc_app_login; SELECT scc.personal_garage('"+subject+"','"+session+"','create','"+vehicle+"',jsonb_build_object('nickname','migration-preservation fixture'))->>'status';"),'ready');
+  assert.equal(scalar(admin,"SET ROLE scc_app_login; SELECT scc.personal_vehicle_identifiers('"+subject+"','"+session+"','"+vehicle+"','write',jsonb_build_object('registrationCiphertext','v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA.AAAA','vinCiphertext',NULL,'keyVersion','v1'))->>'status';"),'ready');
+  assert.equal(scalar(admin,'SELECT count(*) FROM scc."VehiclePrivateIdentifier"'),'1');
+ }
  const preserved=snapshot();
  const identities=hosted?scalar(admin,'SELECT count(*) FROM auth.identities'):null;
  function usageCount(){return scalar(admin,'SELECT (SELECT count(*) FROM scc."OdometerRecord")+(SELECT count(*) FROM scc."UsageEstimate")+(SELECT count(*) FROM scc."Expense")+(SELECT count(*) FROM scc."FuelRecord")+(SELECT count(*) FROM scc."ChargingRecord")');}

@@ -81,8 +81,8 @@ try{
  assert.equal(scalar(admin,"SELECT (has_function_privilege('scc_migration_login','scc_auth_private.is_live_session(uuid,uuid)','EXECUTE') AND NOT has_function_privilege('scc_app_login','scc_auth_private.is_live_session(uuid,uuid)','EXECUTE'))::int"),'1');
  assert.equal(scalar(admin,"SELECT count(*) FROM pg_stat_activity WHERE usename='scc_migration_login'"),'0');
  const protectedTables=['AppUser','UserPreference','Garage','GarageMembership','Vehicle','VehicleOwnershipPeriod','VehiclePrivateIdentifier','OdometerRecord','UsageEstimate','Expense','FuelRecord','ChargingRecord','ServiceExpenseLink','VehicleComplianceExpense','ExpenseCostBreakdown'];
- function snapshot(){return protectedTables.map(t=>scalar(admin,'SELECT md5(coalesce(string_agg(to_jsonb(x)::text,\\'\\' ORDER BY id),\\'\\')) FROM scc."'+t+'" x'));}
- function categorySnapshot(){return scalar(admin,"SELECT md5(coalesce(string_agg(to_jsonb(c)::text,'' ORDER BY id),'')) FROM scc.\\\"ExpenseCategory\\\" c WHERE code IN ('FUEL','CHARGING')");}
+ function snapshot(){return protectedTables.map(t=>scalar(admin,`SELECT md5(coalesce(string_agg(to_jsonb(x)::text,'' ORDER BY id),'')) FROM scc."${t}" x`));}
+ function categorySnapshot(){return scalar(admin,`SELECT md5(coalesce(string_agg(to_jsonb(c)::text,'' ORDER BY id),'')) FROM scc."ExpenseCategory" c WHERE code IN ('FUEL','CHARGING')`);}
  if(!hosted){
   const subject='00000000-0000-4000-8000-000000000071',session='10000000-0000-4000-8000-000000000071',vehicle='20000000-0000-4000-8000-000000000071';
   assert.equal(scalar(admin,"SET ROLE scc_app_login; SELECT scc.personal_usage('"+subject+"','"+session+"','"+vehicle+"',jsonb_build_object('action','fuel','requestId','30000000-0000-4000-8000-000000000071','occurredAt','2025-01-01T00:00:00Z','amount','1000','odometerKm','420000'))->>'status';"),'ready');

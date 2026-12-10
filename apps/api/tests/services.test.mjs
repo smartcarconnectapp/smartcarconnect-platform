@@ -11,7 +11,7 @@ test('service API identity, path, scope and status boundary',async()=>{
  assert.equal((await fetch(base+'/api/services/list',{method:'POST'})).status,401);assert.equal(calls,0);
  assert.equal((await post('/api/services/list',{action:'record'})).status,400);assert.equal(calls,0);
  assert.equal((await post('/api/services/list',{action:'list'},{accountId:'foreign'})).status,400);assert.equal(calls,0);
- assert.equal((await post('/api/services/list',{action:'list',period:'2025',scope:'all'})).status,200);
+ assert.equal((await post('/api/services/list',{action:'list'})).status,200);
  assert.equal((await post('/api/services/record',{action:'record'})).status,200);
  status='denied';assert.equal((await post('/api/services/list',{action:'list'})).status,403);
  status='unavailable';assert.equal((await post('/api/services/list',{action:'list'})).status,503);

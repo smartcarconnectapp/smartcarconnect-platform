@@ -2,11 +2,11 @@ import {createServer} from 'node:http';
 import type {Identity} from './identity.js';
 import type {AccountIdentity,AccountRequest,DatabaseHealth,GarageAction,GarageResult,IdentifierResult,UsageResult,ExpenseResult,ServiceResult} from './database.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-async function readGarageBody(req:import('node:http').IncomingMessage):Promise<{vehicleId:string;details:unknown}|null>{
+async function readGarageBody(req:import('node:http').IncomingMessage,maxBytes=8192):Promise<{vehicleId:string;details:unknown}|null>{
  try{
   if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']??''))return null;
   const chunks:Buffer[]=[];let size=0;
-  for await(const chunk of req){const b=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);size+=b.length;if(size>8192)return null;chunks.push(b);}
+  for await(const chunk of req){const b=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);size+=b.length;if(size>maxBytes)return null;chunks.push(b);}
   const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));
   if(!data||Array.isArray(data)||typeof data!=='object'||Object.keys(data).some(k=>!['vehicleId','details'].includes(k))||typeof data.vehicleId!=='string'||!uuid.test(data.vehicleId))return null;
   return {vehicleId:data.vehicleId,details:data.details??null};
@@ -39,7 +39,7 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
     const verified=await identity?.verify(req.headers.authorization);
     if(!verified||verified.kind==='unavailable')return send(503,{error:'identity_unavailable'});
     if(verified.kind!=='verified')return send(401,{error:'identity_required'});
-    const body=await readGarageBody(req);
+    const body=await readGarageBody(req,65536);
     if(!body||!body.details||typeof body.details!=='object'||Array.isArray(body.details))return send(400,{error:'invalid_service'});
     if((body.details as Record<string,unknown>).action!==(path==='/api/services/list'?'list':'record'))return send(400,{error:'invalid_service'});
     const result=await db.personalServices?.(verified.subject,verified.sessionId,body.vehicleId,body.details);

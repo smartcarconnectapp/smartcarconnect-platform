@@ -5,9 +5,9 @@ import type {GarageAccess} from './identity';
 type Line={id:string;type:string;description:string;brand:string;code:string;quantity:string;unitCost:string};
 type Payment={id:string;mode:'new'|'existing';amount?:string;category?:string;paidAt?:string};
 type Warranty={lineId:string;startsOn:string;endsOn:string;terms:string;providerRef:string};
-type Entry={id:string;performedAt:string;workType:string;provider:string|null;summary:string|null;odometerKm:number|null;lines:Line[];payments:{id:string;amount:string;currency:string;category:string;paidAt:string}[];warranties:(Warranty&{id:string})[];tasks:string[]};
+type Entry={id:string;performedAt:string;workType:string;provider:string|null;paymentState:'UNKNOWN'|'NONE'|'RECORDED';summary:string|null;odometerKm:number|null;lines:Line[];payments:{id:string;amount:string;currency:string;category:string;paidAt:string}[];warranties:(Warranty&{id:string})[];tasks:string[]};
 type Snapshot={status:'ready';vehicleId:string;entries:Entry[];eligible:{id:string;amount:string;category:string;paidAt:string;note:string|null}[];tasks:{code:string;name:string}[];historyLimit:number};
-type Draft={id:string;when:string;work:string;provider:string;summary:string;km:string;amount:string;lines:Line[];payments:Payment[];warranties:Warranty[];tasks:string[]};
+type Draft={id:string;when:string;work:string;provider:string;summary:string;km:string;amount:string;noPayment:boolean;lines:Line[];payments:Payment[];warranties:Warranty[];tasks:string[]};
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
 const now=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date()).replace(' ','T');
 const date=(s:string)=>new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',dateStyle:'medium',timeStyle:'short'}).format(new Date(s));
@@ -38,12 +38,13 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  useEffect(()=>{if(seen.current!==refreshRevision&&!draft&&!busy){seen.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,busy]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  const update=(p:Partial<Draft>)=>{if(!pending.current)setDraft(d=>d?{...d,...p}:d);};
- const begin=()=>{setDraft({id:crypto.randomUUID(),when:now(),work:'',provider:'',summary:'',km:'',amount:'',lines:[],payments:[],warranties:[],tasks:[]});setError('');setNotice('');};
+ const begin=()=>{setDraft({id:crypto.randomUUID(),when:now(),work:'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:[]});setError('');setNotice('');};
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||locked.current)return;
   if(!pending.current){try{
    const paidAt=iso(draft.when);const payments=draft.payments.map(p=>p.mode==='existing'?{id:p.id,mode:p.mode}:{...p,paidAt:iso(p.paidAt||draft.when)});
+   if(draft.noPayment&&(draft.amount.trim()||payments.length)){setError('เลือกไม่มีค่าใช้จ่าย หรือระบุยอดจ่ายอย่างใดอย่างหนึ่ง');return;}
    if(draft.amount.trim())payments.unshift({id:draft.id,mode:'new',amount:draft.amount.trim(),category:'MAINTENANCE',paidAt});
-   pending.current={action:'record',requestId:draft.id,performedAt:paidAt,workType:draft.work.trim(),provider:draft.provider.trim()||null,summary:draft.summary.trim()||null,odometerKm:draft.km.trim()||null,lines:draft.lines.map(l=>({...l,brand:l.brand.trim()||null,code:l.code.trim()||null,quantity:l.quantity.trim()||null,unitCost:l.unitCost.trim()||null})),payments,warranties:draft.warranties.map(w=>Object.fromEntries(Object.entries(w).map(([k,v])=>[k,v.trim()||null]))),tasks:draft.tasks};
+   pending.current={action:'record',requestId:draft.id,performedAt:paidAt,workType:draft.work.trim(),provider:draft.provider.trim()||null,summary:draft.summary.trim()||null,odometerKm:draft.km.trim()||null,lines:draft.lines.map(l=>({...l,brand:l.brand.trim()||null,code:l.code.trim()||null,quantity:l.quantity.trim()||null,unitCost:l.unitCost.trim()||null})),payments,noPayment:String(draft.noPayment),warranties:draft.warranties.map(w=>Object.fromEntries(Object.entries(w).map(([k,v])=>[k,v.trim()||null]))),tasks:draft.tasks};
   }catch{setError('ตรวจสอบวันเวลา');return;}}
   if(await call(pending.current)){pending.current=null;setDraft(null);setNotice('บันทึกงานซ่อมบำรุงสำเร็จ');onSaved();}
  }
@@ -57,7 +58,8 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
     <label className="block">งานที่ทำ<input className={control} required maxLength={240} placeholder="เช่น เปลี่ยนน้ำมันเครื่อง" value={draft.work} onChange={e=>update({work:e.target.value})}/></label>
     <label className="block">วันเวลาที่ทำ (ประเทศไทย)<input type="datetime-local" className={control} required value={draft.when} onChange={e=>update({when:e.target.value})}/></label>
     <label className="block">ยอดจ่ายใหม่ (บาท)<input className={control} inputMode="decimal" value={draft.amount} onChange={e=>update({amount:e.target.value})}/></label>
-    <p className="text-xs text-muted-foreground">เว้นว่างเมื่อยังไม่ทราบยอดหรือไม่มีค่าใช้จ่ายที่ต้องบันทึก ไม่ใช่การยืนยันว่าจ่าย 0 บาท หากบันทึกค่าใช้จ่ายไว้แล้วให้เลือกเชื่อมรายการเดิมด้านล่างแทน</p>
+    <p className="text-xs text-muted-foreground">เว้นว่างเมื่อยังไม่ทราบยอด หากบันทึกค่าใช้จ่ายไว้แล้วให้เลือกเชื่อมรายการเดิมด้านล่างแทน</p>
+    <label className="flex gap-2 text-sm"><input type="checkbox" checked={draft.noPayment} onChange={e=>update({noPayment:e.target.checked})}/> ยืนยันว่าไม่มีค่าใช้จ่ายสำหรับงานนี้</label>
     <details><summary className="font-medium text-action-ink">รายละเอียดเพิ่มเติม / เชื่อมค่าใช้จ่ายเดิม</summary><div className="space-y-3 pt-3">
      <label className="block">อู่ / ศูนย์บริการ<input className={control} maxLength={240} value={draft.provider} onChange={e=>update({provider:e.target.value})}/></label>
      <label className="block">เลขไมล์จริง ณ วันที่ทำงาน<input className={control} inputMode="numeric" value={draft.km} onChange={e=>update({km:e.target.value})}/></label>
@@ -75,8 +77,8 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    <Button type="submit" className="w-full" disabled={busy}>{pending.current?'ตรวจสอบ / บันทึกรายการเดิม':'บันทึกงานซ่อมบำรุง'}</Button><Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>{if(pending.current&&!window.confirm('ผลยังไม่ยืนยัน กรุณาตรวจประวัติก่อนสร้างรายการใหม่ ต้องการออกหรือไม่'))return;pending.current=null;setDraft(null);}}>ยกเลิก</Button>
   </form>}
   <Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy||!!draft} onClick={()=>void call({action:'list'})}>อัปเดตประวัติซ่อมบำรุง</Button>
-  {data&&<><h3 className="font-semibold">ประวัติงานซ่อมบำรุง</h3>{data.entries.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีประวัติซ่อมบำรุง</p>:data.entries.map(s=><article key={s.id} className="rounded-xl border border-border p-3 space-y-2"><h4 className="font-semibold break-words">{s.workType}</h4><p className="text-sm text-muted-foreground">{date(s.performedAt)}{s.odometerKm!==null?' · '+s.odometerKm.toLocaleString('th-TH')+' กม.':''}</p>{s.provider&&<p>{s.provider}</p>}{s.summary&&<p className="text-sm">{s.summary}</p>}
-   <div className="text-sm"><b>ยอดจ่ายที่เชื่อมบัญชี</b>{s.payments.length?s.payments.map(p=><p key={p.id}>{p.category} · {money(p.amount)} {p.currency} · {date(p.paidAt)}</p>):<p>ยังไม่มีรายการจ่ายที่บันทึก</p>}</div>
+  {data&&<><h3 className="font-semibold">ประวัติงานซ่อมบำรุง</h3>{data.entries.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีประวัติซ่อมบำรุง</p>:data.entries.map(s=><article key={s.id} className="rounded-xl border border-border p-3 space-y-2"><h4 className="font-semibold break-words">{s.workType}</h4><p className="text-sm text-muted-foreground">{date(s.performedAt)}{s.odometerKm!==null?' · '+s.odometerKm.toLocaleString('th-TH')+' กม. (บันทึก ณ วันที่ทำงาน)':''}</p>{s.provider&&<p>{s.provider}</p>}{s.summary&&<p className="text-sm">{s.summary}</p>}
+   <div className="text-sm"><b>ยอดจ่ายที่เชื่อมบัญชี</b>{s.payments.length?s.payments.map(p=><p key={p.id}>{p.category} · {money(p.amount)} {p.currency} · {date(p.paidAt)}</p>):<p>{s.paymentState==='NONE'?'ไม่มีค่าใช้จ่าย (ผู้ใช้ยืนยัน)':'ยังไม่ทราบยอดจ่าย'}</p>}</div>
    {!!s.lines.length&&<details><summary>อะไหล่ / ค่าแรง</summary>{s.lines.map(l=><p className="text-sm" key={l.id}>{l.description} {l.brand??''} {l.code??''} {l.quantity?' · จำนวน '+l.quantity:''} {l.unitCost?' · '+money(l.unitCost)+' บาท/หน่วย':''}</p>)}</details>}
    {!!s.warranties.length&&<details><summary>การรับประกัน</summary>{s.warranties.map(w=><div className="text-sm" key={w.id}><p>{w.lineId?s.lines.find(l=>l.id===w.lineId)?.description:'งานทั้งหมด'}</p><p>{w.startsOn??'ไม่ระบุวันเริ่ม'} – {w.endsOn??'ไม่ระบุวันสิ้นสุด'}</p><p>{w.terms} {w.providerRef}</p></div>)}</details>}
    {!!s.tasks.length&&<p className="text-sm">งานที่ยืนยันแล้ว: {s.tasks.join(' · ')}</p>}

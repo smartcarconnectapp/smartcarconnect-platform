@@ -20,6 +20,8 @@ BEGIN
  IF scc.personal_expenses(a,sa,v,p||'{"requestId":"30000000-0000-4000-8000-000000000044","amount":"0.001"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'fractional satang';END IF;
  IF scc.personal_expenses(a,sa,v,'{"action":"list","period":"2025-13","scope":"all"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'invalid period';END IF;
  IF scc.personal_expenses(a,sa,v,'{"action":"list","period":"2025","scope":"all","garageId":"foreign"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'scope injection';END IF;
+ IF scc.personal_usage(a,sa,v,'{"action":"odometer","requestId":"30000000-0000-4000-8000-000000000045","occurredAt":"2025-01-31T16:59:00Z","odometerKm":"1000"}')->>'status'<>'ready' OR scc.personal_usage(a,sa,v,'{"action":"odometer","requestId":"30000000-0000-4000-8000-000000000046","occurredAt":"2025-02-01T02:00:00Z","odometerKm":"1100"}')->>'status'<>'ready' THEN RAISE EXCEPTION 'odometer fixture';END IF;
+ r:=scc.personal_expenses(a,sa,v,'{"action":"list","period":"2025","scope":"vehicle"}');IF (r->'cashPerKm'->>'cashPerKm')::numeric IS DISTINCT FROM 11.50 THEN RAISE EXCEPTION 'known cash interval %',r;END IF;
  IF scc.personal_garage(a,sa,'archive',w,NULL)->>'status'<>'ready' OR scc.personal_expenses(a,sa,w,p)->>'status'<>'denied' THEN RAISE EXCEPTION 'archived write';END IF;
 END $test$;
 RESET ROLE;

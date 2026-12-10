@@ -56,6 +56,18 @@ test('verified session keeps account controls out of home and accessible in prof
   }
   await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,latestActual:null,latestEstimate:null,odometer:[],estimates:[],energy:entries,metrics:null,historyLimit:100}});
  });
+ const expenseRows:Record<string,any[]>={};let firstExpenseResponseLost=true;let expenseRequestId:string|undefined;
+ await page.route('**/api/expenses/*',async route=>{
+  const {vehicleId,details}=route.request().postDataJSON();const rows=expenseRows[vehicleId]??(expenseRows[vehicleId]=[]);
+  if(details.action==='record'){
+   if(firstExpenseResponseLost){expenseRequestId=details.requestId;rows.push({id:expenseRequestId,vehicleId,vehicleName:'รถหลัก',occurredAt:details.occurredAt,amount:details.amount,currency:'THB',kind:'GENERAL',category:details.category,categoryName:'ล้างรถ',note:null});firstExpenseResponseLost=false;await route.fulfill({status:503,json:{error:'expenses_unavailable'}});return;}
+   expect(details.requestId).toBe(expenseRequestId);
+  }
+  const keys=details.scope==='all'?cars.map(v=>v.id):[vehicleId];
+  const entries=keys.flatMap(k=>[...(expenseRows[k]??[]),...(usageRows[k]??[]).map(e=>({id:e.id,vehicleId:k,vehicleName:'รถหลัก',occurredAt:e.occurredAt,amount:Number(e.amount).toFixed(2),currency:'THB',kind:e.kind,category:'FUEL',categoryName:'เชื้อเพลิง',note:null}))]);
+  const sum=entries.reduce((n,e)=>n+Math.round(Number(e.amount)*100),0);
+  await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,period:details.period,scope:details.scope,entries,totals:entries.length?[{currency:'THB',amount:(sum/100).toFixed(2),count:entries.length}]:[],byCategory:[],byVehicle:[],categories:[{code:'CAR_WASH',name:'ล้างรถ'},{code:'OTHER',name:'อื่น ๆ'}],count:entries.length,truncated:false,cashPerKm:null,economicTco:null}});
+ });
  await page.route('**/api/garage/identifiers/*',async r=>{if(r.request().url().endsWith('/write'))privateData=r.request().postDataJSON().details;await r.fulfill({json:{status:'ready',...privateData}});});
  await page.setViewportSize({width:390,height:844});
  const verified=page.waitForResponse(r=>r.url().endsWith('/api/identity/session')&&r.status()===200);
@@ -98,10 +110,23 @@ test('verified session keeps account controls out of home and accessible in prof
  await usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'}).click();
  await expect(usage.getByText('บันทึกการใช้งานสำเร็จ')).toBeVisible();
  await expect(usage.getByText('500.00 บาท')).toHaveCount(1);
+ const expenses=page.getByRole('region',{name:'บัญชีค่าใช้จ่ายรถ'});
+ await expect(expenses.getByText('500.00 บาท',{exact:true})).toHaveCount(2);
+ await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย'}).click();
+ await expenses.getByLabel('หมวดค่าใช้จ่าย').selectOption('CAR_WASH');
+ await expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)').fill('150.25');
+ await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย',exact:true}).click();
+ await expect(expenses.getByRole('alert')).toBeVisible();
+ await expenses.getByRole('button',{name:'ตรวจสอบ / บันทึกค่าใช้จ่ายเดิม'}).click();
+ await expect(expenses.getByText('650.25 บาท',{exact:true})).toBeVisible();
+ await expect(expenses.getByText('150.25 บาท',{exact:true})).toHaveCount(1);
+ const csv=page.waitForEvent('download');await expenses.getByRole('button',{name:'CSV'}).click();expect((await csv).suggestedFilename()).toMatch(/smartcarconnect-expenses-/);
  const second=page.locator('article').filter({has:page.getByRole('heading',{name:'รถคันที่สอง'})});
  await second.getByRole('button',{name:'เลือกรถ',exact:true}).click();
  await expect(usage.getByText('รถที่เลือก · รถคันที่สอง')).toBeVisible();
  await expect(usage.getByText('500.00 บาท')).toHaveCount(0);
+ await expect(expenses.getByText('ยังไม่มีค่าใช้จ่าย')).toBeVisible();
+ await expenses.getByLabel('ขอบเขต').selectOption('all');await expect(expenses.getByText('650.25 บาท',{exact:true})).toBeVisible();
  await primary.getByRole('button',{name:'เลือกรถ',exact:true}).click();
  await expect(usage.getByText('500.00 บาท')).toHaveCount(1);
  await primary.getByRole('button',{name:'ข้อมูลส่วนตัว'}).click();await page.getByLabel('ทะเบียนรถ').fill('TEST-123');await page.getByLabel('เลขตัวถัง / VIN').fill('TESTVIN123');

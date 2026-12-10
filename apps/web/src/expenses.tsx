@@ -11,8 +11,9 @@ const now=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',year:'num
 const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+b.padEnd(2,'0');};
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
 const csvText=(value:string)=>'"'+(/^[\s\uFEFF]*[=+\-@]/.test(value)||/^[\t\r\n]/.test(value)?"'"+value:value).replace(/"/g,'""')+'"';
-export function ExpensePanel({access,vehicleId,vehicleName}:{access:GarageAccess;vehicleId:string;vehicleName:string}){
+export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number}){
  const [month,setMonth]=useState(now().slice(0,7)),[yearMode,setYearMode]=useState(false),[scope,setScope]=useState<'vehicle'|'all'>('vehicle'),[data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const seenRevision=useRef(refreshRevision);
  const pending=useRef<Record<string,unknown>|null>(null),seq=useRef(0),lock=useRef(false),abort=useRef<AbortController|null>(null);
  const period=yearMode?month.slice(0,4):month;
  async function call(payload:Record<string,unknown>){
@@ -36,6 +37,7 @@ export function ExpensePanel({access,vehicleId,vehicleName}:{access:GarageAccess
  }
  useEffect(()=>{setData(null);setDraft(null);pending.current=null;void call({action:'list',period,scope});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.token,vehicleId,period,scope]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
+ useEffect(()=>{if(seenRevision.current!==refreshRevision&&!draft&&!busy){seenRevision.current=refreshRevision;void call({action:'list',period,scope});}},[refreshRevision,draft,busy,period,scope]);
  function begin(){if(!data||busy)return;setDraft({id:crypto.randomUUID(),category:data.categories.find(c=>c.code==='OTHER')?.code??'',amount:'',when:now(),note:''});setNotice('');setError('');}
  function edit(k:keyof Draft,v:string){if(!pending.current)setDraft(d=>d?{...d,[k]:v}:d);}
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current||!navigator.onLine){setError('กรุณาเชื่อมต่อก่อนบันทึก');return;}
@@ -64,11 +66,11 @@ export function ExpensePanel({access,vehicleId,vehicleName}:{access:GarageAccess
    <label className="text-sm">ช่วงเวลา<select className={control} value={yearMode?'year':'month'} disabled={busy||!!draft} onChange={e=>setYearMode(e.target.value==='year')}><option value="month">รายเดือน</option><option value="year">รายปี</option></select></label>
   </div>
   <label className="block text-sm">{yearMode?'ปี (ค.ศ.)':'เดือน'}<input className={control} type={yearMode?'number':'month'} min={yearMode?'1900':'1900-01'} max={yearMode?'2199':'2199-12'} value={yearMode?month.slice(0,4):month} disabled={busy||!!draft} onChange={e=>{const v=e.target.value;if(yearMode?/^\d{4}$/.test(v):/^\d{4}-\d{2}$/.test(v))setMonth(yearMode?v+month.slice(4):v);}}/></label>
-  {!data&&<Button disabled={busy} onClick={()=>void call({action:'list',period,scope})}>โหลดค่าใช้จ่าย</Button>}
+  <Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy||!!draft} onClick={()=>void call({action:'list',period,scope})}>อัปเดตค่าใช้จ่าย</Button>
   {data&&<><div className="rounded-xl bg-accent p-3"><p className="text-sm">ยอดจ่ายจริง (กระแสเงินสด)</p>{data.totals.length?data.totals.map(t=><p key={t.currency} className="text-xl font-bold">{money(t.amount)} {t.currency==='THB'?'บาท':t.currency}</p>):<p className="text-xl font-bold">0.00 บาท</p>}<p className="text-xs text-muted-foreground">{data.count} รายการ · เฉพาะรายการที่มีผล</p></div>
    <details open><summary className="font-medium text-action-ink">แยกตามหมวด</summary>{data.byCategory.map(t=><div key={t.code+t.currency} className="flex justify-between gap-2 py-2 border-b border-border text-sm"><span>{t.name}</span><b>{money(t.amount)} {t.currency}</b></div>)}</details>
    <details><summary className="font-medium text-action-ink">แยกตามรถ</summary>{data.byVehicle.map(t=><div key={t.vehicleId+t.currency} className="flex justify-between gap-2 py-2 text-sm"><span>{t.vehicleName}</span><b>{money(t.amount)} {t.currency}</b></div>)}</details>
-   <div className="rounded-xl border border-border p-3 text-sm"><p className="font-medium">ยอดจ่ายต่อกิโลเมตร</p>{data.cashPerKm?<><p className="font-bold">{money(data.cashPerKm.cashPerKm)} บาท/กม.</p><p>{date(data.cashPerKm.from)} – {date(data.cashPerKm.to)} · {data.cashPerKm.distanceKm} กม.</p></>:<p className="text-muted-foreground">ยังไม่มีช่วงเลขไมล์จริงที่เพียงพอ</p>}<p className="text-xs text-muted-foreground">ไม่ใช่ต้นทุนการครอบครอง (TCO) ยังไม่มีข้อมูลแยกเงินต้น ดอกเบี้ย และค่าเสื่อมเพียงพอ</p></div>
+   <div className="rounded-xl border border-border p-3 text-sm"><p className="font-medium">ยอดจ่ายที่บันทึกต่อกิโลเมตร</p>{data.cashPerKm?<><p className="font-bold">{money(data.cashPerKm.cashPerKm)} บาท/กม.</p><p>{date(data.cashPerKm.from)} – {date(data.cashPerKm.to)} · {data.cashPerKm.distanceKm} กม.</p></>:<p className="text-muted-foreground">ยังไม่มีช่วงเลขไมล์จริงที่เพียงพอ</p>}<p className="text-xs text-muted-foreground">ไม่ใช่ต้นทุนการครอบครอง (TCO) ยังไม่มีข้อมูลแยกเงินต้น ดอกเบี้ย และค่าเสื่อมเพียงพอ</p></div>
    <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">ประวัติค่าใช้จ่าย</h3><Button disabled={busy||data.truncated} onClick={download}><Download size={16}/> CSV</Button></div>
    {data.truncated&&<p role="status" className="text-sm">แสดงล่าสุด 2,000 รายการ ยอดสรุปรวมทั้งช่วง เลือกช่วงเดือนเพื่อส่งออกครบถ้วน</p>}
    {data.entries.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีค่าใช้จ่าย</p>:data.entries.map(e=><div key={e.id} className="rounded-xl border border-border p-3"><div className="flex justify-between gap-2"><span>{e.categoryName}</span><b>{money(e.amount)} {e.currency==='THB'?'บาท':e.currency}</b></div><p className="text-xs text-muted-foreground">{e.vehicleName} · {date(e.occurredAt)}</p>{e.note&&<p className="text-sm break-words">{e.note}</p>}</div>)}

@@ -1,0 +1,41 @@
+BEGIN;
+INSERT INTO auth.users(id) VALUES('00000000-0000-4000-8000-000000000011'),('00000000-0000-4000-8000-000000000012');
+INSERT INTO auth.sessions(id,user_id) VALUES('10000000-0000-4000-8000-000000000011','00000000-0000-4000-8000-000000000011'),('10000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000012');
+SET LOCAL ROLE scc_app_login;
+DO $test$
+DECLARE a uuid:='00000000-0000-4000-8000-000000000011'; b uuid:='00000000-0000-4000-8000-000000000012'; sa uuid:='10000000-0000-4000-8000-000000000011'; sb uuid:='10000000-0000-4000-8000-000000000012'; v uuid:='20000000-0000-4000-8000-000000000011'; w uuid:='20000000-0000-4000-8000-000000000012'; d jsonb:='{"make":"Toyota","model":"Fortuner","modelYear":2008,"vehicleType":"CAR"}'; r jsonb; g uuid; pid uuid;
+BEGIN
+ IF scc.identity_admit(a,sa)->>'status'<>'active' OR scc.identity_admit(b,sb)->>'status'<>'active' THEN RAISE EXCEPTION 'identity admission'; END IF;
+ r:=scc.personal_garage(a,sa,'list',NULL,NULL);
+ IF r->>'status'<>'ready' OR jsonb_array_length(r->'vehicles')<>0 THEN RAISE EXCEPTION 'empty list'; END IF;
+ r:=scc.personal_garage(a,sa,'create',v,d);
+ IF r->>'status'<>'ready' OR r->>'selectedVehicleId'<>v::text OR jsonb_array_length(r->'vehicles')<>1 THEN RAISE EXCEPTION 'first vehicle %',r; END IF;
+ g:=(r->>'garageId')::uuid;pid:=(r->'vehicles'->0->>'periodId')::uuid;
+ r:=scc.personal_garage(a,sa,'create',v,d);
+ IF r->>'garageId'<>g::text OR jsonb_array_length(r->'vehicles')<>1 OR r->'vehicles'->0->>'periodId'<>pid::text THEN RAISE EXCEPTION 'duplicate create'; END IF;
+ r:=scc.personal_garage(a,sa,'create',w,'{"nickname":"Second"}');
+ IF r->>'selectedVehicleId'<>w::text OR jsonb_array_length(r->'vehicles')<>2 THEN RAISE EXCEPTION 'multiple vehicles'; END IF;
+ IF scc.personal_garage(a,sa,'select',v,NULL)->>'selectedVehicleId'<>v::text THEN RAISE EXCEPTION 'select'; END IF;
+ IF scc.personal_garage(a,sa,'list',NULL,NULL)->>'selectedVehicleId'<>v::text THEN RAISE EXCEPTION 'persistent selection'; END IF;
+ IF scc.personal_garage(a,sa,'edit',v,d||'{"nickname":"Updated"}')->>'status'<>'ready' THEN RAISE EXCEPTION 'edit'; END IF;
+ IF scc.personal_garage(a,sa,'archive',v,NULL)->>'selectedVehicleId'<>w::text THEN RAISE EXCEPTION 'archive fallback'; END IF;
+ IF scc.personal_garage(a,sa,'restore',v,NULL)->>'status'<>'ready' THEN RAISE EXCEPTION 'restore'; END IF;
+ IF jsonb_array_length(scc.personal_garage(b,sb,'list',NULL,NULL)->'vehicles')<>0 THEN RAISE EXCEPTION 'cross user list'; END IF;
+ IF scc.personal_garage(b,sb,'edit',v,d)->>'status'<>'denied' OR scc.personal_garage(b,sb,'create',v,d)->>'status'<>'denied' OR scc.personal_garage(b,sb,'select',v,NULL)->>'status'<>'denied' OR scc.personal_garage(b,sb,'archive',v,NULL)->>'status'<>'denied' THEN RAISE EXCEPTION 'foreign mutation'; END IF;
+ IF scc.personal_garage(a,sb,'list',NULL,NULL)->>'status'<>'denied' THEN RAISE EXCEPTION 'foreign session'; END IF;
+ IF scc.personal_garage(a,sa,'create',gen_random_uuid(),'{"nickname":"x","garageId":"x"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'client garage injection'; END IF;
+ BEGIN PERFORM id FROM scc."Vehicle";RAISE EXCEPTION 'raw vehicle access';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+END $test$;
+RESET ROLE;
+DO $test$ BEGIN
+ IF (SELECT count(*) FROM scc."Vehicle" WHERE id IN ('20000000-0000-4000-8000-000000000011','20000000-0000-4000-8000-000000000012'))<>2 THEN RAISE EXCEPTION 'vehicle count'; END IF;
+ IF (SELECT count(*) FROM scc."VehicleOwnershipPeriod" WHERE "vehicleId" IN ('20000000-0000-4000-8000-000000000011','20000000-0000-4000-8000-000000000012'))<>2 THEN RAISE EXCEPTION 'ownership count'; END IF;
+ IF EXISTS(SELECT 1 FROM scc."Vehicle" WHERE id IN ('20000000-0000-4000-8000-000000000011','20000000-0000-4000-8000-000000000012') AND ("makeId" IS NOT NULL OR "modelId" IS NOT NULL OR "variantId" IS NOT NULL)) THEN RAISE EXCEPTION 'unverified catalog mutation'; END IF;
+ IF has_function_privilege('anon','scc.personal_garage(uuid,uuid,text,uuid,jsonb)','EXECUTE') OR has_function_privilege('authenticated','scc.personal_garage(uuid,uuid,text,uuid,jsonb)','EXECUTE') OR has_function_privilege('service_role','scc.personal_garage(uuid,uuid,text,uuid,jsonb)','EXECUTE') THEN RAISE EXCEPTION 'unexpected public grant'; END IF;
+END $test$;
+DELETE FROM auth.sessions WHERE id='10000000-0000-4000-8000-000000000011';
+SET LOCAL ROLE scc_app_login;
+DO $test$ BEGIN IF scc.personal_garage('00000000-0000-4000-8000-000000000011','10000000-0000-4000-8000-000000000011','list',NULL,NULL)->>'status'<>'denied' THEN RAISE EXCEPTION 'revoked session admitted'; END IF; END $test$;
+RESET ROLE;
+ROLLBACK;
+SELECT 'A02 isolated garage boundary PASS' AS evidence;

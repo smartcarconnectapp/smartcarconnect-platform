@@ -10,3 +10,9 @@ DO $owner$
 BEGIN
  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='scc_migration_login' AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)) THEN RAISE EXCEPTION 'unexpected fixture owner privilege'; END IF;
 END $owner$;
+
+ALTER TABLE scc."Garage" OWNER TO scc_migration_login;
+ALTER TABLE scc."GarageMembership" OWNER TO scc_migration_login;
+ALTER TABLE scc."Vehicle" OWNER TO scc_migration_login;
+ALTER TABLE scc."VehicleOwnershipPeriod" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.personal_garage(uuid,uuid,text,uuid,jsonb) OWNER TO scc_migration_login;

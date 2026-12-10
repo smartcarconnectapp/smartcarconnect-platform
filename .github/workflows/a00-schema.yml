@@ -65,6 +65,7 @@ jobs:
           test -f prisma/migrations/20261210_m04_private_baseline/migration.sql
           test -f prisma/migrations/20261210_m05_lifecycle_analytics/migration.sql
           test -f prisma/migrations/20261210_m06_identity_access/migration.sql
+          test -f prisma/migrations/20261210_m07_personal_garage/migration.sql
           test -f prisma/migrations/migration_lock.toml
           npx --no-install prisma migrate deploy
           npx --no-install prisma migrate status
@@ -103,6 +104,10 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/identity-boundary.sql
+      - name: Test A02 personal garage and vehicle ownership
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/personal-garage.sql
       - name: Verify concurrent first-login and request idempotency
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}

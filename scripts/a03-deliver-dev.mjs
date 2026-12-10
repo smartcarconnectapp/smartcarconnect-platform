@@ -27,6 +27,28 @@ function scalar(u,sql){return query(u,sql).stdout.trim();}
 function history(u){return scalar(u,"SELECT migration_name||'|'||checksum FROM scc_migration._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name;").split('\n');}
 function scram(p){const salt=randomBytes(16),salted=pbkdf2Sync(p,salt,4096,32,'sha256');const client=createHmac('sha256',salted).update('Client Key').digest();const stored=createHash('sha256').update(client).digest('base64');const server=createHmac('sha256',salted).update('Server Key').digest('base64');return 'SCRAM-SHA-256$4096:'+salt.toString('base64')+'$'+stored+':'+server;}
 function prisma(u,args){const v=new URL(u);v.searchParams.set('schema','scc_migration');v.searchParams.set('sslmode',hosted?'require':'disable');if(hosted){v.searchParams.set('sslaccept','strict');v.searchParams.set('sslcert',ca);}const url=v.toString();console.log('::add-mask::'+url);const p=run('npx',['--no-install','prisma',...args],{...clean,MIGRATION_DATABASE_URL:url});if(!hosted)console.log(p.stdout);else console.log('Prisma '+args.join(' ')+' successful');}
+async function verifyMigrationLogin(probe,checkWindow,delay,allowRefresh){
+ const first=probe();
+ if(first.status===0){assert.equal(first.stdout.trim(),'scc_migration_login');return;}
+ if(!allowRefresh||first.status!==2||failureClass(first.stderr)!=='AUTHENTICATION')throw Error('Migration login rejected: '+failureClass(first.stderr));
+ // Supavisor may reject the first connection after a password rotation. Do not rotate again or retry rapidly.
+ console.log('Fresh migration credential authentication rejected; one delayed cache-refresh retry');
+ await delay(90000);
+ checkWindow();
+ const second=probe();
+ if(second.status!==0)throw Error('Migration login still rejected after one delayed retry: '+failureClass(second.stderr));
+ assert.equal(second.stdout.trim(),'scc_migration_login');
+}
+async function testMigrationLogin(){
+ let calls=0,waits=0,checks=0;
+ const ok={status:0,stdout:'scc_migration_login'},bad={status:2,stderr:'password authentication failed'};
+ await verifyMigrationLogin(()=>++calls===1?bad:ok,()=>{checks++;},async ms=>{assert.equal(ms,90000);waits++;},true);
+ assert.deepEqual([calls,waits,checks],[2,1,1]);
+ calls=0;await assert.rejects(verifyMigrationLogin(()=>{calls++;return bad;},()=>{},async()=>{},true),/still rejected/);assert.equal(calls,2);
+ calls=0;await assert.rejects(verifyMigrationLogin(()=>{calls++;return {status:2,stderr:'certificate verify failed'};},()=>{},async()=>{},true),/TLS/);assert.equal(calls,1);
+ calls=0;await assert.rejects(verifyMigrationLogin(()=>{calls++;return bad;},()=>{throw Error('window insufficient');},async()=>{},true),/window insufficient/);assert.equal(calls,1);
+ console.log('PASS bounded migration authentication refresh, permanent TLS failure and validity fence');
+}
 function inventory(){
  assert.equal(scalar(admin,"SELECT count(*) FROM pg_tables WHERE schemaname='scc'"),'118');
  assert.equal(scalar(admin,"SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity"),'118');
@@ -84,7 +106,11 @@ try{
  changed=true;query(admin,"ALTER ROLE scc_migration_login LOGIN PASSWORD '"+verifier+"' VALID UNTIL '"+deadline+"';");
  assert.equal(scalar(admin,"SELECT (rolcanlogin AND rolvaliduntil > now() AND rolvaliduntil <= now()+interval '15 minutes')::int FROM pg_roles WHERE rolname='scc_migration_login'"),'1');console.log('Bounded migration login validity verified');stage='migration-role connection';
  const m=new URL(admin);m.username='scc_migration_login'+(hosted?'.'+ref:'');m.password=pw;m.search='';
- assert.equal(scalar(m,'SELECT current_user'),'scc_migration_login');
+ if(!hosted)await testMigrationLogin();
+ await verifyMigrationLogin(()=>query(m,'SELECT current_user',true),()=>{
+  assert.equal(scalar(admin,"SELECT (rolcanlogin AND rolvaliduntil > now()+interval '10 minutes' AND rolvaliduntil <= now()+interval '15 minutes')::int FROM pg_roles WHERE rolname='scc_migration_login'"),'1','bounded migration window insufficient');
+ },ms=>new Promise(resolve=>setTimeout(resolve,ms)),hosted);
+ console.log('Restricted migration login authenticated');
  if(hosted)await checkSource();
  stage='native Prisma migration';prisma(m,['migrate','deploy']);prisma(m,['migrate','status']);
  stage='post-migration verification';assert.deepEqual(history(m),expected,'eight exact Prisma history rows required');inventory();

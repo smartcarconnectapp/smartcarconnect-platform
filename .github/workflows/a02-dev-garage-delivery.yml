@@ -1,0 +1,98 @@
+name: A02 exact DEV garage delivery
+on:
+  push:
+    branches: [a02/dev-garage-delivery]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+concurrency:
+  group: scc-a02-exact-dev-garage
+  cancel-in-progress: false
+jobs:
+  delivery:
+    if: github.repository == 'smartcarconnectapp/smartcarconnect-platform' && github.ref == 'refs/heads/a02/dev-garage-delivery' && (github.event_name == 'push' || github.actor == 'smartcarconnectapp')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: scc
+          POSTGRES_PASSWORD: isolated-ci-only
+          POSTGRES_DB: scc
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U scc -d scc"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: delivery
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 9f32277e2eb1f66adc73f42e8b5be200c9a4ff8e
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact candidate toolchain
+        working-directory: source
+        run: npm ci
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push'
+        with:
+          ref: 4d2cfb9ccc7aa17166c073323d37184bb959dc28
+          path: baseline
+          persist-credentials: false
+      - name: Recreate already accepted five-migration baseline in isolated PostgreSQL
+        if: github.event_name == 'push'
+        working-directory: baseline
+        run: |
+          npm ci
+          node ../delivery/scripts/a00-isolated-baseline.mjs isolated
+      - name: Prepare isolated provider fixture and active app login
+        if: github.event_name == 'push'
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc <<'SQL'
+          CREATE SCHEMA auth;
+          CREATE TABLE auth.users(id uuid PRIMARY KEY,banned_until timestamptz,deleted_at timestamptz,is_anonymous boolean NOT NULL DEFAULT false);
+          CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES auth.users(id),not_after timestamptz);
+          ALTER TABLE auth.users ENABLE ROW LEVEL SECURITY;
+          ALTER TABLE auth.sessions ENABLE ROW LEVEL SECURITY;
+          REVOKE ALL ON SCHEMA auth FROM PUBLIC;
+          REVOKE ALL ON ALL TABLES IN SCHEMA auth FROM PUBLIC;
+          ALTER ROLE scc_app_login LOGIN;
+          SQL
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push'
+        with:
+          ref: 544c7d3306c9006f297961e7aed3963f647b9957
+          path: identity-baseline
+          persist-credentials: false
+      - name: Recreate accepted six-migration identity baseline
+        if: github.event_name == 'push'
+        working-directory: identity-baseline
+        run: |
+          npm ci
+          node ../delivery/scripts/a01-deliver-dev.mjs isolated
+      - name: Rehearse exact additive garage migration with actual restricted owner
+        if: github.event_name == 'push'
+        working-directory: source
+        run: node ../delivery/scripts/a02-deliver-dev.mjs isolated
+      - name: Owner-dispatched exact DEV migration
+        if: github.event_name == 'workflow_dispatch' && github.actor == 'smartcarconnectapp'
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCC_DEV_ADMIN_URL: ${{ secrets.SCC_DEV_ADMIN_URL }}
+          SCC_DEV_CA_PEM: ${{ secrets.SCC_DEV_CA_PEM }}
+        run: node ../delivery/scripts/a02-deliver-dev.mjs hosted

@@ -171,3 +171,27 @@ jobs:
           test "$(psql_ci -c "SELECT count(*) FROM scc.\"VehicleOwnershipPeriod\" WHERE \"vehicleId\" IN ('$a','$b')")" = 2
           test "$(psql_ci -c "SELECT count(*) FROM scc.\"GarageMembership\" WHERE \"userId\"=(SELECT id FROM scc.\"AppUser\" WHERE \"authSubject\"='$subject') AND role='OWNER' AND status='ACTIVE'")" = 1
           echo 'A02 concurrent garage/vehicle retry PASS'
+
+      - name: Verify concurrent A03 energy request replay
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -qAt -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
+          subject='00000000-0000-4000-8000-000000000004'
+          session='10000000-0000-4000-8000-000000000004'
+          vehicle='20000000-0000-4000-8000-000000000004'
+          req='30000000-0000-4000-8000-000000000004'
+          out="$(mktemp -d)"
+          trap 'rm -rf "$out"' EXIT
+          pids=()
+          for i in 1 2 3 4 5 6; do
+            psql_ci -c "SET ROLE scc_app_login; SELECT scc.personal_usage('$subject','$session','$vehicle',jsonb_build_object('action','fuel','requestId','$req','occurredAt','2025-04-01T00:00:00Z','amount','500','odometerKm','1000'))->>'status';" > "$out/energy-$i" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          test "$(cat "$out"/energy-* | grep -cx ready)" = 6
+          test "$(psql_ci -c "SELECT count(*) FROM scc.\"Expense\" WHERE id='$req'")" = 1
+          test "$(psql_ci -c "SELECT count(*) FROM scc.\"FuelRecord\" WHERE \"expenseId\"='$req'")" = 1
+          test "$(psql_ci -c "SELECT count(*) FROM scc.\"OdometerRecord\" WHERE id='$req'")" = 1
+          echo 'A03 concurrent canonical expense retry PASS'

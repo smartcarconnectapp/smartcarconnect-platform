@@ -40,7 +40,7 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
     const body=await readGarageBody(req);
     if(!body||!body.details||typeof body.details!=='object'||Array.isArray(body.details))return send(400,{error:'invalid_usage'});
     const action=(body.details as Record<string,unknown>).action;
-    if(path==='/api/usage/list'?action!=='list':!['odometer','correction','reset','estimate','fuel','charging'].includes(String(action)))return send(400,{error:'invalid_usage'});
+    if(path==='/api/usage/list'?action!=='list':(typeof action!=='string'||!['odometer','correction','reset','estimate','fuel','charging'].includes(action)))return send(400,{error:'invalid_usage'});
     const result=await db.personalUsage?.(verified.subject,verified.sessionId,body.vehicleId,body.details);
     if(!result||result.status==='unavailable')return send(503,{error:'usage_unavailable'});
     if(result.status==='denied')return send(403,{error:'usage_denied'});

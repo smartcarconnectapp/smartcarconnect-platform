@@ -21,7 +21,7 @@ export function UsagePanel({access,vehicleId,vehicleName}:{access:GarageAccess;v
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[advanced,setAdvanced]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const request=useRef<AbortController|null>(null),seq=useRef(0),locked=useRef(false),pendingPayload=useRef<Record<string,unknown>|null>(null);
  async function call(payload:Record<string,unknown>){
-  if(!navigator.onLine||locked.current)return false;
+  if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่อก่อนตรวจสอบรายการ');return false;}if(locked.current)return false;
   const mine=++seq.current;request.current?.abort();const ctrl=new AbortController();request.current=ctrl;locked.current=true;setBusy(true);setError('');setNotice('');
   try{
    const response=await fetch(payload.action==='list'?'/api/usage/list':'/api/usage/record',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:payload}),signal:ctrl.signal,cache:'no-store'});
@@ -42,10 +42,14 @@ export function UsagePanel({access,vehicleId,vehicleName}:{access:GarageAccess;v
   setSnapshot(null);setDraft(null);pendingPayload.current=null;void call({action:'list'});
   return()=>{++seq.current;request.current?.abort();locked.current=false;};
  },[access.token,vehicleId]);
+ useEffect(()=>{
+  const warn=(event:BeforeUnloadEvent)=>{if(pendingPayload.current){event.preventDefault();event.returnValue='';}};
+  window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);
+ },[]);
  function begin(kind:Kind,record?:Odo){if(locked.current)return;pendingPayload.current=null;setDraft(fresh(kind,record));setAdvanced(false);setError('');setNotice('');}
  function change<K extends keyof Draft>(key:K,value:Draft[K]){if(pendingPayload.current)return;setDraft(d=>d?{...d,[key]:value}:d);}
  async function save(e:React.FormEvent){
-  e.preventDefault();if(!draft||locked.current||!navigator.onLine)return;
+  e.preventDefault();if(!draft||locked.current)return;if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่อก่อนบันทึก');return;}
   let payload=pendingPayload.current;
   if(!payload){
    const d=draft;payload={action:d.kind,requestId:d.id,odometerKm:d.km.trim()||null};
@@ -86,11 +90,11 @@ export function UsagePanel({access,vehicleId,vehicleName}:{access:GarageAccess;v
     </>}
     <Button className="w-full" type="submit" disabled={busy}>{pendingPayload.current?'ตรวจสอบ / บันทึกรายการเดิม':'บันทึก'}</Button>
     {!pendingPayload.current&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" type="button" disabled={busy} onClick={()=>setDraft(null)}>ยกเลิก</Button>}
-    {pendingPayload.current&&<p className="text-xs text-muted-foreground">ระบบคงรหัสรายการเดิมไว้สำหรับการลองซ้ำ เพื่อไม่สร้างค่าใช้จ่ายซ้ำ</p>}
+    {pendingPayload.current&&<p className="text-xs text-muted-foreground">ยังไม่ยืนยันผล อย่าเพิ่มรายการใหม่ ให้ลองรายการเดิม หากออกจากหน้านี้ ให้ตรวจประวัติก่อนกรอกใหม่</p>}
    </form>}
    <div className="rounded-xl border border-border p-3 space-y-2"><h3 className="font-semibold">อัตราสิ้นเปลือง</h3>{snapshot.metrics?<><div className="grid grid-cols-2 gap-2"><div><p className="text-xs text-muted-foreground">กม./ลิตร</p><p className="text-xl font-bold">{number(snapshot.metrics.kmPerL)}</p></div><div><p className="text-xs text-muted-foreground">ค่าเชื้อเพลิง บาท/กม.</p><p className="text-xl font-bold">{number(snapshot.metrics.fuelCostPerKm)}</p></div></div><p className="text-xs text-muted-foreground">{number(snapshot.metrics.distanceKm)} กม. · {number(snapshot.metrics.litres)} ลิตร · {date(snapshot.metrics.from)} ถึง {date(snapshot.metrics.to)}{snapshot.metrics.derivedQuantity?' · มีปริมาณจากการคำนวณ':''}</p></>:<p className="text-sm text-muted-foreground">ยังมีข้อมูลไม่พอ ต้องมีการเติมเต็มถังสองครั้ง เลขไมล์และปริมาณเชื้อเพลิงครบ ไม่ประมาณค่าที่ขาด</p>}</div>
    <details open className="space-y-2"><summary className="font-medium text-action-ink"><History size={16} className="inline"/> ประวัติเติมเชื้อเพลิง / ชาร์จไฟ</summary>{snapshot.energy.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีรายการ</p>:snapshot.energy.map(x=><div key={x.id} className="rounded-xl border border-border p-3"><div className="flex justify-between gap-2"><p className="font-medium">{x.kind==='FUEL'?'เติมเชื้อเพลิง':'ชาร์จไฟ'}</p><p className="font-semibold">{Number(x.amount).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2})} บาท</p></div><p className="text-xs text-muted-foreground">{date(x.occurredAt)}{x.quantity!=null?' · '+number(x.quantity)+(x.kind==='FUEL'?' ลิตร':' kWh'):''}{x.quantitySource==='CALCULATED'?' (คำนวณ)':''}{x.fuelType?' · '+(fuelTypes[x.fuelType]??x.fuelType):''}{x.fullTank===true?' · เต็มถัง':x.fullTank===false?' · ไม่เต็มถัง':''}</p>{x.station&&<p className="text-sm">{x.station}</p>}{x.note&&<p className="text-xs">{x.note}</p>}</div>)}</details>
-   <details className="space-y-2"><summary className="font-medium text-action-ink">ประวัติเลขไมล์จริง</summary>{snapshot.odometer.map(x=><div className="rounded-xl border border-border p-3" key={x.id}><p className="font-medium">{number(x.valueKm)} กม.{x.superseded?' (ถูกแก้ไขแล้ว)':''}</p><p className="text-xs text-muted-foreground">{date(x.occurredAt)}{x.resetReason?' · เปลี่ยน/รีเซ็ตมิเตอร์: '+x.resetReason:''}{x.correctionOfId?' · รายการแก้ไข':''}</p>{!x.superseded&&!draft&&<Button size="sm" disabled={busy} className="mt-2 bg-surface text-action-ink ring-1 ring-border" onClick={()=>begin('correction',x)}><Pencil size={14}/> แก้ไขโดยเก็บประวัติ</Button>}</div>)}</details>
+   <details className="space-y-2"><summary className="font-medium text-action-ink">ประวัติเลขไมล์จริง</summary>{snapshot.odometer.map(x=><div className="rounded-xl border border-border p-3" key={x.id}><p className="font-medium">{number(x.valueKm)} กม.{x.superseded?' (ถูกแก้ไขแล้ว)':''}</p><p className="text-xs text-muted-foreground">{date(x.occurredAt)}{x.resetReason?' · เปลี่ยน/รีเซ็ตมิเตอร์: '+x.resetReason:''}{x.correctionOfId?' · รายการแก้ไข':''}</p>{!x.superseded&&!draft&&<Button disabled={busy} className="mt-2 bg-surface text-action-ink ring-1 ring-border" onClick={()=>begin('correction',x)}><Pencil size={14}/> แก้ไขโดยเก็บประวัติ</Button>}</div>)}</details>
    <details className="space-y-2"><summary className="font-medium text-action-ink">ประวัติค่าประมาณ</summary>{snapshot.estimates.map(x=><p key={x.id} className="text-sm">{date(x.estimatedAt)} · ประมาณ {number(x.estimatedKm)} กม.</p>)}</details>
    <p className="text-xs text-muted-foreground">แสดงล่าสุดไม่เกิน {snapshot.historyLimit} รายการต่อประเภท</p>
   </>}

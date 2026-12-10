@@ -47,6 +47,15 @@ test('verified session keeps account controls out of home and accessible in prof
   else if(action==='restore')cars.find(v=>v.id===vehicleId).status='ACTIVE';
   await r.fulfill({json:snapshot()});
  });
+ const usageRows:Record<string,any[]>={};let firstUsageResponseLost=true;let requestId:string|undefined;
+ await page.route('**/api/usage/*',async route=>{
+  const {vehicleId,details}=route.request().postDataJSON();const entries=usageRows[vehicleId]??(usageRows[vehicleId]=[]);
+  if(details.action==='fuel'){
+   if(firstUsageResponseLost){requestId=details.requestId;entries.push({id:requestId,kind:'FUEL',occurredAt:details.occurredAt,amount:Number(details.amount),quantity:null});firstUsageResponseLost=false;await route.fulfill({status:503,json:{error:'usage_unavailable'}});return;}
+   expect(details.requestId).toBe(requestId);
+  }
+  await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,latestActual:null,latestEstimate:null,odometer:[],estimates:[],energy:entries,metrics:null,historyLimit:100}});
+ });
  await page.route('**/api/garage/identifiers/*',async r=>{if(r.request().url().endsWith('/write'))privateData=r.request().postDataJSON().details;await r.fulfill({json:{status:'ready',...privateData}});});
  await page.setViewportSize({width:390,height:844});
  const verified=page.waitForResponse(r=>r.url().endsWith('/api/identity/session')&&r.status()===200);
@@ -80,6 +89,21 @@ test('verified session keeps account controls out of home and accessible in prof
  await first.getByRole('button',{name:'แก้ไข'}).click();await page.getByLabel('ชื่อรถ').fill('รถหลัก');await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
  await expect(page.getByRole('heading',{name:'รถหลัก'})).toBeVisible();
  const primary=page.locator('article').filter({has:page.getByRole('heading',{name:'รถหลัก'})});
+ const usage=page.getByRole('region',{name:'บันทึกการใช้งานรถ'});
+ await expect(usage.getByText('รถที่เลือก · รถหลัก')).toBeVisible();
+ await usage.getByRole('button',{name:'เติมน้ำมัน',exact:true}).click();
+ await usage.getByLabel('ยอดเงิน (บาท)').fill('500');
+ await usage.getByRole('button',{name:'บันทึก',exact:true}).click();
+ await expect(usage.getByRole('alert')).toBeVisible();
+ await usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'}).click();
+ await expect(usage.getByText('บันทึกการใช้งานสำเร็จ')).toBeVisible();
+ await expect(usage.getByText('500.00 บาท')).toHaveCount(1);
+ const second=page.locator('article').filter({has:page.getByRole('heading',{name:'รถคันที่สอง'})});
+ await second.getByRole('button',{name:'เลือกรถ',exact:true}).click();
+ await expect(usage.getByText('รถที่เลือก · รถคันที่สอง')).toBeVisible();
+ await expect(usage.getByText('500.00 บาท')).toHaveCount(0);
+ await primary.getByRole('button',{name:'เลือกรถ',exact:true}).click();
+ await expect(usage.getByText('500.00 บาท')).toHaveCount(1);
  await primary.getByRole('button',{name:'ข้อมูลส่วนตัว'}).click();await page.getByLabel('ทะเบียนรถ').fill('TEST-123');await page.getByLabel('เลขตัวถัง / VIN').fill('TESTVIN123');
  await page.getByRole('button',{name:'บันทึกข้อมูลส่วนตัว'}).click();await expect(page.getByRole('heading',{name:'รถหลัก'})).toBeVisible();
  await expect(page.getByText('TEST-123')).toHaveCount(0);

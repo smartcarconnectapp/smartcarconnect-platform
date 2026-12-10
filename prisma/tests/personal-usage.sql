@@ -22,8 +22,16 @@ BEGIN
  r:=scc.personal_usage(a,sa,w,'{"action":"charging","requestId":"30000000-0000-4000-8000-000000000038","occurredAt":"2025-02-03T00:00:00Z","amount":"100","quantity":"20","unitPrice":"5","chargingMode":"AC"}');IF r->>'status'<>'ready' OR jsonb_array_length(r->'energy')<>1 OR r->'energy'->0->>'kind'<>'CHARGING' THEN RAISE EXCEPTION 'charging';END IF;
  IF scc.personal_usage(a,sa,w,'{"action":"fuel","requestId":"30000000-0000-4000-8000-000000000039","occurredAt":"2025-02-04T00:00:00Z","amount":"0"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'zero money';END IF;
  IF scc.personal_usage(a,sa,w,'{"action":"fuel","requestId":"30000000-0000-4000-8000-000000000039","occurredAt":"2025-02-04T00:00:00Z","amount":"100","quantity":"10","unitPrice":"20"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'inconsistent money';END IF;
+ IF scc.personal_usage(a,sa,w,'{"action":"fuel","requestId":"30000000-0000-4000-8000-000000000039","occurredAt":"2025-02-04T00:00:00Z","amount":"100","quantity":"10","fuelType":"CNG"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'CNG units';END IF;
+ IF scc.personal_usage(a,sa,w,'{"action":"fuel","requestId":"30000000-0000-4000-8000-000000000039","occurredAt":"2025-02-04T00:00:00Z","amount":"100","periodId":"foreign"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'client period injection';END IF;
  IF scc.personal_garage(a,sa,'archive',w,NULL)->>'status'<>'ready' OR scc.personal_usage(a,sa,w,'{"action":"list"}')->>'status'<>'denied' THEN RAISE EXCEPTION 'archive boundary';END IF;
  BEGIN PERFORM id FROM scc."Expense";RAISE EXCEPTION 'raw expense grant';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+END $test$;
+RESET ROLE;
+DELETE FROM auth.sessions WHERE id='10000000-0000-4000-8000-000000000031';
+SET LOCAL ROLE scc_app_login;
+DO $test$ BEGIN
+ IF scc.personal_usage('00000000-0000-4000-8000-000000000031','10000000-0000-4000-8000-000000000031','20000000-0000-4000-8000-000000000031','{"action":"list"}')->>'status'<>'denied' THEN RAISE EXCEPTION 'revoked session';END IF;
 END $test$;
 RESET ROLE;
 DO $test$ BEGIN

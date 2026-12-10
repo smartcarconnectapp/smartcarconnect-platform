@@ -9,7 +9,7 @@ ON CONFLICT(code) DO NOTHING;
 
 CREATE FUNCTION scc.personal_usage(p_subject uuid,p_session uuid,p_vehicle uuid,p_payload jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
-DECLARE u uuid; g uuid; pid uuid; started timestamptz; op text; event_id uuid; when_at timestamptz; n integer; amt numeric; qty numeric; price numeric; fuel_type text; full_tank boolean; station text; note text; reset_reason text; target uuid; baseline uuid; baseline_km integer; original_time timestamptz; original_reset text; cat uuid; kind scc."ExpenseKind"; idem text; has_expense boolean; has_odo boolean; has_estimate boolean; is_retry boolean:=false; quantity_source scc."ObservationSource"; fields text[]; odo_id uuid; history jsonb; estimates jsonb; energy jsonb; latest_actual jsonb; latest_estimate jsonb; metrics jsonb;
+DECLARE u uuid; g uuid; pid uuid; started timestamptz; op text; event_id uuid; when_at timestamptz; n integer; amt numeric; qty numeric; price numeric; fuel_type text; full_tank boolean; station text; note text; reset_reason text; target uuid; baseline uuid; baseline_km integer; original_time timestamptz; original_reset text; cat uuid; event_kind scc."ExpenseKind"; idem text; has_expense boolean; has_odo boolean; has_estimate boolean; is_retry boolean:=false; quantity_source scc."ObservationSource"; fields text[]; odo_id uuid; history jsonb; estimates jsonb; energy jsonb; latest_actual jsonb; latest_estimate jsonb; metrics jsonb;
 BEGIN
  IF p_subject IS NULL OR p_session IS NULL OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied'); END IF;
  SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE' FOR UPDATE;
@@ -85,14 +85,14 @@ BEGIN
    full_tank:=(p_payload->>'fullTank')::boolean;
    station:=nullif(btrim(p_payload->>'station'),'');note:=nullif(btrim(p_payload->>'note'),'');
    IF op='charging' AND p_payload->>'chargingMode' IS NOT NULL AND p_payload->>'chargingMode' NOT IN ('AC','DC','HOME','OTHER') THEN RETURN jsonb_build_object('status','invalid'); END IF;
-   kind:=CASE WHEN op='fuel' THEN 'FUEL'::scc."ExpenseKind" ELSE 'CHARGING'::scc."ExpenseKind" END;
+   event_kind:=CASE WHEN op='fuel' THEN 'FUEL'::scc."ExpenseKind" ELSE 'CHARGING'::scc."ExpenseKind" END;
   END IF;
   SELECT EXISTS(SELECT 1 FROM scc."Expense" WHERE id=event_id),
          EXISTS(SELECT 1 FROM scc."OdometerRecord" WHERE id=event_id),
          EXISTS(SELECT 1 FROM scc."UsageEstimate" WHERE id=event_id) INTO has_expense,has_odo,has_estimate;
   IF has_expense OR has_odo OR has_estimate THEN
    IF op IN ('fuel','charging') AND has_expense AND NOT has_estimate AND EXISTS(
-    SELECT 1 FROM scc."Expense" WHERE id=event_id AND "vehicleId"=p_vehicle AND "periodId"=pid AND "recordedById"=u AND "idempotencyKey"=idem AND "kind"=kind AND status='ACTIVE')
+    SELECT 1 FROM scc."Expense" WHERE id=event_id AND "vehicleId"=p_vehicle AND "periodId"=pid AND "recordedById"=u AND "idempotencyKey"=idem AND "kind"=event_kind AND status='ACTIVE')
     AND (n IS NULL OR EXISTS(SELECT 1 FROM scc."OdometerRecord" WHERE id=event_id AND "vehicleId"=p_vehicle AND "periodId"=pid AND "idempotencyKey"=idem)) THEN is_retry:=true;
    ELSIF op IN ('odometer','reset','correction') AND has_odo AND NOT has_expense AND NOT has_estimate AND EXISTS(
     SELECT 1 FROM scc."OdometerRecord" WHERE id=event_id AND "vehicleId"=p_vehicle AND "periodId"=pid AND "recordedById"=u AND "idempotencyKey"=idem) THEN is_retry:=true;
@@ -118,10 +118,10 @@ BEGIN
      odo_id:=event_id;
     END IF;
     IF op IN ('fuel','charging') THEN
-     SELECT id INTO cat FROM scc."ExpenseCategory" WHERE code=kind::text AND status='ACTIVE';
+     SELECT id INTO cat FROM scc."ExpenseCategory" WHERE code=event_kind::text AND status='ACTIVE';
      IF cat IS NULL THEN RAISE EXCEPTION 'energy category unavailable'; END IF;
      INSERT INTO scc."Expense"(id,"vehicleId","periodId","categoryId","occurredAt",amount,currency,kind,note,"recordedById","idempotencyKey","updatedAt")
-     VALUES(event_id,p_vehicle,pid,cat,when_at,amt,'THB',kind,note,u,idem,statement_timestamp());
+     VALUES(event_id,p_vehicle,pid,cat,when_at,amt,'THB',event_kind,note,u,idem,statement_timestamp());
      IF op='fuel' THEN
       INSERT INTO scc."FuelRecord"(id,"vehicleId","periodId","expenseId","odometerRecordId","fuelType",litres,"unitPrice","fullTank",station,"quantitySource","updatedAt")
       VALUES(gen_random_uuid(),p_vehicle,pid,event_id,odo_id,fuel_type,qty,price,full_tank,station,quantity_source,statement_timestamp());
@@ -151,7 +151,7 @@ BEGIN
   SELECT *,row_number() OVER(ORDER BY "occurredAt" DESC,id DESC) rn FROM fuel_events WHERE "fullTank" IS TRUE
  ), span AS (
   SELECT a."occurredAt" start_at,b."occurredAt" end_at,a.km start_km,b.km end_km,a."fuelType" fuel_type
-  FROM fulls a CROSS JOIN fulls b WHERE a.rn=2 AND b.rn=1 AND a."occurredAt"<b."occurredAt" AND b.km>a.km AND a."fuelType" IS NOT NULL AND a."fuelType"=b."fuelType" AND a."fuelType"<>'CNG'
+  FROM fulls a CROSS JOIN fulls b WHERE a.rn=2 AND b.rn=1 AND a."occurredAt"<b."occurredAt" AND b.km>a.km AND a."fuelType" IS NOT NULL AND a."fuelType"=b."fuelType" AND a."fuelType" IN ('DIESEL','GASOLINE','GASOHOL','LPG')
  ), monotone AS (
   SELECT ef."occurredAt",ef."valueKm",ef."resetReason",lag(ef."valueKm") OVER(ORDER BY ef."occurredAt",ef.id) prev
   FROM effective ef CROSS JOIN span s WHERE ef."occurredAt">=s.start_at AND ef."occurredAt"<=s.end_at
@@ -167,7 +167,7 @@ BEGIN
    WHERE t.missing=0 AND t.litres>0 AND NOT EXISTS(SELECT 1 FROM monotone WHERE ("occurredAt">t.start_at AND "resetReason" IS NOT NULL) OR "valueKm"<prev)
    AND NOT EXISTS(SELECT 1 FROM effective ef WHERE ef."occurredAt" BETWEEN t.start_at AND t.end_at GROUP BY ef."occurredAt" HAVING min(ef."valueKm")<>max(ef."valueKm"))
    AND (SELECT count(*) FROM fuel_events f WHERE f."occurredAt"=t.start_at)=1 AND (SELECT count(*) FROM fuel_events f WHERE f."occurredAt"=t.end_at)=1
-   AND NOT EXISTS(SELECT 1 FROM scc."Expense" e WHERE e."vehicleId"=p_vehicle AND e."periodId"=pid AND e.kind='CHARGING' AND e.status='ACTIVE' AND e."occurredAt">t.start_at AND e."occurredAt"<=t.end_at))
+   AND NOT EXISTS(SELECT 1 FROM scc."Expense" e WHERE e."vehicleId"=p_vehicle AND e."periodId"=pid AND (e.kind='CHARGING' OR (e.kind='FUEL' AND e.currency<>'THB')) AND e.status='ACTIVE' AND e."occurredAt">t.start_at AND e."occurredAt"<=t.end_at))
  INTO latest_actual,metrics;
  SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x."occurredAt" DESC,x."createdAt" DESC,x.id DESC),'[]'::jsonb) INTO history FROM (
   SELECT o.id,o."occurredAt",o."createdAt",o."valueKm",o."correctionOfId",o."resetReason",o.source,o."verificationStatus",

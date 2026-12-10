@@ -28,7 +28,7 @@ function connect(){
  })().catch(e=>{authPromise=undefined;throw e;});
  return authPromise;
 }
-export function IdentityPanel(){
+export function IdentityPanel({profileOpen=false}:{profileOpen?:boolean}){
  const [phase,setPhase]=useState<Phase>('loading'),[config,setConfig]=useState<Config|null>(null),[linked,setLinked]=useState<Provider[]>([]),[notice,setNotice]=useState(callbackNotice),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
  const client=useRef<SupabaseClient|null>(null),version=useRef(0);
  useEffect(()=>{
@@ -59,7 +59,7 @@ export function IdentityPanel(){
   return()=>{active=false;++version.current;controller?.abort();unsubscribe?.();window.removeEventListener('offline',offline);window.removeEventListener('online',online);};
  },[retry]);
  async function login(p:Provider,link=false){
-  if(!client.current||!navigator.onLine||!config?.providers.includes(p)||busy)return;
+  if(!client.current||!navigator.onLine||!config?.providers.includes(p)||busy||(link&&(phase!=='verified'||!config.manualLinking||!profileOpen)))return;
   setBusy(true);setNotice('');
   try{
    if(link){
@@ -75,14 +75,14 @@ export function IdentityPanel(){
   finally{setBusy(false);}
  }
  async function logout(){
-  if(!client.current||busy||!navigator.onLine)return;
+  if(phase!=='verified'||!client.current||busy||!navigator.onLine||!profileOpen)return;
   setBusy(true);setNotice('');
   try{const {error}=await client.current.auth.signOut({scope:'global'});if(error)throw error;setLinked([]);setPhase('guest');}
   catch{setNotice('ยังไม่สามารถยืนยันการออกจากระบบได้ กรุณาลองใหม่');}
   finally{setBusy(false);}
  }
  async function requestAccount(kind:'export'|'delete'){
-  if(phase!=='verified'||!client.current||busy||!navigator.onLine)return;
+  if(phase!=='verified'||!client.current||busy||!navigator.onLine||!profileOpen)return;
   if(kind==='delete'&&!window.confirm('ส่งคำขอลบบัญชีและข้อมูลส่วนตัวหรือไม่? การส่งคำขอยังไม่ลบข้อมูลทันที'))return;
   setBusy(true);setNotice('');
   try{
@@ -93,13 +93,20 @@ export function IdentityPanel(){
   }catch{setNotice('ยังไม่สามารถบันทึกคำขอได้ กรุณาลองใหม่');}finally{setBusy(false);}
  }
  const ready=phase==='guest';
+ // Keep the session controller mounted while switching views. Account controls are profile-only.
+ if(!profileOpen&&phase==='verified')return notice?<div role="status" className="rounded-xl border border-border bg-surface p-3 text-sm"><p>{notice}</p><button type="button" className="mt-2 text-action-ink underline" onClick={()=>setNotice('')}>ปิดข้อความ</button></div>:null;
+ if(!profileOpen&&(phase==='loading'||phase==='verifying'))return notice?<p role="status" className="text-sm text-muted-foreground">{notice}</p>:null;
+ if(!profileOpen&&phase==='offline')return <p role="status" className="rounded-xl border border-border bg-surface p-3 text-sm text-muted-foreground">ออฟไลน์ — สำรวจหน้าแอปได้ แต่ยังยืนยันบัญชีไม่ได้</p>;
  return <section aria-label="บัญชี SmartCarConnect" className="rounded-2xl border border-border bg-surface p-5 space-y-3">
   <h2 className="text-lg font-semibold">บัญชี SmartCarConnect</h2>
-  <p className="text-sm text-muted-foreground">{phase==='verified'?'เข้าสู่ระบบแล้ว · ยังไม่เปิดการบันทึกข้อมูลรถ':phase==='offline'?'ออฟไลน์ — สำรวจหน้าแอปได้ แต่ยังยืนยันบัญชีไม่ได้':phase==='verifying'?'กำลังตรวจสอบตัวตน':phase==='loading'?'กำลังเตรียมระบบสมาชิก':phase==='unavailable'?'ระบบสมาชิกยังไม่พร้อม กรุณาลองใหม่':'เข้าสู่ระบบได้โดยไม่ต้องสร้างรหัสผ่านใหม่'}</p>
+  <p className="text-sm text-muted-foreground">{phase==='verified'?'จัดการบัญชีและช่องทางเข้าสู่ระบบของคุณ':phase==='offline'?'ออฟไลน์ — สำรวจหน้าแอปได้ แต่ยังยืนยันบัญชีไม่ได้':phase==='verifying'?'กำลังตรวจสอบตัวตน':phase==='loading'?'กำลังเตรียมระบบสมาชิก':phase==='unavailable'?'ระบบสมาชิกยังไม่พร้อม กรุณาลองใหม่':'เข้าสู่ระบบได้โดยไม่ต้องสร้างรหัสผ่านใหม่'}</p>
   {phase==='verified'?<>
+   <h3 className="pt-2 font-semibold">บัญชีที่เชื่อมต่อ</h3>
    <p className="text-sm">บัญชีที่เชื่อมต่อ: {choices.filter(x=>linked.includes(x.id)).map(x=>x.name).join(', ')}</p>
    {config?.manualLinking&&choices.filter(x=>config.providers.includes(x.id)&&!linked.includes(x.id)).map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={busy} onClick={()=>void login(x.id,true)}>เชื่อมบัญชี {x.name}</Button>)}
-   <Button className="w-full" disabled={busy} onClick={()=>void logout()}>ออกจากระบบทุกอุปกรณ์</Button>
+   <p className="text-xs text-muted-foreground">ใช้ช่องทางที่เชื่อมไว้เพื่อกลับเข้าบัญชีเดิม หากเข้าใช้ช่องทางหนึ่งไม่ได้</p>
+   <div className="border-t border-border pt-4 space-y-3"><h3 className="font-semibold">ความปลอดภัย</h3><Button className="w-full" disabled={busy} onClick={()=>void logout()}>ออกจากระบบทุกอุปกรณ์</Button></div>
+   <h3 className="border-t border-border pt-4 font-semibold">ความเป็นส่วนตัวและข้อมูล</h3>
    <div className="flex flex-wrap gap-4 pt-2 text-sm"><button type="button" disabled={busy} className="text-action-ink underline" onClick={()=>void requestAccount('export')}>ขอรับข้อมูลบัญชี</button><button type="button" disabled={busy} className="text-error underline" onClick={()=>void requestAccount('delete')}>ส่งคำขอลบบัญชี</button></div>
   </>:<>
    {choices.map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={!ready||busy||!config?.providers.includes(x.id)} onClick={()=>void login(x.id)}>เข้าสู่ระบบด้วย {x.name}</Button>)}

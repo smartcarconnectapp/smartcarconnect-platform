@@ -112,6 +112,10 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/personal-usage.sql
+      - name: Test A04 canonical expense, scope, money and calendar
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/personal-expenses.sql
       - name: Verify concurrent first-login and request idempotency
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}

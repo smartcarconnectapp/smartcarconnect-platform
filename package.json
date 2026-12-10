@@ -1,0 +1,20 @@
+{
+  "name": "smartcarconnect-platform",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0 <23"
+  },
+  "scripts": {
+    "schema:validate": "prisma validate",
+    "schema:generate": "prisma generate"
+  },
+  "dependencies": {
+    "@prisma/client": "7.10.1"
+  },
+  "devDependencies": {
+    "prisma": "7.10.1",
+    "dotenv": "17.2.3"
+  }
+}

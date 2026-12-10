@@ -1,0 +1,90 @@
+name: A00 isolated schema qualification
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: a00-schema-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: scc
+          POSTGRES_PASSWORD: isolated-ci-only
+          POSTGRES_DB: scc
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U scc -d scc"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      MIGRATION_DATABASE_URL: postgresql://scc:isolated-ci-only@127.0.0.1:5432/scc?schema=public
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        run: |
+          node --version
+          npm ci
+          npx --no-install prisma --version
+      - name: Validate and generate
+        run: |
+          npm run schema:validate
+          npm run schema:generate
+      - name: Create disposable client and runtime role fixtures
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS; CREATE ROLE scc_runtime NOLOGIN NOBYPASSRLS;'
+      - name: Replay committed migrations
+        run: |
+          set -euo pipefail
+          test -f prisma/migrations/20261210_initial/migration.sql
+          test -f prisma/migrations/20261210_m02_insurance_commerce/migration.sql
+          test -f prisma/migrations/20261210_m03_fleet_access/migration.sql
+          test -f prisma/migrations/20261210_m04_private_baseline/migration.sql
+          test -f prisma/migrations/20261210_m05_lifecycle_analytics/migration.sql
+          test -f prisma/migrations/migration_lock.toml
+          npx --no-install prisma migrate deploy
+          npx --no-install prisma migrate status
+          npx --no-install prisma migrate deploy
+          git diff --exit-code -- package-lock.json prisma/migrations/
+      - name: Verify isolated database inventory
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'SELECT version();'
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c "SELECT count(*) AS tables FROM pg_tables WHERE schemaname='scc';"
+          test "$(docker exec "$PG_CONTAINER" psql -X -At -U scc -d scc -c "SELECT count(*) FROM pg_tables WHERE schemaname='scc';")" = 118
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c "SELECT contype,count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace WHERE n.nspname='scc' GROUP BY contype ORDER BY contype;"
+      - name: Test existing financial and vehicle scope constraints
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/baseline-integrity.sql
+      - name: Test insurance and fleet relational integrity
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/insurance-fleet-integrity.sql
+      - name: Test private boundary and typed financial ownership invariants
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/private-baseline.sql
+      - name: Test lifecycle analytics attribution boundaries
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/lifecycle-analytics.sql

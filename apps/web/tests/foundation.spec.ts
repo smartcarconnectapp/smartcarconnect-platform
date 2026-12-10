@@ -26,3 +26,11 @@ test('new service worker waits for explicit update and reloads the controlled ap
   await expect(page.getByRole('button',{name:'อัปเดตแอป'})).toHaveCount(0);
  }finally{writeFileSync(file,original);}
 });
+
+test('approved mint theme and accessible primary text',async({page})=>{
+ await page.goto('/');
+ const tokens=await page.evaluate(()=>{const s=getComputedStyle(document.documentElement);return ['--color-primary','--color-background','--color-primary-foreground'].map(k=>s.getPropertyValue(k).trim().toUpperCase());});
+ expect(tokens).toEqual(['#19C39A','#F6FFFC','#0F172A']);
+ const meta=await page.locator('meta[name="theme-color"]').getAttribute('content');expect(meta).toBe('#19C39A');
+ const m=await (await page.request.get('/manifest.webmanifest')).json();expect(m.theme_color).toBe('#19C39A');expect(m.background_color).toBe('#F6FFFC');
+});

@@ -1,4 +1,19 @@
 @import "tailwindcss";
-@theme {--font-sans: system-ui, "Noto Sans Thai", Tahoma, sans-serif;}
-:root{font-family:var(--font-sans);color:#142e29;background:#e5ece8;font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;}
+@theme {
+ --font-sans: system-ui, "Noto Sans Thai", Tahoma, sans-serif;
+ --color-primary: #19C39A;
+ --color-primary-foreground: #0F172A;
+ --color-deep: #0E8F73;
+ --color-accent: #E6FAF4;
+ --color-background: #F6FFFC;
+ --color-surface: #FFFFFF;
+ --color-foreground: #0F172A;
+ --color-muted-foreground: #64748B;
+ --color-border: #C5E5DA;
+ --color-success: #22C55E;
+ --color-warning: #F59E0B;
+ --color-error: #EF4444;
+ --color-action-ink: #06634F;
+}
+:root{font-family:var(--font-sans);color:var(--color-foreground);background:var(--color-background);font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;}
 body{margin:0;min-width:280px;}

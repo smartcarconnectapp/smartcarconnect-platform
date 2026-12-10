@@ -36,28 +36,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install exact direct dependencies; generate initial lock if absent
+      - name: Install locked dependencies
         run: |
           node --version
-          if [ ! -f package-lock.json ]; then npm install --package-lock-only --ignore-scripts; fi
           npm ci
           npx --no-install prisma --version
       - name: Validate and generate
         run: |
           npm run schema:validate
           npm run schema:generate
-      - name: Generate and apply isolated initial migration
+      - name: Replay committed initial migration
         run: |
           set -euo pipefail
-          mkdir -p prisma/migrations/20261210_initial
-          if [ ! -f prisma/migrations/20261210_initial/migration.sql ]; then
-            npx --no-install prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script > prisma/migrations/20261210_initial/migration.sql
-            printf '\n' >> prisma/migrations/20261210_initial/migration.sql
-            cat prisma/native-constraints.sql >> prisma/migrations/20261210_initial/migration.sql
-          fi
-          printf 'provider = "postgresql"\n' > prisma/migrations/migration_lock.toml
+          test -f prisma/migrations/20261210_initial/migration.sql
+          test -f prisma/migrations/migration_lock.toml
           npx --no-install prisma migrate deploy
           npx --no-install prisma migrate status
+          npx --no-install prisma migrate deploy
+          git diff --exit-code -- package-lock.json prisma/migrations/
       - name: Verify isolated database inventory
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -67,12 +63,7 @@ jobs:
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c "SELECT count(*) AS tables FROM pg_tables WHERE schemaname='scc';"
           test "$(docker exec "$PG_CONTAINER" psql -X -At -U scc -d scc -c "SELECT count(*) FROM pg_tables WHERE schemaname='scc';")" = 100
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c "SELECT contype,count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace WHERE n.nspname='scc' GROUP BY contype ORDER BY contype;"
-      - name: Retain initial lock and migration for review
-        uses: actions/upload-artifact@v4
-        with:
-          name: a00-schema-candidate
-          path: |
-            package-lock.json
-            prisma/migrations/
-          retention-days: 1
-          if-no-files-found: error
+      - name: Test existing financial and vehicle scope constraints
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/baseline-integrity.sql

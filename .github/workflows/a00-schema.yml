@@ -1,18 +1,18 @@
-name: A02 exact DEV garage delivery
+name: A03 exact DEV usage delivery
 on:
   push:
-    branches: [a02/dev-garage-delivery]
+    branches: [a03/dev-usage-delivery]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
   pull-requests: read
 concurrency:
-  group: scc-a02-exact-dev-garage
+  group: scc-a03-exact-dev-usage
   cancel-in-progress: false
 jobs:
   delivery:
-    if: github.repository == 'smartcarconnectapp/smartcarconnect-platform' && github.ref == 'refs/heads/a02/dev-garage-delivery' && (github.event_name == 'push' || github.actor == 'smartcarconnectapp')
+    if: github.repository == 'smartcarconnectapp/smartcarconnect-platform' && github.ref == 'refs/heads/a03/dev-usage-delivery' && (github.event_name == 'push' || github.actor == 'smartcarconnectapp')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 9f32277e2eb1f66adc73f42e8b5be200c9a4ff8e
+          ref: 084fc1dd32f58833479f439b1e1ab22e460b2c92
           path: source
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -84,16 +84,28 @@ jobs:
         run: |
           npm ci
           node ../delivery/scripts/a01-deliver-dev.mjs isolated
-      - name: Rehearse exact additive garage migration with actual restricted owner
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push'
+        with:
+          ref: 9f32277e2eb1f66adc73f42e8b5be200c9a4ff8e
+          path: garage-baseline
+          persist-credentials: false
+      - name: Recreate accepted seven-migration garage baseline
+        if: github.event_name == 'push'
+        working-directory: garage-baseline
+        run: |
+          npm ci
+          node ../delivery/scripts/a02-deliver-dev.mjs isolated
+      - name: Rehearse exact additive usage migration with actual restricted owner
         if: github.event_name == 'push'
         working-directory: source
-        run: node ../delivery/scripts/a02-deliver-dev.mjs isolated
-      - name: Verify exact delivery repair rehearsal before hosted effect
+        run: node ../delivery/scripts/a03-deliver-dev.mjs isolated
+      - name: Verify exact A03 delivery rehearsal before hosted effect
         if: github.event_name == 'workflow_dispatch' && github.actor == 'smartcarconnectapp'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          node --input-type=module -e 'const u="https://api.github.com/repos/smartcarconnectapp/smartcarconnect-platform/actions/runs?event=push&head_sha="+process.env.GITHUB_SHA;const r=await fetch(u,{headers:{Authorization:"Bearer "+process.env.GH_TOKEN,Accept:"application/vnd.github+json"}});if(!r.ok)throw Error("rehearsal unavailable");const j=await r.json();if(!j.workflow_runs.some(x=>x.head_sha===process.env.GITHUB_SHA&&x.head_branch==="a02/dev-garage-delivery"&&x.path===".github/workflows/a00-schema.yml"&&x.conclusion==="success"))throw Error("exact repair rehearsal not successful");'
+          node --input-type=module -e 'const u="https://api.github.com/repos/smartcarconnectapp/smartcarconnect-platform/actions/runs?event=push&head_sha="+process.env.GITHUB_SHA;const r=await fetch(u,{headers:{Authorization:"Bearer "+process.env.GH_TOKEN,Accept:"application/vnd.github+json"}});if(!r.ok)throw Error("rehearsal unavailable");const j=await r.json();if(!j.workflow_runs.some(x=>x.head_sha===process.env.GITHUB_SHA&&x.head_branch==="a03/dev-usage-delivery"&&x.path===".github/workflows/a00-schema.yml"&&x.conclusion==="success"))throw Error("exact repair rehearsal not successful");'
       - name: Owner-dispatched exact DEV migration
         if: github.event_name == 'workflow_dispatch' && github.actor == 'smartcarconnectapp'
         working-directory: source
@@ -101,4 +113,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SCC_DEV_ADMIN_URL: ${{ secrets.SCC_DEV_ADMIN_URL }}
           SCC_DEV_CA_PEM: ${{ secrets.SCC_DEV_CA_PEM }}
-        run: node ../delivery/scripts/a02-deliver-dev.mjs hosted
+        run: node ../delivery/scripts/a03-deliver-dev.mjs hosted

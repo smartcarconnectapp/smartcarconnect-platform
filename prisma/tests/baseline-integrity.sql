@@ -39,12 +39,13 @@ BEGIN
   BEGIN
     INSERT INTO scc."VehicleOwnershipPeriod" (id,"vehicleId","garageId","startedAt","updatedAt") VALUES (x,v,g,now(),now());
     RAISE EXCEPTION 'second open ownership accepted';
-  EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'PASS second open ownership rejected'; END;
+  EXCEPTION WHEN unique_violation OR exclusion_violation THEN RAISE NOTICE 'PASS second open ownership rejected'; END;
   INSERT INTO scc."VehicleDocumentExpiry" (id,"vehicleId","periodId",type,"updatedAt") VALUES (x,v,p,'ROAD_TAX',now());
   BEGIN
     INSERT INTO scc."VehicleInsurancePolicy" (id,"vehicleId","periodId","expiryId",type,"updatedAt") VALUES (f,v,p,x,'VOLUNTARY_INSURANCE',now());
     RAISE EXCEPTION 'wrong compliance type accepted';
   EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS policy cannot bind tax record'; END;
   RAISE NOTICE 'PASS valid quick fuel expense and unknown expiry';
-END $$;
+END $;
+SET CONSTRAINTS ALL IMMEDIATE;
 ROLLBACK;

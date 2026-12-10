@@ -579,6 +579,7 @@ model Expense {
   @@index([categoryId, occurredAt])
   driverAssignmentId String? @db.Uuid
   driverAssignment FleetDriverAssignment? @relation("Expense_driverAssignmentId", fields: [driverAssignmentId], references: [id], onDelete: Restrict, map: "Expense_driverAssignmentId_fkey")
+  @@unique([id, kind], map: "expense_id_kind_key")
   @@schema("scc")
 }
 // D06
@@ -613,6 +614,7 @@ model FuelRecord {
   period VehicleOwnershipPeriod @relation("FuelRecord_periodId", fields: [periodId], references: [id], onDelete: Restrict)
   expense Expense @relation("FuelRecord_expenseId", fields: [expenseId], references: [id], onDelete: Restrict)
   odometerRecord OdometerRecord? @relation("FuelRecord_odometerRecordId", fields: [odometerRecordId], references: [id], onDelete: Restrict)
+  expenseKind ExpenseKind @default(FUEL)
   @@schema("scc")
 }
 // D05
@@ -633,6 +635,7 @@ model ChargingRecord {
   period VehicleOwnershipPeriod @relation("ChargingRecord_periodId", fields: [periodId], references: [id], onDelete: Restrict)
   expense Expense @relation("ChargingRecord_expenseId", fields: [expenseId], references: [id], onDelete: Restrict)
   odometerRecord OdometerRecord? @relation("ChargingRecord_odometerRecordId", fields: [odometerRecordId], references: [id], onDelete: Restrict)
+  expenseKind ExpenseKind @default(CHARGING)
   @@schema("scc")
 }
 // D03/D09
@@ -938,6 +941,7 @@ model ServiceExpenseLink {
   serviceRecord ServiceRecord @relation("ServiceExpenseLink_serviceRecordId", fields: [serviceRecordId], references: [id], onDelete: Restrict)
   expense Expense @relation("ServiceExpenseLink_expenseId", fields: [expenseId], references: [id], onDelete: Restrict)
   @@index([serviceRecordId])
+  expenseKind ExpenseKind @default(SERVICE)
   @@schema("scc")
 }
 // D07
@@ -2207,6 +2211,7 @@ model VehicleComplianceExpense {
   expiry VehicleDocumentExpiry @relation("VehicleComplianceExpense_expiryId", fields: [expiryId], references: [id], onDelete: Restrict)
   expense Expense @relation("VehicleComplianceExpense_expenseId", fields: [expenseId], references: [id], onDelete: Restrict)
   @@index([expiryId])
+  expenseKind ExpenseKind @default(COMPLIANCE)
   @@schema("scc")
 }
 // D08/D06 — Vehicle Compliance & Insurance

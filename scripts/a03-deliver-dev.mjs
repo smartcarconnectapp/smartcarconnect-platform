@@ -1,3 +1,4 @@
+import {checkSource} from './a03-github-read.mjs';
 import {spawnSync} from 'node:child_process';
 import {randomBytes,createHash,createHmac,pbkdf2Sync,X509Certificate} from 'node:crypto';
 import {readFileSync,writeFileSync,mkdtempSync,rmSync,readdirSync} from 'node:fs';
@@ -25,17 +26,6 @@ function query(u,sql,allow=false){return run('psql',['-X','-qAt','-v','ON_ERROR_
 function scalar(u,sql){return query(u,sql).stdout.trim();}
 function history(u){return scalar(u,"SELECT migration_name||'|'||checksum FROM scc_migration._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name;").split('\n');}
 function scram(p){const salt=randomBytes(16),salted=pbkdf2Sync(p,salt,4096,32,'sha256');const client=createHmac('sha256',salted).update('Client Key').digest();const stored=createHash('sha256').update(client).digest('base64');const server=createHmac('sha256',salted).update('Server Key').digest('base64');return 'SCRAM-SHA-256$4096:'+salt.toString('base64')+'$'+stored+':'+server;}
-async function checkSource(){
- const headers={Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'};
- const root='https://api.github.com/repos/smartcarconnectapp/smartcarconnect-platform';
- const [main,pr]=await Promise.all([fetch(root+'/branches/main',{headers}),fetch(root+'/pulls/7',{headers})]);
- assert(main.ok&&pr.ok,'source readback unavailable');
- assert.equal((await main.json()).commit.sha,priorMain,'main moved; reconcile before effect');
- const p=await pr.json();assert.equal(p.state,'open');assert.equal(p.draft,false);assert.equal(p.mergeable_state,'clean');assert.equal(p.base.sha,priorMain);assert.equal(p.head.sha,candidate);assert.equal(p.head.repo.id,1490773785);
- const checks=await Promise.all([48609895202,48609895037].map(id=>fetch(root+'/actions/runs/'+id,{headers})));
- for(const response of checks){assert(response.ok,'exact qualification readback unavailable');const r=await response.json();assert.equal(r.head_sha,candidate);assert.equal(r.conclusion,'success');}
-
-}
 function prisma(u,args){const v=new URL(u);v.searchParams.set('schema','scc_migration');v.searchParams.set('sslmode',hosted?'require':'disable');if(hosted){v.searchParams.set('sslaccept','strict');v.searchParams.set('sslcert',ca);}const url=v.toString();console.log('::add-mask::'+url);const p=run('npx',['--no-install','prisma',...args],{...clean,MIGRATION_DATABASE_URL:url});if(!hosted)console.log(p.stdout);else console.log('Prisma '+args.join(' ')+' successful');}
 function inventory(){
  assert.equal(scalar(admin,"SELECT count(*) FROM pg_tables WHERE schemaname='scc'"),'118');

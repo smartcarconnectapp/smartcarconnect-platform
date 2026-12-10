@@ -100,12 +100,18 @@ jobs:
         if: github.event_name == 'push'
         working-directory: source
         run: node ../delivery/scripts/a03-deliver-dev.mjs isolated
+      - name: Qualify bounded GitHub transport and actual exact source read
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node delivery/scripts/a03-github-read.mjs --self-test
+          node delivery/scripts/a03-github-read.mjs --source
       - name: Verify exact A03 delivery rehearsal before hosted effect
         if: github.event_name == 'workflow_dispatch' && github.actor == 'smartcarconnectapp'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          node --input-type=module -e 'const u="https://api.github.com/repos/smartcarconnectapp/smartcarconnect-platform/actions/runs?event=push&head_sha="+process.env.GITHUB_SHA;const r=await fetch(u,{headers:{Authorization:"Bearer "+process.env.GH_TOKEN,Accept:"application/vnd.github+json"}});if(!r.ok)throw Error("rehearsal unavailable");const j=await r.json();if(!j.workflow_runs.some(x=>x.head_sha===process.env.GITHUB_SHA&&x.head_branch==="a03/dev-usage-delivery"&&x.path===".github/workflows/a00-schema.yml"&&x.conclusion==="success"))throw Error("exact repair rehearsal not successful");'
+        run: node delivery/scripts/a03-github-read.mjs --rehearsal
       - name: Owner-dispatched exact DEV migration
         if: github.event_name == 'workflow_dispatch' && github.actor == 'smartcarconnectapp'
         working-directory: source

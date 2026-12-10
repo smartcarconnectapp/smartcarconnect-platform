@@ -408,6 +408,9 @@ model Vehicle {
   insuranceQuoteRequestViaVehicle InsuranceQuoteRequest[] @relation("InsuranceQuoteRequest_vehicleId")
   insuranceReferralViaVehicle InsuranceReferral[] @relation("InsuranceReferral_vehicleId")
   fleetDriverAssignmentViaVehicle FleetDriverAssignment[] @relation("FleetDriverAssignment_vehicleId")
+  careOpportunityViaVehicle CareOpportunity[] @relation("CareOpportunity_vehicleId")
+  recommendationExposureViaVehicle RecommendationExposure[] @relation("RecommendationExposure_vehicleId")
+  careOutcomeViaVehicle CareOutcome[] @relation("CareOutcome_vehicleId")
   @@schema("scc")
 }
 // D02
@@ -480,6 +483,9 @@ model VehicleOwnershipPeriod {
   insuranceReferralViaPeriod InsuranceReferral[] @relation("InsuranceReferral_periodId")
   fleetDriverAssignmentViaPeriod FleetDriverAssignment[] @relation("FleetDriverAssignment_periodId")
   @@unique([id, vehicleId, garageId], map: "ownership_id_vehicle_garage_key")
+  careOpportunityViaPeriod CareOpportunity[] @relation("CareOpportunity_periodId")
+  recommendationExposureViaPeriod RecommendationExposure[] @relation("RecommendationExposure_periodId")
+  careOutcomeViaPeriod CareOutcome[] @relation("CareOutcome_periodId")
   @@schema("scc")
 }
 // D04
@@ -905,6 +911,7 @@ model ServiceRecord {
   // Native SQL unique constraint: vehicleId + non-null idempotencyKey
   @@unique([id, vehicleId, periodId])
   @@index([vehicleId, periodId, performedAt])
+  careOutcomeViaServiceRecord CareOutcome[] @relation("CareOutcome_serviceRecordId")
   @@schema("scc")
 }
 // D07
@@ -1035,6 +1042,7 @@ model VehicleMaintenanceSchedule {
   @@unique([vehicleId, periodId, taskId])
   @@unique([id, vehicleId, periodId])
   @@index([dueDate, state])
+  careOpportunityViaSchedule CareOpportunity[] @relation("CareOpportunity_scheduleId")
   @@schema("scc")
 }
 // D13
@@ -1095,6 +1103,8 @@ model VehicleDocumentExpiry {
   @@unique([id, vehicleId, periodId])
   @@index([vehicleId, periodId, expiresOn])
   insuranceQuoteRequestViaRenewalExpiry InsuranceQuoteRequest[] @relation("InsuranceQuoteRequest_renewalExpiryId")
+  careOpportunityViaExpiry CareOpportunity[] @relation("CareOpportunity_expiryId")
+  careOutcomeViaRenewalExpiry CareOutcome[] @relation("CareOutcome_renewalExpiryId")
   @@schema("scc")
 }
 // D08
@@ -1326,6 +1336,8 @@ model Recommendation {
   recommendationItemViaRecommendation RecommendationItem[] @relation("RecommendationItem_recommendationId")
   @@unique([id, templateId])
   @@index([vehicleId, periodId, evaluatedAt])
+  recommendationExposureViaRecommendation RecommendationExposure[] @relation("RecommendationExposure_recommendationId")
+  @@unique([id, vehicleId, periodId], map: "recommendation_id_vehicle_period_key")
   @@schema("scc")
 }
 // D10
@@ -1347,6 +1359,8 @@ model RecommendationItem {
   part Part? @relation("RecommendationItem_partId", fields: [partId], references: [id], onDelete: Restrict)
   offer Offer? @relation("RecommendationItem_offerId", fields: [offerId], references: [id], onDelete: Restrict)
   @@index([recommendationId])
+  recommendationExposureViaRecommendationItem RecommendationExposure[] @relation("RecommendationExposure_recommendationItemId")
+  @@unique([id, recommendationId], map: "recommendation_item_id_parent_key")
   @@schema("scc")
 }
 // D11
@@ -1435,6 +1449,7 @@ model AffiliateOrderLine {
   commissionEventViaOrderLine CommissionEvent[] @relation("CommissionEvent_orderLineId")
   @@unique([orderId, externalLineId])
   @@unique([id, accountId, currency])
+  careOutcomeViaAffiliateOrderLine CareOutcome[] @relation("CareOutcome_affiliateOrderLineId")
   @@schema("scc")
 }
 // D11
@@ -1569,6 +1584,7 @@ model ServiceOffering {
   serviceBookingViaOffering ServiceBooking[] @relation("ServiceBooking_offeringId")
   @@unique([id, locationId])
   @@index([locationId, status])
+  recommendationExposureViaServiceOffering RecommendationExposure[] @relation("RecommendationExposure_serviceOfferingId")
   @@schema("scc")
 }
 // D14
@@ -1594,6 +1610,8 @@ model ServiceBooking {
   // Native SQL unique constraint: vehicleId + non-null idempotencyKey
   @@index([locationId, scheduledAt])
   @@index([vehicleId, periodId, status])
+  careOutcomeViaServiceBooking CareOutcome[] @relation("CareOutcome_serviceBookingId")
+  @@unique([id, vehicleId, periodId], map: "service_booking_id_vehicle_period_key")
   @@schema("scc")
 }
 // D14
@@ -2397,6 +2415,8 @@ model InsuranceQuoteRequest {
   @@unique([id, vehicleId, periodId, type, requesterId], map: "InsuranceQuoteRequest_id_vehicleId_periodId_type_requ_de64ba8a")
   @@unique([id, type], map: "InsuranceQuoteRequest_id_type_key")
   @@index([vehicleId, periodId, state], map: "InsuranceQuoteRequest_vehicleId_periodId_state_idx")
+  recommendationExposureViaInsuranceRequest RecommendationExposure[] @relation("RecommendationExposure_insuranceRequestId")
+  @@unique([id, vehicleId, periodId], map: "insurance_request_id_vehicle_period_key")
   @@schema("scc")
 }
 
@@ -2470,6 +2490,8 @@ model InsuranceComparisonItem {
   quote InsuranceQuote @relation("InsuranceComparisonItem_quoteId", fields: [quoteId], references: [id], onDelete: Restrict, map: "InsuranceComparisonItem_quoteId_fkey")
   @@unique([sessionId, rank], map: "InsuranceComparisonItem_sessionId_rank_key")
   @@unique([sessionId, quoteId], map: "InsuranceComparisonItem_sessionId_quoteId_key")
+  recommendationExposureViaInsuranceComparisonItem RecommendationExposure[] @relation("RecommendationExposure_insuranceComparisonItemId")
+  @@unique([id, requestId], map: "insurance_comparison_item_id_request_key")
   @@schema("scc")
 }
 
@@ -2506,6 +2528,8 @@ model InsuranceReferral {
   @@unique([id, partnerId, agreementId], map: "InsuranceReferral_id_partnerId_agreementId_key")
   @@index([requesterId, state], map: "InsuranceReferral_requesterId_state_idx")
   @@index([partnerId, state], map: "InsuranceReferral_partnerId_state_idx")
+  careOutcomeViaInsuranceReferral CareOutcome[] @relation("CareOutcome_insuranceReferralId")
+  @@unique([id, vehicleId, periodId], map: "insurance_referral_id_vehicle_period_key")
   @@schema("scc")
 }
 
@@ -2636,5 +2660,194 @@ model FleetDriverAssignment {
   @@unique([id, vehicleId, periodId, userId], map: "FleetDriverAssignment_id_vehicleId_periodId_userId_key")
   @@index([garageId, userId, startsAt], map: "FleetDriverAssignment_garageId_userId_startsAt_idx")
   @@index([vehicleId, periodId, startsAt], map: "FleetDriverAssignment_vehicleId_periodId_startsAt_idx")
+  @@schema("scc")
+}
+
+enum CareTriggerState {
+  UPCOMING
+  DUE
+  UNKNOWN
+  @@schema("scc")
+}
+
+enum CareEligibility {
+  UNKNOWN
+  ELIGIBLE
+  INELIGIBLE
+  @@schema("scc")
+}
+
+enum CareEngagementKind {
+  CLICK
+  SAVE
+  DISMISS
+  HANDOFF
+  FEEDBACK
+  @@schema("scc")
+}
+
+enum CareOutcomeKind {
+  PURCHASE
+  SERVICE_COMPLETION
+  CARE_COMPLETION
+  @@schema("scc")
+}
+
+enum CareOutcomeState {
+  REPORTED
+  CONFIRMED
+  CANCELLED
+  REFUNDED
+  REVERSED
+  UNKNOWN
+  @@schema("scc")
+}
+
+enum CareAttributionKind {
+  PLATFORM_TRACKED
+  OUTSIDE_PLATFORM
+  USER_REPORTED
+  UNKNOWN
+  @@schema("scc")
+}
+
+enum CareOutcomeSource {
+  AFFILIATE_ORDER_LINE
+  INSURANCE_REFERRAL
+  SERVICE_BOOKING
+  SERVICE_RECORD
+  RENEWAL
+  USER_REPORT
+  @@schema("scc")
+}
+
+model CareOpportunity {
+  id String @id @default(uuid()) @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  scheduleId String? @db.Uuid
+  expiryId String? @db.Uuid
+  cycleKey String
+  triggerState CareTriggerState
+  eligibility CareEligibility @default(UNKNOWN)
+  triggerVersion String
+  dueOn DateTime? @db.Date
+  dueKm Int?
+  detectedAt DateTime @db.Timestamptz(3)
+  actualDueAt DateTime? @db.Timestamptz(3)
+  observationWindowEndsAt DateTime? @db.Timestamptz(3)
+  eligibilityReasonCode String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicle Vehicle @relation("CareOpportunity_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict, map: "CareOpportunity_vehicleId_fkey")
+  period VehicleOwnershipPeriod @relation("CareOpportunity_periodId", fields: [periodId], references: [id], onDelete: Restrict, map: "CareOpportunity_periodId_fkey")
+  schedule VehicleMaintenanceSchedule? @relation("CareOpportunity_scheduleId", fields: [scheduleId], references: [id], onDelete: Restrict, map: "CareOpportunity_scheduleId_fkey")
+  expiry VehicleDocumentExpiry? @relation("CareOpportunity_expiryId", fields: [expiryId], references: [id], onDelete: Restrict, map: "CareOpportunity_expiryId_fkey")
+  recommendationExposureViaOpportunity RecommendationExposure[] @relation("RecommendationExposure_opportunityId")
+  recommendationEngagementEventViaOpportunity RecommendationEngagementEvent[] @relation("RecommendationEngagementEvent_opportunityId")
+  careOutcomeViaOpportunity CareOutcome[] @relation("CareOutcome_opportunityId")
+  @@unique([vehicleId, periodId, cycleKey], map: "CareOpportunity_vehicleId_periodId_cycleKey_key")
+  @@unique([id, vehicleId, periodId], map: "CareOpportunity_id_vehicleId_periodId_key")
+  @@index([triggerState, eligibility, actualDueAt], map: "CareOpportunity_triggerState_eligibility_actualDueAt_idx")
+  @@index([vehicleId, periodId, detectedAt], map: "CareOpportunity_vehicleId_periodId_detectedAt_idx")
+  @@schema("scc")
+}
+
+model RecommendationExposure {
+  id String @id @default(uuid()) @db.Uuid
+  opportunityId String @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  recommendationId String? @db.Uuid
+  recommendationItemId String? @db.Uuid
+  insuranceRequestId String? @db.Uuid
+  insuranceComparisonItemId String? @db.Uuid
+  serviceOfferingId String? @db.Uuid
+  eventKey String
+  presentedAt DateTime @db.Timestamptz(3)
+  recordedAt DateTime @default(now()) @db.Timestamptz(3)
+  rankingVersion String
+  position Int
+  channel String
+  displayedAmount Decimal? @db.Decimal(18,2)
+  currency String? @db.Char(3)
+  presentationVersion String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  opportunity CareOpportunity @relation("RecommendationExposure_opportunityId", fields: [opportunityId], references: [id], onDelete: Restrict, map: "RecommendationExposure_opportunityId_fkey")
+  vehicle Vehicle @relation("RecommendationExposure_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict, map: "RecommendationExposure_vehicleId_fkey")
+  period VehicleOwnershipPeriod @relation("RecommendationExposure_periodId", fields: [periodId], references: [id], onDelete: Restrict, map: "RecommendationExposure_periodId_fkey")
+  recommendation Recommendation? @relation("RecommendationExposure_recommendationId", fields: [recommendationId], references: [id], onDelete: Restrict, map: "RecommendationExposure_recommendationId_fkey")
+  recommendationItem RecommendationItem? @relation("RecommendationExposure_recommendationItemId", fields: [recommendationItemId], references: [id], onDelete: Restrict, map: "RecommendationExposure_recommendationItemId_fkey")
+  insuranceRequest InsuranceQuoteRequest? @relation("RecommendationExposure_insuranceRequestId", fields: [insuranceRequestId], references: [id], onDelete: Restrict, map: "RecommendationExposure_insuranceRequestId_fkey")
+  insuranceComparisonItem InsuranceComparisonItem? @relation("RecommendationExposure_insuranceComparisonItemId", fields: [insuranceComparisonItemId], references: [id], onDelete: Restrict, map: "RecommendationExposure_insuranceComparisonItemId_fkey")
+  serviceOffering ServiceOffering? @relation("RecommendationExposure_serviceOfferingId", fields: [serviceOfferingId], references: [id], onDelete: Restrict, map: "RecommendationExposure_serviceOfferingId_fkey")
+  recommendationEngagementEventViaExposure RecommendationEngagementEvent[] @relation("RecommendationEngagementEvent_exposureId")
+  careOutcomeViaExposure CareOutcome[] @relation("CareOutcome_exposureId")
+  @@unique([eventKey], map: "RecommendationExposure_eventKey_key")
+  @@unique([id, opportunityId], map: "RecommendationExposure_id_opportunityId_key")
+  @@index([opportunityId, presentedAt], map: "RecommendationExposure_opportunityId_presentedAt_idx")
+  @@index([rankingVersion, presentedAt], map: "RecommendationExposure_rankingVersion_presentedAt_idx")
+  @@schema("scc")
+}
+
+model RecommendationEngagementEvent {
+  id String @id @default(uuid()) @db.Uuid
+  exposureId String @db.Uuid
+  opportunityId String @db.Uuid
+  eventKey String
+  kind CareEngagementKind
+  occurredAt DateTime @db.Timestamptz(3)
+  recordedAt DateTime @default(now()) @db.Timestamptz(3)
+  reasonCode String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  exposure RecommendationExposure @relation("RecommendationEngagementEvent_exposureId", fields: [exposureId], references: [id], onDelete: Restrict, map: "RecommendationEngagementEvent_exposureId_fkey")
+  opportunity CareOpportunity @relation("RecommendationEngagementEvent_opportunityId", fields: [opportunityId], references: [id], onDelete: Restrict, map: "RecommendationEngagementEvent_opportunityId_fkey")
+  @@unique([eventKey], map: "RecommendationEngagementEvent_eventKey_key")
+  @@index([opportunityId, kind, occurredAt], map: "RecommendationEngagementEvent_opportunityId_kind_occurredAt_idx")
+  @@schema("scc")
+}
+
+model CareOutcome {
+  id String @id @default(uuid()) @db.Uuid
+  opportunityId String @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  exposureId String? @db.Uuid
+  affiliateOrderLineId String? @db.Uuid
+  insuranceReferralId String? @db.Uuid
+  serviceBookingId String? @db.Uuid
+  serviceRecordId String? @db.Uuid
+  renewalExpiryId String? @db.Uuid
+  source CareOutcomeSource
+  kind CareOutcomeKind
+  state CareOutcomeState
+  attribution CareAttributionKind @default(UNKNOWN)
+  eventKey String
+  sourceCorrelationKey String
+  attributionVersion String
+  evidenceKey String?
+  occurredAt DateTime @db.Timestamptz(3)
+  observedAt DateTime @db.Timestamptz(3)
+  supersedesOutcomeId String? @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  opportunity CareOpportunity @relation("CareOutcome_opportunityId", fields: [opportunityId], references: [id], onDelete: Restrict, map: "CareOutcome_opportunityId_fkey")
+  vehicle Vehicle @relation("CareOutcome_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict, map: "CareOutcome_vehicleId_fkey")
+  period VehicleOwnershipPeriod @relation("CareOutcome_periodId", fields: [periodId], references: [id], onDelete: Restrict, map: "CareOutcome_periodId_fkey")
+  exposure RecommendationExposure? @relation("CareOutcome_exposureId", fields: [exposureId], references: [id], onDelete: Restrict, map: "CareOutcome_exposureId_fkey")
+  affiliateOrderLine AffiliateOrderLine? @relation("CareOutcome_affiliateOrderLineId", fields: [affiliateOrderLineId], references: [id], onDelete: Restrict, map: "CareOutcome_affiliateOrderLineId_fkey")
+  insuranceReferral InsuranceReferral? @relation("CareOutcome_insuranceReferralId", fields: [insuranceReferralId], references: [id], onDelete: Restrict, map: "CareOutcome_insuranceReferralId_fkey")
+  serviceBooking ServiceBooking? @relation("CareOutcome_serviceBookingId", fields: [serviceBookingId], references: [id], onDelete: Restrict, map: "CareOutcome_serviceBookingId_fkey")
+  serviceRecord ServiceRecord? @relation("CareOutcome_serviceRecordId", fields: [serviceRecordId], references: [id], onDelete: Restrict, map: "CareOutcome_serviceRecordId_fkey")
+  renewalExpiry VehicleDocumentExpiry? @relation("CareOutcome_renewalExpiryId", fields: [renewalExpiryId], references: [id], onDelete: Restrict, map: "CareOutcome_renewalExpiryId_fkey")
+  supersedesOutcome CareOutcome? @relation("CareOutcome_supersedesOutcomeId", fields: [supersedesOutcomeId], references: [id], onDelete: Restrict, map: "CareOutcome_supersedesOutcomeId_fkey")
+  careOutcomeViaSupersedesOutcome CareOutcome[] @relation("CareOutcome_supersedesOutcomeId")
+  @@unique([eventKey], map: "CareOutcome_eventKey_key")
+  @@unique([id, opportunityId], map: "CareOutcome_id_opportunityId_key")
+  @@index([opportunityId, state, kind], map: "CareOutcome_opportunityId_state_kind_idx")
+  @@index([source, sourceCorrelationKey, observedAt], map: "CareOutcome_source_sourceCorrelationKey_observedAt_idx")
+  @@index([exposureId], map: "CareOutcome_exposureId_idx")
   @@schema("scc")
 }

@@ -46,6 +46,6 @@ BEGIN
     RAISE EXCEPTION 'wrong compliance type accepted';
   EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS policy cannot bind tax record'; END;
   RAISE NOTICE 'PASS valid quick fuel expense and unknown expiry';
-END $;
+END $$;
 SET CONSTRAINTS ALL IMMEDIATE;
 ROLLBACK;

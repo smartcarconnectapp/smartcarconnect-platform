@@ -506,6 +506,8 @@ model OdometerRecord {
   verificationStatus VerificationStatus @default(UNVERIFIED)
   recordedById String @db.Uuid
   correctionOfId String? @db.Uuid
+  resetReason String?
+  // Native SQL partial unique constraint on non-null correctionOfId.
   idempotencyKey String?
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)

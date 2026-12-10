@@ -6,11 +6,12 @@ export type AccountIdentity={status:'active';accountId:string;locale:string;time
 export type AccountRequest={status:'queued';requestId:string}|{status:'denied'|'unavailable'};
 export type GarageAction='list'|'create'|'edit'|'select'|'archive'|'restore';
 export type GarageResult={status:'ready';garageId:string|null;selectedVehicleId:string|null;vehicles:unknown[];catalog?:unknown;privateAvailable?:boolean}|{status:'invalid'|'denied'|'unavailable'};
+export type UsageResult={status:'ready';vehicleId:string;periodId:string;odometer:unknown[];estimates:unknown[];energy:unknown[];latestActual:unknown;latestEstimate:unknown;metrics:unknown;replayed:boolean;historyLimit:number}|{status:'invalid'|'denied'|'unavailable'};
 export type IdentifierResult={status:'ready';registration:string|null;vin:string|null}|{status:'invalid'|'denied'|'unavailable'};
 export function createDatabase(env: NodeJS.ProcessEnv) {
   const codec=createVehicleIdentifierCodec(env.SCC_VEHICLE_IDENTIFIER_KEY_V1);
   const url=env.DATABASE_URL;
-  if (!url) return {health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),close:async()=>{}};
+  if (!url) return {health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),close:async()=>{}};
   const parsed=new URL(url);
   if (!['postgres:','postgresql:'].includes(parsed.protocol)) throw new Error('Invalid database protocol');
   if (env.SCC_ENV==='dev') {
@@ -38,6 +39,12 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
    try{const {rows}=await pool.query('SELECT scc.personal_garage($1::uuid,$2::uuid,$3::text,$4::uuid,$5::jsonb) AS result',[subject,session,action,vehicle,details===null?null:JSON.stringify(details)]);
     const r=rows[0]?.result;
     if(r?.status==='ready'&&Array.isArray(r.vehicles))return {status:'ready',garageId:r.garageId??null,selectedVehicleId:r.selectedVehicleId??null,vehicles:r.vehicles,catalog:r.catalog,privateAvailable:!!codec};
+    return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
+   }catch{return {status:'unavailable'};}
+  },personalUsage:async(subject:string,session:string,vehicle:string,details:unknown):Promise<UsageResult>=>{
+   try{const {rows}=await pool.query('SELECT scc.personal_usage($1::uuid,$2::uuid,$3::uuid,$4::jsonb) AS result',[subject,session,vehicle,JSON.stringify(details)]);
+    const r=rows[0]?.result;
+    if(r?.status==='ready'&&r.vehicleId===vehicle.toLowerCase()&&typeof r.periodId==='string'&&Array.isArray(r.odometer)&&Array.isArray(r.estimates)&&Array.isArray(r.energy))return r as UsageResult;
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
    }catch{return {status:'unavailable'};}
   },vehicleIdentifiers:async(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown):Promise<IdentifierResult>=>{

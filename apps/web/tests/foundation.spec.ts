@@ -9,3 +9,20 @@ test('responsive Thai shell and actual API readiness, offline and reconnect',asy
  await context.setOffline(true);await page.reload();await expect(page.getByRole('heading',{name:'ดูแลรถในที่เดียว'})).toBeVisible();await expect(page.getByRole('status')).toHaveText(/ออฟไลน์/);
  await context.setOffline(false);await expect(page.getByRole('status')).toHaveText('เชื่อมต่อฐานข้อมูลแล้ว',{timeout:20000});
 });
+
+test('new service worker waits for explicit update and reloads the controlled app',async({page})=>{
+ const {readFileSync,writeFileSync}=await import('node:fs');
+ const file='dist/sw.js';const original=readFileSync(file,'utf8');
+ try{
+  await page.goto('/');await expect.poll(()=>page.evaluate(()=>Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await page.evaluate(()=>{sessionStorage.setItem('scc-update-proof','before');});
+  writeFileSync(file,original+'\n// isolated update fixture '+Date.now()+'\n');
+  await page.evaluate(async()=>{const r=await navigator.serviceWorker.ready;await r.update();});
+  await expect(page.getByRole('button',{name:'อัปเดตแอป'})).toBeVisible({timeout:15000});
+  expect(await page.evaluate(async()=>Boolean((await navigator.serviceWorker.ready).waiting))).toBe(true);
+  const navigation=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()});
+  await page.getByRole('button',{name:'อัปเดตแอป'}).click();await navigation;
+  await expect(page.getByRole('heading',{name:'ดูแลรถในที่เดียว'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'อัปเดตแอป'})).toHaveCount(0);
+ }finally{writeFileSync(file,original);}
+});

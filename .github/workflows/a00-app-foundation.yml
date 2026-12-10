@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   app:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
       postgres:
@@ -42,6 +42,10 @@ jobs:
             if [ ! -f "$app/package-lock.json" ]; then npm --prefix "$app" install --package-lock-only --ignore-scripts; fi
             npm --prefix "$app" ci
           done
+      - name: Check installed dependency advisories
+        run: |
+          npm --prefix apps/api audit --audit-level=high
+          npm --prefix apps/web audit --audit-level=high
       - name: API build and boundary tests
         run: |
           npm --prefix apps/api run build
@@ -53,6 +57,7 @@ jobs:
           npx --no-install playwright install --with-deps chromium
           npm test
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: a00-app-lockfiles
           path: |

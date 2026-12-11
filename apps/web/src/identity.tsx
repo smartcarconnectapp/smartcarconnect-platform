@@ -30,7 +30,7 @@ function connect(){
  return authPromise;
 }
 export type GarageAccess={accountId:string;token:string};
-export function IdentityPanel({profileOpen=false,onGarageAccess,onPhaseChange}:{profileOpen?:boolean;onGarageAccess?:(access:GarageAccess|null)=>void;onPhaseChange?:(phase:Phase)=>void}){
+export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,onPhaseChange}:{profileOpen?:boolean;adminMode?:boolean;onGarageAccess?:(access:GarageAccess|null)=>void;onPhaseChange?:(phase:Phase)=>void}){
  const [phase,setPhaseState]=useState<Phase>('loading'),[config,setConfig]=useState<Config|null>(null),[linked,setLinked]=useState<Provider[]>([]),[notice,setNotice]=useState(callbackNotice),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
  const setPhase=(p:Phase)=>{setPhaseState(p);onPhaseChange?.(p);};
  const client=useRef<SupabaseClient|null>(null),version=useRef(0);
@@ -82,10 +82,11 @@ export function IdentityPanel({profileOpen=false,onGarageAccess,onPhaseChange}:{
     const check=await fetch('/api/identity/session',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'});
     if(!check.ok)throw new Error('identity required');
    }
+   if(adminMode&&!link){try{sessionStorage.setItem('scc-admin-return','1');}catch{}}
    const options={redirectTo:window.location.origin+'/'};
    const r=link?await client.current.auth.linkIdentity({provider:p,options}):await client.current.auth.signInWithOAuth({provider:p,options});
    if(r.error)throw r.error;
-  }catch(e){setNotice(e&&typeof e==='object'&&'code' in e&&e.code==='identity_already_exists'?identityConflictNotice:'ยังไม่สามารถเริ่มการยืนยันตัวตนได้ กรุณาลองใหม่');}
+  }catch(e){if(adminMode){try{sessionStorage.removeItem('scc-admin-return');}catch{}}setNotice(e&&typeof e==='object'&&'code' in e&&e.code==='identity_already_exists'?identityConflictNotice:'ยังไม่สามารถเริ่มการยืนยันตัวตนได้ กรุณาลองใหม่');}
   finally{setBusy(false);}
  }
  async function logout(){
@@ -107,6 +108,7 @@ export function IdentityPanel({profileOpen=false,onGarageAccess,onPhaseChange}:{
   }catch{setNotice('ยังไม่สามารถบันทึกคำขอได้ กรุณาลองใหม่');}finally{setBusy(false);}
  }
  const ready=phase==='guest';
+ if(adminMode&&phase==='verified')return <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface p-3"><span className="text-sm">เข้าสู่ระบบแล้ว · {choices.filter(x=>linked.includes(x.id)).map(x=>x.name).join(', ')}</span><Button disabled={busy} onClick={()=>void logout()}>ออกจากระบบทุกอุปกรณ์</Button>{notice&&<p role="status">{notice}</p>}</div>;
  // Keep the session controller mounted while switching views. Account controls are profile-only.
  if(!profileOpen&&phase==='verified')return notice?<div role="status" className="rounded-xl border border-border bg-surface p-3 text-sm"><p>{notice}</p><button type="button" className="mt-2 text-action-ink underline" onClick={()=>setNotice('')}>ปิดข้อความ</button></div>:null;
  if(!profileOpen&&(phase==='loading'||phase==='verifying'))return notice?<p role="status" className="text-sm text-muted-foreground">{notice}</p>:null;

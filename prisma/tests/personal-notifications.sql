@@ -49,6 +49,14 @@ BEGIN
  IF (SELECT count(*) FROM scc."NotificationDelivery" WHERE channel='WEB_PUSH' AND status='SENT' AND outcome='PROVIDER_ACCEPTED' AND "providerStatus"=201)<>1 THEN RAISE EXCEPTION 'expected one provider receipt';END IF;
  UPDATE scc."NotificationPreference" SET "pushLastScanAt"=NULL WHERE category='DEVICE';
 END $t$;
+-- A changed lead-time milestone must not resend the same due occurrence.
+SET LOCAL ROLE scc_app_login;
+DO $t$
+DECLARE a jsonb;
+BEGIN
+ a:=scc.personal_notifications('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004','20000000-0000-4000-8000-000000000004','{"action":"setPreference","category":"MAINTENANCE","channel":"WEB_PUSH","enabled":true,"daysBefore":[30],"quietStart":null,"quietEnd":null,"expectedRevision":1}');
+ IF a->>'status'<>'ready' THEN RAISE EXCEPTION 'lead-time change failed';END IF;
+END $t$;
 SET LOCAL ROLE scc_notification_worker;
 DO $t$
 BEGIN

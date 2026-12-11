@@ -62,6 +62,7 @@ try{
  assert.equal((await notification({action:'ack',reminderId},'20000000-0000-4000-8000-000000000099')).status,403);
  for(const response of await Promise.all(Array.from({length:4},()=>notification({action:'ack',reminderId})))){assert.equal(response.status,200);assert.equal((await response.json()).reminders[0].state,'SENT');}
  assert.equal((await ready({action:'list'})).reminders[0].id,reminderId);
+ const changedThreshold=await ready({...enable,daysBefore:[30],expectedRevision:1});assert.equal(changedThreshold.reminders[0].id,reminderId);assert.equal(changedThreshold.reminders[0].state,'SENT');
  const expiry={action:'record',requestId:'30000000-0000-4000-8000-000000000112',type:'INSPECTION',expiresOn:addDays(5)};
  assert.equal((await post('/api/maintenance/record',expiry)).status,200);
  const now=new Date(Date.now()+7*3600000),minutes=now.getUTCHours()*60+now.getUTCMinutes();
@@ -73,7 +74,7 @@ try{
  assert.equal((await post('/api/maintenance/record',renewInspection)).status,200);
  assert.equal((await ready({action:'list'})).reminders.some(r=>r.id===inspection.id),false);
  assert.equal((await notification({action:'ack',reminderId:inspection.id})).status,400);
- const disabled=await ready({...enable,enabled:false,expectedRevision:1});assert.equal(disabled.reminders.length,0);
+ const disabled=await ready({...enable,enabled:false,expectedRevision:2});assert.equal(disabled.reminders.length,0);
  const pushPref=await ready({...enable,channel:'WEB_PUSH'});assert.equal(pushPref.reminders.length,0);assert.equal(pushPref.pushReminders.length,1);assert.equal(pushPref.pushReminders[0].outcome,null);assert.equal(pushPref.pushDevice.enabled,false);
  assert.equal(pushPref.preferences.find(p=>p.category==='MAINTENANCE'&&p.channel==='IN_APP').enabled,false);
  assert.equal(pushPref.preferences.find(p=>p.category==='MAINTENANCE'&&p.channel==='WEB_PUSH').enabled,true);

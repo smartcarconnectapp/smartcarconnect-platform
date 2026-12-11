@@ -82,7 +82,7 @@ BEGIN
   SELECT *,CASE WHEN km_threshold=0 THEN 'KM_DUE' WHEN offset_days IS NOT NULL THEN 'DATE_'||offset_days WHEN km_threshold=500 THEN 'KM_NEAR' END AS milestone
   FROM eligible WHERE offset_days IS NOT NULL OR km_threshold IS NOT NULL
  )
- SELECT coalesce(jsonb_agg(jsonb_build_object('key','a07:'||p_channel::text||':'||category||':'||encode(sha256(convert_to(concat_ws('|',u,pid,source_id,version_key,milestone),'UTF8')),'hex'),
+ SELECT coalesce(jsonb_agg(jsonb_build_object('key','a07:'||p_channel::text||':'||category||':'||encode(sha256(convert_to(concat_ws('|',u,pid,source_id,version_key),'UTF8')),'hex'),
   'scheduleId',schedule_id,'expiryId',expiry_id,'warrantyId',warranty_id,'category',category,'label',label,'dueDate',due_date,'dueKm',due_km,'actualKm',actual_km,'milestone',milestone,
   'dueAt',CASE WHEN milestone LIKE 'DATE_%' THEN (due_date-offset_days)::timestamp AT TIME ZONE 'Asia/Bangkok' ELSE statement_timestamp() END,
   'quiet',CASE WHEN chosen.qs IS NULL THEN false WHEN chosen.qs<chosen.qe THEN local_time>=chosen.qs AND local_time<chosen.qe ELSE local_time>=chosen.qs OR local_time<chosen.qe END)),'[]'::jsonb) INTO candidates FROM chosen;

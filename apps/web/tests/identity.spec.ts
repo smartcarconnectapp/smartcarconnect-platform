@@ -84,13 +84,13 @@ test('verified session keeps account controls out of home and accessible in prof
   }
   await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,entries:rows,eligible:[],tasks:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง'}],historyLimit:100}});
  });
- const notificationPrefs=[{category:'MAINTENANCE',enabled:false,daysBefore:[30,15,7,1],quietStart:null,quietEnd:null,revision:0}];
+ const notificationPrefs=[{category:'MAINTENANCE',channel:'IN_APP',enabled:false,daysBefore:[30,15,7,1],quietStart:null,quietEnd:null,revision:0}];
  let acknowledged=false,notificationVehicle:string|null=null;
  await page.route('**/api/notifications/*',async route=>{
   const {vehicleId,details}=route.request().postDataJSON();
-  if(details.action==='setPreference'){expect(details.category).toBe('MAINTENANCE');expect(details.enabled).toBe(true);expect(details.daysBefore).toEqual([7,1,0]);notificationPrefs[0]={...notificationPrefs[0],...details,revision:1};notificationVehicle=vehicleId;}
+  if(details.action==='setPreference'){expect(details.category).toBe('MAINTENANCE');expect(details.channel).toBe('IN_APP');expect(details.enabled).toBe(true);expect(details.daysBefore).toEqual([7,1,0]);notificationPrefs[0]={...notificationPrefs[0],...details,revision:1};notificationVehicle=vehicleId;}
   if(details.action==='ack'){expect(details.reminderId).toBe('fixture-reminder');acknowledged=true;}
-  await route.fulfill({json:{status:'ready',vehicleId,periodId:'fixture-period',asOf:'2026-12-11',channel:'IN_APP',preferences:notificationPrefs,reminders:notificationPrefs[0].enabled&&vehicleId===notificationVehicle?[{id:'fixture-reminder',category:'MAINTENANCE',label:'เปลี่ยนไส้กรองอากาศ',dueDate:'2026-12-14',dueKm:null,actualKm:null,milestone:'DATE_7',state:acknowledged?'SENT':'PENDING'}]:[]}});
+  await route.fulfill({json:{status:'ready',vehicleId,periodId:'fixture-period',asOf:'2026-12-11',channel:'IN_APP',pushDevice:{enabled:false,currentSession:false,revision:0},pushPublicKey:null,pushReminders:[],preferences:notificationPrefs,reminders:notificationPrefs[0].enabled&&vehicleId===notificationVehicle?[{id:'fixture-reminder',category:'MAINTENANCE',label:'เปลี่ยนไส้กรองอากาศ',dueDate:'2026-12-14',dueKm:null,actualKm:null,milestone:'DATE_7',state:acknowledged?'SENT':'PENDING'}]:[]}});
  });
  const docs:Record<string,any[]>={};
  const personalPlans:Record<string,{planMode:string;planRevision:number;personalKmInterval:number;dueKm:null}>={};

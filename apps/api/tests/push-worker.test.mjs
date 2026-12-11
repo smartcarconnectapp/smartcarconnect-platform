@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,verify} from 'node:crypto';
+import {loadVapid,parsePushEndpoint,vapidAuthorization,sendWakeup} from '../dist/push-worker.js';
+test('A07 exact allowlisted endpoint and VAPID signature; no private payload',async()=>{
+ const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),jwk=privateKey.export({format:'jwk'}),pub=Buffer.concat([Buffer.from([4]),Buffer.from(jwk.x,'base64url'),Buffer.from(jwk.y,'base64url')]).toString('base64url');
+ const loaded=loadVapid(JSON.stringify(jwk),pub);
+ const endpoint='https://fcm.googleapis.com/fcm/send/fixture',url=parsePushEndpoint(endpoint);
+ assert(url);assert(parsePushEndpoint('https://web.push.apple.com/fixture'));assert(parsePushEndpoint('https://updates.push.services.mozilla.com/wpush/v2/fixture'));
+ for(const bad of ['http://fcm.googleapis.com/fcm/send/fixture','https://fcm.googleapis.com.evil.test/fcm/send/fixture','https://fcm.googleapis.com@evil.test/fcm/send/fixture','https://127.0.0.1/fixture','https://fcm.googleapis.com:444/fcm/send/fixture','https://fcm.googleapis.com/fcm/send/fixture?x=secret','https://web.push.apple.com.evil.test/fixture'])assert.equal(parsePushEndpoint(bad),null);
+ const now=Date.UTC(2026,11,11),header=vapidAuthorization(url,loaded.key,pub,now),parts=header.split(', k=');
+ assert.equal(parts[1],pub);const [head,body,sig]=parts[0].slice('vapid t='.length).split('.');
+ assert.deepEqual(JSON.parse(Buffer.from(head,'base64url')),{typ:'JWT',alg:'ES256'});
+ assert.deepEqual(JSON.parse(Buffer.from(body,'base64url')),{aud:'https://fcm.googleapis.com',exp:Math.floor(now/1000)+600,sub:'https://smartcarconnect-platform.vercel.app'});
+ assert(verify('sha256',Buffer.from(head+'.'+body),{key:publicKey,dsaEncoding:'ieee-p1363'},Buffer.from(sig,'base64url')));
+ let count=0;const fake=async(u,options)=>{count++;assert.equal(u.href,endpoint);assert.equal(options.method,'POST');assert.equal(options.body,undefined);assert.equal(options.redirect,'error');assert.equal(options.headers.TTL,'60');return new Response(null,{status:201});};
+ assert.equal(await sendWakeup(endpoint,'a'.repeat(32),loaded.key,pub,fake),201);
+ assert.equal(await sendWakeup('https://127.0.0.1/fixture','a'.repeat(32),loaded.key,pub,fake),null);assert.equal(count,1);
+ assert.equal(await sendWakeup(endpoint,'a'.repeat(32),loaded.key,pub,async()=>{throw Error('ambiguous transport');}),null);
+});

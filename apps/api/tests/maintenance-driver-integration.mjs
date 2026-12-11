@@ -46,7 +46,7 @@ try{
 
  const notification=(details,vehicle=vehicleId,auth=true)=>post('/api/notifications/'+(details.action==='list'?'list':'record'),details,vehicle,auth);
  async function ready(details){const response=await notification(details);assert.equal(response.status,200);return response.json();}
- const start=await ready({action:'list'});assert.equal(start.channel,'IN_APP');assert.equal(start.preferences.length,6);assert(start.preferences.every(p=>!p.enabled&&p.revision===0));assert.equal(start.reminders.length,0);
+ const start=await ready({action:'list'});assert.equal(start.channel,'IN_APP');assert.equal(start.preferences.length,14);assert(start.preferences.every(p=>!p.enabled&&p.revision===0));assert.equal(start.reminders.length,0);
  assert.equal((await notification({action:'list'},vehicleId,false)).status,401);
  assert.equal((await notification({action:'list'},'20000000-0000-4000-8000-000000000099')).status,403);
  const addDays=n=>{const d=new Date(start.asOf+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
@@ -74,6 +74,11 @@ try{
  assert.equal((await ready({action:'list'})).reminders.some(r=>r.id===inspection.id),false);
  assert.equal((await notification({action:'ack',reminderId:inspection.id})).status,400);
  const disabled=await ready({...enable,enabled:false,expectedRevision:1});assert.equal(disabled.reminders.length,0);
+ const pushPref=await ready({...enable,channel:'WEB_PUSH'});assert.equal(pushPref.reminders.length,0);assert.equal(pushPref.pushReminders.length,1);assert.equal(pushPref.pushReminders[0].outcome,null);assert.equal(pushPref.pushDevice.enabled,false);
+ assert.equal(pushPref.preferences.find(p=>p.category==='MAINTENANCE'&&p.channel==='IN_APP').enabled,false);
+ assert.equal(pushPref.preferences.find(p=>p.category==='MAINTENANCE'&&p.channel==='WEB_PUSH').enabled,true);
+ assert.equal((await notification({action:'setPush',endpoint:'https://fcm.googleapis.com/fcm/send/fixture',expectedRevision:0})).status,503);
+ const warranty=await ready({...enable,category:'WARRANTY',daysBefore:[365]});assert(warranty.reminders.some(r=>r.category==='WARRANTY'));assert.equal((await ready({...enable,category:'WARRANTY',daysBefore:[365],enabled:false,expectedRevision:1})).reminders.length,0);
  assert.equal((await (await post('/api/expenses/list',{action:'list',period:'2025-04',scope:'vehicle'})).json()).totals[0].amount,'1299.70');
  console.log('PASS A07 restricted driver/API: consent, date source, quiet window, renewal cancellation, duplicate preference/ack retry and scope, preserved expense');
 

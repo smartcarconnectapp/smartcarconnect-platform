@@ -99,7 +99,7 @@ DECLARE
  today date:=(statement_timestamp() AT TIME ZONE 'Asia/Bangkok')::date;
  local_time text:=to_char(statement_timestamp() AT TIME ZONE 'Asia/Bangkok','HH24:MI');
  current_facts jsonb; candidates jsonb; item jsonb; prefs jsonb; result_items jsonb;
- ack_id uuid; ack_state scc."ReminderState"; pref_channel scc."NotificationChannel"; device scc."NotificationPreference"%ROWTYPE; endpoint_value text;
+ ack_id uuid; ack_state scc."ReminderState"; pref_channel scc."NotificationChannel"; device scc."NotificationPreference"%ROWTYPE; endpoint_value text; push_items jsonb;
  uuid_pattern constant text:='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 BEGIN
  IF p_subject IS NULL OR p_session IS NULL OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
@@ -171,7 +171,10 @@ BEGIN
  SELECT * INTO device FROM scc."NotificationPreference" WHERE "userId"=u AND category='DEVICE' AND channel='WEB_PUSH';
  SELECT coalesce(jsonb_agg((c-'key'-'scheduleId'-'expiryId'-'warrantyId'-'quiet')||jsonb_build_object('id',r.id,'state',r.state) ORDER BY r.state,r."dueAt",r.id),'[]'::jsonb) INTO result_items
  FROM jsonb_array_elements(candidates) c JOIN scc."Reminder" r ON r."dedupeKey"=c->>'key' AND r."recipientId"=u AND r."vehicleId"=p_vehicle AND r."periodId"=pid WHERE r.state='SENT' OR NOT (c->>'quiet')::boolean;
- RETURN jsonb_build_object('status','ready','vehicleId',p_vehicle,'periodId',pid,'asOf',today,'preferences',prefs,'reminders',result_items,'channel','IN_APP','pushDevice',jsonb_build_object('enabled',coalesce(device.enabled,false),'currentSession',coalesce(device."pushSessionId"=p_session,false),'revision',coalesce(device.revision,0)));
+ SELECT coalesce(jsonb_agg((c-'key'-'scheduleId'-'expiryId'-'warrantyId'-'quiet')||jsonb_build_object('id',c->>'key','outcome',d.outcome) ORDER BY c->>'dueAt'),'[]'::jsonb) INTO push_items
+ FROM jsonb_array_elements(scc.a07_candidates(u,p_vehicle,pid,'WEB_PUSH',current_facts)) c LEFT JOIN scc."Reminder" r ON r."dedupeKey"=c->>'key' AND r."recipientId"=u AND r."vehicleId"=p_vehicle AND r."periodId"=pid
+ LEFT JOIN LATERAL (SELECT n.outcome FROM scc."NotificationDelivery" n WHERE n."reminderId"=r.id AND n.channel='WEB_PUSH' ORDER BY n.attempt DESC LIMIT 1) d ON true;
+ RETURN jsonb_build_object('status','ready','vehicleId',p_vehicle,'periodId',pid,'asOf',today,'preferences',prefs,'reminders',result_items,'pushReminders',push_items,'channel','IN_APP','pushDevice',jsonb_build_object('enabled',coalesce(device.enabled,false),'currentSession',coalesce(device."pushSessionId"=p_session,false),'revision',coalesce(device.revision,0)));
 END $fn$;
 REVOKE ALL ON FUNCTION scc.personal_notifications(uuid,uuid,uuid,jsonb) FROM PUBLIC;
 DO $acl$ DECLARE r text; BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime'] LOOP IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN EXECUTE format('REVOKE ALL ON FUNCTION scc.personal_notifications(uuid,uuid,uuid,jsonb) FROM %I',r);END IF;END LOOP;END $acl$;

@@ -48,6 +48,7 @@ test('verified session keeps account controls out of home and accessible in prof
   else if(action==='restore')cars.find(v=>v.id===vehicleId).status='ACTIVE';
   await r.fulfill({json:snapshot()});
  });
+ let summaryFixture=false;
  const usageRows:Record<string,any[]>={};let firstUsageResponseLost=true;let requestId:string|undefined;
  await page.route('**/api/usage/*',async route=>{
   const {vehicleId,details}=route.request().postDataJSON();const entries=usageRows[vehicleId]??(usageRows[vehicleId]=[]);
@@ -55,7 +56,7 @@ test('verified session keeps account controls out of home and accessible in prof
    if(firstUsageResponseLost){requestId=details.requestId;entries.push({id:requestId,kind:'FUEL',occurredAt:details.occurredAt,amount:Number(details.amount),quantity:null});firstUsageResponseLost=false;await route.fulfill({status:503,json:{error:'usage_unavailable'}});return;}
    expect(details.requestId).toBe(requestId);
   }
-  await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,latestActual:null,latestEstimate:null,odometer:[],estimates:[],energy:entries,metrics:null,historyLimit:100}});
+  await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,latestActual:summaryFixture&&vehicleId===cars[0]?.id?{valueKm:420000}:null,latestEstimate:null,odometer:[],estimates:[],energy:entries,metrics:null,historyLimit:100}});
  });
  const expenseRows:Record<string,any[]>={};let firstExpenseResponseLost=true;let firstExpenseListUnavailable=true;let expenseRequestId:string|undefined;
  await page.route('**/api/expenses/*',async route=>{
@@ -90,7 +91,7 @@ test('verified session keeps account controls out of home and accessible in prof
   const {vehicleId,details}=route.request().postDataJSON();const rows=docs[vehicleId]??(docs[vehicleId]=[]);
   if(details.action==='record'&&!rows.some(d=>d.id===details.requestId))rows.push({id:details.requestId,type:details.type,expiresOn:details.expiresOn??null,effectiveFrom:null,state:'UNKNOWN',supersedesId:null,superseded:false,provider:null,eventDate:null,taxYear:null,plan:null,outcome:null,note:null,payments:[]});
   if(details.action==='setPlan'){expect(details.taskCode).toBe('ENGINE_OIL');expect(details.expectedRevision).toBe('0');personalPlans[vehicleId]={planMode:'INTERVAL',planRevision:1,personalKmInterval:Number(details.kmInterval),dueKm:null};}
-  await route.fulfill({json:{status:'ready',vehicleId,asOf:'2026-12-11',variantKnown:false,items:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง',state:'UNKNOWN',reason:'VARIANT_UNKNOWN',dueDate:null,dueKm:null,lastServiceAt:null,actualKm:null,actualAt:null,evidence:null,...personalPlans[vehicleId]}],documents:rows,warranties:[],eligible:[]}});
+  await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,asOf:'2026-12-11',variantKnown:false,items:summaryFixture&&vehicleId===cars[0]?.id?[{code:'ENGINE_OIL',state:'NOT_DUE',dueKm:425000,actualKm:420000,dueDate:null}]:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง',state:'UNKNOWN',reason:'VARIANT_UNKNOWN',dueDate:null,dueKm:null,lastServiceAt:null,actualKm:null,actualAt:null,evidence:null,...personalPlans[vehicleId]}],documents:summaryFixture&&vehicleId===cars[0]?.id?[{type:'ROAD_TAX',expiresOn:'2026-12-28',effectiveFrom:null,superseded:false,state:'EXPIRING'},{type:'ROAD_TAX',expiresOn:'2025-12-28',effectiveFrom:null,superseded:true,state:'EXPIRED'}]:rows,warranties:[],eligible:[]}});
  });
  await page.route('**/api/garage/identifiers/*',async r=>{if(r.request().url().endsWith('/write'))privateData=r.request().postDataJSON().details;await r.fulfill({json:{status:'ready',...privateData}});});
  await page.setViewportSize({width:390,height:844});
@@ -126,6 +127,10 @@ test('verified session keeps account controls out of home and accessible in prof
  const go=async(label:string)=>{await menu.getByRole('button',{name:label,exact:true}).click();};
  const back=async()=>{await page.getByRole('button',{name:'กลับเมนูรถ'}).click();await expect(menu).toBeVisible();};
  const home=async()=>{await page.getByRole('button',{name:'หน้าหลัก',exact:true}).click();await expect(first).toBeVisible();};
+ summaryFixture=true;await home();
+ await expect(first.getByTestId('vehicle-summary-เลขไมล์')).toContainText('420,000 กม.');await expect(first.getByTestId('vehicle-summary-น้ำมันเครื่อง')).toContainText('อีก 5,000 กม.');await expect(first.getByTestId('vehicle-summary-ภาษีรถ')).toContainText('17 วัน');await expect(first.getByTestId('vehicle-summary-ประกันภัย')).toContainText('ยังไม่ระบุ');await expect(second.getByTestId('vehicle-summary-เลขไมล์')).toContainText('ยังไม่ระบุ');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ summaryFixture=false;
  await expect(menu).toHaveCount(0);
  await expect(page.getByRole('region',{name:'บันทึกการใช้งานรถ'})).toHaveCount(0);
  await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('button')).toHaveCount(8);

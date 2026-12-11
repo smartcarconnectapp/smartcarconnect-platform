@@ -55,7 +55,7 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
     if(verified.kind!=='verified')return send(401,{error:'identity_required'});
     const body=await readGarageBody(req);
     if(!body||!body.details||typeof body.details!=='object'||Array.isArray(body.details))return send(400,{error:'invalid_maintenance'});
-    if((body.details as Record<string,unknown>).action!==(path==='/api/maintenance/list'?'list':'record'))return send(400,{error:'invalid_maintenance'});
+    if(!(path==='/api/maintenance/list'?['list']:['record','setPlan']).includes(String((body.details as Record<string,unknown>).action)))return send(400,{error:'invalid_maintenance'});
     const result=await db.personalMaintenance?.(verified.subject,verified.sessionId,body.vehicleId,body.details);
     if(!result||result.status==='unavailable')return send(503,{error:'maintenance_unavailable'});
     if(result.status==='denied')return send(403,{error:'maintenance_denied'});

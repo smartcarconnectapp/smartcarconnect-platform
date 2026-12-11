@@ -1,5 +1,6 @@
 import {createServer} from 'node:http';
 import type {Identity} from './identity.js';
+import type {PushWorker} from './push-worker.js';
 import type {AccountIdentity,AccountRequest,DatabaseHealth,GarageAction,GarageResult,IdentifierResult,UsageResult,ExpenseResult,ServiceResult,MaintenanceResult,NotificationResult} from './database.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function readGarageBody(req:import('node:http').IncomingMessage,maxBytes=8192):Promise<{vehicleId:string;details:unknown}|null>{
@@ -12,13 +13,22 @@ async function readGarageBody(req:import('node:http').IncomingMessage,maxBytes=8
   return {vehicleId:data.vehicleId,details:data.details??null};
  }catch{return null;}
 }
-export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;personalUsage?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<UsageResult>;personalExpenses?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ExpenseResult>;personalServices?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ServiceResult>;personalNotifications?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<NotificationResult>;personalMaintenance?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<MaintenanceResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity) {
+export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;personalUsage?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<UsageResult>;personalExpenses?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ExpenseResult>;personalServices?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ServiceResult>;personalNotifications?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<NotificationResult>;personalMaintenance?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<MaintenanceResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity,pushWorker?:PushWorker) {
  return createServer(async(req,res)=>{
   res.setHeader('Content-Type','application/json; charset=utf-8');
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');
   const send=(code:number,data:unknown)=>{res.writeHead(code);res.end(JSON.stringify(data));};
   const path=req.url?.split('?')[0];
+  if(path==='/internal/notifications/tick'){
+    if(!pushWorker)return send(404,{error:'not_found'});
+    if(req.method!=='POST')return send(405,{error:'method_not_allowed'});
+    if(!pushWorker.authenticate(req.headers.authorization))return send(401,{error:'worker_required'});
+    if(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)>64)return send(400,{error:'unexpected_request_body'});
+    req.resume();
+    const result=await pushWorker.tick();
+    return send(result.status==='complete'?200:result.status==='busy'?409:503,result);
+  }
   const identityMutation=path==='/api/identity/session'||path==='/api/identity/requests/export'||path==='/api/identity/requests/delete';
   const garageAction:GarageAction|undefined=path==='/api/garage'? 'list':path==='/api/garage/vehicles/create'?'create':path==='/api/garage/vehicles/edit'?'edit':path==='/api/garage/vehicles/select'?'select':path==='/api/garage/vehicles/archive'?'archive':path==='/api/garage/vehicles/restore'?'restore':undefined;
   const identifierAction=path==='/api/garage/identifiers/read'?'read':path==='/api/garage/identifiers/write'?'write':undefined;
@@ -55,12 +65,13 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
     if(!verified||verified.kind==='unavailable')return send(503,{error:'identity_unavailable'});
     if(verified.kind!=='verified')return send(401,{error:'identity_required'});
     const body=await readGarageBody(req);
-    if(!body||!body.details||typeof body.details!=='object'||Array.isArray(body.details)||!(path==='/api/notifications/list'?['list']:['setPreference','ack']).includes(String((body.details as Record<string,unknown>).action)))return send(400,{error:'invalid_notification'});
+    if(!body||!body.details||typeof body.details!=='object'||Array.isArray(body.details)||!(path==='/api/notifications/list'?['list']:['setPreference','ack','setPush','disablePush']).includes(String((body.details as Record<string,unknown>).action)))return send(400,{error:'invalid_notification'});
+    if((body.details as Record<string,unknown>).action==='setPush'&&!pushWorker)return send(503,{error:'push_unavailable'});
     const result=await db.personalNotifications?.(verified.subject,verified.sessionId,body.vehicleId,body.details);
     if(!result||result.status==='unavailable')return send(503,{error:'notification_unavailable'});
     if(result.status==='denied')return send(403,{error:'notification_denied'});
     if(result.status==='invalid')return send(400,{error:'invalid_notification'});
-    return send(200,result);
+    return send(200,{...result,pushPublicKey:pushWorker?.publicKey??null});
   }
   if(maintenanceAction){
     const verified=await identity?.verify(req.headers.authorization);

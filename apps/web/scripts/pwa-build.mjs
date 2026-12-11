@@ -17,6 +17,9 @@ self.addEventListener('message',e=>{if(e.data?.type==='ACTIVATE_UPDATE')self.ski
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('scc-shell-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 // Serve a consistent, immutable build shell from the active worker's own cache.
 // No arbitrary HTML, authenticated data, API, or cross-origin response is cached.
+// A07 empty-payload push: no private data or remote URL on the lock screen.
+self.addEventListener('push',e=>e.waitUntil(self.registration.showNotification('SmartCarConnect',{body:'คุณมีรายการดูแลรถที่ควรตรวจสอบ เปิดแอปเพื่อดูรายละเอียด',tag:'scc-car-care',icon:'/icons/icon-192.png'})));
+self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil((async()=>{const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});const app=windows.find(w=>new URL(w.url).origin===self.location.origin);if(app)return app.focus();return self.clients.openWindow('/');})());});
 self.addEventListener('fetch',e=>{
  const u=new URL(e.request.url);
  if(e.request.method!=='GET'||u.origin!==self.location.origin||u.pathname.startsWith('/api/'))return;

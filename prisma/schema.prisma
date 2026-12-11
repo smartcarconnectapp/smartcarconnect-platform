@@ -1182,6 +1182,7 @@ model NotificationDelivery {
   providerMessageId String?
   providerStatus Int?
   outcome String?
+  deviceRevision Int?
   sentAt DateTime? @db.Timestamptz(3)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)

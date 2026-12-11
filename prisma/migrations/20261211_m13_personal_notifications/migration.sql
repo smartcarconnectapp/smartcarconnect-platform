@@ -6,7 +6,7 @@ ALTER TABLE scc."NotificationPreference" ADD COLUMN "pushEndpoint" text, ADD COL
 CREATE UNIQUE INDEX "NotificationPreference_pushEndpoint_key" ON scc."NotificationPreference"("pushEndpoint");
 ALTER TABLE scc."Reminder" ADD COLUMN "warrantyId" uuid REFERENCES scc."Warranty"(id) ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE scc."Reminder" DROP CONSTRAINT reminder_target, ADD CONSTRAINT reminder_target CHECK (num_nonnulls("scheduleId","expiryId","warrantyId")<=1 AND (num_nonnulls("scheduleId","expiryId","warrantyId")=0 OR "vehicleId" IS NOT NULL));
-ALTER TABLE scc."NotificationDelivery" ADD COLUMN "providerStatus" integer, ADD COLUMN outcome text;
+ALTER TABLE scc."NotificationDelivery" ADD COLUMN "providerStatus" integer, ADD COLUMN outcome text, ADD COLUMN "deviceRevision" integer;
 CREATE FUNCTION scc.a07_warranty_scope() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $w$
 BEGIN
  IF NEW."warrantyId" IS NOT NULL AND NOT EXISTS(SELECT 1 FROM scc."Warranty" w LEFT JOIN scc."ServiceLine" l ON l.id=w."serviceLineId" JOIN scc."ServiceRecord" s ON s.id=coalesce(w."serviceRecordId",l."serviceRecordId") WHERE w.id=NEW."warrantyId" AND s."vehicleId"=NEW."vehicleId" AND s."periodId"=NEW."periodId") THEN RAISE EXCEPTION 'invalid warranty reminder scope' USING ERRCODE='23514';END IF;
@@ -176,4 +176,103 @@ END $fn$;
 REVOKE ALL ON FUNCTION scc.personal_notifications(uuid,uuid,uuid,jsonb) FROM PUBLIC;
 DO $acl$ DECLARE r text; BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime'] LOOP IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN EXECUTE format('REVOKE ALL ON FUNCTION scc.personal_notifications(uuid,uuid,uuid,jsonb) FROM %I',r);END IF;END LOOP;END $acl$;
 GRANT EXECUTE ON FUNCTION scc.personal_notifications(uuid,uuid,uuid,jsonb) TO scc_app_login;
+-- Dedicated scheduler role must be pre-provisioned NOLOGIN, NOBYPASSRLS with no memberships or table grants before this migration.
+-- Only these three native entrypoints are granted to the scheduler. No simulated user identity.
+CREATE FUNCTION scc.a07_push_next() RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $w$
+DECLARE
+ device scc."NotificationPreference"%ROWTYPE; owner_subject uuid; v record; c jsonb; candidates jsonb; rem scc."Reminder"%ROWTYPE; last_attempt scc."NotificationDelivery"%ROWTYPE; delivery_id uuid; uid uuid; period_count int; next_attempt int;
+BEGIN
+ SELECT d.* INTO device FROM scc."NotificationPreference" d JOIN scc."AppUser" a ON a.id=d."userId" AND a.status='ACTIVE'
+ WHERE d.category='DEVICE' AND d.channel='WEB_PUSH' AND d.enabled AND d."pushEndpoint" IS NOT NULL AND d."pushSessionId" IS NOT NULL
+ AND (d."pushLastScanAt" IS NULL OR d."pushLastScanAt"<statement_timestamp()-interval '30 minutes')
+ AND coalesce(scc_auth_private.is_live_session(a."authSubject",d."pushSessionId"),false)
+ AND EXISTS(SELECT 1 FROM scc."NotificationPreference" p WHERE p."userId"=a.id AND p.category<>'DEVICE' AND p.channel='WEB_PUSH' AND p.enabled)
+ ORDER BY d."pushLastScanAt" NULLS FIRST,d.id LIMIT 1 FOR UPDATE OF a SKIP LOCKED;
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','empty');END IF;
+ uid:=device."userId";
+ UPDATE scc."NotificationPreference" SET "pushLastScanAt"=statement_timestamp() WHERE id=device.id;
+ -- Crash/timeout ambiguity is terminal for that milestone, not a blind retry.
+ UPDATE scc."NotificationDelivery" d SET status='FAILED',outcome='UNKNOWN',"updatedAt"=statement_timestamp()
+ FROM scc."Reminder" r WHERE d."reminderId"=r.id AND d.channel='WEB_PUSH' AND d.status='PENDING' AND r."recipientId"=uid AND d."createdAt"<statement_timestamp()-interval '10 minutes';
+ UPDATE scc."Reminder" r SET state='CANCELLED',"updatedAt"=statement_timestamp() WHERE r."recipientId"=uid AND r.state='PENDING' AND r."dedupeKey" LIKE 'a07:WEB_PUSH:%' AND EXISTS(SELECT 1 FROM scc."NotificationDelivery" d WHERE d."reminderId"=r.id AND d.channel='WEB_PUSH' AND d.outcome='UNKNOWN');
+ SELECT count(*) INTO period_count FROM scc."Garage" g JOIN scc."GarageMembership" gm ON gm."garageId"=g.id JOIN scc."Vehicle" ve ON ve."garageId"=g.id JOIN scc."VehicleOwnershipPeriod" op ON op."vehicleId"=ve.id AND op."garageId"=g.id AND op."endedAt" IS NULL WHERE g.kind='PERSONAL' AND g."createdById"=uid AND gm."userId"=uid AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL AND ve.status='ACTIVE';
+ IF period_count>30 THEN RETURN jsonb_build_object('status','capacity');END IF;
+ FOR v IN SELECT ve.id AS vid,op.id AS pid FROM scc."Garage" g JOIN scc."GarageMembership" gm ON gm."garageId"=g.id JOIN scc."Vehicle" ve ON ve."garageId"=g.id JOIN scc."VehicleOwnershipPeriod" op ON op."vehicleId"=ve.id AND op."garageId"=g.id AND op."endedAt" IS NULL WHERE g.kind='PERSONAL' AND g."createdById"=uid AND gm."userId"=uid AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL AND ve.status='ACTIVE' ORDER BY ve.id FOR SHARE OF gm,ve,op LOOP
+  candidates:=scc.a07_candidates(uid,v.vid,v.pid,'WEB_PUSH',scc.a07_read_maintenance(v.vid,v.pid));
+  UPDATE scc."Reminder" r SET state='CANCELLED',"updatedAt"=statement_timestamp() WHERE r."recipientId"=uid AND r."vehicleId"=v.vid AND r."periodId"=v.pid AND r.state='PENDING' AND r."dedupeKey" LIKE 'a07:WEB_PUSH:%' AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(candidates) j WHERE j->>'key'=r."dedupeKey");
+  FOR c IN SELECT j FROM jsonb_array_elements(candidates) j WHERE NOT (j->>'quiet')::boolean ORDER BY j->>'dueAt',j->>'key' LOOP
+   SELECT * INTO rem FROM scc."Reminder" WHERE "dedupeKey"=c->>'key' AND "recipientId"=uid AND "vehicleId"=v.vid AND "periodId"=v.pid FOR UPDATE;
+   IF FOUND THEN
+    IF rem.state='SENT' THEN CONTINUE;END IF;
+    SELECT * INTO last_attempt FROM scc."NotificationDelivery" WHERE "reminderId"=rem.id AND channel='WEB_PUSH' ORDER BY attempt DESC LIMIT 1;
+    IF FOUND AND (last_attempt.status<>'FAILED' OR last_attempt.outcome IS DISTINCT FROM 'RETRYABLE' OR last_attempt.attempt>=3) THEN CONTINUE;END IF;
+    next_attempt:=coalesce(last_attempt.attempt,0)+1;
+    UPDATE scc."Reminder" SET state='PENDING',"updatedAt"=statement_timestamp() WHERE id=rem.id;
+   ELSE
+    next_attempt:=1;
+    INSERT INTO scc."Reminder"(id,"vehicleId","periodId","scheduleId","expiryId","warrantyId","recipientId","dueAt",state,"dedupeKey","updatedAt")
+    VALUES(gen_random_uuid(),v.vid,v.pid,(c->>'scheduleId')::uuid,(c->>'expiryId')::uuid,(c->>'warrantyId')::uuid,uid,(c->>'dueAt')::timestamptz,'PENDING',c->>'key',statement_timestamp()) RETURNING * INTO rem;
+   END IF;
+   delivery_id:=gen_random_uuid();
+   INSERT INTO scc."NotificationDelivery"(id,"reminderId",channel,attempt,status,"deviceRevision","updatedAt") VALUES(delivery_id,rem.id,'WEB_PUSH',next_attempt,'PENDING',device.revision,statement_timestamp());
+   RETURN jsonb_build_object('status','claimed','deliveryId',delivery_id);
+  END LOOP;
+ END LOOP;
+ RETURN jsonb_build_object('status','idle');
+END $w$;
+
+-- The sender must call authorize and finish inside the same bounded transaction.
+-- Revalidate live session, exact device revision, ownership and current facts immediately before sending.
+CREATE FUNCTION scc.a07_push_authorize(p_delivery uuid) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $w$
+DECLARE uid uuid; subject_id uuid; rem scc."Reminder"%ROWTYPE; attempt_row scc."NotificationDelivery"%ROWTYPE; device scc."NotificationPreference"%ROWTYPE; facts jsonb; valid_scope boolean:=false;
+BEGIN
+ SELECT r."recipientId" INTO uid FROM scc."NotificationDelivery" d JOIN scc."Reminder" r ON r.id=d."reminderId" WHERE d.id=p_delivery AND d.channel='WEB_PUSH' AND d.status='PENDING';
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
+ SELECT a."authSubject" INTO subject_id FROM scc."AppUser" a WHERE a.id=uid AND a.status='ACTIVE' FOR UPDATE;
+ SELECT * INTO attempt_row FROM scc."NotificationDelivery" WHERE id=p_delivery AND channel='WEB_PUSH' AND status='PENDING' FOR UPDATE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
+ SELECT * INTO rem FROM scc."Reminder" WHERE id=attempt_row."reminderId" AND "recipientId"=uid FOR UPDATE;
+ SELECT * INTO device FROM scc."NotificationPreference" WHERE "userId"=uid AND category='DEVICE' AND channel='WEB_PUSH';
+ IF subject_id IS NOT NULL AND rem.state='PENDING' AND device.enabled AND device.revision=attempt_row."deviceRevision" AND device."pushEndpoint" IS NOT NULL AND coalesce(scc_auth_private.is_live_session(subject_id,device."pushSessionId"),false) AND attempt_row."createdAt">statement_timestamp()-interval '10 minutes' THEN
+  PERFORM 1 FROM scc."Vehicle" ve JOIN scc."Garage" g ON g.id=ve."garageId" JOIN scc."GarageMembership" gm ON gm."garageId"=g.id JOIN scc."VehicleOwnershipPeriod" op ON op."vehicleId"=ve.id AND op."garageId"=g.id AND op."endedAt" IS NULL
+  WHERE ve.id=rem."vehicleId" AND op.id=rem."periodId" AND ve.status='ACTIVE' AND g.kind='PERSONAL' AND g."createdById"=uid AND gm."userId"=uid AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL FOR SHARE OF ve,gm,op;
+  valid_scope:=FOUND;
+  IF valid_scope THEN
+   facts:=scc.a07_candidates(uid,rem."vehicleId",rem."periodId",'WEB_PUSH',scc.a07_read_maintenance(rem."vehicleId",rem."periodId"));
+   IF EXISTS(SELECT 1 FROM jsonb_array_elements(facts) j WHERE j->>'key'=rem."dedupeKey" AND NOT (j->>'quiet')::boolean) THEN
+    RETURN jsonb_build_object('status','ready','endpoint',device."pushEndpoint",'topic',left(split_part(rem."dedupeKey",':',4),32));
+   END IF;
+  END IF;
+ END IF;
+ UPDATE scc."NotificationDelivery" SET status='FAILED',outcome='CANCELLED',"updatedAt"=statement_timestamp() WHERE id=p_delivery AND status='PENDING';
+ UPDATE scc."Reminder" SET state='CANCELLED',"updatedAt"=statement_timestamp() WHERE id=rem.id AND state='PENDING';
+ RETURN jsonb_build_object('status','denied');
+END $w$;
+
+CREATE FUNCTION scc.a07_push_finish(p_delivery uuid,p_http int) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $w$
+DECLARE rem scc."Reminder"%ROWTYPE; attempt_row scc."NotificationDelivery"%ROWTYPE; uid uuid; result_text text; ok boolean;
+BEGIN
+ IF p_http IS NOT NULL AND p_http NOT BETWEEN 100 AND 599 THEN RETURN jsonb_build_object('status','invalid');END IF;
+ SELECT r."recipientId" INTO uid FROM scc."NotificationDelivery" d JOIN scc."Reminder" r ON r.id=d."reminderId" WHERE d.id=p_delivery AND d.channel='WEB_PUSH' AND d.status='PENDING';
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
+ PERFORM 1 FROM scc."AppUser" WHERE id=uid FOR UPDATE;
+ SELECT * INTO attempt_row FROM scc."NotificationDelivery" WHERE id=p_delivery AND channel='WEB_PUSH' AND status='PENDING' FOR UPDATE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
+ SELECT * INTO rem FROM scc."Reminder" WHERE id=attempt_row."reminderId" AND "recipientId"=uid AND state='PENDING' FOR UPDATE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
+ ok:=coalesce(p_http IN (200,201,202,204),false);
+ result_text:=CASE WHEN ok THEN 'PROVIDER_ACCEPTED' WHEN p_http IS NULL THEN 'UNKNOWN' WHEN p_http IN (404,410) THEN 'ENDPOINT_GONE' WHEN p_http IN (429,503) AND attempt_row.attempt<3 THEN 'RETRYABLE' ELSE 'REJECTED' END;
+ UPDATE scc."NotificationDelivery" SET status=CASE WHEN ok THEN 'SENT'::scc."DeliveryState" ELSE 'FAILED'::scc."DeliveryState" END,outcome=result_text,"providerStatus"=p_http,"sentAt"=CASE WHEN ok THEN statement_timestamp() END,"updatedAt"=statement_timestamp() WHERE id=p_delivery;
+ UPDATE scc."Reminder" SET state=CASE WHEN ok THEN 'SENT'::scc."ReminderState" WHEN result_text='RETRYABLE' THEN 'PENDING'::scc."ReminderState" ELSE 'CANCELLED'::scc."ReminderState" END,"updatedAt"=statement_timestamp() WHERE id=rem.id;
+ IF result_text='ENDPOINT_GONE' THEN
+  UPDATE scc."NotificationPreference" SET enabled=false,"pushEndpoint"=NULL,"pushSessionId"=NULL,revision=revision+1,"updatedAt"=statement_timestamp() WHERE "userId"=uid AND category='DEVICE' AND channel='WEB_PUSH' AND revision=attempt_row."deviceRevision";
+ END IF;
+ RETURN jsonb_build_object('status','recorded','outcome',result_text);
+END $w$;
+REVOKE ALL ON FUNCTION scc.a07_push_next(),scc.a07_push_authorize(uuid),scc.a07_push_finish(uuid,int) FROM PUBLIC;
+DO $acl$ DECLARE r text; BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime','scc_app_login'] LOOP IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN
+ EXECUTE format('REVOKE ALL ON FUNCTION scc.a07_read_maintenance(uuid,uuid),scc.a07_candidates(uuid,uuid,uuid,scc."NotificationChannel",jsonb),scc.a07_push_next(),scc.a07_push_authorize(uuid),scc.a07_push_finish(uuid,int) FROM %I',r);
+ END IF;END LOOP;END $acl$;
+GRANT USAGE ON SCHEMA scc TO scc_notification_worker;
+GRANT EXECUTE ON FUNCTION scc.a07_push_next(),scc.a07_push_authorize(uuid),scc.a07_push_finish(uuid,int) TO scc_notification_worker;
 COMMIT;

@@ -1,10 +1,11 @@
 import {useEffect,useRef,useState} from 'react';
 import {createClient,type SupabaseClient,type Session} from '@supabase/supabase-js';
+import {clearWorkLocation} from './navigation';
 import {Button} from './components/ui/button';
 type Provider='google'|'custom:line'|'facebook';
 const choices:{id:Provider;name:string}[]=[{id:'google',name:'Google'},{id:'custom:line',name:'LINE'},{id:'facebook',name:'Facebook'}];
 type Config={url:string;publishableKey:string;providers:Provider[];manualLinking:boolean};
-type Phase='loading'|'guest'|'verifying'|'verified'|'offline'|'unavailable';
+export type Phase='loading'|'guest'|'verifying'|'verified'|'offline'|'unavailable';
 type Connected={client:SupabaseClient;config:Config};
 const identityConflictNotice='ไม่สามารถเชื่อมบัญชีได้ เนื่องจากช่องทางนี้เชื่อมกับบัญชี SmartCarConnect อยู่แล้ว กรุณาใช้บัญชีเดิมของช่องทางนั้น หรือลองเชื่อมบัญชีอื่น';
 const authFailureNotice='การยืนยันตัวตนไม่สำเร็จ กรุณาลองใหม่';
@@ -29,27 +30,39 @@ function connect(){
  return authPromise;
 }
 export type GarageAccess={accountId:string;token:string};
-export function IdentityPanel({profileOpen=false,onGarageAccess}:{profileOpen?:boolean;onGarageAccess?:(access:GarageAccess|null)=>void}){
- const [phase,setPhase]=useState<Phase>('loading'),[config,setConfig]=useState<Config|null>(null),[linked,setLinked]=useState<Provider[]>([]),[notice,setNotice]=useState(callbackNotice),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
+export function IdentityPanel({profileOpen=false,onGarageAccess,onPhaseChange}:{profileOpen?:boolean;onGarageAccess?:(access:GarageAccess|null)=>void;onPhaseChange?:(phase:Phase)=>void}){
+ const [phase,setPhaseState]=useState<Phase>('loading'),[config,setConfig]=useState<Config|null>(null),[linked,setLinked]=useState<Provider[]>([]),[notice,setNotice]=useState(callbackNotice),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
+ const setPhase=(p:Phase)=>{setPhaseState(p);onPhaseChange?.(p);};
  const client=useRef<SupabaseClient|null>(null),version=useRef(0);
  useEffect(()=>{
   let active=true;let unsubscribe:(()=>void)|undefined;let controller:AbortController|undefined;
+  let admitted:GarageAccess|null=null,checkingToken:string|null=null;
   function verify(session:Session|null){
-   const seq=++version.current;controller?.abort();setLinked([]);onGarageAccess?.(null);
    if(!active)return;
+   if(session&&navigator.onLine&&checkingToken===session.access_token)return;
+   const seq=++version.current;controller?.abort();checkingToken=null;
+   const same=!!session&&admitted?.token===session.access_token&&navigator.onLine;
+   if(!same){admitted=null;setLinked([]);onGarageAccess?.(null);}
    if(!navigator.onLine){setPhase('offline');return;}
-   if(!session){setPhase('guest');return;}
-   setPhase('verifying');controller=new AbortController();
+   if(!session){clearWorkLocation();setPhase('guest');return;}
+   if(!same)setPhase('verifying');
+   // Re-admit every distinct auth event; a same-token check keeps the previously
+   // admitted view mounted. All business requests still use verified server scope.
+   checkingToken=session.access_token;controller=new AbortController();
+   const deny=(p:Phase)=>{admitted=null;setLinked([]);onGarageAccess?.(null);setPhase(p);};
    void fetch('/api/identity/session',{method:'POST',headers:{Authorization:'Bearer '+session.access_token},cache:'no-store',signal:controller.signal}).then(async r=>{
     if(!active||seq!==version.current)return;
-    if(!r.ok){setPhase(r.status===401?'guest':'unavailable');if(r.status===401)setNotice('เซสชันไม่ผ่านการตรวจสอบ กรุณาเข้าสู่ระบบอีกครั้ง');return;}
+    if(!r.ok){if(r.status===401||r.status===403)clearWorkLocation();deny(r.status===401?'guest':'unavailable');if(r.status===401)setNotice('เซสชันไม่ผ่านการตรวจสอบ กรุณาเข้าสู่ระบบอีกครั้ง');return;}
     const j=await r.json();
     if(!active||seq!==version.current)return;
-    if(j.status!=='active'||typeof j.accountId!=='string'||!Array.isArray(j.providers)){setPhase('unavailable');return;}
-    setLinked(j.providers.filter((p:unknown)=>choices.some(x=>x.id===p)));setPhase('verified');onGarageAccess?.({accountId:j.accountId,token:session.access_token});
-   }).catch(()=>{if(active&&seq===version.current)setPhase(navigator.onLine?'unavailable':'offline');});
+    if(j.status!=='active'||typeof j.accountId!=='string'||!Array.isArray(j.providers)){deny('unavailable');return;}
+    const next={accountId:j.accountId,token:session.access_token};
+    if(admitted&&admitted.accountId!==next.accountId)clearWorkLocation();
+    const unchanged=admitted?.accountId===next.accountId&&admitted.token===next.token;
+    admitted=next;setLinked(j.providers.filter((p:unknown)=>choices.some(x=>x.id===p)));setPhase('verified');if(!unchanged)onGarageAccess?.(next);
+   }).catch(()=>{if(active&&seq===version.current)deny(navigator.onLine?'unavailable':'offline');}).finally(()=>{if(seq===version.current)checkingToken=null;});
   }
-  const offline=()=>{++version.current;controller?.abort();setLinked([]);onGarageAccess?.(null);setPhase('offline');};
+  const offline=()=>{++version.current;controller?.abort();checkingToken=null;admitted=null;setLinked([]);onGarageAccess?.(null);setPhase('offline');};
   const online=()=>setRetry(n=>n+1);
   window.addEventListener('offline',offline);window.addEventListener('online',online);
   if(navigator.onLine){setPhase('loading');void connect().then(({client:c,config:cfg})=>{
@@ -58,7 +71,7 @@ export function IdentityPanel({profileOpen=false,onGarageAccess}:{profileOpen?:b
    unsubscribe=()=>data.subscription.unsubscribe();
   }).catch(()=>{if(active)setPhase(navigator.onLine?'unavailable':'offline');});}else offline();
   return()=>{active=false;++version.current;controller?.abort();unsubscribe?.();window.removeEventListener('offline',offline);window.removeEventListener('online',online);};
- },[retry,onGarageAccess]);
+ },[retry,onGarageAccess,onPhaseChange]);
  async function login(p:Provider,link=false){
   if(!client.current||!navigator.onLine||!config?.providers.includes(p)||busy||(link&&(phase!=='verified'||!config.manualLinking||!profileOpen)))return;
   setBusy(true);setNotice('');
@@ -78,7 +91,7 @@ export function IdentityPanel({profileOpen=false,onGarageAccess}:{profileOpen?:b
  async function logout(){
   if(phase!=='verified'||!client.current||busy||!navigator.onLine||!profileOpen)return;
   setBusy(true);setNotice('');
-  try{const {error}=await client.current.auth.signOut({scope:'global'});if(error)throw error;setLinked([]);onGarageAccess?.(null);setPhase('guest');}
+  try{const {error}=await client.current.auth.signOut({scope:'global'});if(error)throw error;clearWorkLocation();setLinked([]);onGarageAccess?.(null);setPhase('guest');}
   catch{setNotice('ยังไม่สามารถยืนยันการออกจากระบบได้ กรุณาลองใหม่');}
   finally{setBusy(false);}
  }

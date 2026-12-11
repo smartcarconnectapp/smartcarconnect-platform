@@ -29,7 +29,8 @@ test('verified session keeps account controls out of home and accessible in prof
  // Isolated UI fixture: no real OAuth credentials or live account writes.
  await page.route('**/api/identity/config',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true})}));
  await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
- await page.route('**/api/identity/session',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:'active',accountId:'fixture',providers:['facebook']})}));
+ let admissions=0;let admissionStatus=200;
+ await page.route('**/api/identity/session',async r=>{admissions++;await r.fulfill({status:admissionStatus,contentType:'application/json',body:JSON.stringify({status:'active',accountId:'fixture',providers:['facebook']})});});
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
   const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
@@ -130,10 +131,14 @@ test('verified session keeps account controls out of home and accessible in prof
  await go('ข้อมูลรถ');await page.getByRole('button',{name:'แก้ไข'}).click();await page.getByLabel('ชื่อรถ').fill('รถหลัก');await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();await expect(page.getByRole('region',{name:'ข้อมูลรถ'})).toBeVisible();await back();
  await go('เลขไมล์');const usage=page.getByRole('region',{name:'บันทึกการใช้งานรถ'});await expect(usage.getByRole('button',{name:'บันทึกเลขไมล์'})).toBeVisible();await expect(usage.getByRole('button',{name:'เติมน้ำมัน',exact:true})).toHaveCount(0);await back();
  await go('เติมน้ำมัน / ชาร์จไฟ');
+ // Repeated same-token SIGNED_IN on mobile foreground must not unmount the current view.
+ const repeatAdmission=async()=>{const count=admissions;await page.evaluate(()=>{const session=JSON.parse(localStorage.getItem('sb-dlgqnjsyseshrsetdvte-auth-token')!);const channel=new BroadcastChannel('sb-dlgqnjsyseshrsetdvte-auth-token');channel.postMessage({event:'SIGNED_IN',session});channel.close();});await expect.poll(()=>admissions).toBeGreaterThan(count);};
+ await repeatAdmission();await expect(usage).toBeVisible();await expect(menu).toHaveCount(0);
  await expect(usage.getByText('รถที่เลือก · รถหลัก')).toBeVisible();await expect(usage.getByRole('button',{name:'บันทึกเลขไมล์'})).toHaveCount(0);
  await usage.getByRole('button',{name:'เติมน้ำมัน',exact:true}).click();await usage.getByLabel('ยอดเงิน (บาท)').fill('500');
  await usage.getByRole('button',{name:'บันทึก',exact:true}).click();await expect(usage.getByRole('alert')).toBeVisible();
  await page.getByRole('button',{name:'หน้าหลัก',exact:true}).click();await expect(usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'})).toBeVisible();await expect(menu).toHaveCount(0);
+ await repeatAdmission();await expect(usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'})).toBeVisible();
  await usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'}).click();await expect(usage.getByText('บันทึกการใช้งานสำเร็จ')).toBeVisible();await expect(usage.getByText('500.00 บาท')).toHaveCount(1);await back();
  await go('ค่าใช้จ่าย');const expenses=page.getByRole('region',{name:'บัญชีค่าใช้จ่ายรถ'});
  await expect(expenses.getByText('500.00 บาท',{exact:true})).toHaveCount(2);
@@ -150,6 +155,9 @@ test('verified session keeps account controls out of home and accessible in prof
  await go('ซ่อมบำรุง');await expect(services.getByText('ยังไม่มีประวัติซ่อมบำรุง')).toBeVisible();await back();await go('ภาษีและ พ.ร.บ.');await expect(tax.getByText('ยังไม่มีข้อมูลวันหมดอายุ')).toBeVisible();await home();
  await first.click();await go('เติมน้ำมัน / ชาร์จไฟ');await expect(usage.getByText('500.00 บาท')).toHaveCount(1);await back();
  await go('ข้อมูลรถ');await page.getByRole('button',{name:'ข้อมูลส่วนตัว'}).click();await page.getByLabel('ทะเบียนรถ').fill('TEST-123');await page.getByLabel('เลขตัวถัง / VIN').fill('TESTVIN123');await page.getByRole('button',{name:'บันทึกข้อมูลส่วนตัว'}).click();await expect(page.getByRole('region',{name:'ข้อมูลรถ'})).toBeVisible();await expect(page.getByText('TEST-123')).toHaveCount(0);
- await page.reload();await expect(first).toBeVisible();await expect(menu).toHaveCount(0);await first.click();await go('ข้อมูลรถ');await page.getByRole('button',{name:'ข้อมูลส่วนตัว'}).click();await expect(page.getByLabel('ทะเบียนรถ')).toHaveValue('TEST-123');
+ await page.reload();await expect(page.getByRole('region',{name:'ข้อมูลรถ'})).toBeVisible();await expect(menu).toHaveCount(0);await expect(first).toHaveCount(0);await page.getByRole('button',{name:'ข้อมูลส่วนตัว'}).click();await expect(page.getByLabel('ทะเบียนรถ')).toHaveValue('TEST-123');
  await context.setOffline(true);await expect(page.getByText(/ออฟไลน์ — สำรวจหน้าแอปได้/)).toBeVisible();await expect(page.getByLabel('ทะเบียนรถ')).toHaveCount(0);await expect(first).toHaveCount(0);await expect(page.getByRole('button',{name:'ออกจากระบบทุกอุปกรณ์'})).toHaveCount(0);
+ await context.setOffline(false);await expect(page.getByRole('region',{name:'ข้อมูลรถ'})).toBeVisible();await expect(page.getByLabel('ทะเบียนรถ')).toHaveCount(0);
+ await home();await page.reload();await expect(first).toBeVisible();await expect(menu).toHaveCount(0);
+ await first.click();await go('ค่าใช้จ่าย');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();admissionStatus=401;await repeatAdmission();await expect(expenses).toHaveCount(0);await expect(page.getByText(/เซสชันไม่ผ่านการตรวจสอบ/)).toBeVisible();expect(await page.evaluate(()=>sessionStorage.getItem('scc-work-location-v1'))).toBeNull();
 });

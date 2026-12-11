@@ -674,6 +674,7 @@ model EvidenceSource {
   partLubricantSpecificationViaEvidence PartLubricantSpecification[] @relation("PartLubricantSpecification_evidenceId")
   maintenanceRuleViaEvidence MaintenanceRule[] @relation("MaintenanceRule_evidenceId")
   productViaPartEvidence Product[] @relation("Product_partEvidenceId")
+  curatedProducts Product[] @relation("Product_curationEvidenceId")
   sellerEvidenceViaEvidence SellerEvidence[] @relation("SellerEvidence_evidenceId")
   recommendationViaEvidence Recommendation[] @relation("Recommendation_evidenceId")
   catalogReviewViaEvidence CatalogReview[] @relation("CatalogReview_evidenceId")
@@ -707,6 +708,7 @@ model PartCategory {
   parent PartCategory? @relation("PartCategory_parentId", fields: [parentId], references: [id], onDelete: Restrict)
   partCategoryViaParent PartCategory[] @relation("PartCategory_parentId")
   partViaCategory Part[] @relation("Part_categoryId")
+  curatedProducts Product[] @relation("Product_curationCategoryCode")
   kitRequirementViaPartCategory KitRequirement[] @relation("KitRequirement_partCategoryId")
   @@schema("scc")
 }
@@ -1269,6 +1271,15 @@ model Product {
   id String @id @default(uuid()) @db.Uuid
   manufacturerId String? @db.Uuid
   title String
+  curationCategoryCode String?
+  curationListingUrl String?
+  curationListingVariant String?
+  curationImageUrl String?
+  curationFitmentNote String?
+  curationEvidenceId String? @db.Uuid
+  curationRevision Int @default(0)
+  curationCategory PartCategory? @relation("Product_curationCategoryCode", fields: [curationCategoryCode], references: [code], onDelete: Restrict)
+  curationEvidence EvidenceSource? @relation("Product_curationEvidenceId", fields: [curationEvidenceId], references: [id], onDelete: Restrict)
   partId String? @db.Uuid
   partEvidenceId String? @db.Uuid
   partVerificationStatus VerificationStatus @default(UNVERIFIED)

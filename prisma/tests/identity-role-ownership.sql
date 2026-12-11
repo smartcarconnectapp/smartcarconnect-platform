@@ -47,3 +47,14 @@ ALTER TABLE scc."Warranty" OWNER TO scc_migration_login;
 ALTER TABLE scc."MaintenanceTask" OWNER TO scc_migration_login;
 ALTER TABLE scc."ServiceTaskCompletion" OWNER TO scc_migration_login;
 ALTER FUNCTION scc.personal_services(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;
+
+-- A06 restricted owner parity.
+ALTER TABLE scc."MaintenanceRule" OWNER TO scc_migration_login;
+ALTER TABLE scc."MaintenanceRuleApplicability" OWNER TO scc_migration_login;
+ALTER TABLE scc."VehicleMaintenanceSchedule" OWNER TO scc_migration_login;
+ALTER TABLE scc."VehicleDocumentExpiry" OWNER TO scc_migration_login;
+ALTER TABLE scc."VehicleTaxRecord" OWNER TO scc_migration_login;
+ALTER TABLE scc."VehicleInsurancePolicy" OWNER TO scc_migration_login;
+ALTER TABLE scc."VehicleInspectionRecord" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.maintenance_assess(scc."MaintenanceTrigger",date,int,int,int,int,date) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.personal_maintenance(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;

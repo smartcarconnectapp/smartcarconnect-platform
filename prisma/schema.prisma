@@ -1106,6 +1106,7 @@ model VehicleDocumentExpiry {
   recordedById String? @db.Uuid
   recordedBy AppUser? @relation("VehicleDocumentExpiry_recordedById", fields: [recordedById], references: [id], onDelete: Restrict)
   effectiveFrom DateTime? @db.Date
+  requestDigest String?
   supersedesId String? @unique @db.Uuid
   supersedes VehicleDocumentExpiry? @relation("VehicleDocumentExpiry_supersedesId", fields: [supersedesId], references: [id], onDelete: Restrict)
   supersededBy VehicleDocumentExpiry? @relation("VehicleDocumentExpiry_supersedesId")

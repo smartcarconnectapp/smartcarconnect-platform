@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
 import type {Identity} from './identity.js';
-import type {AccountIdentity,AccountRequest,DatabaseHealth,GarageAction,GarageResult,IdentifierResult,UsageResult,ExpenseResult,ServiceResult,MaintenanceResult} from './database.js';
+import type {AccountIdentity,AccountRequest,DatabaseHealth,GarageAction,GarageResult,IdentifierResult,UsageResult,ExpenseResult,ServiceResult,MaintenanceResult,PartsResult} from './database.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function readGarageBody(req:import('node:http').IncomingMessage,maxBytes=8192):Promise<{vehicleId:string;details:unknown}|null>{
  try{
@@ -12,7 +12,7 @@ async function readGarageBody(req:import('node:http').IncomingMessage,maxBytes=8
   return {vehicleId:data.vehicleId,details:data.details??null};
  }catch{return null;}
 }
-export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;personalUsage?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<UsageResult>;personalExpenses?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ExpenseResult>;personalServices?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ServiceResult>;personalMaintenance?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<MaintenanceResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity) {
+export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;personalUsage?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<UsageResult>;personalExpenses?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ExpenseResult>;personalServices?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ServiceResult>;personalMaintenance?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<MaintenanceResult>;personalParts?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<PartsResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity) {
  return createServer(async(req,res)=>{
   res.setHeader('Content-Type','application/json; charset=utf-8');
   res.setHeader('Cache-Control','no-store');
@@ -26,7 +26,8 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
   const expenseAction=path==='/api/expenses/list'||path==='/api/expenses/record';
   const serviceAction=path==='/api/services/list'||path==='/api/services/record';
   const maintenanceAction=path==='/api/maintenance/list'||path==='/api/maintenance/record';
-  if((identityMutation||identifierAction||usageAction||expenseAction||serviceAction||maintenanceAction||(garageAction&&garageAction!=='list'))?req.method!=='POST':req.method!=='GET')return send(405,{error:'method_not_allowed'});
+  const partsAction=path==='/api/parts/list';
+  if((identityMutation||identifierAction||usageAction||expenseAction||serviceAction||maintenanceAction||partsAction||(garageAction&&garageAction!=='list'))?req.method!=='POST':req.method!=='GET')return send(405,{error:'method_not_allowed'});
   if(identityMutation&&(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)!==0))return send(400,{error:'unexpected_request_body'});
   if(path==='/api/health/live')return send(200,{status:'live',service:'smartcarconnect-api',revision});
   if(path==='/api/health/ready'){
@@ -47,6 +48,18 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
     if(!result||result.status==='unavailable')return send(503,{error:'services_unavailable'});
     if(result.status==='denied')return send(403,{error:'service_denied'});
     if(result.status==='invalid')return send(400,{error:'invalid_service'});
+    return send(200,result);
+  }
+  if(partsAction){
+    const verified=await identity?.verify(req.headers.authorization);
+    if(!verified||verified.kind==='unavailable')return send(503,{error:'identity_unavailable'});
+    if(verified.kind!=='verified')return send(401,{error:'identity_required'});
+    const body=await readGarageBody(req);
+    if(!body||!body.details||typeof body.details!=='object'||Array.isArray(body.details)||(body.details as Record<string,unknown>).action!=='list')return send(400,{error:'invalid_parts'});
+    const result=await db.personalParts?.(verified.subject,verified.sessionId,body.vehicleId,body.details);
+    if(!result||result.status==='unavailable')return send(503,{error:'parts_unavailable'});
+    if(result.status==='denied')return send(403,{error:'parts_denied'});
+    if(result.status==='invalid')return send(400,{error:'invalid_parts'});
     return send(200,result);
   }
   if(maintenanceAction){

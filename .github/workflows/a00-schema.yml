@@ -237,3 +237,4 @@ jobs:
           node apps/api/tests/service-driver-integration.mjs
           psql_ci < prisma/tests/maintenance-assess.sql
           node apps/api/tests/maintenance-driver-integration.mjs
+          psql_ci < prisma/tests/personal-notifications.sql

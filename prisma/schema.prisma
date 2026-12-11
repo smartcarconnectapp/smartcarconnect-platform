@@ -1136,6 +1136,8 @@ model NotificationPreference {
   enabled Boolean @default(false)
   quietStart String?
   quietEnd String?
+  daysBefore Int[] @default([30, 15, 7, 1])
+  revision Int @default(0)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   user AppUser @relation("NotificationPreference_userId", fields: [userId], references: [id], onDelete: Restrict)

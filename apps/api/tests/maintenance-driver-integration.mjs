@@ -43,5 +43,39 @@ try{
  const policy={action:'record',requestId:'30000000-0000-4000-8000-000000000067',type:'VOLUNTARY_INSURANCE',provider:'Fixture insurer',plan:'Fixture plan',insuredAmount:'250000.00',deductible:'0',coverageNotes:'Fixture terms'};
  const policyResponse=await post('/api/maintenance/record',policy);assert.equal(policyResponse.status,200);const saved=(await policyResponse.json()).documents.find(x=>x.id===policy.requestId);assert.equal(saved.insuredAmount,'250000.00');assert.equal(saved.deductible,'0.00');assert.equal(saved.coverageNotes,'Fixture terms');assert.equal(saved.state,'UNKNOWN');
  assert.equal((await post('/api/maintenance/record',{...policy,requestId:'30000000-0000-4000-8000-000000000068',insuredAmount:'-1'})).status,400);
+
+ const notification=(details,vehicle=vehicleId,auth=true)=>post('/api/notifications/'+(details.action==='list'?'list':'record'),details,vehicle,auth);
+ async function ready(details){const response=await notification(details);assert.equal(response.status,200);return response.json();}
+ const start=await ready({action:'list'});assert.equal(start.channel,'IN_APP');assert.equal(start.preferences.length,6);assert(start.preferences.every(p=>!p.enabled&&p.revision===0));assert.equal(start.reminders.length,0);
+ assert.equal((await notification({action:'list'},vehicleId,false)).status,401);
+ assert.equal((await notification({action:'list'},'20000000-0000-4000-8000-000000000099')).status,403);
+ const addDays=n=>{const d=new Date(start.asOf+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
+ const duePlan={action:'setPlan',requestId:'30000000-0000-4000-8000-000000000111',taskCode:'AIR_FILTER',expectedRevision:'0',nextDate:addDays(3)};
+ assert.equal((await post('/api/maintenance/record',duePlan)).status,200);
+ const enable={action:'setPreference',category:'MAINTENANCE',enabled:true,daysBefore:[7,1,0],quietStart:null,quietEnd:null,expectedRevision:0};
+ assert.equal((await notification({...enable,daysBefore:[-1]})).status,400);
+ assert.equal((await notification({...enable,quietStart:'25:00',quietEnd:'06:00'})).status,400);
+ const n1=await ready(enable);assert.equal(n1.preferences.find(p=>p.category==='MAINTENANCE').revision,1);assert.equal(n1.reminders.length,1);assert.equal(n1.reminders[0].dueDate,addDays(3));assert.equal(n1.reminders[0].state,'PENDING');
+ const reminderId=n1.reminders[0].id;
+ for(const response of await Promise.all(Array.from({length:4},()=>notification(enable)))){assert.equal(response.status,200);const r=await response.json();assert.equal(r.reminders[0].id,reminderId);assert.equal(r.preferences.find(p=>p.category==='MAINTENANCE').revision,1);}
+ assert.equal((await notification({...enable,daysBefore:[10]})).status,400);
+ assert.equal((await notification({action:'ack',reminderId},'20000000-0000-4000-8000-000000000099')).status,403);
+ for(const response of await Promise.all(Array.from({length:4},()=>notification({action:'ack',reminderId})))){assert.equal(response.status,200);assert.equal((await response.json()).reminders[0].state,'SENT');}
+ assert.equal((await ready({action:'list'})).reminders[0].id,reminderId);
+ const expiry={action:'record',requestId:'30000000-0000-4000-8000-000000000112',type:'INSPECTION',expiresOn:addDays(5)};
+ assert.equal((await post('/api/maintenance/record',expiry)).status,200);
+ const now=new Date(Date.now()+7*3600000),minutes=now.getUTCHours()*60+now.getUTCMinutes();
+ const hm=m=>{m=(m+1440)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');};
+ const insp={...enable,category:'INSPECTION',quietStart:hm(minutes-60),quietEnd:hm(minutes+60)};
+ assert.equal((await ready(insp)).reminders.filter(r=>r.category==='INSPECTION').length,0);
+ const visible=await ready({...insp,quietStart:null,quietEnd:null,expectedRevision:1});const inspection=visible.reminders.find(r=>r.category==='INSPECTION');assert(inspection);assert.equal(inspection.dueDate,addDays(5));
+ const renewInspection={action:'record',requestId:'30000000-0000-4000-8000-000000000113',type:'INSPECTION',supersedesId:expiry.requestId,expiresOn:addDays(90)};
+ assert.equal((await post('/api/maintenance/record',renewInspection)).status,200);
+ assert.equal((await ready({action:'list'})).reminders.some(r=>r.id===inspection.id),false);
+ assert.equal((await notification({action:'ack',reminderId:inspection.id})).status,400);
+ const disabled=await ready({...enable,enabled:false,expectedRevision:1});assert.equal(disabled.reminders.length,0);
+ assert.equal((await (await post('/api/expenses/list',{action:'list',period:'2025-04',scope:'vehicle'})).json()).totals[0].amount,'1299.70');
+ console.log('PASS A07 restricted driver/API: consent, date source, quiet window, renewal cancellation, duplicate preference/ack retry and scope, preserved expense');
+
  console.log('PASS A06 restricted driver/API: missing variant, no speculative targets, canonical compliance payment, concurrent replay, renewal and scope');
 }finally{await new Promise(resolve=>api.close(resolve));await db.close();}

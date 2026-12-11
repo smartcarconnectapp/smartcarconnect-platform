@@ -84,6 +84,14 @@ test('verified session keeps account controls out of home and accessible in prof
   }
   await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,entries:rows,eligible:[],tasks:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง'}],historyLimit:100}});
  });
+ const notificationPrefs=[{category:'MAINTENANCE',enabled:false,daysBefore:[30,15,7,1],quietStart:null,quietEnd:null,revision:0}];
+ let acknowledged=false,notificationVehicle:string|null=null;
+ await page.route('**/api/notifications/*',async route=>{
+  const {vehicleId,details}=route.request().postDataJSON();
+  if(details.action==='setPreference'){expect(details.category).toBe('MAINTENANCE');expect(details.enabled).toBe(true);expect(details.daysBefore).toEqual([7,1,0]);notificationPrefs[0]={...notificationPrefs[0],...details,revision:1};notificationVehicle=vehicleId;}
+  if(details.action==='ack'){expect(details.reminderId).toBe('fixture-reminder');acknowledged=true;}
+  await route.fulfill({json:{status:'ready',vehicleId,periodId:'fixture-period',asOf:'2026-12-11',channel:'IN_APP',preferences:notificationPrefs,reminders:notificationPrefs[0].enabled&&vehicleId===notificationVehicle?[{id:'fixture-reminder',category:'MAINTENANCE',label:'เปลี่ยนไส้กรองอากาศ',dueDate:'2026-12-14',dueKm:null,actualKm:null,milestone:'DATE_7',state:acknowledged?'SENT':'PENDING'}]:[]}});
+ });
  const docs:Record<string,any[]>={};
  const personalPlans:Record<string,{planMode:string;planRevision:number;personalKmInterval:number;dueKm:null}>={};
  await page.route('**/api/maintenance/*',async route=>{
@@ -128,8 +136,9 @@ test('verified session keeps account controls out of home and accessible in prof
  const home=async()=>{await page.getByRole('button',{name:'หน้าหลัก',exact:true}).click();await expect(first).toBeVisible();};
  await expect(menu).toHaveCount(0);
  await expect(page.getByRole('region',{name:'บันทึกการใช้งานรถ'})).toHaveCount(0);
- await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('button')).toHaveCount(8);
+ await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('button')).toHaveCount(9);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await go('แจ้งเตือน');const notifications=page.getByRole('region',{name:'แจ้งเตือน'});await expect(notifications.getByText('ยังไม่มีรายการที่ต้องแจ้งเตือนในขณะนี้')).toBeVisible();await notifications.getByRole('button',{name:'ตั้งค่า บำรุงรักษารถ'}).click();await notifications.getByLabel('เปิดแจ้งเตือน').check();await notifications.getByLabel('แจ้งล่วงหน้า (วัน)').fill('7, 1, 0');await notifications.getByRole('button',{name:'บันทึกการตั้งค่า'}).click();await expect(notifications.getByText('บันทึกการตั้งค่าแล้ว')).toBeVisible();await expect(notifications.getByText('เปลี่ยนไส้กรองอากาศ')).toBeVisible();await notifications.getByRole('button',{name:'รับทราบ',exact:true}).click();await expect(notifications.getByText('รับทราบแล้ว').first()).toBeVisible();await back();await go('แจ้งเตือน');await expect(notifications.getByText('รับทราบแล้ว')).toBeVisible();await back();
  await go('ข้อมูลรถ');await page.getByRole('button',{name:'แก้ไข'}).click();await page.getByLabel('ชื่อรถ').fill('รถหลัก');await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();await expect(page.getByRole('region',{name:'ข้อมูลรถ'})).toBeVisible();await back();
  await go('เลขไมล์');const usage=page.getByRole('region',{name:'บันทึกการใช้งานรถ'});await expect(usage.getByRole('button',{name:'บันทึกเลขไมล์'})).toBeVisible();await expect(usage.getByRole('button',{name:'เติมน้ำมัน',exact:true})).toHaveCount(0);await back();
  await go('เติมน้ำมัน / ชาร์จไฟ');

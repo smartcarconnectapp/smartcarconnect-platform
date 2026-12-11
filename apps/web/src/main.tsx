@@ -52,13 +52,16 @@ function App(){
   return()=>{current=false;ctrl.abort();window.removeEventListener('online',online);window.removeEventListener('offline',offline);};
  },[attempt]);
  const copy={checking:'กำลังตรวจสอบการเชื่อมต่อ',ready:'เชื่อมต่อฐานข้อมูลแล้ว',unavailable:'ยังเชื่อมต่อระบบไม่ได้',offline:'ออฟไลน์ — เปิดหน้าจอที่บันทึกไว้'};
- if(adminPath)return <NavigationContext.Provider value={{register,canLeave}}><div className="mx-auto min-h-dvh max-w-6xl bg-background p-4 md:p-8">
- <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4"><div><p className="text-xs font-semibold text-action-ink">SMARTCARCONNECT · DEV</p><h1 className="text-2xl font-bold">Admin Backoffice</h1></div><Button onClick={()=>{if(canLeave()){if(garageAccess)choosePersonal(garageAccess);window.location.assign('/');}}}>กลับ User App</Button></header>
- {navNotice&&<p role="alert" className="mb-3 rounded-xl border border-border p-3">{navNotice}</p>}
- {waiting&&<section className="mb-4 rounded-xl border border-border p-3"><Button onClick={()=>{if(canLeave())waiting.postMessage({type:'ACTIVATE_UPDATE'});}}>อัปเดตแอป</Button></section>}
+ if(adminPath)return <NavigationContext.Provider value={{register,canLeave}}><div className="admin-shell min-h-dvh bg-background">
+ <header className="border-b border-border bg-surface"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-7">
+ <div className="flex min-w-0 items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><CarFront size={23}/></div><div className="min-w-0"><p className="text-sm font-bold tracking-tight sm:text-base">SmartCarConnect</p><p className="text-xs text-muted-foreground">จัดการแพลตฟอร์ม · DEV</p></div></div>
+ <Button className="border border-border bg-surface px-3 text-xs text-action-ink hover:bg-accent" onClick={()=>{if(canLeave()){if(garageAccess)choosePersonal(garageAccess);window.location.assign('/');}}}><ArrowLeft size={16}/>กลับ User App</Button></div></header>
+ <main className="mx-auto max-w-7xl space-y-3 px-4 py-4 lg:px-7 lg:py-6">
+ {navNotice&&<p role="alert" className="sticky top-2 z-20 rounded-xl border border-border bg-surface p-3 text-sm">{navNotice}</p>}
+ {waiting&&<section className="flex items-center justify-between gap-3 rounded-xl border border-border bg-accent p-3 text-sm"><span>มีเวอร์ชันใหม่พร้อมใช้งาน</span><Button onClick={()=>{if(canLeave())waiting.postMessage({type:'ACTIVATE_UPDATE'});}}>อัปเดตแอป</Button></section>}
  <IdentityPanel adminMode profileOpen onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
  {garageAccess&&<AdminWorkspace key={garageAccess.accountId} access={garageAccess}/>}
- </div></NavigationContext.Provider>;
+ </main></div></NavigationContext.Provider>;
  return <NavigationContext.Provider value={{register,canLeave}}><div className="mx-auto min-h-dvh max-w-2xl bg-background pb-28">
   <header className="flex items-center justify-between border-b border-border bg-surface px-5 py-4"><div className="flex items-center gap-3"><div className="grid size-10 place-items-center rounded-xl bg-primary text-primary-foreground"><CarFront size={23}/></div><div><p className="text-lg font-bold tracking-tight">SmartCarConnect</p><p className="text-xs text-muted-foreground">พื้นที่ทดสอบส่วนตัว · DEV</p></div></div><div className="flex shrink-0 items-center gap-2"><span className="rounded-full bg-accent px-2 py-1 text-xs font-semibold text-action-ink">DEV</span><button type="button" aria-label="โปรไฟล์" aria-pressed={profileOpen} onClick={()=>navigate(!profileOpen)} className="grid size-11 place-items-center rounded-full bg-accent text-action-ink ring-1 ring-border focus-visible:outline-2 focus-visible:outline-offset-2"><UserRound size={22}/></button></div></header>
   <main className="space-y-4 px-4 pt-5">

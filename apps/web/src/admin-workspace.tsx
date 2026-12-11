@@ -1,0 +1,36 @@
+import {useState,useEffect,useRef} from 'react';
+import {Button} from './components/ui/button';
+import {useNavigationGuard} from './navigation';
+import {CuratedCatalog} from './curated-catalog';
+import type {GarageAccess} from './identity';
+type Role='OWNER'|'ADMIN'|'STAFF';
+type Member={accountId:string;role:'ADMIN'|'STAFF';assignmentId:string;active:boolean};
+type Team={status:'ready';role:Role;members:Member[]};
+const roleName={OWNER:'เจ้าของแพลตฟอร์ม',ADMIN:'ผู้ดูแลสินค้า',STAFF:'พนักงานจัดทำฉบับร่าง'};
+export function AdminWorkspace({access}:{access:GarageAccess}){
+ const [data,setData]=useState<Team|null>(null),[phase,setPhase]=useState<'loading'|'denied'|'error'|'ready'>('loading'),[tab,setTab]=useState<'catalog'|'team'>('catalog'),[account,setAccount]=useState(''),[role,setRole]=useState<'ADMIN'|'STAFF'>('STAFF'),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[reload,setReload]=useState(0);
+ const pendingKey='scc-a09-team-pending:'+access.accountId;
+ const [pending,setPending]=useState<Record<string,unknown>|null>(()=>{try{return JSON.parse(sessionStorage.getItem(pendingKey)??'null');}catch{return null;}});
+ const lock=useRef(false);
+ useNavigationGuard(busy||!!pending);
+ const call=(payload:Record<string,unknown>,signal?:AbortSignal)=>fetch('/api/admin/team',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store',signal});
+ useEffect(()=>{let current=true;const ctrl=new AbortController();setData(null);setPhase('loading');void call({action:'access'},ctrl.signal).then(async r=>{if(!current)return;if(r.status===401||r.status===403){setPhase('denied');return;}if(!r.ok)throw Error();const d=await r.json();if(!current)return;if(d.status!=='ready'||!['OWNER','ADMIN','STAFF'].includes(d.role)||!Array.isArray(d.members))throw Error();setData(d);setPhase('ready');if(d.role==='OWNER'&&pending)setTab('team');}).catch(()=>{if(current)setPhase('error');});return()=>{current=false;ctrl.abort();};},[access.token,reload]);
+ function clear(){setPending(null);try{sessionStorage.removeItem(pendingKey);}catch{}}
+ async function mutate(payload:Record<string,unknown>){
+  if(lock.current||data?.role!=='OWNER')return;lock.current=true;setBusy(true);setNotice('');setPending(payload);try{sessionStorage.setItem(pendingKey,JSON.stringify(payload));}catch{}
+  try{const r=await call(payload);if(r.status===403||r.status===401){setData(null);setPhase('denied');return;}if(r.status===400||r.status===409){clear();setNotice(r.status===400?'ตรวจสอบบัญชีและข้อมูลที่ระบุ':'สิทธิ์เปลี่ยนแล้ว กรุณาโหลดรายการใหม่');return;}if(!r.ok)throw Error();const d=await r.json();if(d.status!=='ready'||d.role!=='OWNER'||!Array.isArray(d.members))throw Error();setData(d);clear();setAccount('');setNotice('บันทึกสิทธิ์เรียบร้อย');}
+  catch{setNotice('ยังยืนยันผลไม่ได้ ลองอีกครั้งด้วยคำขอเดิม');}finally{lock.current=false;setBusy(false);}
+ }
+ if(phase!=='ready'||!data)return <section className="rounded-xl border border-border bg-surface p-4"><h2 className="font-semibold">{phase==='denied'?'ยังไม่ได้รับสิทธิ์หลังบ้าน':phase==='error'?'ระบบหลังบ้านยังไม่พร้อม':'กำลังตรวจสอบสิทธิ์'}</h2>{phase==='denied'&&<><p className="mt-2 text-sm">หากต้องการทำงานหลังบ้าน ส่ง Account ID ของบัญชีนี้ให้เจ้าของแพลตฟอร์มเพื่ออนุมัติ</p><p className="my-2 break-all font-mono text-sm">{access.accountId}</p><Button onClick={()=>void navigator.clipboard.writeText(access.accountId)}>คัดลอก Account ID</Button></>}{phase!=='loading'&&<Button onClick={()=>setReload(x=>x+1)}>ตรวจสอบสิทธิ์อีกครั้ง</Button>}</section>;
+ return <section className="space-y-4">
+ <div className="flex flex-wrap items-center gap-3"><span className="rounded-xl bg-accent p-2 text-sm font-semibold">{roleName[data.role]}</span><Button onClick={()=>{if(!pending&&!busy)setTab('catalog');}} disabled={!!pending||busy}>คลังสินค้าคัดสรร</Button>{data.role==='OWNER'&&<Button disabled={!!pending||busy} onClick={()=>setTab('team')}>จัดการทีมงาน</Button>}</div>
+ {tab==='catalog'||data.role!=='OWNER'?<CuratedCatalog access={access} role={data.role}/>:<section aria-label="จัดการทีมงาน" className="space-y-4 rounded-2xl border border-border bg-surface p-4"><h2 className="text-xl font-bold">จัดการทีมงาน</h2><p className="text-sm text-muted-foreground">เพิ่มบัญชีที่เข้าสู่ระบบแล้วด้วย Account ID ที่เจ้าตัวส่งให้คุณ ไม่ต้องเปิดเผยรหัสผ่าน</p>
+ {notice&&<p role="status">{notice}</p>}
+ {pending?<Button disabled={busy} onClick={()=>void mutate(pending)}>ลองอีกครั้งด้วยคำขอเดิม</Button>:<form className="space-y-3" onSubmit={e=>{e.preventDefault();if(window.confirm('ให้สิทธิ์ '+roleName[role]+' กับบัญชี '+account+' หรือไม่?'))void mutate({action:'grant',requestId:crypto.randomUUID(),accountId:account.trim(),role});}}>
+ <label className="block text-sm">Account ID พนักงาน<input required className="mt-1 w-full rounded-xl border border-border p-2" value={account} onChange={e=>setAccount(e.target.value)} /></label>
+ <label className="block text-sm">บทบาท<select className="mt-1 w-full rounded-xl border border-border p-2" value={role} onChange={e=>setRole(e.target.value==='ADMIN'?'ADMIN':'STAFF')}><option value="STAFF">พนักงาน — เพิ่ม/แก้ไขฉบับร่าง</option><option value="ADMIN">Admin — ตรวจรับและบริหารสินค้า</option></select></label><Button disabled={busy} type="submit">เพิ่มทีมงาน</Button></form>}
+ <h3 className="font-semibold">สมาชิกทีมงาน</h3>{data.members.length===0&&<p className="text-sm">ยังไม่มีทีมงานเพิ่มเติม</p>}
+ {data.members.map(m=><div key={m.assignmentId} className="rounded-xl border border-border p-3"><p className="break-all font-mono text-xs">{m.accountId}</p><p>{roleName[m.role]} · {m.active?'ใช้งาน':'ยกเลิกสิทธิ์แล้ว'}</p>{m.active&&<Button disabled={busy||!!pending} onClick={()=>{if(window.confirm('ยกเลิกสิทธิ์ของบัญชีนี้?'))void mutate({action:'revoke',requestId:crypto.randomUUID(),accountId:m.accountId,assignmentId:m.assignmentId});}}>ยกเลิกสิทธิ์</Button>}</div>)}
+ <Button disabled={busy||!!pending} onClick={()=>setReload(x=>x+1)}>โหลดทีมงานใหม่</Button></section>}
+ </section>;
+}

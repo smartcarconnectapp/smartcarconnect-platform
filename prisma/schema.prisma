@@ -1039,6 +1039,14 @@ model VehicleMaintenanceSchedule {
   dueDate DateTime? @db.Date
   dueKm Int?
   state MaintenanceState @default(UNKNOWN)
+  personalKmInterval Int?
+  personalMonthInterval Int?
+  personalNextKm Int?
+  personalNextDate DateTime? @db.Date
+  personalPlanRevision Int @default(0)
+  personalPlanRequestId String? @db.Uuid
+  personalPlanDigest String?
+  personalPlanSetAt DateTime? @db.Timestamptz(3)
   calculationVersion String
   computedAt DateTime @db.Timestamptz(3)
   createdAt DateTime @default(now()) @db.Timestamptz(3)

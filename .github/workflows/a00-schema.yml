@@ -236,4 +236,5 @@ jobs:
           node apps/api/tests/expense-driver-integration.mjs
           node apps/api/tests/service-driver-integration.mjs
           psql_ci < prisma/tests/maintenance-assess.sql
+          { echo 'BEGIN;'; cat prisma/catalogue/a06-toyota-522-standard.sql prisma/tests/a06-toyota-522-reference.sql; } | psql_ci
           node apps/api/tests/maintenance-driver-integration.mjs

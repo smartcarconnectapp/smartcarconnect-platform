@@ -82,3 +82,30 @@ DO $t$ BEGIN
 END $t$;
 RESET ROLE;
 ROLLBACK;
+
+-- A09 fluid approval must have both product and vehicle evidence; unknown quantity remains null.
+BEGIN;
+INSERT INTO scc."PlatformOperator"(id,"userId","authorityKind",status,"activatedAt","updatedAt")
+ SELECT '92000000-0000-4000-8000-000000000001',id,'OWNER','ACTIVE',now(),now() FROM scc."AppUser" WHERE "authSubject"='00000000-0000-4000-8000-000000000004';
+SET LOCAL ROLE scc_app_login;
+DO $t$
+DECLARE p jsonb:='{"action":"create","requestId":"92000000-0000-4000-8000-000000000002","title":"Synthetic engine oil","category":"ENGINE_OIL","listingUrl":"https://example.test/oil","listingVariant":"Synthetic variant","imageUrl":"","fitmentNote":"Synthetic review fixture","sourceReference":"https://example.test/product","rightsNote":"Synthetic only"}';a jsonb:='{"action":"approve","requestId":"92000000-0000-4000-8000-000000000003","productId":"92000000-0000-4000-8000-000000000002","expectedRevision":1,"manufacturer":"A09 oil fixture","partIdentity":"OIL-TEST","make":"A09 oil car","model":"A09 oil model","engine":"A09OILENG","variant":"A09OILVAR","yearFrom":2005,"yearTo":2014,"transmission":"AT","drivetrain":"2WD","variantReference":"https://example.test/vehicle","fitmentReference":"https://example.test/fitment","reviewReason":"Synthetic reviewed test only","confirmed":true}';f jsonb:='{"specCode":"A09OILSPEC","viscosity":"SYNTH","standard":"SYNTH-STANDARD","requirementReference":"https://example.test/requirement","specReference":"https://example.test/spec","quantity":""}';r jsonb;
+BEGIN
+ r:=scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',p);IF r->>'status'<>'ready' THEN RAISE EXCEPTION 'oil draft %',r;END IF;
+ IF scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',a)->>'status'<>'invalid' THEN RAISE EXCEPTION 'missing fluid proof';END IF;
+ r:=scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',a||f);
+ IF r->>'status'<>'ready' OR r->'items'->0->>'status'<>'ACTIVE' THEN RAISE EXCEPTION 'fluid approval %',r;END IF;
+END $t$;
+RESET ROLE;
+UPDATE scc."Vehicle" SET "makeId"=(SELECT id FROM scc."VehicleMake" WHERE code='a09 oil car'),"modelId"=(SELECT id FROM scc."VehicleModel" WHERE code='a09 oil model'),"variantId"=(SELECT id FROM scc."VehicleVariant" WHERE code='A09OILVAR'),"modelYear"=2010,"enteredEngine"=NULL,"enteredTransmission"=NULL,"enteredDrivetrain"=NULL,"enteredVariant"=NULL WHERE id='20000000-0000-4000-8000-000000000004';
+SET LOCAL ROLE scc_app_login;
+DO $t$ DECLARE r jsonb;BEGIN
+ r:=scc.personal_product_matches('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004','20000000-0000-4000-8000-000000000004','{"category":"ENGINE_OIL"}');
+ IF r->>'variantKnown'<>'true' OR jsonb_array_length(r->'matches')<>1 OR r->'matches'->0->>'productId'<>'92000000-0000-4000-8000-000000000002' OR r->'requirements'->0->'quantity' IS DISTINCT FROM 'null'::jsonb THEN RAISE EXCEPTION 'fluid match %',r;END IF;
+END $t$;
+RESET ROLE;
+UPDATE scc."EvidenceSource" SET "reviewStatus"='REJECTED' WHERE reference='https://example.test/spec';
+SET LOCAL ROLE scc_app_login;
+DO $t$ BEGIN IF jsonb_array_length(scc.personal_product_matches('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004','20000000-0000-4000-8000-000000000004','{"category":"ENGINE_OIL"}')->'matches')<>0 THEN RAISE EXCEPTION 'revoked oil spec matched';END IF;END $t$;
+RESET ROLE;
+ROLLBACK;

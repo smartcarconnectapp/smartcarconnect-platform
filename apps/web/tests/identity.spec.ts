@@ -168,3 +168,38 @@ test('verified session keeps account controls out of home and accessible in prof
  await home();await page.reload();await expect(first).toBeVisible();await expect(menu).toHaveCount(0);
  await first.click();await go('ค่าใช้จ่าย');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();admissionStatus=401;await repeatAdmission();await expect(expenses).toHaveCount(0);await expect(page.getByText(/เซสชันไม่ผ่านการตรวจสอบ/)).toBeVisible();expect(await page.evaluate(()=>sessionStorage.getItem('scc-work-location-v1'))).toBeNull();
 });
+
+test('curated owner draft retry preserves exact request across page reload; ordinary owner hidden',async({page})=>{
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'curation-fixture',providers:['google']}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+ let admitted=false;let first:Record<string,unknown>|null=null;const items:any[]=[];
+ const result=()=>({status:'ready',items,categories:[{code:'WIPER',name:'ใบปัดน้ำฝน'}],truncated:false});
+ await page.route('**/api/catalog/curated',async r=>{
+  if(!admitted){await r.fulfill({status:403,json:{error:'catalog_denied'}});return;}
+  const p=r.request().postDataJSON();
+  if(p.action==='list'){await r.fulfill({json:result()});return;}
+  expect(p.action).toBe('create');
+  if(!first){first=p;items.push({...p,id:p.requestId,status:'DRAFT',revision:1,evidenceStatus:'UNVERIFIED'});await r.fulfill({status:503,json:{error:'catalog_unavailable'}});return;}
+  expect(p).toEqual(first);await r.fulfill({json:result()});
+ });
+ await page.goto('/');
+ const denied=page.waitForResponse(r=>r.url().endsWith('/api/catalog/curated')&&r.status()===403);
+ await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();await denied;
+ await expect(page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true})).toHaveCount(0);
+ admitted=true;await page.getByRole('button',{name:'กลับหน้าหลัก'}).click();await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
+ await page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true}).click();await page.getByRole('button',{name:'เพิ่มสินค้า'}).click();
+ for(const [label,value] of [['ชื่อสินค้า','Synthetic wiper'],['URL รายการจำหน่ายจริง','https://example.test/item'],['ตัวเลือกสินค้า (หรือไม่มีตัวเลือก)','Synthetic variant'],['รถ/รุ่นปี/สเปกที่ต้องตรวจสอบ','Synthetic fitment'],['URL หลักฐานอ้างอิง','https://example.test/evidence'],['ที่มาและสิทธิ์การใช้ข้อมูล/รูปภาพ','Synthetic only']])await page.getByLabel(label,{exact:true}).fill(value);
+ await page.getByRole('button',{name:'บันทึกฉบับร่าง'}).click();await expect(page.getByRole('button',{name:'ลองอีกครั้งด้วยรายการเดิม'})).toBeVisible();
+ await page.reload();await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
+ await page.getByRole('button',{name:'ลองอีกครั้งด้วยรายการเดิม'}).click();await expect(page.getByText('บันทึกเรียบร้อย')).toBeVisible();
+ await expect(page.getByText('Synthetic wiper',{exact:true})).toHaveCount(1);expect(items.length).toBe(1);
+ await expect(page.getByText('ฉบับร่าง — รอตรวจหลักฐาน')).toBeVisible();
+});

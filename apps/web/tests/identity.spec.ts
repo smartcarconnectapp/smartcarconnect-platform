@@ -201,7 +201,7 @@ test('curated owner draft retry preserves exact request across page reload; ordi
  await page.goto('/');
  await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
  await expect(page.getByText('บัญชีที่เชื่อมต่อ:',{exact:false})).toBeVisible();
- await expect(page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true})).toHaveCount(0);expect(teamCalls).toBe(0);
+ await expect.poll(()=>teamCalls).toBeGreaterThan(0);await expect(page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toHaveCount(0);
  await page.goto('/admin');await expect(page.getByText('ยังไม่ได้รับสิทธิ์หลังบ้าน')).toBeVisible();
  admitted=true;await page.getByRole('button',{name:'ตรวจสอบสิทธิ์อีกครั้ง'}).click();
  await page.getByRole('button',{name:'จัดการทีมงาน'}).click();
@@ -217,4 +217,21 @@ test('curated owner draft retry preserves exact request across page reload; ordi
  await page.getByRole('button',{name:'ลองอีกครั้งด้วยรายการเดิม'}).click();await expect(page.getByText('บันทึกเรียบร้อย')).toBeVisible();
  await expect(page.getByText('Synthetic wiper',{exact:true})).toHaveCount(1);expect(items.length).toBe(1);
  await expect(page.getByText('ฉบับร่าง — รอตรวจหลักฐาน')).toBeVisible();
+ await page.goto('/');await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toBeVisible();await page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true}).click();await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
+});
+
+test('admin return intent survives a same-origin callback in another tab, expires and is not a privilege',async({page})=>{
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['custom:line'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'return-fixture',providers:['custom:line']}}));
+ await page.route('**/api/admin/team',r=>r.fulfill({status:503,json:{error:'team_unavailable'}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'custom:line'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+  if(location.search.includes('code=fixture')){sessionStorage.clear();localStorage.setItem('scc-admin-return-v2',String(Date.now()+600000));}
+ });
+ await page.goto('/?code=fixture');await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('รหัสตรวจสอบ: HTTP 503')).toBeVisible();await expect(page.getByRole('button',{name:'จัดการทีมงาน'})).toHaveCount(0);
+ await page.evaluate(()=>localStorage.setItem('scc-admin-return-v2',String(Date.now()-1000)));await page.goto('/');await expect(page.getByRole('button',{name:'โปรไฟล์',exact:true})).toBeVisible();await expect(page).not.toHaveURL(/\/admin$/);
 });

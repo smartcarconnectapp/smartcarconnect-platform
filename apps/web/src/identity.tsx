@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {createClient,type SupabaseClient,type Session} from '@supabase/supabase-js';
 import {clearWorkLocation} from './navigation';
+import {beginAdminReturn,clearAdminReturn} from './admin-return';
 import {Button} from './components/ui/button';
 type Provider='google'|'custom:line'|'facebook';
 const choices:{id:Provider;name:string}[]=[{id:'google',name:'Google'},{id:'custom:line',name:'LINE'},{id:'facebook',name:'Facebook'}];
@@ -82,17 +83,17 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
     const check=await fetch('/api/identity/session',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'});
     if(!check.ok)throw new Error('identity required');
    }
-   if(adminMode&&!link){try{sessionStorage.setItem('scc-admin-return','1');}catch{}}
+   if(adminMode&&!link)beginAdminReturn();else clearAdminReturn();
    const options={redirectTo:window.location.origin+'/'};
    const r=link?await client.current.auth.linkIdentity({provider:p,options}):await client.current.auth.signInWithOAuth({provider:p,options});
    if(r.error)throw r.error;
-  }catch(e){if(adminMode){try{sessionStorage.removeItem('scc-admin-return');}catch{}}setNotice(e&&typeof e==='object'&&'code' in e&&e.code==='identity_already_exists'?identityConflictNotice:'ยังไม่สามารถเริ่มการยืนยันตัวตนได้ กรุณาลองใหม่');}
+  }catch(e){if(adminMode)clearAdminReturn();setNotice(e&&typeof e==='object'&&'code' in e&&e.code==='identity_already_exists'?identityConflictNotice:'ยังไม่สามารถเริ่มการยืนยันตัวตนได้ กรุณาลองใหม่');}
   finally{setBusy(false);}
  }
  async function logout(){
   if(phase!=='verified'||!client.current||busy||!navigator.onLine||!profileOpen)return;
   setBusy(true);setNotice('');
-  try{const {error}=await client.current.auth.signOut({scope:'global'});if(error)throw error;clearWorkLocation();setLinked([]);onGarageAccess?.(null);setPhase('guest');}
+  try{clearAdminReturn();const {error}=await client.current.auth.signOut({scope:'global'});if(error)throw error;clearWorkLocation();setLinked([]);onGarageAccess?.(null);setPhase('guest');}
   catch{setNotice('ยังไม่สามารถยืนยันการออกจากระบบได้ กรุณาลองใหม่');}
   finally{setBusy(false);}
  }

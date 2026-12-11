@@ -223,6 +223,22 @@ test('curated owner draft retry preserves exact request across page reload; ordi
  await expect(page.getByText('Synthetic wiper',{exact:true})).toHaveCount(1);expect(items.length).toBe(1);
  await expect(page.getByText('ฉบับร่าง — รอตรวจหลักฐาน')).toBeVisible();
  await page.goto('/');await expect(page.getByRole('region',{name:'เลือกพื้นที่ใช้งาน'})).toBeVisible();await page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม',exact:true}).click();await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
+ const nav=page.getByRole('navigation',{name:'เมนูหลังบ้าน'});
+ const catalog=page.getByRole('region',{name:'คลังสินค้าคัดสรร'});
+ await expect(nav.getByRole('button',{name:'คลังสินค้าคัดสรร'})).toHaveAttribute('aria-current','page');
+ await expect(page.getByRole('button',{name:'ออกจากระบบทุกอุปกรณ์'})).not.toBeVisible();
+ await page.getByText('บัญชีของฉัน',{exact:true}).click();await expect(page.getByRole('button',{name:'ออกจากระบบทุกอุปกรณ์'})).toBeVisible();
+ await page.getByText('บัญชีของฉัน',{exact:true}).click();
+ await expect(catalog.getByText('Synthetic wiper',{exact:true})).toBeVisible();
+ await catalog.getByRole('textbox',{name:'ค้นหาสินค้า'}).fill('unmatched');await expect(catalog.getByText('ไม่พบสินค้าตามตัวกรอง')).toBeVisible();
+ await catalog.getByRole('textbox',{name:'ค้นหาสินค้า'}).fill('Synthetic');await expect(catalog.getByText('Synthetic wiper',{exact:true})).toBeVisible();
+ await catalog.getByLabel('กรองสถานะ').selectOption('RETIRED');await expect(catalog.getByText('ไม่พบสินค้าตามตัวกรอง')).toBeVisible();
+ await catalog.getByLabel('กรองสถานะ').selectOption('ALL');
+ await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await nav.getByRole('button',{name:'จัดการทีมงาน'}).click();await expect(nav.getByRole('button',{name:'จัดการทีมงาน'})).toHaveAttribute('aria-current','page');
+ await expect(page.getByRole('region',{name:'จัดการทีมงาน'})).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.setViewportSize({width:1280,height:800});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 
 test('unified login discovers roles, offers choice, preserves personal session and denies unknown privileges',async({page})=>{

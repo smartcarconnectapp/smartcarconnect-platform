@@ -4,7 +4,6 @@ import {CarFront,ShieldCheck,WifiOff,RefreshCw,Home,UserRound,ArrowLeft} from 'l
 import {Button} from './components/ui/button';
 import {IdentityPanel,type GarageAccess,type Phase} from './identity';
 import {GaragePanel} from './garage';
-import {PartsCatalogAdmin} from './parts-admin';
 import {NavigationContext,clearWorkLocation} from './navigation';
 import {registerPwa} from './pwa';
 import './style.css';
@@ -38,7 +37,6 @@ function App(){
    {waiting&&<section className="rounded-2xl border border-border bg-accent p-4"><p className="font-semibold">มีเวอร์ชันใหม่พร้อมใช้งาน</p><Button className="mt-3" onClick={()=>{if(canLeave())waiting.postMessage({type:'ACTIVATE_UPDATE'});}}>อัปเดตแอป</Button></section>}
    {profileOpen?<div className="flex items-center gap-3"><button type="button" aria-label="กลับหน้าหลัก" className="grid size-11 place-items-center rounded-full bg-accent text-action-ink" onClick={()=>navigate(false)}><ArrowLeft size={22}/></button><h1 className="text-xl font-bold">โปรไฟล์ของฉัน</h1></div>:null}
    <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
-   {profileOpen&&garageAccess&&!resolving&&<PartsCatalogAdmin key={garageAccess.accountId} access={garageAccess}/>}
    {!profileOpen&&resolving&&<p role="status" className="py-8 text-center text-sm text-muted-foreground">กำลังเปิดแอป…</p>}
    {!profileOpen&&!resolving&&<>{!garageAccess&&<section><p className="text-sm text-muted-foreground">โรงรถของคุณ</p><h1 className="mt-1 text-2xl font-bold tracking-tight">ดูแลรถในที่เดียว</h1><p className="mt-2 text-sm leading-relaxed text-muted-foreground">บันทึกเลขไมล์ เติมเชื้อเพลิง และค่าใช้จ่ายของรถที่เลือก</p></section>}
    {garageAccess?<GaragePanel key={garageAccess.accountId+':'+homeRevision} access={garageAccess}/>:<section className="rounded-3xl border border-border bg-accent p-6"><CarFront className="text-action-ink" size={42} strokeWidth={1.5}/><h2 className="mt-4 text-xl font-semibold">โรงรถของคุณ</h2><p className="mt-2 text-sm text-muted-foreground">เข้าสู่ระบบและเชื่อมต่ออินเทอร์เน็ตเพื่อเพิ่มหรือจัดการรถของคุณ</p></section>}

@@ -93,8 +93,6 @@ test('verified session keeps account controls out of home and accessible in prof
   if(details.action==='setPlan'){expect(details.taskCode).toBe('ENGINE_OIL');expect(details.expectedRevision).toBe('0');personalPlans[vehicleId]={planMode:'INTERVAL',planRevision:1,personalKmInterval:Number(details.kmInterval),dueKm:null};}
   await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,asOf:'2026-12-11',variantKnown:false,items:summaryFixture&&vehicleId===cars[0]?.id?[{code:'ENGINE_OIL',state:'NOT_DUE',dueKm:425000,actualKm:420000,dueDate:null}]:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง',state:'UNKNOWN',reason:'VARIANT_UNKNOWN',dueDate:null,dueKm:null,lastServiceAt:null,actualKm:null,actualAt:null,evidence:null,...personalPlans[vehicleId]}],documents:summaryFixture&&vehicleId===cars[0]?.id?[{type:'ROAD_TAX',expiresOn:'2026-12-28',effectiveFrom:null,superseded:false,state:'EXPIRING'},{type:'ROAD_TAX',expiresOn:'2025-12-28',effectiveFrom:null,superseded:true,state:'EXPIRED'}]:rows,warranties:[],eligible:[]}});
  });
- await page.route('**/api/catalog/parts',r=>r.fulfill({status:403,json:{error:'catalog_denied'}}));
- await page.route('**/api/parts/list',r=>{const {vehicleId}=r.request().postDataJSON();return r.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,variantKnown:false,categories:[{code:'OIL_FILTER',name:'ไส้กรองน้ำมันเครื่อง'}],parts:[],requirements:[]}});});
  await page.route('**/api/garage/identifiers/*',async r=>{if(r.request().url().endsWith('/write'))privateData=r.request().postDataJSON().details;await r.fulfill({json:{status:'ready',...privateData}});});
  await page.setViewportSize({width:390,height:844});
  const verified=page.waitForResponse(r=>r.url().endsWith('/api/identity/session')&&r.status()===200);
@@ -135,9 +133,8 @@ test('verified session keeps account controls out of home and accessible in prof
  summaryFixture=false;
  await expect(menu).toHaveCount(0);
  await expect(page.getByRole('region',{name:'บันทึกการใช้งานรถ'})).toHaveCount(0);
- await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('button')).toHaveCount(9);
+ await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('button')).toHaveCount(8);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
- await go('อะไหล่');const partsPanel=page.getByRole('region',{name:'อะไหล่'});await expect(partsPanel.getByText('ยังไม่ยืนยันรุ่นย่อยและเครื่องยนต์ที่ตรงกับรถคันนี้',{exact:false})).toBeVisible();await partsPanel.getByRole('button',{name:'ไส้กรองน้ำมันเครื่อง'}).click();await expect(partsPanel.getByText('ยังไม่ยืนยันรุ่นย่อย',{exact:false})).toBeVisible();await back();
  await go('ข้อมูลรถ');await page.getByRole('button',{name:'แก้ไข'}).click();await page.getByLabel('ชื่อรถ').fill('รถหลัก');await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();await expect(page.getByRole('region',{name:'ข้อมูลรถ'})).toBeVisible();await back();
  await go('เลขไมล์');const usage=page.getByRole('region',{name:'บันทึกการใช้งานรถ'});await expect(usage.getByRole('button',{name:'บันทึกเลขไมล์'})).toBeVisible();await expect(usage.getByRole('button',{name:'เติมน้ำมัน',exact:true})).toHaveCount(0);await back();
  await go('เติมน้ำมัน / ชาร์จไฟ');

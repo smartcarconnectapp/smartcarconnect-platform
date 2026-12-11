@@ -235,3 +235,5 @@ jobs:
           npm run build --prefix apps/api
           node apps/api/tests/expense-driver-integration.mjs
           node apps/api/tests/service-driver-integration.mjs
+          psql_ci < prisma/tests/maintenance-assess.sql
+          node apps/api/tests/maintenance-driver-integration.mjs

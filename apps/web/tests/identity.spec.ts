@@ -83,6 +83,12 @@ test('verified session keeps account controls out of home and accessible in prof
   }
   await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,entries:rows,eligible:[],tasks:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง'}],historyLimit:100}});
  });
+ const docs:Record<string,any[]>={};
+ await page.route('**/api/maintenance/*',async route=>{
+  const {vehicleId,details}=route.request().postDataJSON();const rows=docs[vehicleId]??(docs[vehicleId]=[]);
+  if(details.action==='record'&&!rows.some(d=>d.id===details.requestId))rows.push({id:details.requestId,type:details.type,expiresOn:details.expiresOn??null,effectiveFrom:null,state:'UNKNOWN',supersedesId:null,superseded:false,provider:null,eventDate:null,taxYear:null,plan:null,outcome:null,note:null,payments:[]});
+  await route.fulfill({json:{status:'ready',vehicleId,asOf:'2026-12-11',variantKnown:false,items:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง',state:'UNKNOWN',reason:'VARIANT_UNKNOWN',dueDate:null,dueKm:null,lastServiceAt:null,actualKm:null,actualAt:null,evidence:null}],documents:rows,warranties:[],eligible:[]}});
+ });
  await page.route('**/api/garage/identifiers/*',async r=>{if(r.request().url().endsWith('/write'))privateData=r.request().postDataJSON().details;await r.fulfill({json:{status:'ready',...privateData}});});
  await page.setViewportSize({width:390,height:844});
  const verified=page.waitForResponse(r=>r.url().endsWith('/api/identity/session')&&r.status()===200);
@@ -138,6 +144,14 @@ test('verified session keeps account controls out of home and accessible in prof
  const services=page.getByRole('region',{name:'ประวัติซ่อมบำรุง'});
  await services.getByRole('button',{name:'บันทึกงานซ่อมบำรุง'}).click();await services.getByLabel('งานที่ทำ',{exact:true}).fill('เปลี่ยนถ่ายน้ำมันเครื่อง');await services.getByLabel('ยอดจ่ายใหม่ (บาท)').fill('250.00');await services.getByRole('button',{name:'บันทึกงานซ่อมบำรุง',exact:true}).click();
  await expect(services.getByRole('alert')).toBeVisible();await services.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'}).click();await expect(services.getByText('บันทึกงานซ่อมบำรุงสำเร็จ')).toBeVisible();await expect(services.getByRole('heading',{name:'เปลี่ยนถ่ายน้ำมันเครื่อง'})).toBeVisible();await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();
+ const maintenance=page.getByRole('region',{name:'แผนดูแลรถ'});
+ await expect(maintenance.getByText('ยังไม่ยืนยันรุ่นย่อยของรถ',{exact:true})).toBeVisible();
+ await maintenance.getByRole('button',{name:'บันทึกข้อมูลกำหนดหมดอายุ'}).click();
+ await maintenance.getByRole('combobox',{name:'ประเภท',exact:true}).selectOption('COMPULSORY_INSURANCE');
+ await maintenance.getByRole('button',{name:'บันทึกข้อมูล',exact:true}).click();
+ await expect(maintenance.getByRole('article').filter({hasText:'พ.ร.บ.'})).toBeVisible();
+ await expect(maintenance.getByText('หมดอายุ ไม่ทราบ',{exact:true})).toBeVisible();
+ await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();
  const csv=page.waitForEvent('download');await expenses.getByRole('button',{name:'CSV'}).click();expect((await csv).suggestedFilename()).toMatch(/smartcarconnect-expenses-/);
  const second=page.locator('article').filter({has:page.getByRole('heading',{name:'รถคันที่สอง'})});
  await second.getByRole('button',{name:'เลือกรถ',exact:true}).click();
@@ -146,6 +160,7 @@ test('verified session keeps account controls out of home and accessible in prof
  await expect(expenses.getByText('ยังไม่มีค่าใช้จ่าย')).toBeVisible();
  await expenses.getByLabel('ขอบเขต').selectOption('all');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();
  await expect(services.getByText('ยังไม่มีประวัติซ่อมบำรุง')).toBeVisible();
+ await expect(maintenance.getByText('ยังไม่มีข้อมูลวันหมดอายุ')).toBeVisible();
  await primary.getByRole('button',{name:'เลือกรถ',exact:true}).click();
  await expect(usage.getByText('500.00 บาท')).toHaveCount(1);
  await primary.getByRole('button',{name:'ข้อมูลส่วนตัว'}).click();await page.getByLabel('ทะเบียนรถ').fill('TEST-123');await page.getByLabel('เลขตัวถัง / VIN').fill('TESTVIN123');

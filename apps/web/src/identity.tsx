@@ -58,7 +58,7 @@ export function IdentityPanel({profileOpen=false,onGarageAccess,onPhaseChange}:{
     if(j.status!=='active'||typeof j.accountId!=='string'||!Array.isArray(j.providers)){deny('unavailable');return;}
     const next={accountId:j.accountId,token:session.access_token};
     if(admitted&&admitted.accountId!==next.accountId)clearWorkLocation();
-    const unchanged=admitted?.accountId===next.accountId&&admitted.token===next.token;
+    const unchanged=admitted?.accountId===next.accountId&&admitted?.token===next.token;
     admitted=next;setLinked(j.providers.filter((p:unknown)=>choices.some(x=>x.id===p)));setPhase('verified');if(!unchanged)onGarageAccess?.(next);
    }).catch(()=>{if(active&&seq===version.current)deny(navigator.onLine?'unavailable':'offline');}).finally(()=>{if(seq===version.current)checkingToken=null;});
   }

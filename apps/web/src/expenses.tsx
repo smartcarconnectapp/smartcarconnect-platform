@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
 import {Wallet,Download} from 'lucide-react';
 import type {GarageAccess} from './identity';
@@ -13,6 +14,7 @@ const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-
 const csvText=(value:string)=>'"'+(/^[\s\uFEFF]*[=+\-@]/.test(value)||/^[\t\r\n]/.test(value)?"'"+value:value).replace(/"/g,'""')+'"';
 export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSaved}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved?:()=>void}){
  const [month,setMonth]=useState(now().slice(0,7)),[yearMode,setYearMode]=useState(false),[scope,setScope]=useState<'vehicle'|'all'>('vehicle'),[data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ useNavigationGuard(!!draft);
  const seenRevision=useRef(refreshRevision);
  const pending=useRef<Record<string,unknown>|null>(null),seq=useRef(0),lock=useRef(false),abort=useRef<AbortController|null>(null);
  const period=yearMode?month.slice(0,4):month;

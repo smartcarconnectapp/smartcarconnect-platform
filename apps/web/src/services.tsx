@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {Wrench,Plus} from 'lucide-react';
+import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
 type Line={id:string;type:string;description:string;brand:string;code:string;quantity:string;unitCost:string};
@@ -18,6 +19,7 @@ const freshWarranty=():Warranty=>({lineId:'',startsOn:'',endsOn:'',terms:'',prov
 const categories=[['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','ซ่อมและอะไหล่'],['LABOR','ค่าแรง']];
 export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:()=>void}){
  const [data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ useNavigationGuard(!!draft);
  const locked=useRef(false),seq=useRef(0),abort=useRef<AbortController|null>(null),pending=useRef<Record<string,unknown>|null>(null),seen=useRef(refreshRevision);
  async function call(payload:Record<string,unknown>){
   if(locked.current)return false;if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่อก่อนตรวจสอบ');return false;}

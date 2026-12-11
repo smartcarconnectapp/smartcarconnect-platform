@@ -4,11 +4,14 @@ import {CarFront,ShieldCheck,WifiOff,RefreshCw,Home,UserRound,ArrowLeft} from 'l
 import {Button} from './components/ui/button';
 import {IdentityPanel,type GarageAccess,type Phase} from './identity';
 import {GaragePanel} from './garage';
-import {AdminWorkspace} from './admin-workspace';
+import {AdminWorkspace,AdminEntryShortcut} from './admin-workspace';
+import {clearAdminReturn,hasAdminReturn,isOAuthReturn} from './admin-return';
 import {NavigationContext,clearWorkLocation} from './navigation';
 import {registerPwa} from './pwa';
 import './style.css';
 type Status='checking'|'ready'|'unavailable'|'offline';
+// Capture the callback before the SDK removes the PKCE code.
+const oauthReturn=isOAuthReturn();
 function App(){
  const [status,setStatus]=useState<Status>('checking'),[revision,setRevision]=useState(''),[waiting,setWaiting]=useState<ServiceWorker|null>(null),[attempt,setAttempt]=useState(0),[profileOpen,setProfileOpen]=useState(false);
  const [identityPhase,setIdentityPhase]=useState<Phase>('loading');
@@ -18,7 +21,7 @@ function App(){
  const register=useCallback((check:()=>boolean)=>{guards.current.add(check);return()=>{guards.current.delete(check);};},[]);
  const canLeave=useCallback(()=>{if([...guards.current].some(check=>check())){setNavNotice('กรุณาบันทึก ตรวจสอบรายการเดิม หรือยกเลิกก่อนออกจากหน้านี้');return false;}setNavNotice('');return true;},[]);
  const navigate=(open:boolean,home=false)=>{if(!canLeave())return;setProfileOpen(open);if(home){clearWorkLocation();setHomeRevision(n=>n+1);}window.scrollTo(0,0);};
- useEffect(()=>{if(!garageAccess)return;try{if(sessionStorage.getItem('scc-admin-return')==='1'){sessionStorage.removeItem('scc-admin-return');if(!/^\/admin\/?$/.test(window.location.pathname))window.location.replace('/admin');}}catch{}},[garageAccess]);
+ useEffect(()=>{if(!garageAccess||!hasAdminReturn(oauthReturn))return;clearAdminReturn();if(!/^\/admin\/?$/.test(window.location.pathname))window.location.replace('/admin');},[garageAccess]);
  const resolving=identityPhase==='loading'||identityPhase==='verifying';
  useEffect(()=>registerPwa(setWaiting),[]);
  useEffect(()=>{
@@ -46,6 +49,7 @@ function App(){
    {waiting&&<section className="rounded-2xl border border-border bg-accent p-4"><p className="font-semibold">มีเวอร์ชันใหม่พร้อมใช้งาน</p><Button className="mt-3" onClick={()=>{if(canLeave())waiting.postMessage({type:'ACTIVATE_UPDATE'});}}>อัปเดตแอป</Button></section>}
    {profileOpen?<div className="flex items-center gap-3"><button type="button" aria-label="กลับหน้าหลัก" className="grid size-11 place-items-center rounded-full bg-accent text-action-ink" onClick={()=>navigate(false)}><ArrowLeft size={22}/></button><h1 className="text-xl font-bold">โปรไฟล์ของฉัน</h1></div>:null}
    <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
+   {profileOpen&&garageAccess&&<AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/>}
    {!profileOpen&&resolving&&<p role="status" className="py-8 text-center text-sm text-muted-foreground">กำลังเปิดแอป…</p>}
    {!profileOpen&&!resolving&&<>{!garageAccess&&<section><p className="text-sm text-muted-foreground">โรงรถของคุณ</p><h1 className="mt-1 text-2xl font-bold tracking-tight">ดูแลรถในที่เดียว</h1><p className="mt-2 text-sm leading-relaxed text-muted-foreground">บันทึกเลขไมล์ เติมเชื้อเพลิง และค่าใช้จ่ายของรถที่เลือก</p></section>}
    {garageAccess?<GaragePanel key={garageAccess.accountId+':'+homeRevision} access={garageAccess}/>:<section className="rounded-3xl border border-border bg-accent p-6"><CarFront className="text-action-ink" size={42} strokeWidth={1.5}/><h2 className="mt-4 text-xl font-semibold">โรงรถของคุณ</h2><p className="mt-2 text-sm text-muted-foreground">เข้าสู่ระบบและเชื่อมต่ออินเทอร์เน็ตเพื่อเพิ่มหรือจัดการรถของคุณ</p></section>}

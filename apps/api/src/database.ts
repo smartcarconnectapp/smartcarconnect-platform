@@ -77,7 +77,7 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     const r=rows[0]?.result;
     if(r?.status==='ready'&&['OWNER','ADMIN','STAFF'].includes(r.role)&&Array.isArray(r.members))return r as BackofficeResult;
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':r?.status==='conflict'?'conflict':'unavailable'};
-   }catch{return {status:'unavailable'};}
+   }catch(e){const code=e&&typeof e==='object'&&'code' in e&&typeof e.code==='string'&&/^[0-9A-Z]{5}$/.test(e.code)?e.code:'UNKNOWN';console.warn('A09 backoffice database failure code='+code);return {status:'unavailable'};}
   },curatedProducts:async(subject:string,session:string,payload:unknown):Promise<CuratedResult>=>{
    try{const {rows}=await pool.query('SELECT scc.curated_products($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);
     const r=rows[0]?.result;

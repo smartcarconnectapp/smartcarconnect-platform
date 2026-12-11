@@ -18,6 +18,7 @@ function App(){
  const register=useCallback((check:()=>boolean)=>{guards.current.add(check);return()=>{guards.current.delete(check);};},[]);
  const canLeave=useCallback(()=>{if([...guards.current].some(check=>check())){setNavNotice('กรุณาบันทึก ตรวจสอบรายการเดิม หรือยกเลิกก่อนออกจากหน้านี้');return false;}setNavNotice('');return true;},[]);
  const navigate=(open:boolean,home=false)=>{if(!canLeave())return;setProfileOpen(open);if(home){clearWorkLocation();setHomeRevision(n=>n+1);}window.scrollTo(0,0);};
+ useEffect(()=>{if(!garageAccess)return;try{if(sessionStorage.getItem('scc-admin-return')==='1'){sessionStorage.removeItem('scc-admin-return');if(!/^\/admin\/?$/.test(window.location.pathname))window.location.replace('/admin');}}catch{}},[garageAccess]);
  const resolving=identityPhase==='loading'||identityPhase==='verifying';
  useEffect(()=>registerPwa(setWaiting),[]);
  useEffect(()=>{

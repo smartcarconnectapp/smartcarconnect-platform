@@ -49,7 +49,9 @@ BEGIN
    IF target_kind='OWNER' THEN RETURN jsonb_build_object('status','denied');END IF;
    IF act='grant' THEN
     SELECT "authSubject" INTO target_subject FROM scc."AppUser" WHERE id=target AND status='ACTIVE' FOR SHARE;
-    IF target_subject IS NULL OR NOT EXISTS(SELECT 1 FROM auth.identities WHERE user_id=target_subject) OR NOT EXISTS(SELECT 1 FROM auth.sessions s WHERE s.user_id=target_subject AND scc_auth_private.is_live_session(target_subject,s.id)) THEN RETURN jsonb_build_object('status','invalid');END IF;
+    -- AppUser is admitted only by the verified identity boundary. No direct auth table reads/grants.
+    -- Each delegate must independently pass live-session admission at every use.
+    IF target_subject IS NULL THEN RETURN jsonb_build_object('status','invalid');END IF;
     IF target_op IS NOT NULL AND (target_status<>'REVOKED' OR EXISTS(SELECT 1 FROM scc."PlatformRoleAssignment" WHERE "operatorId"=target_op AND state='ACTIVE')) THEN RETURN jsonb_build_object('status','conflict');END IF;
     INSERT INTO scc."PlatformRole"(id,code,name,description,status,"updatedAt") VALUES(gen_random_uuid(),role_code,p_payload->>'role','A09 catalog only','ACTIVE',now_at) ON CONFLICT(code) DO NOTHING;
     SELECT id INTO role_id FROM scc."PlatformRole" WHERE code=role_code AND status='ACTIVE' AND description='A09 catalog only';

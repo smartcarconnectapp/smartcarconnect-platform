@@ -190,15 +190,30 @@ test('curated owner draft retry preserves exact request across page reload; ordi
   if(!first){first=p;items.push({...p,id:p.requestId,status:'DRAFT',revision:1,evidenceStatus:'UNVERIFIED'});await r.fulfill({status:503,json:{error:'catalog_unavailable'}});return;}
   expect(p).toEqual(first);await r.fulfill({json:result()});
  });
+ let teamCalls=0;let team:any[]=[];
+ await page.route('**/api/admin/team',async r=>{
+  teamCalls++;const p=r.request().postDataJSON();
+  if(!admitted){await r.fulfill({status:403,json:{error:'team_denied'}});return;}
+  if(p.action==='grant'){expect(p.role).toBe('STAFF');team=[{accountId:p.accountId,role:p.role,assignmentId:p.requestId,active:true}];}
+  if(p.action==='revoke'){expect(p.assignmentId).toBe(team[0].assignmentId);team[0].active=false;}
+  await r.fulfill({json:{status:'ready',role:'OWNER',members:team}});
+ });
  await page.goto('/');
- const denied=page.waitForResponse(r=>r.url().endsWith('/api/catalog/curated')&&r.status()===403);
- await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();await denied;
- await expect(page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true})).toHaveCount(0);
- admitted=true;await page.getByRole('button',{name:'กลับหน้าหลัก'}).click();await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
+ await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
+ await expect(page.getByText('บัญชีที่เชื่อมต่อ:',{exact:false})).toBeVisible();
+ await expect(page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true})).toHaveCount(0);expect(teamCalls).toBe(0);
+ await page.goto('/admin');await expect(page.getByText('ยังไม่ได้รับสิทธิ์หลังบ้าน')).toBeVisible();
+ admitted=true;await page.getByRole('button',{name:'ตรวจสอบสิทธิ์อีกครั้ง'}).click();
+ await page.getByRole('button',{name:'จัดการทีมงาน'}).click();
+ await page.getByLabel('Account ID พนักงาน').fill('00000000-0000-4000-8000-000000000099');
+ page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'เพิ่มทีมงาน'}).click();
+ await expect(page.getByText('พนักงานจัดทำฉบับร่าง · ใช้งาน')).toBeVisible();
+ page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'ยกเลิกสิทธิ์',exact:true}).click();
+ await expect(page.getByText('พนักงานจัดทำฉบับร่าง · ยกเลิกสิทธิ์แล้ว')).toBeVisible();
  await page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true}).click();await page.getByRole('button',{name:'เพิ่มสินค้า'}).click();
  for(const [label,value] of [['ชื่อสินค้า','Synthetic wiper'],['URL รายการจำหน่ายจริง','https://example.test/item'],['ตัวเลือกสินค้า (หรือไม่มีตัวเลือก)','Synthetic variant'],['รถ/รุ่นปี/สเปกที่ต้องตรวจสอบ','Synthetic fitment'],['URL หลักฐานอ้างอิง','https://example.test/evidence'],['ที่มาและสิทธิ์การใช้ข้อมูล/รูปภาพ','Synthetic only']])await page.getByLabel(label,{exact:true}).fill(value);
  await page.getByRole('button',{name:'บันทึกฉบับร่าง'}).click();await expect(page.getByRole('button',{name:'ลองอีกครั้งด้วยรายการเดิม'})).toBeVisible();
- await page.reload();await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
+ await page.reload();
  await page.getByRole('button',{name:'ลองอีกครั้งด้วยรายการเดิม'}).click();await expect(page.getByText('บันทึกเรียบร้อย')).toBeVisible();
  await expect(page.getByText('Synthetic wiper',{exact:true})).toHaveCount(1);expect(items.length).toBe(1);
  await expect(page.getByText('ฉบับร่าง — รอตรวจหลักฐาน')).toBeVisible();

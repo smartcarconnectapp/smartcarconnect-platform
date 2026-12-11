@@ -82,10 +82,11 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
     const check=await fetch('/api/identity/session',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'});
     if(!check.ok)throw new Error('identity required');
    }
+   if(adminMode&&!link){try{sessionStorage.setItem('scc-admin-return','1');}catch{}}
    const options={redirectTo:window.location.origin+'/'};
    const r=link?await client.current.auth.linkIdentity({provider:p,options}):await client.current.auth.signInWithOAuth({provider:p,options});
    if(r.error)throw r.error;
-  }catch(e){setNotice(e&&typeof e==='object'&&'code' in e&&e.code==='identity_already_exists'?identityConflictNotice:'ยังไม่สามารถเริ่มการยืนยันตัวตนได้ กรุณาลองใหม่');}
+  }catch(e){if(adminMode){try{sessionStorage.removeItem('scc-admin-return');}catch{}}setNotice(e&&typeof e==='object'&&'code' in e&&e.code==='identity_already_exists'?identityConflictNotice:'ยังไม่สามารถเริ่มการยืนยันตัวตนได้ กรุณาลองใหม่');}
   finally{setBusy(false);}
  }
  async function logout(){

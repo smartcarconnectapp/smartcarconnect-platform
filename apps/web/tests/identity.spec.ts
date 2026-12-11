@@ -147,7 +147,7 @@ test('verified session keeps account controls out of home and accessible in prof
  const maintenance=page.getByRole('region',{name:'แผนดูแลรถ'});
  await expect(maintenance.getByText('ยังไม่ยืนยันรุ่นย่อยของรถ',{exact:true})).toBeVisible();
  await maintenance.getByRole('button',{name:'บันทึกข้อมูลกำหนดหมดอายุ'}).click();
- await maintenance.getByLabel('ประเภท',{exact:true}).selectOption('COMPULSORY_INSURANCE');
+ await maintenance.getByRole('combobox',{name:'ประเภท',exact:true}).selectOption('COMPULSORY_INSURANCE');
  await maintenance.getByRole('button',{name:'บันทึกข้อมูล',exact:true}).click();
  await expect(maintenance.getByRole('article').filter({hasText:'พ.ร.บ.'})).toBeVisible();
  await expect(maintenance.getByText('หมดอายุ ไม่ทราบ',{exact:true})).toBeVisible();

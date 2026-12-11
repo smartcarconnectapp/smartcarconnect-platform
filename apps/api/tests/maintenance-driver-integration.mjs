@@ -18,5 +18,11 @@ try{
  assert.equal((await post('/api/maintenance/record',renewal)).status,200);
  const final=await (await post('/api/maintenance/list',{action:'list'})).json();assert.equal(final.documents.length,2);assert.equal(final.documents.find(x=>x.id===doc.requestId).superseded,true);assert.equal(final.documents.find(x=>x.id===renewal.requestId).state,'UNKNOWN');
  assert.equal((await post('/api/maintenance/record',{...renewal,requestId:'30000000-0000-4000-8000-000000000063',type:'INSPECTION'})).status,400);
+ const oldId='30000000-0000-4000-8000-000000000064';
+ assert.equal((await post('/api/expenses/record',{action:'record',period:'2025-04',scope:'vehicle',requestId:oldId,occurredAt:'2025-04-06T00:00:00Z',amount:'123.45',category:'COMPULSORY_INSURANCE'})).status,200);
+ const adoption={action:'record',requestId:'30000000-0000-4000-8000-000000000065',type:'COMPULSORY_INSURANCE',existingExpenseId:oldId};
+ assert.equal((await post('/api/maintenance/record',adoption)).status,200);assert.equal((await post('/api/maintenance/record',adoption)).status,200);
+ assert.equal((await post('/api/maintenance/record',{...adoption,requestId:'30000000-0000-4000-8000-000000000066'})).status,400);
+ assert.equal((await (await post('/api/expenses/list',{action:'list',period:'2025-04',scope:'vehicle'})).json()).totals[0].amount,'1299.70');
  console.log('PASS A06 restricted driver/API: missing variant, no speculative targets, canonical compliance payment, concurrent replay, renewal and scope');
 }finally{await new Promise(resolve=>api.close(resolve));await db.close();}

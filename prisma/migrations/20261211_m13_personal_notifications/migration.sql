@@ -66,7 +66,7 @@ BEGIN
  SELECT coalesce(jsonb_agg(jsonb_build_object('key','a07:IN_APP:'||category||':'||encode(sha256(convert_to(concat_ws('|',u,pid,source_id,version_key,milestone),'UTF8')),'hex'),
   'scheduleId',schedule_id,'expiryId',expiry_id,'category',category,'label',label,'dueDate',due_date,'dueKm',due_km,'actualKm',actual_km,'milestone',milestone,
   'dueAt',CASE WHEN milestone LIKE 'DATE_%' THEN (due_date-offset_days)::timestamp AT TIME ZONE 'Asia/Bangkok' ELSE statement_timestamp() END,
-  'quiet',CASE WHEN qs IS NULL THEN false WHEN qs<qe THEN local_time>=qs AND local_time<qe ELSE local_time>=qs OR local_time<qe END)),'[]'::jsonb) INTO candidates FROM chosen;
+  'quiet',CASE WHEN chosen.qs IS NULL THEN false WHEN chosen.qs<chosen.qe THEN local_time>=chosen.qs AND local_time<chosen.qe ELSE local_time>=chosen.qs OR local_time<chosen.qe END)),'[]'::jsonb) INTO candidates FROM chosen;
  UPDATE scc."Reminder" r SET state='CANCELLED',"updatedAt"=statement_timestamp() WHERE r."recipientId"=u AND r.state='PENDING' AND r."dedupeKey" LIKE 'a07:IN_APP:%' AND (
   NOT EXISTS(SELECT 1 FROM scc."NotificationPreference" p WHERE p."userId"=u AND p.channel='IN_APP' AND p.enabled AND p.category=split_part(r."dedupeKey",':',3))
   OR NOT EXISTS(SELECT 1 FROM scc."Vehicle" v JOIN scc."VehicleOwnershipPeriod" p ON p.id=r."periodId" AND p."vehicleId"=v.id AND p."garageId"=v."garageId" AND p."endedAt" IS NULL JOIN scc."Garage" g ON g.id=v."garageId" JOIN scc."GarageMembership" gm ON gm."garageId"=g.id WHERE v.id=r."vehicleId" AND v.status='ACTIVE' AND g.kind='PERSONAL' AND g."createdById"=u AND gm."userId"=u AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL)

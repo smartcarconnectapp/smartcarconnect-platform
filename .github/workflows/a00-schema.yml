@@ -1,18 +1,18 @@
-name: A06 exact DEV personal plan delivery
+name: A07 exact DEV notification delivery
 on:
   push:
-    branches: [a06/dev-personal-plan-delivery]
+    branches: [a07/dev-notification-delivery]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
   pull-requests: read
 concurrency:
-  group: scc-a06-exact-dev-personal-plan
+  group: scc-a07-exact-dev-notification
   cancel-in-progress: false
 jobs:
   delivery:
-    if: github.repository == 'smartcarconnectapp/smartcarconnect-platform' && github.ref == 'refs/heads/a06/dev-personal-plan-delivery' && (github.event_name == 'push' || github.actor == 'smartcarconnectapp')
+    if: github.repository == 'smartcarconnectapp/smartcarconnect-platform' && github.ref == 'refs/heads/a07/dev-notification-delivery' && (github.event_name == 'push' || github.actor == 'smartcarconnectapp')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: fd1f1536d59375ba2d443d2800068002d3deef79
+          ref: 5ea2697d44cdd138af7eb5d6923004792b1bb18b
           path: source
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -144,22 +144,34 @@ jobs:
         run: |
           npm ci
           node ../delivery/scripts/a06-deliver-dev.mjs isolated
-      - name: Rehearse exact additive personal plan migration with actual restricted owner
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push'
+        with:
+          ref: fd1f1536d59375ba2d443d2800068002d3deef79
+          path: plan-baseline
+          persist-credentials: false
+      - name: Recreate accepted twelve-migration personal plan baseline
+        if: github.event_name == 'push'
+        working-directory: plan-baseline
+        run: |
+          npm ci
+          node ../delivery/scripts/a06-plan-deliver-dev.mjs isolated
+      - name: Rehearse exact additive notification migration with actual restricted owner
         if: github.event_name == 'push'
         working-directory: source
-        run: node ../delivery/scripts/a06-plan-deliver-dev.mjs isolated
+        run: node ../delivery/scripts/a07-deliver-dev.mjs isolated
       - name: Qualify bounded GitHub transport and actual exact source read
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          node delivery/scripts/a06-plan-github-read.mjs --self-test
-          node delivery/scripts/a06-plan-github-read.mjs --isolated-source
-      - name: Verify exact A06 delivery rehearsal before hosted effect
+          node delivery/scripts/a07-github-read.mjs --self-test
+          node delivery/scripts/a07-github-read.mjs --isolated-source
+      - name: Verify exact A07 delivery rehearsal before hosted effect
         if: github.event_name == 'workflow_dispatch' && github.actor == 'smartcarconnectapp'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node delivery/scripts/a06-plan-github-read.mjs --rehearsal
+        run: node delivery/scripts/a07-github-read.mjs --rehearsal
       - name: Owner-dispatched exact DEV migration
         if: github.event_name == 'workflow_dispatch' && github.actor == 'smartcarconnectapp'
         working-directory: source
@@ -167,4 +179,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SCC_DEV_ADMIN_URL: ${{ secrets.SCC_DEV_ADMIN_URL }}
           SCC_DEV_CA_PEM: ${{ secrets.SCC_DEV_CA_PEM }}
-        run: node ../delivery/scripts/a06-plan-deliver-dev.mjs hosted
+        run: node ../delivery/scripts/a07-deliver-dev.mjs hosted

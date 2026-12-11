@@ -17,8 +17,9 @@ const date=(s:string)=>new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',
 const number=(v:number)=>Number(v).toLocaleString('th-TH',{maximumFractionDigits:4});
 type Draft={id:string;kind:Kind;when:string;amount:string;quantity:string;unitPrice:string;km:string;fuelType:string;fullTank:string;station:string;note:string;resetReason:string;chargingMode:string;correctionOfId?:string};
 const fresh=(kind:Kind,record?:Odo):Draft=>({id:crypto.randomUUID(),kind,when:today(),amount:'',quantity:'',unitPrice:'',km:record?String(record.valueKm):'',fuelType:'',fullTank:'',station:'',note:'',resetReason:'',chargingMode:'',correctionOfId:record?.id});
-export function UsagePanel({access,vehicleId,vehicleName,onSaved}:{access:GarageAccess;vehicleId:string;vehicleName:string;onSaved?:()=>void}){
+export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision=0}:{access:GarageAccess;vehicleId:string;vehicleName:string;onSaved?:()=>void;refreshRevision?:number}){
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[advanced,setAdvanced]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const seenRevision=useRef(refreshRevision);
  const request=useRef<AbortController|null>(null),seq=useRef(0),locked=useRef(false),pendingPayload=useRef<Record<string,unknown>|null>(null);
  async function call(payload:Record<string,unknown>){
   if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่อก่อนตรวจสอบรายการ');return false;}if(locked.current)return false;
@@ -46,6 +47,7 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved}:{access:Garage
   const warn=(event:BeforeUnloadEvent)=>{if(pendingPayload.current){event.preventDefault();event.returnValue='';}};
   window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);
  },[]);
+ useEffect(()=>{if(seenRevision.current!==refreshRevision&&!draft&&!busy){seenRevision.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,busy]);
  function begin(kind:Kind,record?:Odo){if(locked.current)return;pendingPayload.current=null;setDraft(fresh(kind,record));setAdvanced(false);setError('');setNotice('');}
  function change<K extends keyof Draft>(key:K,value:Draft[K]){if(pendingPayload.current)return;setDraft(d=>d?{...d,[key]:value}:d);}
  async function save(e:React.FormEvent){

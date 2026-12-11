@@ -11,7 +11,7 @@ const now=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',year:'num
 const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+b.padEnd(2,'0');};
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
 const csvText=(value:string)=>'"'+(/^[\s\uFEFF]*[=+\-@]/.test(value)||/^[\t\r\n]/.test(value)?"'"+value:value).replace(/"/g,'""')+'"';
-export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number}){
+export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSaved}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved?:()=>void}){
  const [month,setMonth]=useState(now().slice(0,7)),[yearMode,setYearMode]=useState(false),[scope,setScope]=useState<'vehicle'|'all'>('vehicle'),[data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const seenRevision=useRef(refreshRevision);
  const pending=useRef<Record<string,unknown>|null>(null),seq=useRef(0),lock=useRef(false),abort=useRef<AbortController|null>(null);
@@ -58,7 +58,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision}:{acc
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current||!navigator.onLine){setError('กรุณาเชื่อมต่อก่อนบันทึก');return;}
   if(!pending.current){const when=new Date(draft.when+':00+07:00');if(!Number.isFinite(when.valueOf())){setError('ตรวจสอบวันเวลา');return;}
   pending.current={action:'record',period,scope,requestId:draft.id,category:draft.category,amount:draft.amount.trim(),occurredAt:when.toISOString(),note:draft.note.trim()||null};}
-  if(await call(pending.current)){pending.current=null;setDraft(null);setNotice('บันทึกค่าใช้จ่ายสำเร็จ (หากวันที่อยู่นอกช่วงที่เลือก ให้เปลี่ยนช่วงเวลา)');}
+  if(await call(pending.current)){pending.current=null;setDraft(null);setNotice('บันทึกค่าใช้จ่ายสำเร็จ (หากวันที่อยู่นอกช่วงที่เลือก ให้เปลี่ยนช่วงเวลา)');onSaved?.();}
  }
  function download(){if(!data||data.truncated||busy||data.period!==period||data.scope!==scope)return;
   const rows=[['วันที่ (ไทย)','รถ','หมวด','ชนิด','ยอดเงิน','สกุลเงิน','หมายเหตุ','รหัสรายการ'],...data.entries.map(e=>[date(e.occurredAt),e.vehicleName,e.categoryName,e.kind,e.amount,e.currency,e.note??'',e.id])];

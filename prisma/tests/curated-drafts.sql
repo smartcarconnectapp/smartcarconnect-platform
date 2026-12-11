@@ -34,3 +34,40 @@ SET LOCAL ROLE scc_app_login;
 DO $t$ BEGIN IF scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004','{"action":"list"}')->>'status'<>'denied' THEN RAISE EXCEPTION 'A09 revoked admitted';END IF;END $t$;
 RESET ROLE;
 ROLLBACK;
+
+-- A09 review-to-A08 integration; synthetic data only, never shipped to DEV.
+BEGIN;
+INSERT INTO scc."PlatformOperator"(id,"userId","authorityKind",status,"activatedAt","updatedAt")
+ SELECT '91000000-0000-4000-8000-000000000001',id,'OWNER','ACTIVE',now(),now() FROM scc."AppUser" WHERE "authSubject"='00000000-0000-4000-8000-000000000004';
+SET LOCAL ROLE scc_app_login;
+DO $t$
+DECLARE p jsonb:='{"action":"create","requestId":"91000000-0000-4000-8000-000000000002","title":"Synthetic wiper","category":"WIPER","listingUrl":"https://example.test/item","listingVariant":"Synthetic variant","imageUrl":"","fitmentNote":"Synthetic review fixture","sourceReference":"https://example.test/product","rightsNote":"Synthetic only"}';a jsonb:='{"action":"approve","requestId":"91000000-0000-4000-8000-000000000003","productId":"91000000-0000-4000-8000-000000000002","expectedRevision":1,"manufacturer":"A09 fixture maker","partIdentity":"WIPER-TEST","make":"A09 fixture car","model":"A09 fixture model","engine":"A09ENG","variant":"A09VAR","yearFrom":2005,"yearTo":2014,"transmission":"AT","drivetrain":"2WD","variantReference":"https://example.test/vehicle","fitmentReference":"https://example.test/fitment","reviewReason":"Synthetic reviewed test only","confirmed":true}';r jsonb;
+BEGIN
+ r:=scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',p);IF r->>'status'<>'ready' THEN RAISE EXCEPTION 'create';END IF;
+ IF scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',a||'{"confirmed":false}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'confirmation guard';END IF;
+ r:=scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',a);
+ IF r->>'status'<>'ready' OR r->'items'->0->>'status'<>'ACTIVE' OR r->'items'->0->>'revision'<>'2' THEN RAISE EXCEPTION 'approval %',r;END IF;
+ r:=scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',a);IF r->'items'->0->>'revision'<>'2' THEN RAISE EXCEPTION 'approval replay';END IF;
+END $t$;
+RESET ROLE;
+UPDATE scc."Vehicle" SET "makeId"=(SELECT id FROM scc."VehicleMake" WHERE code='a09 fixture car'),"modelId"=(SELECT id FROM scc."VehicleModel" WHERE code='a09 fixture model'),"variantId"=(SELECT id FROM scc."VehicleVariant" WHERE code='A09VAR'),"modelYear"=2010,"enteredEngine"=NULL,"enteredTransmission"=NULL,"enteredDrivetrain"=NULL,"enteredVariant"=NULL WHERE id='20000000-0000-4000-8000-000000000004';
+SET LOCAL ROLE scc_app_login;
+DO $t$ DECLARE r jsonb;BEGIN
+ r:=scc.personal_product_matches('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004','20000000-0000-4000-8000-000000000004','{"category":"WIPER"}');
+ IF r->>'variantKnown'<>'true' OR jsonb_array_length(r->'matches')<>1 OR r->'matches'->0->>'productId'<>'91000000-0000-4000-8000-000000000002' THEN RAISE EXCEPTION 'A09 actual native integration %',r;END IF;
+END $t$;
+RESET ROLE;
+UPDATE scc."Vehicle" SET "modelYear"=2020 WHERE id='20000000-0000-4000-8000-000000000004';
+SET LOCAL ROLE scc_app_login;
+DO $t$ BEGIN
+ IF jsonb_array_length(scc.personal_product_matches('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004','20000000-0000-4000-8000-000000000004','{"category":"WIPER"}')->'matches')<>0 THEN RAISE EXCEPTION 'wrong year';END IF;
+END $t$;
+RESET ROLE;
+UPDATE scc."Vehicle" SET "modelYear"=2010 WHERE id='20000000-0000-4000-8000-000000000004';
+SET LOCAL ROLE scc_app_login;
+DO $t$ BEGIN
+ IF scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004','{"action":"disable","requestId":"91000000-0000-4000-8000-000000000004","productId":"91000000-0000-4000-8000-000000000002","expectedRevision":2}')->>'status'<>'ready' THEN RAISE EXCEPTION 'disable';END IF;
+ IF jsonb_array_length(scc.personal_product_matches('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004','20000000-0000-4000-8000-000000000004','{"category":"WIPER"}')->'matches')<>0 THEN RAISE EXCEPTION 'retired product matched';END IF;
+END $t$;
+RESET ROLE;
+ROLLBACK;

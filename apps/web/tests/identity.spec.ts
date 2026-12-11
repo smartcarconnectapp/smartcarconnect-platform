@@ -26,6 +26,7 @@ test('OAuth error descriptions are not reflected into the page',async({page})=>{
 });
 
 test('verified session keeps account controls out of home and accessible in profile',async({page,context})=>{
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  // Isolated UI fixture: no real OAuth credentials or live account writes.
  await page.route('**/api/identity/config',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true})}));
  await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
@@ -199,9 +200,13 @@ test('curated owner draft retry preserves exact request across page reload; ordi
   await r.fulfill({json:{status:'ready',role:'OWNER',members:team}});
  });
  await page.goto('/');
+ // Wait for the unified ordinary-user admission and real rendered garage before opening profile.
+ await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
+ await expect.poll(()=>teamCalls).toBeGreaterThan(0);
+ await expect(page.getByRole('region',{name:'เลือกพื้นที่ใช้งาน'})).toHaveCount(0);
  await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
- await expect(page.getByText('บัญชีที่เชื่อมต่อ:',{exact:false})).toBeVisible();
- await expect.poll(()=>teamCalls).toBeGreaterThan(0);await expect(page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'โปรไฟล์ของฉัน',exact:true})).toBeVisible();
+ await expect(page.getByText('บัญชีที่เชื่อมต่อ:',{exact:false})).toBeVisible();await expect(page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toHaveCount(0);
  await page.goto('/admin');await expect(page.getByText('ยังไม่ได้รับสิทธิ์หลังบ้าน')).toBeVisible();
  admitted=true;await page.getByRole('button',{name:'ตรวจสอบสิทธิ์อีกครั้ง'}).click();
  await page.getByRole('button',{name:'จัดการทีมงาน'}).click();
@@ -217,21 +222,38 @@ test('curated owner draft retry preserves exact request across page reload; ordi
  await page.getByRole('button',{name:'ลองอีกครั้งด้วยรายการเดิม'}).click();await expect(page.getByText('บันทึกเรียบร้อย')).toBeVisible();
  await expect(page.getByText('Synthetic wiper',{exact:true})).toHaveCount(1);expect(items.length).toBe(1);
  await expect(page.getByText('ฉบับร่าง — รอตรวจหลักฐาน')).toBeVisible();
- await page.goto('/');await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toBeVisible();await page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true}).click();await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
+ await page.goto('/');await expect(page.getByRole('region',{name:'เลือกพื้นที่ใช้งาน'})).toBeVisible();await page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม',exact:true}).click();await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
 });
 
-test('admin return intent survives a same-origin callback in another tab, expires and is not a privilege',async({page})=>{
+test('unified login discovers roles, offers choice, preserves personal session and denies unknown privileges',async({page})=>{
  await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['custom:line'],manualLinking:true}}));
  await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
- await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'return-fixture',providers:['custom:line']}}));
- await page.route('**/api/admin/team',r=>r.fulfill({status:503,json:{error:'team_unavailable'}}));
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'workspace-fixture',providers:['custom:line']}}));
+ let role:string|null='OWNER',unavailable=false;
+ await page.route('**/api/admin/team',r=>r.fulfill(unavailable?{status:503,json:{error:'team_unavailable'}}:role?{json:{status:'ready',role,members:[]}}:{status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/catalog/curated',r=>r.fulfill({json:{status:'ready',items:[],categories:[],truncated:false}}));
  await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
-  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  const session_id=localStorage.getItem('fixture-session')??'10000000-0000-4000-8000-000000000001';
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated',session_id})).replace(/=/g,'')+'.fixture';
   localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'custom:line'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
-  if(location.search.includes('code=fixture')){sessionStorage.clear();localStorage.setItem('scc-admin-return-v2',String(Date.now()+600000));}
  });
- await page.goto('/?code=fixture');await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('รหัสตรวจสอบ: HTTP 503')).toBeVisible();await expect(page.getByRole('button',{name:'จัดการทีมงาน'})).toHaveCount(0);
- await page.evaluate(()=>localStorage.setItem('scc-admin-return-v2',String(Date.now()-1000)));await page.goto('/');await expect(page.getByRole('button',{name:'โปรไฟล์',exact:true})).toBeVisible();await expect(page).not.toHaveURL(/\/admin$/);
+ await page.goto('/');
+ const selector=page.getByRole('region',{name:'เลือกพื้นที่ใช้งาน'});
+ await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'เพิ่มสินค้า',exact:true})).toHaveCount(0);
+ await selector.getByRole('button',{name:'ดูแลรถส่วนตัว'}).click();await expect(selector).toHaveCount(0);
+ await page.reload();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
+ await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true}).click();await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'กลับ User App'}).click();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
+ await page.evaluate(()=>localStorage.setItem('fixture-session','10000000-0000-4000-8000-000000000002'));await page.reload();await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม'})).toBeVisible();
+ for(const [r,label] of [['ADMIN','ผู้ดูแลสินค้า'],['STAFF','พนักงานจัดทำฉบับร่าง']]){
+  role=r;await page.evaluate(v=>localStorage.setItem('fixture-session',v),r);await page.goto('/');
+  await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · '+label})).toBeVisible();
+ }
+ role=null;await page.reload();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
+ unavailable=true;await page.reload();await expect(selector.getByText('ยังตรวจสอบสิทธิ์เพิ่มเติมไม่ได้')).toBeVisible();await expect(selector.getByRole('button',{name:/เข้าสู่ระบบหลังบ้าน/})).toHaveCount(0);
+ await selector.getByRole('button',{name:'ดูแลรถส่วนตัว'}).click();await expect(selector).toHaveCount(0);
 });

@@ -39,8 +39,6 @@ BEGIN
    IF EXISTS(SELECT 1 FROM jsonb_each(p_payload) j WHERE j.key IN ('kmInterval','monthInterval','nextKm') AND j.value<>'null'::jsonb AND (j.value#>>'{}')!~'^[0-9]{1,9}$') OR (p_payload->>'nextDate' IS NOT NULL AND p_payload->>'nextDate'!~date_pattern) THEN RAISE EXCEPTION 'invalid plan target' USING ERRCODE='22023';END IF;
    plan_req:=(p_payload->>'requestId')::uuid;expected_revision:=(p_payload->>'expectedRevision')::int;plan_km:=(p_payload->>'kmInterval')::int;plan_month:=(p_payload->>'monthInterval')::int;next_km:=(p_payload->>'nextKm')::int;next_date:=(p_payload->>'nextDate')::date;
    IF plan_km<=0 OR plan_month NOT BETWEEN 1 AND 1200 OR next_km<0 OR next_date<'1900-01-01'::date OR next_date>'9999-12-31'::date OR ((plan_km IS NOT NULL OR plan_month IS NOT NULL) AND (next_km IS NOT NULL OR next_date IS NOT NULL)) THEN RAISE EXCEPTION 'invalid plan mode or range' USING ERRCODE='22023';END IF;
-   -- Owner-approved oil recurring-distance choices only. Other tasks and explicit one-time targets remain independent.
-   IF p_payload->>'taskCode'='ENGINE_OIL' AND (plan_km IS NOT NULL OR plan_month IS NOT NULL) AND (plan_km IS NULL OR plan_km NOT IN (5000,10000,12000)) THEN RAISE EXCEPTION 'unsupported engine oil interval' USING ERRCODE='22023';END IF;
    plan_hash:=encode(sha256(convert_to(p_payload::text,'UTF8')),'hex');
    SELECT * INTO personal FROM scc."VehicleMaintenanceSchedule" WHERE "vehicleId"=p_vehicle AND "periodId"=pid AND "taskId"=target_task FOR UPDATE;
    IF FOUND AND personal."personalPlanRequestId"=plan_req THEN

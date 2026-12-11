@@ -7,6 +7,7 @@ const db=createDatabase({DATABASE_URL:url}),api=createApi(db,'isolated-a06',{ver
 try{
  await new Promise(resolve=>api.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+api.address().port;
  const post=(path,details,vehicle=vehicleId,auth=true)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer isolated-fixture'}:{})},body:JSON.stringify({vehicleId:vehicle,details})});
+ const adminDenied=await fetch(base+'/api/catalog/parts',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer isolated-fixture'},body:JSON.stringify({action:'list'})});assert.equal(adminDenied.status,403);
  const parts=await post('/api/parts/list',{action:'list'});assert.equal(parts.status,200);const catalog=await parts.json();assert.equal(catalog.categories.length,12);assert.equal(catalog.variantKnown,false);assert.deepEqual(catalog.parts,[]);assert.deepEqual(catalog.requirements,[]);
  assert.equal((await post('/api/parts/list',{action:'list'},vehicleId,false)).status,401);
  assert.equal((await post('/api/parts/list',{action:'list'},'20000000-0000-4000-8000-000000000099')).status,403);

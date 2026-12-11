@@ -8,6 +8,7 @@ export type GarageAction='list'|'create'|'edit'|'select'|'archive'|'restore';
 export type GarageResult={status:'ready';garageId:string|null;selectedVehicleId:string|null;vehicles:unknown[];catalog?:unknown;privateAvailable?:boolean}|{status:'invalid'|'denied'|'unavailable'};
 export type UsageResult={status:'ready';vehicleId:string;periodId:string;odometer:unknown[];estimates:unknown[];energy:unknown[];latestActual:unknown;latestEstimate:unknown;metrics:unknown;replayed:boolean;historyLimit:number}|{status:'invalid'|'denied'|'unavailable'};
 export type ExpenseResult={status:'ready';vehicleId:string;periodId:string;period:string;scope:string;entries:unknown[];totals:unknown[];byCategory:unknown[];byVehicle:unknown[];categories:unknown[];count:number;truncated:boolean;replayed:boolean;cashPerKm:unknown;economicTco:null}|{status:'invalid'|'denied'|'unavailable'};
+export type CatalogAdminResult={status:'ready';parts:unknown[];categories:unknown[];variants:unknown[];replayed?:boolean}|{status:'invalid'|'denied'|'unavailable'};
 export type PartsResult={status:'ready';vehicleId:string;periodId:string;variantKnown:boolean;categories:unknown[];parts:unknown[];requirements:unknown[]}|{status:'invalid'|'denied'|'unavailable'};
 export type MaintenanceResult={status:'ready';vehicleId:string;periodId:string;items:unknown[];documents:unknown[];warranties:unknown[];eligible:unknown[];asOf:string;variantKnown:boolean}|{status:'invalid'|'denied'|'unavailable'};
 export type ServiceResult={status:'ready';vehicleId:string;periodId:string;entries:unknown[];eligible:unknown[];tasks:unknown[];replayed:boolean;historyLimit:number}|{status:'invalid'|'denied'|'unavailable'};
@@ -15,7 +16,7 @@ export type IdentifierResult={status:'ready';registration:string|null;vin:string
 export function createDatabase(env: NodeJS.ProcessEnv) {
   const codec=createVehicleIdentifierCodec(env.SCC_VEHICLE_IDENTIFIER_KEY_V1);
   const url=env.DATABASE_URL;
-  if (!url) return {health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),personalExpenses:async():Promise<ExpenseResult>=>({status:'unavailable'}),personalServices:async():Promise<ServiceResult>=>({status:'unavailable'}),personalMaintenance:async():Promise<MaintenanceResult>=>({status:'unavailable'}),personalParts:async():Promise<PartsResult>=>({status:'unavailable'}),close:async()=>{}};
+  if (!url) return {health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),personalExpenses:async():Promise<ExpenseResult>=>({status:'unavailable'}),personalServices:async():Promise<ServiceResult>=>({status:'unavailable'}),personalMaintenance:async():Promise<MaintenanceResult>=>({status:'unavailable'}),personalParts:async():Promise<PartsResult>=>({status:'unavailable'}),catalogAdmin:async():Promise<CatalogAdminResult>=>({status:'unavailable'}),close:async()=>{}};
   const parsed=new URL(url);
   if (!['postgres:','postgresql:'].includes(parsed.protocol)) throw new Error('Invalid database protocol');
   if (env.SCC_ENV==='dev') {
@@ -70,6 +71,11 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     if(r?.status==='ready'&&r.vehicleId===vehicle.toLowerCase()&&Array.isArray(r.items)&&Array.isArray(r.documents)&&Array.isArray(r.warranties)&&Array.isArray(r.eligible))return r as MaintenanceResult;
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
    }catch(e){const code=e&&typeof e==='object'&&'code' in e&&typeof e.code==='string'&&/^[A-Z0-9]{5}$/.test(e.code)?e.code:'unknown';console.warn('A06 maintenance unavailable',{code});return {status:'unavailable'};}
+  },catalogAdmin:async(subject:string,session:string,details:unknown):Promise<CatalogAdminResult>=>{
+   try{const {rows}=await pool.query('SELECT scc.catalog_parts_admin($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(details)]);const r=rows[0]?.result;
+    if(r?.status==='ready'&&Array.isArray(r.parts)&&Array.isArray(r.categories)&&Array.isArray(r.variants))return r as CatalogAdminResult;
+    return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
+   }catch{return {status:'unavailable'};}
   },personalParts:async(subject:string,session:string,vehicle:string,details:unknown):Promise<PartsResult>=>{
    try{const {rows}=await pool.query('SELECT scc.personal_parts($1::uuid,$2::uuid,$3::uuid,$4::jsonb) AS result',[subject,session,vehicle,JSON.stringify(details)]);
     const r=rows[0]?.result;

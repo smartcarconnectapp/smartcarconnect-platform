@@ -200,9 +200,13 @@ test('curated owner draft retry preserves exact request across page reload; ordi
   await r.fulfill({json:{status:'ready',role:'OWNER',members:team}});
  });
  await page.goto('/');
+ // Wait for the unified ordinary-user admission and real rendered garage before opening profile.
+ await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
+ await expect.poll(()=>teamCalls).toBeGreaterThan(0);
+ await expect(page.getByRole('region',{name:'เลือกพื้นที่ใช้งาน'})).toHaveCount(0);
  await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
- await expect(page.getByText('บัญชีที่เชื่อมต่อ:',{exact:false})).toBeVisible();
- await expect.poll(()=>teamCalls).toBeGreaterThan(0);await expect(page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'โปรไฟล์ของฉัน',exact:true})).toBeVisible();
+ await expect(page.getByText('บัญชีที่เชื่อมต่อ:',{exact:false})).toBeVisible();await expect(page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toHaveCount(0);
  await page.goto('/admin');await expect(page.getByText('ยังไม่ได้รับสิทธิ์หลังบ้าน')).toBeVisible();
  admitted=true;await page.getByRole('button',{name:'ตรวจสอบสิทธิ์อีกครั้ง'}).click();
  await page.getByRole('button',{name:'จัดการทีมงาน'}).click();
@@ -243,7 +247,8 @@ test('unified login discovers roles, offers choice, preserves personal session a
  await page.reload();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
  await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true}).click();await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'กลับ User App'}).click();await expect(selector).toHaveCount(0);
+ await page.getByRole('button',{name:'กลับ User App'}).click();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
+ await page.evaluate(()=>localStorage.setItem('fixture-session','10000000-0000-4000-8000-000000000002'));await page.reload();await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม'})).toBeVisible();
  for(const [r,label] of [['ADMIN','ผู้ดูแลสินค้า'],['STAFF','พนักงานจัดทำฉบับร่าง']]){
   role=r;await page.evaluate(v=>localStorage.setItem('fixture-session',v),r);await page.goto('/');
   await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · '+label})).toBeVisible();

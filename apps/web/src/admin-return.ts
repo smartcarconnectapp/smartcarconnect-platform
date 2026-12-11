@@ -1,6 +1,10 @@
-// Navigation intent only; never an authorization credential.
-const key='scc-admin-return-v2',legacy='scc-admin-return';
-export function clearAdminReturn(){for(const storage of ['sessionStorage','localStorage'] as const){try{window[storage].removeItem(key);window[storage].removeItem(legacy);}catch{}}}
-export function beginAdminReturn(){clearAdminReturn();const value=String(Date.now()+10*60*1000);for(const storage of ['sessionStorage','localStorage'] as const){try{window[storage].setItem(key,value);}catch{}}}
-export function hasAdminReturn(callback:boolean){const now=Date.now();for(const storage of (callback?['sessionStorage','localStorage']:['sessionStorage']) as ('sessionStorage'|'localStorage')[]){try{const value=Number(window[storage].getItem(key));if(value>now&&value<=now+10*60*1000)return true;}catch{}}return false;}
-export function isOAuthReturn(){const u=new URL(window.location.href);const p=u.searchParams,h=new URLSearchParams(u.hash.slice(1));return p.has('code')&&!p.has('error')&&!p.has('error_code')&&!h.has('error')&&!h.has('error_code');}
+import type {GarageAccess} from './identity';
+const key='scc-personal-workspace-v1';
+export function clearAdminReturn(){for(const storage of ['sessionStorage','localStorage'] as const){try{window[storage].removeItem('scc-admin-return');window[storage].removeItem('scc-admin-return-v2');}catch{}}}
+export function clearWorkspaceChoice(){try{localStorage.removeItem(key);}catch{}}
+export function workspaceSession(access:GarageAccess):string|null{
+ // Only used to scope a navigation preference; identity and privileges are verified by API.
+ try{const p=access.token.split('.')[1];if(!p)return null;const j=JSON.parse(atob(p.replace(/-/g,'+').replace(/_/g,'/')));return typeof j.session_id==='string'&&j.session_id.length<=128?JSON.stringify([access.accountId,j.session_id]):null;}catch{return null;}
+}
+export function personalChosen(access:GarageAccess){const session=workspaceSession(access);try{return !!session&&localStorage.getItem(key)===session;}catch{return false;}}
+export function choosePersonal(access:GarageAccess){const session=workspaceSession(access);try{if(session)localStorage.setItem(key,session);else localStorage.removeItem(key);}catch{}}

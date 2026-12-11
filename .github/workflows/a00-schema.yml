@@ -184,6 +184,23 @@ jobs:
         if: github.event_name == 'push'
         working-directory: source
         run: node ../delivery/scripts/a09-backoffice-deliver-dev.mjs isolated
+      - name: Qualify actual backoffice HTTP and PostgreSQL driver on disposable database
+        if: github.event_name == 'push'
+        working-directory: source
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
+          psql_ci -c "ALTER ROLE scc_app_login LOGIN PASSWORD 'isolated-a09-driver';"
+          trap 'psql_ci -c "ALTER ROLE scc_app_login LOGIN PASSWORD NULL;"' EXIT
+          psql_ci <<'SQL'
+          INSERT INTO auth.users(id) VALUES('00000000-0000-4000-8000-000000000093');
+          INSERT INTO auth.sessions(id,user_id) VALUES('10000000-0000-4000-8000-000000000093','00000000-0000-4000-8000-000000000093');
+          SQL
+          npm ci --prefix apps/api
+          npm run build --prefix apps/api
+          node ../delivery/scripts/a09-backoffice-driver.mjs
       - name: Qualify bounded GitHub transport and actual exact source read
         if: github.event_name == 'push'
         env:

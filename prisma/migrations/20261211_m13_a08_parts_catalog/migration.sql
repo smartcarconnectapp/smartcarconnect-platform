@@ -54,7 +54,6 @@ BEGIN
    AND EXISTS(SELECT 1 FROM valid_fit f WHERE f."partId"=p.id)
    AND NOT EXISTS(SELECT 1 FROM scc."PartCompatibility" f JOIN scc."EvidenceSource" e ON e.id=f."evidenceId" WHERE f."partId"=p.id AND f."variantId"=vid AND (f."validFrom" IS NULL OR f."validFrom"<=today) AND (f."validTo" IS NULL OR f."validTo">=today) AND (f."verificationStatus"<>'VERIFIED' OR e."reviewStatus"<>'VERIFIED' OR e."observedAt">statement_timestamp() OR length(btrim(e.reference))=0 OR f."verifiedAt" IS NULL OR f."verifiedAt">statement_timestamp() OR nullif(btrim(f.conditions),'') IS NOT NULL))
    AND (NOT fluid OR (jsonb_array_length(reqs)>0 AND EXISTS(SELECT 1 FROM jsonb_array_elements(reqs) rr JOIN scc."PartLubricantSpecification" ps ON ps."specificationId"=(rr->>'specificationId')::uuid JOIN scc."EvidenceSource" se ON se.id=ps."evidenceId" WHERE ps."partId"=p.id AND ps."verificationStatus"='VERIFIED' AND se."reviewStatus"='VERIFIED' AND se."observedAt"<=statement_timestamp() AND length(btrim(se.reference))>0 AND NOT EXISTS(SELECT 1 FROM scc."PartLubricantSpecification" x JOIN scc."EvidenceSource" xe ON xe.id=x."evidenceId" WHERE x."partId"=p.id AND x."specificationId"=ps."specificationId" AND (x."verificationStatus"<>'VERIFIED' OR xe."reviewStatus"<>'VERIFIED' OR xe."observedAt">statement_timestamp() OR length(btrim(xe.reference))=0)))))
-   )
   )
   SELECT coalesce(jsonb_agg(item ORDER BY id) FILTER(WHERE n<=100),'[]'),count(*)>100 INTO matches,truncated FROM (SELECT id,item,row_number() OVER(ORDER BY id) n FROM eligible ORDER BY id LIMIT 101) x;
  END IF;

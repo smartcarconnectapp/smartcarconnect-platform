@@ -12,6 +12,8 @@ try{
  assert.equal((await post('/api/parts/match',{category:'OIL_FILTER'},'20000000-0000-4000-8000-000000000099')).status,403);
  for(const payload of [{},{category:'not-a-category'},{category:'OIL_FILTER',variantId:vehicleId}])assert.equal((await post('/api/parts/match',payload)).status,400);
  assert.equal((await post('/api/catalog/parts',{action:'list'})).status,405);
+ const curated=(auth=true)=>fetch(base+'/api/catalog/curated',{method:'POST',headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer isolated-fixture'}:{})},body:JSON.stringify({action:'list'})});
+ assert.equal((await curated()).status,403);assert.equal((await curated(false)).status,401);
  const initial=await post('/api/maintenance/list',{action:'list'});assert.equal(initial.status,200);const data=await initial.json();assert.equal(data.items.length,6);assert(data.items.every(x=>x.state==='UNKNOWN'&&x.dueDate===null&&x.dueKm===null));
  const plan={action:'setPlan',requestId:'30000000-0000-4000-8000-000000000081',taskCode:'ENGINE_OIL',expectedRevision:'0',kmInterval:'5000'};
  const p1=await post('/api/maintenance/record',plan);assert.equal(p1.status,200);const oil=(await p1.json()).items.find(x=>x.code==='ENGINE_OIL');assert.equal(oil.planMode,'INTERVAL');assert.equal(oil.personalKmInterval,5000);assert.equal(oil.dueKm,6100);assert.equal(oil.planRevision,1);

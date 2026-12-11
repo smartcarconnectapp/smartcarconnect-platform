@@ -48,8 +48,19 @@ BEGIN
  r:=scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',a);
  IF r->>'status'<>'ready' OR r->'items'->0->>'status'<>'ACTIVE' OR r->'items'->0->>'revision'<>'2' THEN RAISE EXCEPTION 'approval %',r;END IF;
  r:=scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',a);IF r->'items'->0->>'revision'<>'2' THEN RAISE EXCEPTION 'approval replay';END IF;
+ -- Deliberate contradictory vehicle identity: no new product link or side effects.
+ p:=p||'{"requestId":"91000000-0000-4000-8000-000000000005","title":"Conflicting candidate"}';
+ r:=scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',p);
+ IF r->>'status'<>'ready' THEN RAISE EXCEPTION 'second draft';END IF;
+ r:=scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',a||'{"requestId":"91000000-0000-4000-8000-000000000006","productId":"91000000-0000-4000-8000-000000000005","yearTo":2015}');
+ IF r->>'status'<>'conflict' OR r->>'reason'<>'variant conflict' THEN RAISE EXCEPTION 'variant conflict guard %',r;END IF;
+ r:=scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004','{"action":"reject","requestId":"91000000-0000-4000-8000-000000000007","productId":"91000000-0000-4000-8000-000000000005","expectedRevision":1,"reviewReason":"Synthetic contradiction"}');
+ IF r->>'status'<>'ready' OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'items') x WHERE x->>'id'='91000000-0000-4000-8000-000000000005' AND x->>'evidenceStatus'='REJECTED' AND x->>'status'='DRAFT') THEN RAISE EXCEPTION 'reject %',r;END IF;
 END $t$;
 RESET ROLE;
+DO $t$ BEGIN
+ IF (SELECT count(*) FROM scc."VehicleVariant" WHERE code='A09VAR')<>1 OR (SELECT count(*) FROM scc."PartCompatibility" f JOIN scc."Part" p ON p.id=f."partId" WHERE p."normalizedCode"='WIPER-TEST')<>1 OR EXISTS(SELECT 1 FROM scc."Product" WHERE id='91000000-0000-4000-8000-000000000005' AND "partId" IS NOT NULL) OR (SELECT count(*) FROM scc."EvidenceSource" WHERE title IN ('Owner-reviewed vehicle identity','Owner-reviewed product fitment'))<>2 THEN RAISE EXCEPTION 'conflicting approval did not rollback';END IF;
+END $t$;
 UPDATE scc."Vehicle" SET "makeId"=(SELECT id FROM scc."VehicleMake" WHERE code='a09 fixture car'),"modelId"=(SELECT id FROM scc."VehicleModel" WHERE code='a09 fixture model'),"variantId"=(SELECT id FROM scc."VehicleVariant" WHERE code='A09VAR'),"modelYear"=2010,"enteredEngine"=NULL,"enteredTransmission"=NULL,"enteredDrivetrain"=NULL,"enteredVariant"=NULL WHERE id='20000000-0000-4000-8000-000000000004';
 SET LOCAL ROLE scc_app_login;
 DO $t$ DECLARE r jsonb;BEGIN

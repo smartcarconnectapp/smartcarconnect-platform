@@ -14,7 +14,7 @@ ALTER TABLE scc."Product"
  OR ("curationRevision">0 AND "curationCategoryCode" IS NOT NULL AND "curationListingUrl" IS NOT NULL AND "curationListingVariant" IS NOT NULL AND "curationFitmentNote" IS NOT NULL AND "curationEvidenceId" IS NOT NULL));
 CREATE FUNCTION scc.curated_products(p_subject uuid,p_session uuid,p_payload jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
-DECLARE u uuid;op uuid;act text;pid uuid;rid uuid;ev uuid;digest text;rev integer;old scc."Product"%ROWTYPE;prior scc."AuditEvent"%ROWTYPE;items jsonb;cats jsonb;more boolean;vsrc uuid;fsrc uuid;rsrc uuid;psrc uuid;mk uuid;md uuid;eng uuid;vid uuid;mf uuid;part uuid;fit uuid;catid uuid;spec uuid;task uuid;qty numeric;fluid boolean;why text;now_at timestamptz:=clock_timestamp();
+DECLARE u uuid;op uuid;act text;pid uuid;rid uuid;ev uuid;digest text;rev integer;old scc."Product"%ROWTYPE;prior scc."AuditEvent"%ROWTYPE;items jsonb;cats jsonb;more boolean;vsrc uuid;fsrc uuid;rsrc uuid;psrc uuid;mk uuid;md uuid;eng uuid;vid uuid;mf uuid;part uuid;fit uuid;catid uuid;spec uuid;task uuid;qty numeric;fluid boolean;why text;now_at timestamptz:=date_trunc('milliseconds',statement_timestamp());
 BEGIN
  IF p_subject IS NULL OR p_session IS NULL OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
  SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE' FOR SHARE;
@@ -117,7 +117,7 @@ BEGIN
       UPDATE scc."CatalogReview" SET state='APPROVED',"reviewerId"=op,reason=why,"decidedAt"=now_at,"updatedAt"=now_at WHERE "productId"=pid AND state='PENDING';
       INSERT INTO scc."CatalogReview"(id,"partCompatibilityId","evidenceId","reviewerId",state,"targetDigest",reason,"decidedAt","updatedAt") VALUES(gen_random_uuid(),fit,fsrc,op,'APPROVED',digest,why,now_at,now_at);
       UPDATE scc."Product" SET status='ACTIVE',"manufacturerId"=mf,"partId"=part,"partEvidenceId"=old."curationEvidenceId","partVerificationStatus"='VERIFIED',"curationRevision"="curationRevision"+1,"updatedAt"=now_at WHERE id=pid;
-     EXCEPTION WHEN SQLSTATE 'P0901' THEN RETURN jsonb_build_object('status','conflict');
+     EXCEPTION WHEN SQLSTATE 'P0901' THEN RETURN jsonb_build_object('status','conflict','reason',SQLERRM);
      END;
     END IF;
    ELSIF act='disable' THEN

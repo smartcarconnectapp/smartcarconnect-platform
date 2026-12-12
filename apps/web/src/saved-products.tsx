@@ -11,9 +11,13 @@ type Payload=Record<string,unknown>;
 let retained:{accountId:string;payload:Payload}|null=null;
 export function clearSavedProductPending(){retained=null;}
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
+const commonCategories=['ของใช้ในบ้าน','ของใช้ส่วนตัว','อาหารและเครื่องดื่ม','อุปกรณ์อิเล็กทรอนิกส์','เสื้อผ้าและแฟชั่น','อุปกรณ์สำนักงาน','เครื่องมือและอุปกรณ์ช่าง','สัตว์เลี้ยง','บ้านและสวน','สุขภาพ'];
+// Group existing free-text categories without changing stored user data.
+const categoryKey=(category:string|null)=> (category??'').trim().normalize('NFC').toLocaleLowerCase('th-TH');
 export function SavedProducts({access,initialUrl='',shareError=false,onShareConsumed,compact=false}:{access:GarageAccess;initialUrl?:string;shareError?:boolean;onShareConsumed?:()=>void;compact?:boolean}){
  const [items,setItems]=useState<Item[]>([]),[scope,setScope]=useState<Scope>('VEHICLE'),[url,setUrl]=useState(initialUrl||(retained?.accountId===access.accountId&&retained.payload.action==='save'?String(retained.payload.url):'')),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(()=>retained?.accountId===access.accountId?retained.payload:null);
  const [reading,setReading]=useState(false),[manual,setManual]=useState(false);
+ const [selectedCategory,setSelectedCategory]=useState<string|null>(null);
  const {canLeave}=useContext(NavigationContext);
  const lock=useRef(false),clipboardLock=useRef(false),generation=useRef(0),controller=useRef<AbortController|null>(null),latest=useRef(access);
  latest.current=access;
@@ -41,8 +45,8 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     const href=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=href;anchor.download='smartcarconnect-saved-products.json';anchor.click();setTimeout(()=>URL.revokeObjectURL(href),1000);setMessage('ส่งออกข้อมูลสินค้าส่วนตัวแล้ว');return true;
    }
    setItems(d.items);clearPending();
-   if(payload.action==='save'){setUrl('');setManual(false);onShareConsumed?.();setMessage('บันทึกแล้ว');}
-   if(payload.action==='edit'){setEdit(null);setMessage('แก้ไขแล้ว');}
+   if(payload.action==='save'){setSelectedCategory(null);setUrl('');setManual(false);onShareConsumed?.();setMessage('บันทึกแล้ว');}
+   if(payload.action==='edit'){setSelectedCategory(null);setEdit(null);setMessage('แก้ไขแล้ว');}
    if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
    if(payload.action==='confirmPurchase')setMessage('บันทึกการยืนยันซื้อแล้ว');
    return true;
@@ -71,14 +75,25 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   finally{clipboardLock.current=false;setReading(false);}
  }
 
- const visible=items.filter(i=>i.scope===scope&&[i.title,i.category,i.url].some(x=>(x??'').toLowerCase().includes(query.toLowerCase())));
+ const scoped=items.filter(i=>i.scope===scope);
+ const groups=new Map<string,{label:string;count:number}>();
+ for(const i of scoped){
+  const key=categoryKey(i.category),group=groups.get(key);
+  if(group)group.count++;else groups.set(key,{label:i.category?.trim()||'ยังไม่จัดหมวดหมู่',count:1});
+ }
+ const categories=[...groups.entries()].sort(([a,x],[b,y])=>a===''?1:b===''?-1:x.label.localeCompare(y.label,'th'));
+ const activeCategory=scope==='PERSONAL'&&selectedCategory!==null&&groups.has(selectedCategory)?selectedCategory:null;
+ const term=query.trim().toLocaleLowerCase('th-TH');
+ const visible=scoped.filter(i=>(activeCategory===null||categoryKey(i.category)===activeCategory)&&[i.title,i.category,i.url].some(x=>(x??'').toLocaleLowerCase('th-TH').includes(term)));
+ const suggestions=new Map(commonCategories.map(label=>[categoryKey(label),label]));
+ for(const i of items)if(i.scope==='PERSONAL'&&categoryKey(i.category))suggestions.set(categoryKey(i.category),i.category!.trim());
  const blocked=busy||reading||!!pending;
  return <section className={compact?'space-y-2 rounded-2xl border border-border bg-surface p-3':'space-y-4'} aria-label={compact?'บันทึกสินค้าด่วน':'สินค้าที่บันทึก'}>
   <Button type="button" className="w-full" disabled={blocked||!!edit||!!url.trim()} onClick={()=>void quickCapture()}><ClipboardPlus size={20}/>{reading?'กำลังอ่านลิงก์…':'บันทึกสินค้าจากลิงก์ที่คัดลอก'}</Button>
   {compact&&<p className="text-xs text-muted-foreground">คัดลอกลิงก์จากแอป Shopee หรือ Lazada แล้วกดบันทึกไว้ในสินค้าเกี่ยวกับรถ</p>}
   {!compact&&<>
   <div><h1 className="text-xl font-bold">สินค้าที่บันทึก</h1><p className="text-sm text-muted-foreground">เก็บลิงก์ของคุณไว้ซื้อซ้ำ ไม่ใช่การรับรองสินค้าโดย SmartCarConnect</p></div>
-  <div role="group" aria-label="พื้นที่จัดเก็บสินค้า" className="grid grid-cols-2 gap-2">{(['VEHICLE','PERSONAL'] as const).map(value=><Button key={value} type="button" disabled={blocked||!!edit} aria-pressed={scope===value} onClick={()=>setScope(value)} className={scope===value?'bg-primary text-primary-foreground hover:bg-primary':'bg-surface text-action-ink ring-1 ring-border hover:bg-surface'}>{value==='VEHICLE'?'เกี่ยวกับรถ':'สินค้าส่วนตัว'}</Button>)}</div>
+  <div role="group" aria-label="พื้นที่จัดเก็บสินค้า" className="grid grid-cols-2 gap-2">{(['VEHICLE','PERSONAL'] as const).map(value=><Button key={value} type="button" disabled={blocked||!!edit} aria-pressed={scope===value} onClick={()=>{setScope(value);setSelectedCategory(null);}} className={scope===value?'bg-primary text-primary-foreground hover:bg-primary':'bg-surface text-action-ink ring-1 ring-border hover:bg-surface'}>{value==='VEHICLE'?'เกี่ยวกับรถ':'สินค้าส่วนตัว'}</Button>)}</div>
   </>}
   {(!compact||manual)&&<form className="space-y-2 rounded-2xl border border-border bg-surface p-4" onSubmit={e=>{e.preventDefault();if(!blocked)void call({action:'save',requestId:crypto.randomUUID(),url:url.trim(),scope:compact?'VEHICLE':scope});}}>
    <label className="block text-sm font-medium">วางลิงก์สินค้า<input className={control} required value={url} maxLength={2000} inputMode="url" placeholder="https://shopee.co.th/..." onChange={e=>setUrl(e.target.value)} disabled={blocked}/></label>
@@ -91,6 +106,12 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   {pending&&<div className="space-y-2"><Button disabled={busy} onClick={()=>void call(pending)}>ลองคำขอเดิม</Button><Button disabled={busy} onClick={()=>{void call({action:'list'});}}>ตรวจรายการล่าสุด</Button></div>}
   {!compact&&<>
   <div className="flex gap-2"><input className={control} aria-label="ค้นหาสินค้าที่บันทึก" placeholder="ค้นหาชื่อ หมวด หรือ URL" value={query} onChange={e=>setQuery(e.target.value)}/><Button disabled={blocked} onClick={()=>void call({action:'list'})}>โหลดใหม่</Button></div>
+  {scope==='PERSONAL'&&<div className="min-w-0 max-w-full space-y-1">
+   <div role="group" aria-label="กรองหมวดหมู่สินค้าส่วนตัว" className="flex min-w-0 max-w-full gap-2 overflow-x-auto pb-2">
+    {[{key:null as string|null,label:'ทั้งหมด',count:scoped.length},...categories.map(([key,g])=>({key,...g}))].map(g=><Button key={g.key===null?'all':'category:'+g.key} type="button" disabled={blocked||!!edit} aria-pressed={activeCategory===g.key} onClick={()=>setSelectedCategory(g.key)} className={'shrink-0 max-w-full '+(activeCategory===g.key?'bg-primary text-primary-foreground hover:bg-primary':'bg-surface text-action-ink ring-1 ring-inset ring-border hover:bg-surface')}><span className="truncate">{g.label}</span><span>{g.count}</span></Button>)}
+   </div>
+   <p className="text-xs text-muted-foreground" aria-live="polite">แสดง {visible.length} จาก {scoped.length} รายการ</p>
+  </div>}
   {!visible.length&&<p className="rounded-xl bg-accent p-4 text-sm">{busy?'กำลังโหลด…':'ยังไม่มีรายการในหมวดนี้'}</p>}
   {visible.map(i=><article className="space-y-3 rounded-2xl border border-border bg-surface p-4" key={i.id}>
    <h2 className="break-words font-semibold">{i.title||'สินค้าจากลิงก์'}</h2><p className="break-all text-xs text-muted-foreground">{i.url}</p>
@@ -98,7 +119,8 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    {i.lastPurchase&&<p className="text-xs">ยืนยันซื้อล่าสุด {new Date(i.lastPurchase).toLocaleDateString('th-TH',{timeZone:'Asia/Bangkok'})}</p>}
    {edit?.id===i.id?<form className="space-y-2" onSubmit={e=>{e.preventDefault();void call({action:'edit',id:i.id,expectedRevision:edit.revision,title:edit.title??'',category:edit.category??'',scope:edit.scope});}}>
     <label className="block text-sm">ชื่อสินค้า (ไม่บังคับ)<input className={control} maxLength={160} value={edit.title??''} onChange={e=>setEdit({...edit,title:e.target.value})}/></label>
-    <label className="block text-sm">หมวดหมู่ (ไม่บังคับ)<input className={control} maxLength={60} value={edit.category??''} onChange={e=>setEdit({...edit,category:e.target.value})}/></label>
+    <label className="block text-sm">หมวดหมู่ (ไม่บังคับ)<input className={control} maxLength={60} value={edit.category??''} onChange={e=>setEdit({...edit,category:e.target.value})} placeholder="เลือกหรือพิมพ์หมวดหมู่เอง"/></label>
+    {edit.scope==='PERSONAL'&&<label className="block text-sm">เลือกหมวดหมู่ที่แนะนำ<select className={control} aria-label="เลือกหมวดหมู่ที่แนะนำ" value="" onChange={e=>{if(e.target.value)setEdit({...edit,category:e.target.value});}}><option value="">เลือกหมวดหมู่ หรือพิมพ์เองด้านบน</option>{[...suggestions.values()].map(label=><option key={categoryKey(label)} value={label}>{label}</option>)}</select></label>}
     <label className="block text-sm">พื้นที่<select aria-label="พื้นที่" className={control} value={edit.scope} onChange={e=>setEdit({...edit,scope:e.target.value as Scope})}><option value="VEHICLE">เกี่ยวกับรถ</option><option value="PERSONAL">สินค้าส่วนตัว</option></select></label>
     <Button disabled={blocked}>บันทึกการแก้ไข</Button> <Button type="button" disabled={blocked} onClick={()=>setEdit(null)}>ยกเลิก</Button>
    </form>:<div className="flex flex-wrap gap-2">

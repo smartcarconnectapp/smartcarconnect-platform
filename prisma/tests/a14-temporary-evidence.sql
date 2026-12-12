@@ -1,6 +1,10 @@
 -- Native isolated lifecycle: the markReady/markCleared calls below are trusted adapter fixtures,
 -- not proof that a provider file was uploaded or removed.
 BEGIN;
+-- Isolated-only metadata adapter fixture. Never installed in hosted DB.
+CREATE FUNCTION scc_auth_private.a14_object_state(text) RETURNS text LANGUAGE sql STABLE SET search_path=pg_catalog AS $$ SELECT current_setting('scc_test.object_state',true) $$;
+REVOKE ALL ON FUNCTION scc_auth_private.a14_object_state(text) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+GRANT EXECUTE ON FUNCTION scc_auth_private.a14_object_state(text) TO scc_migration_login;
 INSERT INTO auth.users(id) VALUES('00000000-0000-4000-8000-000000000241'),('00000000-0000-4000-8000-000000000242');
 INSERT INTO auth.sessions(id,user_id) VALUES('10000000-0000-4000-8000-000000000241','00000000-0000-4000-8000-000000000241'),('10000000-0000-4000-8000-000000000242','00000000-0000-4000-8000-000000000242');
 SET LOCAL ROLE scc_app_login;
@@ -17,12 +21,17 @@ BEGIN
  r:=scc.a14_odometer_evidence(a,sa,v,reserve); IF r->'evidence'->>'state' IS DISTINCT FROM 'RESERVED' THEN RAISE EXCEPTION 'reserve %',r; END IF;
  IF scc.a14_odometer_evidence(a,sa,v,reserve)->'evidence'->>'id' IS DISTINCT FROM e::text OR scc.a14_odometer_evidence(a,sa,v,reserve||'{"sizeBytes":"1025"}')->>'status' IS DISTINCT FROM 'conflict' OR scc.a14_odometer_evidence(a,sa,v,reserve||jsonb_build_object('attachmentId',f::text))->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'replay and substitution'; END IF;
  IF scc.a14_odometer_evidence(a,sa,v,p||'{"action":"confirm","reviewedKm":"1234"}')->>'status' IS DISTINCT FROM 'conflict' OR scc.a14_odometer_evidence(a,sa,v,p||'{"action":"markCleared"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'premature confirmation or clearing'; END IF;
+ PERFORM set_config('scc_test.object_state','ABSENT',true);
+ IF scc.a14_odometer_evidence(a,sa,v,p||'{"action":"markReady"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'missing object ready'; END IF;
+ PERFORM set_config('scc_test.object_state','PRESENT',true);
  IF scc.a14_odometer_evidence(a,sa,v,p||'{"action":"markReady"}')->'evidence'->>'state' IS DISTINCT FROM 'READY' THEN RAISE EXCEPTION 'ready fixture'; END IF;
  IF scc.a14_odometer_evidence(a,sa,v,p||'{"action":"confirm","reviewedKm":"1235"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'wrong reading'; END IF;
  r:=scc.a14_odometer_evidence(a,sa,v,p||'{"action":"confirm","reviewedKm":"1234"}');
  IF r->'evidence'->>'state' IS DISTINCT FROM 'CONFIRMED_PENDING_DELETE' OR r->'evidence'->>'clearedAt' IS NOT NULL THEN RAISE EXCEPTION 'confirm before cleanup'; END IF;
  IF scc.a14_odometer_evidence(a,sa,v,p||'{"action":"confirm","reviewedKm":"1234"}')->'evidence'->>'reviewedAt' IS DISTINCT FROM r->'evidence'->>'reviewedAt' THEN RAISE EXCEPTION 'confirmation replay'; END IF;
  IF scc.a14_odometer_evidence(a,sa,v,p||'{"action":"remove"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'confirmed evidence cannot be replaced'; END IF;
+ IF scc.a14_odometer_evidence(a,sa,v,p||'{"action":"markCleared"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'object still present'; END IF;
+ PERFORM set_config('scc_test.object_state','ABSENT',true);
  r:=scc.a14_odometer_evidence(a,sa,v,p||'{"action":"markCleared"}'); IF r->'evidence'->>'state' IS DISTINCT FROM 'CONFIRMED_CLEARED' OR r->'evidence'->>'clearedAt' IS NULL THEN RAISE EXCEPTION 'cleanup fixture'; END IF;
  IF scc.a14_odometer_evidence(a,sa,v,p||'{"action":"markCleared"}')->'evidence'->>'clearedAt' IS DISTINCT FROM r->'evidence'->>'clearedAt' THEN RAISE EXCEPTION 'cleanup replay'; END IF;
  IF scc.personal_usage(a,sa,v,jsonb_build_object('action','correction','requestId',c,'correctionOfId',o,'odometerKm','1235'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'canonical correction'; END IF;

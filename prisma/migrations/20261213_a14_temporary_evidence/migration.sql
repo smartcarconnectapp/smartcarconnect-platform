@@ -66,6 +66,9 @@ BEGIN
     IF EXISTS(SELECT 1 FROM scc."Attachment" WHERE id=aid OR ("odometerRecordId"=oid AND "evidenceState"<>'REMOVED')) THEN RETURN jsonb_build_object('status','conflict'); END IF;
     -- A bounded per-owner temporary inventory. AppUser lock serializes reservations.
     IF (SELECT count(*) FROM scc."Attachment" WHERE "ownerUserId"=u AND "retentionClass"='ODOMETER_VERIFICATION_TEMP' AND status='ACTIVE')>=10 THEN RETURN jsonb_build_object('status','limit'); END IF;
+    -- Global pilot cap: 256 reserved/active objects, serialized across accounts.
+    PERFORM pg_advisory_xact_lock(141400,1);
+    IF (SELECT count(*) FROM scc."Attachment" WHERE "retentionClass"='ODOMETER_VERIFICATION_TEMP' AND status='ACTIVE')>=256 THEN RETURN jsonb_build_object('status','limit'); END IF;
     INSERT INTO scc."Attachment"(id,"ownerUserId","vehicleId","periodId","odometerRecordId","storageObjectKey","contentType","sizeBytes",checksum,"retentionClass","evidenceState","updatedAt")
     VALUES(aid,u,p_vehicle,pid,oid,'a14/'||u::text||'/'||aid::text||'.jpg','image/jpeg',sz,digest,'ODOMETER_VERIFICATION_TEMP','RESERVED',now_at) RETURNING * INTO a;
    END IF;
@@ -73,6 +76,8 @@ BEGIN
    IF a.id IS NULL THEN RETURN jsonb_build_object('status','denied'); END IF;
    IF act='markReady' THEN
     IF a."evidenceState" NOT IN ('RESERVED','READY') THEN RETURN jsonb_build_object('status','conflict'); END IF;
+    IF a."evidenceState"='RESERVED' AND (to_regprocedure('scc_auth_private.a14_object_state(text)') IS NULL) THEN RETURN jsonb_build_object('status','unavailable'); END IF;
+    IF a."evidenceState"='RESERVED' AND scc_auth_private.a14_object_state(a."storageObjectKey") IS DISTINCT FROM 'PRESENT' THEN RETURN jsonb_build_object('status','conflict'); END IF;
     IF a."evidenceState"='RESERVED' THEN UPDATE scc."Attachment" SET "evidenceState"='READY',"updatedAt"=now_at WHERE id=aid RETURNING * INTO a; END IF;
    ELSIF act='confirm' THEN
     IF coalesce(p_payload->>'reviewedKm','')!~'^[0-9]{1,9}$' THEN RETURN jsonb_build_object('status','invalid'); END IF;
@@ -89,6 +94,8 @@ BEGIN
    ELSIF act='markCleared' THEN
     IF a."evidenceState" NOT IN ('CONFIRMED_PENDING_DELETE','REMOVAL_PENDING_DELETE','CONFIRMED_CLEARED','REMOVED') THEN RETURN jsonb_build_object('status','conflict'); END IF;
     IF a."evidenceState" IN ('CONFIRMED_PENDING_DELETE','REMOVAL_PENDING_DELETE') THEN
+     IF to_regprocedure('scc_auth_private.a14_object_state(text)') IS NULL THEN RETURN jsonb_build_object('status','unavailable'); END IF;
+     IF scc_auth_private.a14_object_state(a."storageObjectKey") IS DISTINCT FROM 'ABSENT' THEN RETURN jsonb_build_object('status','conflict'); END IF;
      UPDATE scc."Attachment" SET "evidenceState"=CASE a."evidenceState" WHEN 'CONFIRMED_PENDING_DELETE' THEN 'CONFIRMED_CLEARED' ELSE 'REMOVED' END,status='ARCHIVED',"evidenceClearedAt"=now_at,"updatedAt"=now_at WHERE id=aid RETURNING * INTO a;
     END IF;
    END IF;

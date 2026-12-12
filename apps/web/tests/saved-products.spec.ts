@@ -29,6 +29,9 @@ test('saved products: share fragment, minimal save, original link and separate p
  await expect(page.getByLabel('วางลิงก์สินค้า')).toHaveValue(link);
  expect(new URL(page.url()).hash).toBe('');
  await page.getByRole('button',{name:'บันทึกสินค้า',exact:true}).click();
+ const destination=page.getByRole('group',{name:'เลือกประเภทก่อนบันทึก'});
+ await expect(destination).toBeVisible();expect(rows).toHaveLength(0);
+ await destination.getByRole('button',{name:'เกี่ยวกับรถ',exact:true}).click();
  await page.getByRole('button',{name:'ลองคำขอเดิม'}).click();
  await expect(page.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();
  await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveAttribute('href',link);
@@ -96,7 +99,7 @@ test('saved products: share fragment, minimal save, original link and separate p
  const m=await (await page.request.get('/manifest.webmanifest')).json();expect(m.share_target.method).toBe('POST');
 });
 
-test('one tap clipboard capture from home: private, duplicate safe, denied and ambiguous fallback',async({page})=>{
+test('clipboard capture from home: explicit destination, cancel, private retry and fallback',async({page})=>{
  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true}}));
  await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
@@ -118,7 +121,7 @@ test('one tap clipboard capture from home: private, duplicate safe, denied and a
  await page.route('**/api/saved-products',async r=>{
   const p=r.request().postDataJSON();
   if(p.action==='save'){
-   writes.push(p);expect(Object.keys(p).sort()).toEqual(['action','requestId','scope','url']);expect(p.scope).toBe('VEHICLE');
+   writes.push(p);expect(Object.keys(p).sort()).toEqual(['action','requestId','scope','url']);expect(['VEHICLE','PERSONAL']).toContain(p.scope);
    if(!rows.some(i=>i.url===p.url))rows.push({id:p.requestId,url:p.url,title:null,category:null,scope:p.scope,revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:0,lastPurchase:null});
    if(uncertain){uncertain=false;return r.fulfill({status:503,json:{error:'saved_products_unavailable'}});}
   }
@@ -130,15 +133,23 @@ test('one tap clipboard capture from home: private, duplicate safe, denied and a
  const reads=()=>page.evaluate(()=>((window as any).__clipboardFixture).reads);
  const change=(value:string,mode='ok')=>page.evaluate(({value,mode})=>Object.assign((window as any).__clipboardFixture,{value,mode}),{value,mode});
  expect(await reads()).toBe(0);expect(writes).toHaveLength(0);
- await quick.click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();
- expect(await reads()).toBe(1);expect(writes[0].url).toBe(link);expect(rows).toHaveLength(1);
- await quick.click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(rows).toHaveLength(1);
+ const destination=home.getByRole('group',{name:'เลือกประเภทก่อนบันทึก'});
+ const choose=async(name:'เกี่ยวกับรถ'|'สินค้าส่วนตัว')=>{await expect(destination).toBeVisible();await destination.getByRole('button',{name,exact:true}).click();};
+ await quick.click();await expect(destination).toBeVisible();expect(writes).toHaveLength(0);
+ await destination.getByRole('button',{name:'ยกเลิก'}).click();await expect(destination).toHaveCount(0);expect(writes).toHaveLength(0);
+ await quick.click();await expect(destination).toBeVisible();expect(writes).toHaveLength(0);await choose('สินค้าส่วนตัว');await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();
+ expect(await reads()).toBe(2);expect(writes[0].url).toBe(link);expect(writes[0].scope).toBe('PERSONAL');expect(rows).toHaveLength(1);
+ await quick.click();await choose('สินค้าส่วนตัว');await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(rows).toHaveLength(1);
  await change('ข้อความส่วนตัว https://evil.example/private');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);
  await change(link+' https://s.lazada.co.th/another');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);
  await change('do not read','denied');await quick.click();await expect(home.getByText(/อ่านลิงก์ที่คัดลอกไม่ได้/)).toBeVisible();expect(writes).toHaveLength(2);await expect(home.getByLabel('วางลิงก์สินค้า')).toBeVisible();
- await home.getByLabel('วางลิงก์สินค้า').fill(link);await home.getByRole('button',{name:'บันทึกสินค้า',exact:true}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(rows).toHaveLength(1);
- await change('https://s.lazada.co.th/fixtureB');uncertain=true;await quick.click();
+ await home.getByLabel('วางลิงก์สินค้า').fill(link);await home.getByRole('button',{name:'บันทึกสินค้า',exact:true}).click();await expect(destination).toBeVisible();expect(writes).toHaveLength(2);await choose('สินค้าส่วนตัว');await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(rows).toHaveLength(1);
+ await change('https://s.lazada.co.th/fixtureB');uncertain=true;await quick.click();await expect(destination).toBeVisible();expect(writes).toHaveLength(3);await choose('เกี่ยวกับรถ');
  await expect(home.getByRole('button',{name:'ลองคำขอเดิม'})).toBeVisible();const request=writes.at(-1).requestId;
  await expect(quick).toBeDisabled();await home.getByRole('button',{name:'ลองคำขอเดิม'}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(writes.at(-1).requestId).toBe(request);expect(rows).toHaveLength(2);
- await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveCount(2);expect(await reads()).toBe(6);
+ expect(writes.at(-1).scope).toBe('VEHICLE');
+ await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveCount(1);
+ const scopes=page.getByRole('group',{name:'พื้นที่จัดเก็บสินค้า'});
+ await scopes.getByRole('button',{name:'สินค้าส่วนตัว',exact:true}).click();await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveAttribute('href',link);
+ expect(await reads()).toBe(7);
 });

@@ -241,5 +241,6 @@ jobs:
           psql_ci < prisma/tests/a10-saved-products.sql
           psql_ci < prisma/tests/a10-offers.sql
           psql_ci < prisma/tests/a11-affiliate-admin.sql
+          psql_ci < prisma/tests/a11-persistent-matching-proposal.sql
           node apps/api/tests/saved-products-driver-integration.mjs
           node apps/api/tests/maintenance-driver-integration.mjs

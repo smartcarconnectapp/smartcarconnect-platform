@@ -3,3 +3,5 @@ generated/
 .env
 .env.*
 !.env.example
+
+apps/web/public/ocr/

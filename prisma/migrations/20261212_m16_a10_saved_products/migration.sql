@@ -1,3 +1,4 @@
+BEGIN;
 -- A10: private user bookmarks and explicit activity, not shared catalog or Expense.
 CREATE TABLE scc."SavedProduct" (
  id uuid PRIMARY KEY, "userId" uuid NOT NULL REFERENCES scc."AppUser"(id) ON DELETE CASCADE ON UPDATE CASCADE,
@@ -250,3 +251,4 @@ DO $acl$ DECLARE r text;BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated','s
  EXECUTE format('REVOKE ALL ON FUNCTION scc.a10_catalog_offers(uuid,uuid,jsonb),scc.a10_offer_digest(uuid,int,uuid,text,text,text,timestamptz) FROM %I',r);
  END IF;END LOOP;END $acl$;
 GRANT EXECUTE ON FUNCTION scc.a10_catalog_offers(uuid,uuid,jsonb) TO scc_app_login;
+COMMIT;

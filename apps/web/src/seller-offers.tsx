@@ -8,24 +8,25 @@ type Draft={sellerName:string;sellerReference:string;variantKey:string;reason:st
 const blank:Draft={sellerName:'',sellerReference:'',variantKey:'',reason:'',confirmed:false};
 export function SellerOffers({access}:{access:GarageAccess}){
  const [products,setProducts]=useState<Product[]>([]),[selected,setSelected]=useState<Product|null>(null),[draft,setDraft]=useState(blank),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[pending,setPending]=useState<Record<string,unknown>|null>(null);
- const lock=useRef(false),active=useRef(true),ctrl=useRef<AbortController|null>(null);
+ const lock=useRef(false),sequence=useRef(0),ctrl=useRef<AbortController|null>(null);
  useNavigationGuard(busy||!!pending||!!selected);
  async function call(p:Record<string,unknown>){
-  if(lock.current)return;lock.current=true;setBusy(true);setMessage('');
+  if(lock.current)return;lock.current=true;setBusy(true);setMessage('');if(p.action!=='list')setPending(p);
+  const n=++sequence.current;
   const c=new AbortController();ctrl.current=c;const timer=setTimeout(()=>c.abort(),15000);
   try{
    const r=await fetch('/api/catalog/offers',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify(p),cache:'no-store',signal:c.signal});
-   const d=await r.json();if(!active.current||c.signal.aborted)return;
+   const d=await r.json();if(n!==sequence.current||c.signal.aborted)return;
    if(!r.ok){
     if([400,401,403,409].includes(r.status)){setPending(null);if(r.status===401||r.status===403){setProducts([]);setSelected(null);}setMessage(r.status===400?'ตรวจสอบหลักฐาน ชื่อร้าน และตัวเลือกรายการ':r.status===409?'ข้อมูลเปลี่ยนแปลง กรุณาโหลดใหม่':'ไม่ได้รับสิทธิ์');return;}
     throw Error();
    }
    if(d.status!=='ready'||!Array.isArray(d.items))throw Error();
    setProducts(d.items);setPending(null);if(p.action!=='list'){setSelected(null);setDraft(blank);setMessage('บันทึกการตรวจหลักฐานร้านค้า/รายการแล้ว');}
-  }catch{if(active.current){setMessage('ยังยืนยันผลไม่ได้ กรุณาลองคำขอเดิม');if(p.action!=='list')setPending(p);}}
-  finally{clearTimeout(timer);lock.current=false;if(active.current)setBusy(false);}
+  }catch{if(n===sequence.current){setMessage('ยังยืนยันผลไม่ได้ กรุณาลองคำขอเดิม');if(p.action!=='list')setPending(p);}}
+  finally{clearTimeout(timer);if(n===sequence.current){lock.current=false;setBusy(false);}}
  }
- useEffect(()=>{active.current=true;void call({action:'list'});return()=>{active.current=false;ctrl.current?.abort();lock.current=false;};},[access.accountId]);
+ useEffect(()=>{void call({action:'list'});return()=>{sequence.current++;ctrl.current?.abort();lock.current=false;};},[access.accountId]);
  const field=(key:Exclude<keyof Draft,'confirmed'>,label:string)=><label className="block text-sm">{label}<input required className="admin-input mt-1" value={draft[key]} onChange={e=>setDraft({...draft,[key]:e.target.value})}/></label>;
  return <section className="admin-panel space-y-4" aria-label="ตรวจร้านค้าและรายการจำหน่าย">
   <h2 className="text-xl font-bold">ร้านค้าและรายการจำหน่าย</h2><p className="text-sm text-muted-foreground">ตรวจจากรายการจริงที่คัดสรรไว้ การตรวจร้านค้าไม่ใช่การรับรองความเข้ากันได้หรือของแท้ และไม่เปิด Affiliate</p>

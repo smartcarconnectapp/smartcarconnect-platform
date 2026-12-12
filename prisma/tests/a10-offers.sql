@@ -10,7 +10,8 @@ DECLARE u uuid:='00000000-0000-4000-8000-000000000004';s uuid:='10000000-0000-40
  o jsonb:='{"action":"review","requestId":"a1000000-0000-4000-8000-000000000064","productId":"a1000000-0000-4000-8000-000000000062","expectedRevision":2,"sellerName":"Synthetic shop","sellerReference":"https://shopee.co.th/shop/123","offerReference":"https://shopee.co.th/product/123/456","variantKey":"Synthetic size","reason":"Synthetic CI observation only","confirmed":true}';r jsonb;
 BEGIN
  IF scc.a10_catalog_offers('00000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000003','{"action":"list"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'nonowner admitted';END IF;
- IF scc.curated_products(u,s,p)->>'status' IS DISTINCT FROM 'ready' OR scc.curated_products(u,s,a)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'fixture';END IF;
+ IF scc.curated_products(u,s,p)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'fixture draft';END IF;
+ IF scc.curated_products(u,s,a)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'fixture review';END IF;
  IF scc.a10_catalog_offers(u,s,o||'{"confirmed":false}')->>'status' IS DISTINCT FROM 'invalid' THEN RAISE EXCEPTION 'unconfirmed';END IF;
  IF scc.a10_catalog_offers(u,s,o||'{"offerReference":"https://shopee.co.th/product/123/789"}')->>'status' IS DISTINCT FROM 'invalid' THEN RAISE EXCEPTION 'changed listing';END IF;
  IF scc.a10_catalog_offers(u,s,o||'{"expectedRevision":1}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'stale product';END IF;

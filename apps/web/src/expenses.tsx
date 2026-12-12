@@ -12,7 +12,7 @@ const now=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',year:'num
 const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+b.padEnd(2,'0');};
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
 const csvText=(value:string)=>'"'+(/^[\s\uFEFF]*[=+\-@]/.test(value)||/^[\t\r\n]/.test(value)?"'"+value:value).replace(/"/g,'""')+'"';
-export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSaved}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved?:()=>void}){
+export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,shared=false,readOnly=false}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved?:()=>void;shared?:boolean;readOnly?:boolean}){
  const [month,setMonth]=useState(now().slice(0,7)),[yearMode,setYearMode]=useState(false),[scope,setScope]=useState<'vehicle'|'all'>('vehicle'),[data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  useNavigationGuard(!!draft);
  const seenRevision=useRef(refreshRevision);
@@ -55,9 +55,9 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  useEffect(()=>{setData(null);setDraft(null);pending.current=null;void call({action:'list',period,scope});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.token,vehicleId,period,scope]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  useEffect(()=>{if(seenRevision.current!==refreshRevision&&!draft&&!busy){seenRevision.current=refreshRevision;void call({action:'list',period,scope});}},[refreshRevision,draft,busy,period,scope]);
- function begin(){if(!data||busy)return;setDraft({id:crypto.randomUUID(),category:data.categories.find(c=>c.code==='OTHER')?.code??'',amount:'',when:now(),note:''});setNotice('');setError('');}
+ function begin(){if(!data||busy||readOnly)return;setDraft({id:crypto.randomUUID(),category:data.categories.find(c=>c.code==='OTHER')?.code??'',amount:'',when:now(),note:''});setNotice('');setError('');}
  function edit(k:keyof Draft,v:string){if(!pending.current)setDraft(d=>d?{...d,[k]:v}:d);}
- async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current||!navigator.onLine){setError('กรุณาเชื่อมต่อก่อนบันทึก');return;}
+ async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current||readOnly||!navigator.onLine){setError('กรุณาเชื่อมต่อก่อนบันทึก');return;}
   if(!pending.current){const when=new Date(draft.when+':00+07:00');if(!Number.isFinite(when.valueOf())){setError('ตรวจสอบวันเวลา');return;}
   pending.current={action:'record',period,scope,requestId:draft.id,category:draft.category,amount:draft.amount.trim(),occurredAt:when.toISOString(),note:draft.note.trim()||null};}
   if(await call(pending.current)){pending.current=null;setDraft(null);setNotice('บันทึกค่าใช้จ่ายสำเร็จ (หากวันที่อยู่นอกช่วงที่เลือก ให้เปลี่ยนช่วงเวลา)');onSaved?.();}
@@ -69,7 +69,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  return <section aria-label="บัญชีค่าใช้จ่ายรถ" className="rounded-2xl border border-border bg-surface p-4 space-y-4">
   <div className="flex items-center gap-2"><Wallet size={22}/><h2 className="font-semibold text-lg">ค่าใช้จ่ายรถ</h2></div><p className="text-sm text-muted-foreground">รถที่เลือก · {vehicleName}</p>
   {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{notice&&<p role="status" className="text-sm text-action-ink">{notice}</p>}
-  {!draft&&<Button className="w-full" disabled={!data||busy} onClick={begin}>+ บันทึกค่าใช้จ่าย</Button>}
+  {!readOnly&&!draft&&<Button className="w-full" disabled={!data||busy} onClick={begin}>+ บันทึกค่าใช้จ่าย</Button>}
   {draft&&<form onSubmit={save} className="space-y-3">
    <label className="block">หมวดค่าใช้จ่าย<select className={control} value={draft.category} required disabled={busy||!!pending.current} onChange={e=>edit('category',e.target.value)}>{data?.categories.map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
    <label className="block">ยอดค่าใช้จ่าย (บาท)<input className={control} inputMode="decimal" required value={draft.amount} maxLength={19} disabled={busy||!!pending.current} onChange={e=>edit('amount',e.target.value)}/></label>
@@ -79,7 +79,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    <Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} type="button" onClick={()=>{if(pending.current&&!window.confirm('ยังไม่ยืนยันผลรายการนี้ กรุณาตรวจประวัติก่อนสร้างรายการใหม่ ต้องการออกหรือไม่'))return;pending.current=null;setDraft(null);}}>ยกเลิก</Button>
   </form>}
   <div className="grid grid-cols-2 gap-2">
-   <label className="text-sm">ขอบเขต<select className={control} value={scope} disabled={busy||!!draft} onChange={e=>setScope(e.target.value==='all'?'all':'vehicle')}><option value="vehicle">รถที่เลือก</option><option value="all">รถทุกคันของฉัน</option></select></label>
+   <label className="text-sm">ขอบเขต<select className={control} value={scope} disabled={busy||!!draft} onChange={e=>setScope(e.target.value==='all'?'all':'vehicle')}><option value="vehicle">รถที่เลือก</option>{!shared&&<option value="all">รถทุกคันของฉัน</option>}</select></label>
    <label className="text-sm">ช่วงเวลา<select className={control} value={yearMode?'year':'month'} disabled={busy||!!draft} onChange={e=>setYearMode(e.target.value==='year')}><option value="month">รายเดือน</option><option value="year">รายปี</option></select></label>
   </div>
   <label className="block text-sm">{yearMode?'ปี (ค.ศ.)':'เดือน'}<input className={control} type={yearMode?'number':'month'} min={yearMode?'1900':'1900-01'} max={yearMode?'2199':'2199-12'} value={yearMode?month.slice(0,4):month} disabled={busy||!!draft} onChange={e=>{const v=e.target.value;if(yearMode?/^\d{4}$/.test(v):/^\d{4}-\d{2}$/.test(v))setMonth(yearMode?v+month.slice(4):v);}}/></label>
@@ -88,7 +88,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    <details open><summary className="font-medium text-action-ink">แยกตามหมวด</summary>{data.byCategory.map(t=><div key={t.code+t.currency} className="flex justify-between gap-2 py-2 border-b border-border text-sm"><span>{t.name}</span><b>{money(t.amount)} {t.currency}</b></div>)}</details>
    <details><summary className="font-medium text-action-ink">แยกตามรถ</summary>{data.byVehicle.map(t=><div key={t.vehicleId+t.currency} className="flex justify-between gap-2 py-2 text-sm"><span>{t.vehicleName}</span><b>{money(t.amount)} {t.currency}</b></div>)}</details>
    <div className="rounded-xl border border-border p-3 text-sm"><p className="font-medium">ยอดจ่ายที่บันทึกต่อกิโลเมตร</p>{data.cashPerKm?<><p className="font-bold">{money(data.cashPerKm.cashPerKm)} บาท/กม.</p><p>{date(data.cashPerKm.from)} – {date(data.cashPerKm.to)} · {data.cashPerKm.distanceKm} กม.</p></>:<p className="text-muted-foreground">ยังไม่มีช่วงเลขไมล์จริงที่เพียงพอ</p>}<p className="text-xs text-muted-foreground">ไม่ใช่ต้นทุนการครอบครอง (TCO) ยังไม่มีข้อมูลแยกเงินต้น ดอกเบี้ย และค่าเสื่อมเพียงพอ</p></div>
-   <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">ประวัติค่าใช้จ่าย</h3><Button disabled={busy||data.truncated} onClick={download}><Download size={16}/> CSV</Button></div>
+   <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">ประวัติค่าใช้จ่าย</h3>{!shared&&<Button disabled={busy||data.truncated} onClick={download}><Download size={16}/> CSV</Button>}</div>
    {data.truncated&&<p role="status" className="text-sm">แสดงล่าสุด 2,000 รายการ ยอดสรุปรวมทั้งช่วง เลือกช่วงเดือนเพื่อส่งออกครบถ้วน</p>}
    {data.entries.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีค่าใช้จ่าย</p>:data.entries.map(e=><div key={e.id} className="rounded-xl border border-border p-3"><div className="flex justify-between gap-2"><span>{e.categoryName}</span><b>{money(e.amount)} {e.currency==='THB'?'บาท':e.currency}</b></div><p className="text-xs text-muted-foreground">{e.vehicleName} · {date(e.occurredAt)}</p>{e.note&&<p className="text-sm break-words">{e.note}</p>}</div>)}
   </>}

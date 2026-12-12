@@ -68,3 +68,79 @@ DO $test$ BEGIN IF scc.personal_garage('00000000-0000-4000-8000-000000000011','1
 RESET ROLE;
 ROLLBACK;
 SELECT 'A02 isolated garage boundary PASS' AS evidence;
+
+-- A13 independently exercised on the disposable schema after existing A02 proof.
+BEGIN;
+INSERT INTO auth.users(id) VALUES('00000000-0000-4000-8000-000000000131'),('00000000-0000-4000-8000-000000000132'),('00000000-0000-4000-8000-000000000133');
+INSERT INTO auth.sessions(id,user_id) VALUES('10000000-0000-4000-8000-000000000131','00000000-0000-4000-8000-000000000131'),('10000000-0000-4000-8000-000000000132','00000000-0000-4000-8000-000000000132'),('10000000-0000-4000-8000-000000000133','00000000-0000-4000-8000-000000000133');
+SET LOCAL ROLE scc_app_login;
+DO $family_test$
+DECLARE a uuid:='00000000-0000-4000-8000-000000000131'; b uuid:='00000000-0000-4000-8000-000000000132'; c uuid:='00000000-0000-4000-8000-000000000133';
+ sa uuid:='10000000-0000-4000-8000-000000000131'; sb uuid:='10000000-0000-4000-8000-000000000132'; sc uuid:='10000000-0000-4000-8000-000000000133';
+ v uuid:='20000000-0000-4000-8000-000000000131'; w uuid:='20000000-0000-4000-8000-000000000132';
+ inv uuid:='30000000-0000-4000-8000-000000000131'; inv2 uuid:='30000000-0000-4000-8000-000000000132';
+ target uuid; r jsonb; invite jsonb; pay jsonb; fuel jsonb; service jsonb; own jsonb;
+BEGIN
+ IF scc.identity_admit(a,sa)->>'status'<>'active' OR scc.identity_admit(c,sc)->>'status'<>'active' THEN RAISE EXCEPTION 'family identity'; END IF;
+ target:=(scc.identity_admit(b,sb)->>'accountId')::uuid;
+ IF target IS NULL THEN RAISE EXCEPTION 'family recipient'; END IF;
+ IF scc.personal_garage(a,sa,'create',v,'{"nickname":"Family fixture"}')->>'status'<>'ready' OR scc.personal_garage(a,sa,'create',w,'{"nickname":"Private second car"}')->>'status'<>'ready' THEN RAISE EXCEPTION 'family vehicles'; END IF;
+ invite:=jsonb_build_object('action','invite','vehicleId',v,'recipientCode',target,'role','VIEWER','inviteId',inv);
+ IF scc.a13_family(a,sb,invite)->>'status'<>'denied' OR scc.a13_family(c,sc,invite)->>'status'<>'denied' OR scc.a13_family(a,sa,invite||'{"role":"OWNER"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'invite authorization'; END IF;
+ r:=scc.a13_family(a,sa,invite);
+ IF r->>'status'<>'ready' OR jsonb_array_length(r->'outgoing')<>1 OR r->'outgoing'->0->>'state'<>'PENDING' THEN RAISE EXCEPTION 'invite pending %',r; END IF;
+ IF jsonb_array_length(scc.a13_family(a,sa,invite)->'outgoing')<>1 THEN RAISE EXCEPTION 'invite idempotency'; END IF;
+ IF scc.personal_usage(b,sb,v,'{"action":"list"}')->>'status'<>'denied' THEN RAISE EXCEPTION 'pending access'; END IF;
+ IF jsonb_array_length(scc.a13_family(c,sc,'{"action":"list"}')->'incoming')<>0 OR scc.a13_family(c,sc,jsonb_build_object('action','accept','inviteId',inv))->>'status'<>'denied' THEN RAISE EXCEPTION 'foreign invitation'; END IF;
+ IF scc.a13_family(a,sa,jsonb_build_object('action','accept','inviteId',inv))->>'status'<>'denied' THEN RAISE EXCEPTION 'owner accepted on recipient behalf'; END IF;
+ r:=scc.a13_family(b,sb,jsonb_build_object('action','accept','inviteId',inv));
+ IF r->>'status'<>'ready' OR jsonb_array_length(r->'shared')<>1 OR r->'shared'->0->>'role'<>'VIEWER' THEN RAISE EXCEPTION 'accept %',r; END IF;
+ IF scc.personal_usage(b,sb,v,'{"action":"list"}')->>'status'<>'ready' OR scc.personal_services(b,sb,v,'{"action":"list"}')->>'status'<>'ready' THEN RAISE EXCEPTION 'viewer read'; END IF;
+ r:=scc.personal_maintenance(b,sb,v,'{"action":"list"}');
+ IF r->>'status' IS DISTINCT FROM 'ready' OR jsonb_array_length(r->'items')=0 OR r->'warranties'<>'[]'::jsonb OR r->'eligible'<>'[]'::jsonb OR EXISTS(SELECT 1 FROM jsonb_array_elements(r->'items') x WHERE x ?| ARRAY['evidence','planRevision','conditionNotes']) THEN RAISE EXCEPTION 'family care projection %',r; END IF;
+ IF scc.personal_maintenance(b,sb,v,'{"action":"setPlan"}')->>'status'<>'denied' OR scc.personal_maintenance(b,sb,w,'{"action":"list"}')->>'status'<>'denied' THEN RAISE EXCEPTION 'family plan write or foreign care'; END IF;
+ IF scc.personal_usage(b,sb,v,'{"action":"odometer"}')->>'status'<>'denied' OR scc.personal_services(b,sb,v,'{"action":"record"}')->>'status'<>'denied' OR scc.personal_expenses(b,sb,v,'{"action":"record","period":"2025","scope":"vehicle"}')->>'status'<>'denied' THEN RAISE EXCEPTION 'viewer write'; END IF;
+ IF scc.personal_expenses(b,sb,v,'{"action":"list","period":"2025","scope":"all"}')->>'status'<>'denied' OR scc.personal_usage(b,sb,w,'{"action":"list"}')->>'status'<>'denied' OR scc.personal_vehicle_identifiers(b,sb,v,'read',NULL)->>'status'<>'denied' OR scc.personal_garage(b,sb,'archive',v,NULL)->>'status'<>'denied' THEN RAISE EXCEPTION 'shared privacy'; END IF;
+ IF scc.a13_family(b,sb,invite||jsonb_build_object('role','EDITOR','inviteId',inv2))->>'status'<>'denied' THEN RAISE EXCEPTION 'self escalation'; END IF;
+ IF scc.a13_family(a,sa,invite||jsonb_build_object('role','EDITOR','inviteId',inv2))->>'status'<>'conflict' THEN RAISE EXCEPTION 'active grant silently changed'; END IF;
+ IF scc.a13_family(a,sa,jsonb_build_object('action','revoke','inviteId',inv))->>'status'<>'ready' OR scc.personal_usage(b,sb,v,'{"action":"list"}')->>'status'<>'denied' THEN RAISE EXCEPTION 'revocation with existing session'; END IF;
+ IF scc.a13_family(b,sb,jsonb_build_object('action','accept','inviteId',inv))->>'status'<>'conflict' THEN RAISE EXCEPTION 'revoked invite replay'; END IF;
+ IF scc.a13_family(a,sa,invite||jsonb_build_object('role','EDITOR','inviteId',inv2))->>'status'<>'ready' THEN RAISE EXCEPTION 'editor reinvite'; END IF;
+ IF scc.a13_family(b,sb,jsonb_build_object('action','accept','inviteId',inv2))->'shared'->0->>'role'<>'EDITOR' THEN RAISE EXCEPTION 'editor accept'; END IF;
+ pay:='{"action":"record","period":"2025","scope":"vehicle","requestId":"40000000-0000-4000-8000-000000000131","occurredAt":"2025-06-01T00:00:00Z","amount":"125.50","category":"CAR_WASH"}';
+ fuel:='{"action":"fuel","requestId":"40000000-0000-4000-8000-000000000132","occurredAt":"2025-06-02T00:00:00Z","amount":"500.00","odometerKm":"1000"}';
+ service:='{"action":"record","requestId":"40000000-0000-4000-8000-000000000133","performedAt":"2025-06-03T00:00:00Z","workType":"fixture service","noPayment":"true"}';
+ IF scc.personal_expenses(b,sb,v,pay)->>'status'<>'ready' OR scc.personal_expenses(b,sb,v,pay)->>'replayed'<>'true' THEN RAISE EXCEPTION 'shared expense replay'; END IF;
+ IF scc.personal_usage(b,sb,v,fuel)->>'status'<>'ready' OR scc.personal_usage(b,sb,v,fuel)->>'replayed'<>'true' THEN RAISE EXCEPTION 'shared energy replay'; END IF;
+ IF scc.personal_services(b,sb,v,service)->>'status'<>'ready' OR scc.personal_services(b,sb,v,service)->>'replayed'<>'true' THEN RAISE EXCEPTION 'shared service replay'; END IF;
+ IF scc.personal_services(b,sb,v,service||'{"warranties":[{}]}')->>'status'<>'denied' OR scc.personal_usage(b,sb,v,'{"action":"reset"}')->>'status'<>'denied' THEN RAISE EXCEPTION 'restricted editor action'; END IF;
+ own:=scc.personal_expenses(a,sa,v,'{"action":"list","period":"2025","scope":"vehicle"}');
+ IF own->>'count'<>'2' OR own->'totals'->0->>'amount'<>'625.50' THEN RAISE EXCEPTION 'canonical expense once %',own; END IF;
+ IF scc.personal_garage(a,sa,'archive',v,NULL)->>'status'<>'ready' OR scc.personal_garage(a,sa,'restore',v,NULL)->>'status'<>'ready' OR scc.personal_usage(b,sb,v,'{"action":"list"}')->>'status'<>'denied' THEN RAISE EXCEPTION 'archive restored share'; END IF;
+ IF scc.a13_family(a,sa,invite)->>'status'<>'conflict' THEN RAISE EXCEPTION 'historical invite replay'; END IF;
+END $family_test$;
+RESET ROLE;
+-- Expiry uses an actually expired isolated grant, not a modified production clock.
+SET LOCAL ROLE scc_app_login;
+DO $expiry$
+DECLARE target uuid;
+BEGIN
+ target:=(scc.identity_admit('00000000-0000-4000-8000-000000000132','10000000-0000-4000-8000-000000000132')->>'accountId')::uuid;
+ IF scc.a13_family('00000000-0000-4000-8000-000000000131','10000000-0000-4000-8000-000000000131',jsonb_build_object('action','invite','vehicleId','20000000-0000-4000-8000-000000000131','recipientCode',target,'role','VIEWER','inviteId','30000000-0000-4000-8000-000000000136'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'expiry fixture grant'; END IF;
+END $expiry$;
+RESET ROLE;
+UPDATE scc."VehicleMembership" SET "shareExpiresAt"=clock_timestamp()-interval '1 second' WHERE "shareInviteId"='30000000-0000-4000-8000-000000000136';
+SET LOCAL ROLE scc_app_login;
+DO $expiry$
+DECLARE b uuid:='00000000-0000-4000-8000-000000000132';sb uuid:='10000000-0000-4000-8000-000000000132';v uuid:='20000000-0000-4000-8000-000000000131';
+BEGIN
+ IF scc.a13_family(b,sb,'{"action":"accept","inviteId":"30000000-0000-4000-8000-000000000136"}')->>'status' IS DISTINCT FROM 'conflict' OR scc.personal_usage(b,sb,v,'{"action":"list"}')->>'status' IS DISTINCT FROM 'denied' OR jsonb_array_length(scc.a13_family(b,sb,'{"action":"list"}')->'incoming') IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'expired grant admitted'; END IF;
+END $expiry$;
+RESET ROLE;
+DO $family_verify$
+BEGIN
+ IF (SELECT count(*) FROM scc."Expense" WHERE id IN ('40000000-0000-4000-8000-000000000131','40000000-0000-4000-8000-000000000132') AND "recordedById"=(SELECT id FROM scc."AppUser" WHERE "authSubject"='00000000-0000-4000-8000-000000000132'))<>2 THEN RAISE EXCEPTION 'editor attribution'; END IF;
+ IF has_function_privilege('anon','scc.a13_family(uuid,uuid,jsonb)','EXECUTE') OR has_function_privilege('authenticated','scc.a13_family(uuid,uuid,jsonb)','EXECUTE') OR has_function_privilege('service_role','scc.a13_family(uuid,uuid,jsonb)','EXECUTE') OR has_function_privilege('scc_app_login','scc.a13_shared_scope(uuid,uuid)','EXECUTE') THEN RAISE EXCEPTION 'family ACL'; END IF;
+END $family_verify$;
+ROLLBACK;
+SELECT 'A13 isolated explicit family sharing, role denial, canonical records and revocation qualified' AS evidence;

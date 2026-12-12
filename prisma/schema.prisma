@@ -27,6 +27,7 @@ enum AccessRole {
 enum MembershipStatus {
   ACTIVE
   REVOKED
+  PENDING
   @@schema("scc")
 }
 enum CatalogStatus {
@@ -194,6 +195,7 @@ model AppUser {
   garageViaCreatedBy Garage[] @relation("Garage_createdById")
   garageMembershipViaUser GarageMembership[] @relation("GarageMembership_userId")
   vehicleMembershipViaUser VehicleMembership[] @relation("VehicleMembership_userId")
+  familyInvitationsIssued VehicleMembership[] @relation("VehicleMembership_shareInvitedById")
   odometerRecordViaRecordedBy OdometerRecord[] @relation("OdometerRecord_recordedById")
   expenseViaRecordedBy Expense[] @relation("Expense_recordedById")
   serviceRecordViaRecordedBy ServiceRecord[] @relation("ServiceRecord_recordedById")
@@ -441,10 +443,17 @@ model VehicleMembership {
   role AccessRole
   status MembershipStatus @default(ACTIVE)
   revokedAt DateTime? @db.Timestamptz(3)
+  sharePeriodId String? @db.Uuid
+  shareInvitedById String? @db.Uuid
+  shareInviteId String? @unique @db.Uuid
+  shareExpiresAt DateTime? @db.Timestamptz(3)
+  shareAcceptedAt DateTime? @db.Timestamptz(3)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   vehicle Vehicle @relation("VehicleMembership_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
   user AppUser @relation("VehicleMembership_userId", fields: [userId], references: [id], onDelete: Restrict)
+  sharePeriod VehicleOwnershipPeriod? @relation("VehicleMembership_sharePeriod", fields: [sharePeriodId, vehicleId], references: [id, vehicleId], onDelete: Restrict, onUpdate: Restrict)
+  shareInvitedBy AppUser? @relation("VehicleMembership_shareInvitedById", fields: [shareInvitedById], references: [id], onDelete: Restrict)
   @@unique([vehicleId, userId])
   @@index([userId, status])
   @@schema("scc")
@@ -484,6 +493,7 @@ model VehicleOwnershipPeriod {
   vehicleInspectionRecordViaPeriod VehicleInspectionRecord[] @relation("VehicleInspectionRecord_periodId")
   vehicleComplianceExpenseViaPeriod VehicleComplianceExpense[] @relation("VehicleComplianceExpense_periodId")
   vehicleComplianceAttachmentViaPeriod VehicleComplianceAttachment[] @relation("VehicleComplianceAttachment_periodId")
+  familyShares VehicleMembership[] @relation("VehicleMembership_sharePeriod")
   @@unique([id, vehicleId])
   @@index([vehicleId, startedAt])
   @@index([garageId, startedAt])

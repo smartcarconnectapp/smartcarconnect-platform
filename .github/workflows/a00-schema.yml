@@ -235,6 +235,7 @@ jobs:
           npm run build --prefix apps/api
           node apps/api/tests/expense-driver-integration.mjs
           node apps/api/tests/service-driver-integration.mjs
+          node apps/api/tests/a13-family-driver-integration.mjs
           psql_ci < prisma/tests/maintenance-assess.sql
           psql_ci < prisma/tests/curated-drafts.sql
           psql_ci < prisma/tests/a09-backoffice.sql
@@ -245,3 +246,9 @@ jobs:
           node apps/api/tests/saved-products-driver-integration.mjs
           node apps/api/tests/maintenance-driver-integration.mjs
           node apps/api/tests/a11-central-driver-integration.mjs
+
+      - name: Rehearse only the A13 migration under restricted owner in separate disposable PostgreSQL
+        if: github.event_name == 'pull_request' && github.head_ref == 'a13/family-garage'
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash prisma/tests/a13-isolated-rehearsal.sh

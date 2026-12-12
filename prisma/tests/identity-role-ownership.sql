@@ -95,3 +95,9 @@ ALTER TABLE scc."AffiliateOrder" OWNER TO scc_migration_login;
 ALTER TABLE scc."AffiliateOrderLine" OWNER TO scc_migration_login;
 ALTER TABLE scc."CommissionEvent" OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a11_affiliate_admin(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+
+-- A13: mirror the actual restricted owner for family membership and scoped admission.
+ALTER TABLE scc."VehicleMembership" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a13_shared_scope(uuid,uuid) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a13_family(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a13_archive_revoke() OWNER TO scc_migration_login;

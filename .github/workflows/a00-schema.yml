@@ -245,3 +245,4 @@ jobs:
           node apps/api/tests/saved-products-driver-integration.mjs
           node apps/api/tests/maintenance-driver-integration.mjs
           node apps/api/tests/a11-central-driver-integration.mjs
+          node apps/api/tests/a13-family-driver-integration.mjs

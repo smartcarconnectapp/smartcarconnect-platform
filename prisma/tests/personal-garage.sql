@@ -96,6 +96,9 @@ BEGIN
  r:=scc.a13_family(b,sb,jsonb_build_object('action','accept','inviteId',inv));
  IF r->>'status'<>'ready' OR jsonb_array_length(r->'shared')<>1 OR r->'shared'->0->>'role'<>'VIEWER' THEN RAISE EXCEPTION 'accept %',r; END IF;
  IF scc.personal_usage(b,sb,v,'{"action":"list"}')->>'status'<>'ready' OR scc.personal_services(b,sb,v,'{"action":"list"}')->>'status'<>'ready' THEN RAISE EXCEPTION 'viewer read'; END IF;
+ r:=scc.personal_maintenance(b,sb,v,'{"action":"list"}');
+ IF r->>'status' IS DISTINCT FROM 'ready' OR jsonb_array_length(r->'items')=0 OR r->'warranties'<>'[]'::jsonb OR r->'eligible'<>'[]'::jsonb OR EXISTS(SELECT 1 FROM jsonb_array_elements(r->'items') x WHERE x ?| ARRAY['evidence','planRevision','conditionNotes']) THEN RAISE EXCEPTION 'family care projection %',r; END IF;
+ IF scc.personal_maintenance(b,sb,v,'{"action":"setPlan"}')->>'status'<>'denied' OR scc.personal_maintenance(b,sb,w,'{"action":"list"}')->>'status'<>'denied' THEN RAISE EXCEPTION 'family plan write or foreign care'; END IF;
  IF scc.personal_usage(b,sb,v,'{"action":"odometer"}')->>'status'<>'denied' OR scc.personal_services(b,sb,v,'{"action":"record"}')->>'status'<>'denied' OR scc.personal_expenses(b,sb,v,'{"action":"record","period":"2025","scope":"vehicle"}')->>'status'<>'denied' THEN RAISE EXCEPTION 'viewer write'; END IF;
  IF scc.personal_expenses(b,sb,v,'{"action":"list","period":"2025","scope":"all"}')->>'status'<>'denied' OR scc.personal_usage(b,sb,w,'{"action":"list"}')->>'status'<>'denied' OR scc.personal_vehicle_identifiers(b,sb,v,'read',NULL)->>'status'<>'denied' OR scc.personal_garage(b,sb,'archive',v,NULL)->>'status'<>'denied' THEN RAISE EXCEPTION 'shared privacy'; END IF;
  IF scc.a13_family(b,sb,invite||jsonb_build_object('role','EDITOR','inviteId',inv2))->>'status'<>'denied' THEN RAISE EXCEPTION 'self escalation'; END IF;
@@ -114,6 +117,7 @@ BEGIN
  own:=scc.personal_expenses(a,sa,v,'{"action":"list","period":"2025","scope":"vehicle"}');
  IF own->>'count'<>'2' OR own->'totals'->0->>'amount'<>'625.50' THEN RAISE EXCEPTION 'canonical expense once %',own; END IF;
  IF scc.personal_garage(a,sa,'archive',v,NULL)->>'status'<>'ready' OR scc.personal_garage(a,sa,'restore',v,NULL)->>'status'<>'ready' OR scc.personal_usage(b,sb,v,'{"action":"list"}')->>'status'<>'denied' THEN RAISE EXCEPTION 'archive restored share'; END IF;
+ IF scc.a13_family(a,sa,invite)->>'status'<>'conflict' THEN RAISE EXCEPTION 'historical invite replay'; END IF;
 END $family_test$;
 RESET ROLE;
 DO $family_verify$

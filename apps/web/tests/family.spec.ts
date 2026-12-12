@@ -19,6 +19,7 @@ test('family recipient accepts invitation, sees scoped read-only care and loses 
  await page.route('**/api/family',async r=>{const body=r.request().postDataJSON();if(body.action==='accept'){expect(body.inviteId).toBe(inviteId);accepted=true;}
  await r.fulfill({json:{status:'ready',incoming:!accepted&&!revoked?[share]:[],shared:accepted&&!revoked?[share]:[],outgoing:[]}});});
  await page.route('**/api/usage/list',r=>{expect(r.request().postDataJSON().vehicleId).toBe(vehicleId);return r.fulfill({json:{status:'ready',vehicleId,periodId:'period-fixture',latestActual:{valueKm:12345},latestEstimate:null,odometer:[],estimates:[],energy:[],metrics:null,historyLimit:100}});});
+ await page.route('**/api/maintenance/list',r=>r.fulfill({json:{status:'ready',vehicleId,periodId:'period-fixture',items:[{code:'ENGINE_OIL',name:'น้ำมันเครื่อง',state:'DUE',dueDate:null,dueKm:13000}],documents:[{type:'ROAD_TAX',expiresOn:'2027-01-01',state:'EXPIRING'}],warranties:[],eligible:[]}}));
  await page.setViewportSize({width:390,height:844});
  await page.goto('/');
  const family=page.getByRole('region',{name:'โรงรถครอบครัว'});
@@ -29,6 +30,8 @@ test('family recipient accepts invitation, sees scoped read-only care and loses 
  await expect(family.getByText('12,345 กม.',{exact:true})).toBeVisible();
  await expect(family.getByRole('button',{name:'บันทึกเลขไมล์'})).toHaveCount(0);
  await expect(family.getByRole('button',{name:/รีเซ็ตมิเตอร์/})).toHaveCount(0);
+ await family.getByRole('button',{name:'สถานะดูแลรถ',exact:true}).click();
+ await expect(family.getByText('ถึงกำหนด · 13,000 กม.')).toBeVisible();
  revoked=true;await family.getByRole('button',{name:'อัปเดตสิทธิ์'}).click();
  await expect(family.getByText('ยังไม่มีรถที่แชร์ให้คุณ')).toBeVisible();
  await expect(family.getByText('12,345 กม.',{exact:true})).toHaveCount(0);

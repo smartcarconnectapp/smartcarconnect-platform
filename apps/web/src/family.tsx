@@ -5,6 +5,19 @@ import {NavigationContext,useNavigationGuard} from './navigation';
 import {UsagePanel} from './usage';
 import {ExpensePanel} from './expenses';
 import {ServicePanel} from './services';
+type CareStatus={items:{code:string;name:string;state:string;dueDate:string|null;dueKm:number|null}[];documents:{type:string;expiresOn:string|null;state:string}[]};
+const states:Record<string,string>={DUE:'ถึงกำหนด',DUE_SOON:'ใกล้ถึงกำหนด',NOT_DUE:'ยังไม่ถึงกำหนด',UNKNOWN:'ยังไม่ทราบ',EXPIRED:'หมดอายุ',EXPIRING:'ใกล้หมดอายุ',CURRENT:'ยังไม่หมดอายุ',FUTURE:'ยังไม่เริ่ม'};
+const docs:Record<string,string>={ROAD_TAX:'ภาษีรถ',COMPULSORY_INSURANCE:'พ.ร.บ.',VOLUNTARY_INSURANCE:'ประกันภัย',INSPECTION:'ตรวจสภาพ'};
+function SharedCare({access,vehicleId,periodId}:{access:GarageAccess;vehicleId:string;periodId?:string}){
+ const [data,setData]=useState<CareStatus|null>(null),[error,setError]=useState(false),[retry,setRetry]=useState(0);
+ useEffect(()=>{const ctrl=new AbortController();setData(null);setError(false);
+ void (async()=>{try{const r=await fetch('/api/maintenance/list',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{action:'list'}}),cache:'no-store',signal:ctrl.signal});if(!r.ok)throw Error();const j=await r.json();if(j.status!=='ready'||j.vehicleId!==vehicleId||j.periodId!==periodId||!Array.isArray(j.items)||!Array.isArray(j.documents))throw Error();if(!ctrl.signal.aborted)setData(j);}catch{if(!ctrl.signal.aborted)setError(true);}})();return()=>ctrl.abort();},[access.token,vehicleId,periodId,retry]);
+ return <section aria-label="สถานะดูแลรถร่วมกัน" className="space-y-2"><h3 className="font-semibold">สถานะดูแลรถ</h3><p className="text-xs text-muted-foreground">ดูเฉพาะกำหนดดูแลรถ ไม่แสดงข้อมูลกรมธรรม์หรือเอกสารส่วนตัว</p>
+ {error&&<p role="alert">ไม่สามารถอ่านสถานะรถที่แชร์ได้</p>}{!data&&!error&&<p>กำลังโหลดสถานะ</p>}
+ <Button disabled={!data&&!error} onClick={()=>setRetry(n=>n+1)}>อัปเดตสถานะดูแลรถ</Button>
+ {data?.items.map(x=><article key={x.code} className="rounded-xl border border-border p-3"><b>{x.name}</b><p>{states[x.state]??'ยังไม่ทราบ'}{x.dueKm!=null?' · '+x.dueKm.toLocaleString('th-TH')+' กม.':''}{x.dueDate?' · '+x.dueDate:''}</p></article>)}
+ {Object.entries(docs).map(([type,label])=><article key={type} className="rounded-xl border border-border p-3"><b>{label}</b>{data&&(!data.documents.some(d=>d.type===type)?<p>ยังไม่ระบุ</p>:data.documents.filter(d=>d.type===type).map((d,i)=><p key={i}>{states[d.state]??'ยังไม่ทราบ'} {d.expiresOn??''}</p>))}</article>)}</section>;
+}
 type Role='VIEWER'|'EDITOR';
 type Share={inviteId:string;vehicleId:string;periodId?:string;title:string;role:Role;expiresAt?:string;recipientCode?:string;state?:'PENDING'|'ACTIVE'};
 type Snapshot={status:'ready';incoming:Share[];shared:Share[];outgoing:Share[]};
@@ -12,7 +25,7 @@ const roleLabel=(role:Role)=>role==='EDITOR'?'ช่วยบันทึกข�
 const input='w-full rounded-xl border border-border bg-surface p-3';
 export function FamilyPanel({access,owned}:{access:GarageAccess;owned:{id:string;title:string}[]}){
  const {canLeave}=useContext(NavigationContext);
- const [open,setOpen]=useState(false),[data,setData]=useState<Snapshot|null>(null),[vehicle,setVehicle]=useState(''),[recipient,setRecipient]=useState(''),[role,setRole]=useState<Role>('VIEWER'),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[chosen,setChosen]=useState(''),[work,setWork]=useState<'odometer'|'energy'|'expense'|'service'|null>(null),[revision,setRevision]=useState(0);
+ const [open,setOpen]=useState(false),[data,setData]=useState<Snapshot|null>(null),[vehicle,setVehicle]=useState(''),[recipient,setRecipient]=useState(''),[role,setRole]=useState<Role>('VIEWER'),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[chosen,setChosen]=useState(''),[work,setWork]=useState<'odometer'|'energy'|'expense'|'service'|'care'|null>(null),[revision,setRevision]=useState(0);
  const seq=useRef(0),lock=useRef(false),abort=useRef<AbortController|null>(null),pending=useRef<Record<string,unknown>|null>(null);
  useNavigationGuard(busy||!!pending.current);
  async function call(payload:Record<string,unknown>){
@@ -41,16 +54,17 @@ export function FamilyPanel({access,owned}:{access:GarageAccess;owned:{id:string
  {pending.current&&<Button disabled={busy} onClick={()=>void call(pending.current!)}>ตรวจสอบ / ส่งรายการเดิม</Button>}
  {selected?<div className="space-y-3" key={selected.inviteId+':'+selected.role}>
  <Button type="button" onClick={()=>{if(canLeave()){setChosen('');setWork(null);}}}>กลับรายการรถที่แชร์</Button><h3 className="font-semibold">{selected.title}</h3><p className="text-sm">{roleLabel(selected.role)}</p>
- <nav className="grid grid-cols-2 gap-2">{([['odometer','เลขไมล์'],['energy','เติมเชื้อเพลิง'],['expense','ค่าใช้จ่าย'],['service','ประวัติซ่อมบำรุง']] as const).map(([id,label])=><Button key={id} onClick={()=>{if(canLeave())setWork(id);}}>{label}</Button>)}</nav>
+ <nav className="grid grid-cols-2 gap-2">{([['odometer','เลขไมล์'],['energy','เติมเชื้อเพลิง'],['expense','ค่าใช้จ่าย'],['service','ประวัติซ่อมบำรุง'],['care','สถานะดูแลรถ']] as const).map(([id,label])=><Button key={id} onClick={()=>{if(canLeave())setWork(id);}}>{label}</Button>)}</nav>
  {(work==='odometer'||work==='energy')&&<UsagePanel key={work} mode={work} access={access} vehicleId={selected.vehicleId} vehicleName={selected.title} readOnly={readOnly} shared refreshRevision={revision} onSaved={()=>setRevision(n=>n+1)}/>}
  {work==='expense'&&<ExpensePanel access={access} vehicleId={selected.vehicleId} vehicleName={selected.title} shared readOnly={readOnly} refreshRevision={revision} onSaved={()=>setRevision(n=>n+1)}/>}
+ {work==='care'&&<SharedCare access={access} vehicleId={selected.vehicleId} periodId={selected.periodId}/>}
  {work==='service'&&<ServicePanel access={access} vehicleId={selected.vehicleId} vehicleName={selected.title} shared readOnly={readOnly} refreshRevision={revision} onSaved={()=>setRevision(n=>n+1)}/>}
  </div>:<>
  <p className="text-sm">รหัสสมาชิกของฉัน ใช้ส่งให้เจ้าของรถที่ต้องการเชิญเท่านั้น ไม่ใช่รหัสเข้าสู่ระบบ</p><input readOnly aria-label="รหัสสมาชิกของฉัน" className={input} value={access.accountId} onFocus={e=>e.target.select()}/>
  {data?.incoming.map(x=><article key={x.inviteId} className="border border-border rounded-xl p-3 space-y-2"><b>คำเชิญ · {x.title}</b><p>{roleLabel(x.role)}</p><Button disabled={busy} onClick={()=>void mutate({action:'accept',inviteId:x.inviteId})}>ยอมรับคำเชิญ</Button><Button disabled={busy} onClick={()=>void mutate({action:'revoke',inviteId:x.inviteId})}>ปฏิเสธ</Button></article>)}
  <h3 className="font-semibold">รถที่ได้รับการแชร์</h3>{data?.shared.length===0&&<p className="text-sm text-muted-foreground">ยังไม่มีรถที่แชร์ให้คุณ</p>}
  {data?.shared.map(x=><article key={x.inviteId} className="border border-border rounded-xl p-3 space-y-2"><button className="w-full text-left font-semibold" onClick={()=>{if(canLeave()){setChosen(x.inviteId);setWork(null);}}}>{x.title} · {roleLabel(x.role)}</button><Button disabled={busy} onClick={()=>{if(window.confirm('ออกจากการแชร์รถนี้?'))void mutate({action:'revoke',inviteId:x.inviteId});}}>ออกจากการแชร์</Button></article>)}
- {owned.length>0&&<form className="border-t border-border pt-3 space-y-2" onSubmit={e=>{e.preventDefault();if(!vehicle||!recipient.trim()||pending.current)return;if(!window.confirm('แชร์ประวัติเลขไมล์ เชื้อเพลิง ค่าใช้จ่าย และซ่อมบำรุงของช่วงครอบครองปัจจุบัน รวมหมายเหตุที่บันทึกไว้ ให้สมาชิกนี้หรือไม่?'))return;void mutate({action:'invite',vehicleId:vehicle,recipientCode:recipient.trim(),role,inviteId:crypto.randomUUID()});}}>
+ {owned.length>0&&<form className="border-t border-border pt-3 space-y-2" onSubmit={e=>{e.preventDefault();if(!vehicle||!recipient.trim()||pending.current)return;if(!window.confirm('แชร์ประวัติเลขไมล์ เชื้อเพลิง ค่าใช้จ่าย ซ่อมบำรุง และสรุปกำหนดดูแลรถของช่วงครอบครองปัจจุบัน รวมหมายเหตุที่บันทึกไว้ ให้สมาชิกนี้หรือไม่?'))return;void mutate({action:'invite',vehicleId:vehicle,recipientCode:recipient.trim(),role,inviteId:crypto.randomUUID()});}}>
  <h3 className="font-semibold">เชิญสมาชิกดูแลรถ</h3><p className="text-xs">คำเชิญมีอายุ 48 ชั่วโมง ผู้รับต้องยอมรับเอง ไม่แชร์ทะเบียน VIN เอกสารส่วนตัว รายละเอียดกรมธรรม์ หรือรถคันอื่น การเก็บรถเข้าคลังจะยกเลิกสิทธิ์</p>
  <label className="block">รถ<select className={input} required value={vehicle} disabled={busy} onChange={e=>setVehicle(e.target.value)}><option value="">เลือกรถ</option>{owned.map(v=><option key={v.id} value={v.id}>{v.title}</option>)}</select></label>
  <label className="block">รหัสสมาชิกผู้รับ<input className={input} required maxLength={36} value={recipient} disabled={busy} onChange={e=>setRecipient(e.target.value)}/></label><label className="block">สิทธิ์<select className={input} value={role} disabled={busy} onChange={e=>setRole(e.target.value==='EDITOR'?'EDITOR':'VIEWER')}><option value="VIEWER">ดูข้อมูลเท่านั้น</option><option value="EDITOR">ช่วยบันทึกข้อมูล</option></select></label>

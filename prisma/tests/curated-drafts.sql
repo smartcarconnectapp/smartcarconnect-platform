@@ -43,7 +43,7 @@ SET LOCAL ROLE scc_app_login;
 DO $t$
 DECLARE p jsonb:='{"action":"create","requestId":"91000000-0000-4000-8000-000000000002","title":"Synthetic wiper","category":"WIPER","listingUrl":"https://example.test/item","listingVariant":"Synthetic variant","imageUrl":"","fitmentNote":"Synthetic review fixture","sourceReference":"https://example.test/product","rightsNote":"Synthetic only"}';a jsonb:='{"action":"approve","requestId":"91000000-0000-4000-8000-000000000003","productId":"91000000-0000-4000-8000-000000000002","expectedRevision":1,"manufacturer":"A09 fixture maker","partIdentity":"WIPER-TEST","make":"A09 fixture car","model":"A09 fixture model","engine":"A09ENG","variant":"A09VAR","yearFrom":2005,"yearTo":2014,"transmission":"AT","drivetrain":"2WD","variantReference":"https://example.test/vehicle","fitmentReference":"https://example.test/fitment","reviewReason":"Synthetic reviewed test only","confirmed":true}';r jsonb;
 BEGIN
- r:=scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',p);IF r->>'status'<>'ready' THEN RAISE EXCEPTION 'create';END IF;
+ r:=scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',p);IF r->>'status'<>'ready' THEN RAISE EXCEPTION 'A09 wiper create returned %',r;END IF;
  IF scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',a||'{"confirmed":false}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'confirmation guard';END IF;
  r:=scc.curated_products('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004',a);
  IF r->>'status'<>'ready' OR r->'items'->0->>'status'<>'ACTIVE' OR r->'items'->0->>'revision'<>'2' THEN RAISE EXCEPTION 'approval %',r;END IF;

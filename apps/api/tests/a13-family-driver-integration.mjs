@@ -24,6 +24,8 @@ try{
  await family({action:'accept',inviteId},'004',403);
  assert.equal((await family({action:'accept',inviteId},'003')).shared.find(x=>x.inviteId===inviteId).role,'VIEWER');
  assert.equal((await record('/api/expenses/list',list,'003')).entries.length,0);
+ const care=await record('/api/maintenance/list',{action:'list'},'003');assert.ok(care.items.length);assert.deepEqual(care.warranties,[]);assert.deepEqual(care.eligible,[]);
+ await record('/api/maintenance/record',{action:'setPlan'},'003',403);
  await record('/api/expenses/list',{...list,scope:'all'},'003',403);
  await record('/api/expenses/list',list,'003',403,other);
  const expense={action:'record',period:'2025-04',scope:'vehicle',requestId:'40000000-0000-4000-8000-000000000134',occurredAt:'2025-04-01T00:00:00Z',amount:'125.50',category:'CAR_WASH'};

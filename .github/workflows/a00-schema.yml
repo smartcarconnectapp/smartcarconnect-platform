@@ -1,18 +1,18 @@
-name: A10 exact DEV saved reorder delivery
+name: A11 exact DEV affiliate delivery
 on:
   push:
-    branches: [a10/dev-saved-reorder-delivery]
+    branches: [a11/dev-affiliate-delivery]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
   pull-requests: read
 concurrency:
-  group: scc-a10-exact-dev-saved-reorder
+  group: scc-a11-exact-dev-affiliate
   cancel-in-progress: false
 jobs:
   delivery:
-    if: github.repository == 'smartcarconnectapp/smartcarconnect-platform' && github.ref == 'refs/heads/a10/dev-saved-reorder-delivery' && (github.event_name == 'push' || github.actor == 'smartcarconnectapp')
+    if: github.repository == 'smartcarconnectapp/smartcarconnect-platform' && github.ref == 'refs/heads/a11/dev-affiliate-delivery' && (github.event_name == 'push' || github.actor == 'smartcarconnectapp')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: cd36c858a8c91d8917747897a4d29cbd015181f1
+          ref: 75d49ea04a8fe93c41c102286d3845aadf59bf49
           path: source
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -192,22 +192,34 @@ jobs:
         run: |
           npm ci
           node ../delivery/scripts/a09-backoffice-deliver-dev.mjs isolated
-      - name: Rehearse M16 as actual restricted migration owner
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push'
+        with:
+          ref: cd36c858a8c91d8917747897a4d29cbd015181f1
+          path: saved-baseline
+          persist-credentials: false
+      - name: Recreate accepted M16 saved-product baseline
+        if: github.event_name == 'push'
+        working-directory: saved-baseline
+        run: |
+          npm ci
+          node ../delivery/scripts/a10-saved-deliver-dev.mjs isolated
+      - name: Rehearse M17 as actual restricted migration owner
         if: github.event_name == 'push'
         working-directory: source
-        run: node ../delivery/scripts/a10-saved-deliver-dev.mjs isolated
+        run: node ../delivery/scripts/a11-affiliate-deliver-dev.mjs isolated
       - name: Qualify bounded GitHub transport and actual exact source read
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          node delivery/scripts/a10-saved-github-read.mjs --self-test
-          node delivery/scripts/a10-saved-github-read.mjs --isolated-source
-      - name: Verify exact A10 delivery rehearsal before hosted effect
+          node delivery/scripts/a11-affiliate-github-read.mjs --self-test
+          node delivery/scripts/a11-affiliate-github-read.mjs --isolated-source
+      - name: Verify exact A11 delivery rehearsal before hosted effect
         if: github.event_name == 'workflow_dispatch' && github.actor == 'smartcarconnectapp'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node delivery/scripts/a10-saved-github-read.mjs --rehearsal
+        run: node delivery/scripts/a11-affiliate-github-read.mjs --rehearsal
       - name: Owner-dispatched exact DEV migration
         if: github.event_name == 'workflow_dispatch' && github.actor == 'smartcarconnectapp'
         working-directory: source
@@ -215,4 +227,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SCC_DEV_ADMIN_URL: ${{ secrets.SCC_DEV_ADMIN_URL }}
           SCC_DEV_CA_PEM: ${{ secrets.SCC_DEV_CA_PEM }}
-        run: node ../delivery/scripts/a10-saved-deliver-dev.mjs hosted
+        run: node ../delivery/scripts/a11-affiliate-deliver-dev.mjs hosted

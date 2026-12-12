@@ -1,18 +1,18 @@
-name: A09 exact DEV backoffice delivery
+name: A10 exact DEV saved reorder delivery
 on:
   push:
-    branches: [a09/dev-backoffice-delivery]
+    branches: [a10/dev-saved-reorder-delivery]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
   pull-requests: read
 concurrency:
-  group: scc-a09-exact-dev-backoffice
+  group: scc-a10-exact-dev-saved-reorder
   cancel-in-progress: false
 jobs:
   delivery:
-    if: github.repository == 'smartcarconnectapp/smartcarconnect-platform' && github.ref == 'refs/heads/a09/dev-backoffice-delivery' && (github.event_name == 'push' || github.actor == 'smartcarconnectapp')
+    if: github.repository == 'smartcarconnectapp/smartcarconnect-platform' && github.ref == 'refs/heads/a10/dev-saved-reorder-delivery' && (github.event_name == 'push' || github.actor == 'smartcarconnectapp')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 86939b67703c1d01cf90cfbb1cee72857e9c4654
+          ref: cd36c858a8c91d8917747897a4d29cbd015181f1
           path: source
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -180,39 +180,34 @@ jobs:
         run: |
           npm ci
           node ../delivery/scripts/a09-catalog-deliver-dev.mjs isolated
-      - name: Rehearse exact A09 backoffice migration with restricted owner
+      - uses: actions/checkout@v4
         if: github.event_name == 'push'
-        working-directory: source
-        run: node ../delivery/scripts/a09-backoffice-deliver-dev.mjs isolated
-      - name: Qualify actual backoffice HTTP and PostgreSQL driver on disposable database
+        with:
+          ref: 86939b67703c1d01cf90cfbb1cee72857e9c4654
+          path: backoffice-baseline
+          persist-credentials: false
+      - name: Recreate accepted M15 backoffice baseline
         if: github.event_name == 'push'
-        working-directory: source
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
+        working-directory: backoffice-baseline
         run: |
-          set -euo pipefail
-          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
-          psql_ci -c "ALTER ROLE scc_app_login LOGIN PASSWORD 'isolated-a09-driver';"
-          trap 'psql_ci -c "ALTER ROLE scc_app_login LOGIN PASSWORD NULL;"' EXIT
-          psql_ci <<'SQL'
-          INSERT INTO auth.users(id) VALUES('00000000-0000-4000-8000-000000000093');
-          INSERT INTO auth.sessions(id,user_id) VALUES('10000000-0000-4000-8000-000000000093','00000000-0000-4000-8000-000000000093');
-          SQL
-          npm ci --prefix apps/api
-          npm run build --prefix apps/api
-          node ../delivery/scripts/a09-backoffice-driver.mjs
+          npm ci
+          node ../delivery/scripts/a09-backoffice-deliver-dev.mjs isolated
+      - name: Rehearse M16 as actual restricted migration owner
+        if: github.event_name == 'push'
+        working-directory: source
+        run: node ../delivery/scripts/a10-saved-deliver-dev.mjs isolated
       - name: Qualify bounded GitHub transport and actual exact source read
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          node delivery/scripts/a09-backoffice-github-read.mjs --self-test
-          node delivery/scripts/a09-backoffice-github-read.mjs --isolated-source
-      - name: Verify exact A09 delivery rehearsal before hosted effect
+          node delivery/scripts/a10-saved-github-read.mjs --self-test
+          node delivery/scripts/a10-saved-github-read.mjs --isolated-source
+      - name: Verify exact A10 delivery rehearsal before hosted effect
         if: github.event_name == 'workflow_dispatch' && github.actor == 'smartcarconnectapp'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node delivery/scripts/a09-backoffice-github-read.mjs --rehearsal
+        run: node delivery/scripts/a10-saved-github-read.mjs --rehearsal
       - name: Owner-dispatched exact DEV migration
         if: github.event_name == 'workflow_dispatch' && github.actor == 'smartcarconnectapp'
         working-directory: source
@@ -220,4 +215,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SCC_DEV_ADMIN_URL: ${{ secrets.SCC_DEV_ADMIN_URL }}
           SCC_DEV_CA_PEM: ${{ secrets.SCC_DEV_CA_PEM }}
-        run: node ../delivery/scripts/a09-backoffice-deliver-dev.mjs hosted
+        run: node ../delivery/scripts/a10-saved-deliver-dev.mjs hosted

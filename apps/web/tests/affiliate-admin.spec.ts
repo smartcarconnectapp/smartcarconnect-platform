@@ -76,3 +76,28 @@ test('A11 pinned missing-link task switches safely and submits only the selected
  expect(submitted.taskKey).toBe(second.taskKey);expect(submitted.providerUrl).toBe('https://s.shopee.co.th/fixture_right');expect(submitted.confirmed).toBe(true);
  await expect(form).toHaveCount(0);
 });
+
+
+test('A12 care analytics hides metrics without authorization or sufficient evidence',async({page})=>{
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['custom:line'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'workspace-fixture',providers:['custom:line']}}));
+ await page.route('**/api/admin/team',r=>r.fulfill({json:{status:'ready',role:'OWNER',members:[]}}));
+ await page.route('**/api/catalog/curated',r=>r.fulfill({json:{status:'ready',items:[],categories:[],truncated:false}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+
+ let availability='DISABLED';await page.route('**/api/admin/care-analytics',r=>r.fulfill({json:{status:'ready',availability,metrics:null,uptake:null}}));
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated',session_id:'10000000-0000-4000-8000-000000000001'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'custom:line'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+
+ await page.goto('/admin');await page.getByRole('button',{name:'ผลลัพธ์การดูแลรถ'}).click();
+ const panel=page.getByRole('region',{name:'ผลลัพธ์การดูแลรถ'});
+ await expect(panel.getByText(/ยังไม่เปิดการวิเคราะห์ผลลัพธ์จากข้อมูลลูกค้า/)).toBeVisible();
+ availability='INSUFFICIENT';await panel.getByRole('button',{name:'โหลดรายงานใหม่'}).click();
+ await expect(panel.getByText(/ข้อมูลไม่เพียงพอสำหรับรายงานรวม/)).toBeVisible();
+ await expect(panel.getByText(/ยังไม่มีหลักฐาน Provider ที่รับรอง/)).toBeVisible();
+ await expect(panel.getByText('0%')).toHaveCount(0);
+});

@@ -246,3 +246,4 @@ jobs:
           node apps/api/tests/maintenance-driver-integration.mjs
           node apps/api/tests/a11-central-driver-integration.mjs
           node apps/api/tests/a12-analytics-driver-integration.mjs
+          node apps/api/tests/a12-care-driver-integration.mjs

@@ -111,4 +111,85 @@ DO $acl$ DECLARE r text;BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated','s
  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN EXECUTE format('REVOKE ALL ON FUNCTION scc.personal_analytics(uuid,uuid,uuid,jsonb) FROM %I',r);END IF;
 END LOOP;END $acl$;
 GRANT EXECUTE ON FUNCTION scc.personal_analytics(uuid,uuid,uuid,jsonb) TO scc_app_login;
+-- A12 aggregate only. No event writer, no grant of consent or release.
+-- Fixed previous Bangkok calendar month of detection, no filter/dimension drilldown.
+CREATE FUNCTION scc.a12_care_analytics(p_subject uuid,p_session uuid,p_payload jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
+DECLARE u uuid; cutoff timestamptz:=statement_timestamp(); lo timestamptz; hi timestamptz; answer jsonb;
+BEGIN
+ IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
+ SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE' FOR SHARE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
+ PERFORM 1 FROM scc."PlatformOperator" WHERE "userId"=u AND "authorityKind"='OWNER' AND status='ACTIVE' AND "revokedAt" IS NULL AND "activatedAt"<=cutoff FOR SHARE;
+ IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
+ IF p_payload IS DISTINCT FROM '{"action":"list"}'::jsonb THEN RETURN jsonb_build_object('status','invalid');END IF;
+ -- Reuse existing owner-controlled DEV release lookup without modifying A11.
+ -- Release requires separately authorized privacy review; actual consent must also be present.
+ IF NOT scc.a11_release_current('A12_CARE_ANALYTICS') THEN
+  RETURN jsonb_build_object('status','ready','availability','DISABLED','metrics',NULL,'uptake',NULL);
+ END IF;
+ hi:=date_trunc('month',cutoff AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok';
+ lo:=((hi AT TIME ZONE 'Asia/Bangkok')-interval '1 month') AT TIME ZONE 'Asia/Bangkok';
+ WITH cohort AS MATERIALIZED (
+ SELECT o.*,g."createdById" owner_id,
+  (o."triggerState"='DUE' AND o."actualDueAt" IS NOT NULL AND o."actualDueAt"<=cutoff AND o."observationWindowEndsAt" IS NOT NULL AND o."observationWindowEndsAt"<=cutoff) mature
+ FROM scc."CareOpportunity" o JOIN scc."VehicleOwnershipPeriod" p ON (p.id,p."vehicleId")=(o."periodId",o."vehicleId")
+ JOIN scc."Garage" g ON g.id=p."garageId" AND g.kind='PERSONAL'
+ JOIN scc."Vehicle" v ON v.id=p."vehicleId" AND v."garageId"=g.id AND v.status='ACTIVE'
+ JOIN scc."AppUser" a ON a.id=g."createdById" AND a.status='ACTIVE'
+ JOIN scc."GarageMembership" gm ON gm."garageId"=g.id AND gm."userId"=a.id AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL
+ WHERE p."endedAt" IS NULL AND o.eligibility='ELIGIBLE' AND o."detectedAt">=lo AND o."detectedAt"<hi AND o."detectedAt">=p."startedAt"
+ AND EXISTS(SELECT 1 FROM scc."Consent" c WHERE c."userId"=a.id AND c.purpose='A12_CARE_ANALYTICS' AND c."policyVersion"='A12_CARE_ANALYTICS_V1' AND c."grantedAt"<=o."detectedAt" AND c."revokedAt" IS NULL
+  AND NOT EXISTS(SELECT 1 FROM scc."Consent" newer WHERE newer."userId"=c."userId" AND newer.purpose=c.purpose AND newer."grantedAt">=c."grantedAt" AND newer.id<>c.id AND newer."revokedAt" IS NOT NULL))
+ ), exposures AS MATERIALIZED (
+ SELECT e.id,e."opportunityId",e."presentedAt" FROM scc."RecommendationExposure" e JOIN cohort c ON c.id=e."opportunityId"
+ WHERE e."presentedAt">=c."detectedAt" AND e."presentedAt"<=coalesce(c."observationWindowEndsAt",hi) AND e."presentedAt"<cutoff AND e."recordedAt"<=cutoff
+ ), leaf AS MATERIALIZED (
+ SELECT r.* FROM scc."CareOutcome" r JOIN cohort c ON c.id=r."opportunityId" AND c.mature
+ WHERE r."observedAt"<=cutoff AND NOT EXISTS(SELECT 1 FROM scc."CareOutcome" n WHERE n."supersedesOutcomeId"=r.id AND n."observedAt"<=cutoff)
+ ), valid AS (
+ SELECT l.*,c.owner_id,
+ CASE WHEN l.source='USER_REPORT' AND l.state='REPORTED' AND l.attribution IN ('USER_REPORTED','OUTSIDE_PLATFORM') THEN 'REPORTED'
+ WHEN l.source='SERVICE_RECORD' AND l.state='CONFIRMED' AND l."evidenceKey" IS NOT NULL AND l.kind IN ('SERVICE_COMPLETION','CARE_COMPLETION')
+  AND EXISTS(SELECT 1 FROM scc."ServiceRecord" s WHERE s.id=l."serviceRecordId" AND s.status='ACTIVE' AND s."performedAt"=l."occurredAt")
+  AND NOT EXISTS(SELECT 1 FROM scc."CareOutcome" other WHERE other."serviceRecordId"=l."serviceRecordId" AND other."opportunityId"<>l."opportunityId") THEN 'RECORDED'
+ ELSE 'UNKNOWN' END classification
+ FROM leaf l JOIN cohort c ON c.id=l."opportunityId"
+ WHERE l.kind IN ('SERVICE_COMPLETION','CARE_COMPLETION')
+ AND l."occurredAt">=c."actualDueAt" AND l."occurredAt"<=c."observationWindowEndsAt"
+ -- Conflicting or parallel terminal records cannot be counted as an established outcome.
+ AND (SELECT count(*) FROM leaf q WHERE q."opportunityId"=l."opportunityId")=1
+ ), flags AS (
+ SELECT c.id,c.owner_id,c.mature,
+ EXISTS(SELECT 1 FROM exposures e WHERE e."opportunityId"=c.id) exposed,
+ EXISTS(SELECT 1 FROM exposures e JOIN scc."RecommendationEngagementEvent" j ON j."exposureId"=e.id AND j."opportunityId"=c.id
+ WHERE e."opportunityId"=c.id AND j.kind='CLICK' AND j."occurredAt">=e."presentedAt" AND j."occurredAt"<=coalesce(c."observationWindowEndsAt",hi) AND j."recordedAt"<=cutoff) clicked,
+ coalesce((SELECT classification FROM valid l WHERE l."opportunityId"=c.id),'UNKNOWN') classification
+ FROM cohort c
+ ), agg AS (
+ SELECT count(*) n,count(DISTINCT owner_id) people,count(*) FILTER(WHERE mature) matured,count(*) FILTER(WHERE exposed) exposure,
+ count(*) FILTER(WHERE clicked) clicks,count(*) FILTER(WHERE mature AND classification='RECORDED') recorded,
+ count(*) FILTER(WHERE mature AND classification='REPORTED') reported,count(*) FILTER(WHERE mature AND classification='UNKNOWN') unknown,
+ count(DISTINCT owner_id) FILTER(WHERE mature) mature_people,count(DISTINCT owner_id) FILTER(WHERE NOT mature) immature_people,
+ count(DISTINCT owner_id) FILTER(WHERE exposed) exposed_people,count(DISTINCT owner_id) FILTER(WHERE NOT exposed) unexposed_people,
+ count(DISTINCT owner_id) FILTER(WHERE clicked) clicked_people,count(DISTINCT owner_id) FILTER(WHERE exposed AND NOT clicked) not_clicked_people,
+ count(DISTINCT owner_id) FILTER(WHERE mature AND classification='RECORDED') recorded_people,
+ count(DISTINCT owner_id) FILTER(WHERE mature AND classification='REPORTED') reported_people,
+ count(DISTINCT owner_id) FILTER(WHERE mature AND classification='UNKNOWN') unknown_people
+ FROM flags
+ )
+ SELECT CASE WHEN people<5 OR EXISTS(SELECT 1 FROM unnest(ARRAY[mature_people,immature_people,exposed_people,unexposed_people,clicked_people,not_clicked_people,recorded_people,reported_people,unknown_people]) v WHERE v BETWEEN 1 AND 4)
+ THEN jsonb_build_object('status','ready','availability','INSUFFICIENT','period',to_char(lo AT TIME ZONE 'Asia/Bangkok','YYYY-MM'),'metrics',NULL,'uptake',NULL)
+ ELSE jsonb_build_object('status','ready','availability','AVAILABLE','period',to_char(lo AT TIME ZONE 'Asia/Bangkok','YYYY-MM'),
+ 'metrics',jsonb_build_object('eligible',n,'mature',matured,'exposed',exposure,'clicked',clicks,'recordedCare',recorded,'reportedCare',reported,'unknownCare',unknown,
+ 'coveragePercent',round(100.0*exposure/nullif(n,0),2)::text,
+ 'completionPercent',round(100.0*(recorded+reported)/nullif(matured,0),2)::text),
+ 'uptake',NULL) END INTO answer FROM agg;
+ RETURN answer;
+END $fn$;
+REVOKE ALL ON FUNCTION scc.a12_care_analytics(uuid,uuid,jsonb) FROM PUBLIC;
+DO $acl$ DECLARE r text;BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime'] LOOP
+ IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN EXECUTE format('REVOKE ALL ON FUNCTION scc.a12_care_analytics(uuid,uuid,jsonb) FROM %I',r);END IF;
+END LOOP;END $acl$;
+GRANT EXECUTE ON FUNCTION scc.a12_care_analytics(uuid,uuid,jsonb) TO scc_app_login;
 COMMIT;

@@ -1,0 +1,26 @@
+name: A14 isolated OCR dependency resolution
+on:
+  push:
+    branches: [a14/odometer-ocr]
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve exact OCR dependency lock
+        working-directory: apps/web
+        run: |
+          cp package-lock.json /tmp/a14-original-lock.json
+          npm install --package-lock-only --ignore-scripts --no-fund --no-audit
+          node --input-type=module -e 'import fs from "node:fs";import crypto from "node:crypto";const old=JSON.parse(fs.readFileSync("/tmp/a14-original-lock.json","utf8")),next=JSON.parse(fs.readFileSync("package-lock.json","utf8"));const updates=Object.fromEntries(Object.entries(next.packages).filter(([k,v])=>JSON.stringify(old.packages[k])!==JSON.stringify(v)));const deleted=Object.keys(old.packages).filter(k=>!(k in next.packages));console.log("A14_LOCK_DELTA="+JSON.stringify({updates,deleted,order:Object.keys(next.packages),header:Object.fromEntries(Object.entries(next).filter(([k])=>k!=="packages")),sha256:crypto.createHash("sha256").update(JSON.stringify(next,null,2)+"\n").digest("hex")}));'
+          npm ci --no-fund
+          npm audit --audit-level=high
+          npm run build

@@ -99,7 +99,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    {edit?.id===i.id?<form className="space-y-2" onSubmit={e=>{e.preventDefault();void call({action:'edit',id:i.id,expectedRevision:edit.revision,title:edit.title??'',category:edit.category??'',scope:edit.scope});}}>
     <label className="block text-sm">ชื่อสินค้า (ไม่บังคับ)<input className={control} maxLength={160} value={edit.title??''} onChange={e=>setEdit({...edit,title:e.target.value})}/></label>
     <label className="block text-sm">หมวดหมู่ (ไม่บังคับ)<input className={control} maxLength={60} value={edit.category??''} onChange={e=>setEdit({...edit,category:e.target.value})}/></label>
-    <label className="block text-sm">พื้นที่<select className={control} value={edit.scope} onChange={e=>setEdit({...edit,scope:e.target.value as Scope})}><option value="VEHICLE">เกี่ยวกับรถ</option><option value="PERSONAL">สินค้าส่วนตัว</option></select></label>
+    <label className="block text-sm">พื้นที่<select aria-label="พื้นที่" className={control} value={edit.scope} onChange={e=>setEdit({...edit,scope:e.target.value as Scope})}><option value="VEHICLE">เกี่ยวกับรถ</option><option value="PERSONAL">สินค้าส่วนตัว</option></select></label>
     <Button disabled={blocked}>บันทึกการแก้ไข</Button> <Button type="button" disabled={blocked} onClick={()=>setEdit(null)}>ยกเลิก</Button>
    </form>:<div className="flex flex-wrap gap-2">
     <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} onClick={e=>{if(blocked){e.preventDefault();return;}void call({action:'click',id:i.id,requestId:crypto.randomUUID()});}} className="inline-flex items-center rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground">ซื้อซ้ำ</a>

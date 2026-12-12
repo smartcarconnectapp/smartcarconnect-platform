@@ -172,3 +172,43 @@ test('clipboard capture from home: explicit destination, cancel, private retry a
  await scopes.getByRole('button',{name:'สินค้าส่วนตัว',exact:true}).click();await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveAttribute('href',link);
  expect(await reads()).toBe(7);
 });
+
+
+test('A11 deliberate reorder resolves latest central destination with visible original choice',async({page,context})=>{
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'saved-fixture',providers:['google']}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000101',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+
+ const item={id:'a1100000-0000-4000-8000-000000000111',url:'https://shopee.co.th/product/123/456',title:'Synthetic recurring product',category:null,scope:'VEHICLE',revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:0,lastPurchase:null,affiliateAvailable:false};
+ const central='https://s.shopee.co.th/fixture_reorder';
+ let eligible=true;let requests:any[]=[];
+ await context.route('https://shopee.co.th/**',r=>r.fulfill({body:'original fixture'}));
+ await context.route('https://s.shopee.co.th/**',r=>r.fulfill({body:'affiliate fixture'}));
+ await page.route('**/api/saved-products',async r=>{
+  const p=r.request().postDataJSON();requests.push(p);
+  const result:any={status:'ready',items:[item]};
+  if(p.action==='click'){item.clickCount++;result.reorder={originalUrl:item.url,effectiveUrl:eligible&&!p.preferOriginal?central:item.url,source:eligible&&!p.preferOriginal?'AFFILIATE':'ORIGINAL',disclosure:eligible&&!p.preferOriginal?'fixture disclosure':null};}
+  await r.fulfill({json:result});
+ });
+ await page.goto('/');
+ await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ const reorder=page.getByRole('link',{name:'ซื้อซ้ำ',exact:true});
+ await expect(reorder).toHaveAttribute('href',item.url);
+ await expect(page.getByText(/ปุ่มซื้อซ้ำอาจเปิดผ่านลิงก์ Affiliate/)).toBeVisible();
+ const open=async(link:any,expected:string)=>{
+  const event=context.waitForEvent('page');await link.click();const popup=await event;await popup.waitForURL(expected);await popup.close();
+ };
+ await open(reorder,central);
+ expect(requests.filter(p=>p.action==='click').at(-1).preferOriginal).toBe(false);
+ await open(page.getByRole('link',{name:'เปิดลิงก์ต้นฉบับ',exact:true}),item.url);
+ expect(requests.filter(p=>p.action==='click').at(-1).preferOriginal).toBe(true);
+ eligible=false;await open(reorder,item.url);
+ await expect(page.getByText(/ยืนยันซื้อ 0 ครั้ง/)).toBeVisible();
+});

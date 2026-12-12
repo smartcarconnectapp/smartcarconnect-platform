@@ -676,6 +676,8 @@ model EvidenceSource {
   maintenanceRuleViaEvidence MaintenanceRule[] @relation("MaintenanceRule_evidenceId")
   productViaPartEvidence Product[] @relation("Product_partEvidenceId")
   curatedProducts Product[] @relation("Product_curationEvidenceId")
+  affiliateAccountAuthorization AffiliateAccount[] @relation("AffiliateAccount_authorizationEvidenceId")
+  affiliateLinkEvidence AffiliateLink[] @relation("AffiliateLink_linkEvidenceId")
   sellerEvidenceViaEvidence SellerEvidence[] @relation("SellerEvidence_evidenceId")
   recommendationViaEvidence Recommendation[] @relation("Recommendation_evidenceId")
   catalogReviewViaEvidence CatalogReview[] @relation("CatalogReview_evidenceId")
@@ -1402,6 +1404,11 @@ model AffiliateAccount {
   externalAccountRef String
   status CatalogStatus @default(DRAFT)
   channelAuthorizationStatus VerificationStatus @default(UNVERIFIED)
+  channelRef String?
+  authorizationPolicyVersion String?
+  authorizationEvidenceId String? @db.Uuid
+  authorizationExpiresAt DateTime? @db.Timestamptz(3)
+  authorizationEvidence EvidenceSource? @relation("AffiliateAccount_authorizationEvidenceId", fields: [authorizationEvidenceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   marketplace Marketplace @relation("AffiliateAccount_marketplaceId", fields: [marketplaceId], references: [id], onDelete: Restrict)
@@ -1422,6 +1429,11 @@ model AffiliateLink {
   marketplaceId String @db.Uuid
   offerId String @db.Uuid
   shortUrl String
+  channelRef String?
+  linkPolicyVersion String?
+  linkEvidenceId String? @db.Uuid
+  linkExpiresAt DateTime? @db.Timestamptz(3)
+  linkEvidence EvidenceSource? @relation("AffiliateLink_linkEvidenceId", fields: [linkEvidenceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   opaqueTrackingCode String @unique
   status CatalogStatus @default(DRAFT)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
@@ -2888,6 +2900,13 @@ model SavedProduct {
   id String @id @default(uuid()) @db.Uuid
   userId String @db.Uuid
   originalUrl String
+  matchMarketplace String?
+  matchSellerId String?
+  matchItemId String?
+  matchVariantId String?
+  matchPolicyVersion String?
+  matchProofDigest String?
+  matchExpiresAt DateTime? @db.Timestamptz(3)
   title String?
   category String?
   scope String @default("VEHICLE")

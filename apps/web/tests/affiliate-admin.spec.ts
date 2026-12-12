@@ -30,3 +30,49 @@ test('owner affiliate management links to provider reports, prevents redundant d
  await panel.getByLabel('ค้นหาลิงก์ส่วนกลาง').fill('Blue');await expect(panel.getByText('แสดง 1 จาก 1 รายการที่โหลด')).toBeVisible();
  expect(actions).toEqual(['list']);
 });
+
+
+test('A11 pinned missing-link task switches safely and submits only the selected product',async({page})=>{
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['custom:line'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'workspace-fixture',providers:['custom:line']}}));
+ await page.route('**/api/admin/team',r=>r.fulfill({json:{status:'ready',role:'OWNER',members:[]}}));
+ await page.route('**/api/catalog/curated',r=>r.fulfill({json:{status:'ready',items:[],categories:[],truncated:false}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+
+ const first={taskKey:'a'.repeat(64),accountId:'account-1',channelRef:'fixture-channel',sellerId:'123',itemId:'456',variantId:'789',listingUrl:'https://shopee.co.th/product/123/456',status:'MISSING'};
+ const second={...first,taskKey:'b'.repeat(64),itemId:'457',listingUrl:'https://shopee.co.th/product/123/457'};
+ let tasks=[first,second];let submitted:any=null;
+ await page.route('**/api/admin/affiliate',r=>{
+  const p=r.request().postDataJSON();
+  if(p.action==='taskDraft'){submitted=p;tasks=tasks.map(t=>t.taskKey===p.taskKey?{...t,status:'UNDER_REVIEW'}:t);}
+  return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'ACTIVE',channelAuthorizationStatus:'VERIFIED'}],offers:[],links:[],observations:[],activationEnabled:false,payoutEnabled:false,queueEnabled:true,missingCount:tasks.filter(t=>t.status==='MISSING').length,tasks}});
+ });
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated',session_id:'10000000-0000-4000-8000-000000000001'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'custom:line'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+
+ await page.goto('/admin');await page.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
+ const queue=page.getByRole('region',{name:'รายการรอสร้าง Affiliate Link'});
+ await expect(queue.getByRole('heading',{name:'รอสร้าง Affiliate Link 2'})).toBeVisible();
+ await queue.getByRole('button',{name:'จัดการสินค้า 456'}).click();
+ const form=queue.getByRole('form',{name:'สร้างลิงก์สำหรับรายการที่เลือก'});
+ await expect(form.getByRole('link',{name:'สร้างลิงก์ใน Shopee Portal'})).toHaveAttribute('target','_blank');
+ await expect(form.getByRole('link',{name:'ตรวจสินค้าต้นทาง'})).toHaveAttribute('href',first.listingUrl);
+ await form.getByLabel('วาง Affiliate Link ที่สร้างแล้ว').fill('https://s.shopee.co.th/fixture_wrong');
+ await queue.getByRole('button',{name:'จัดการสินค้า 457'}).click();
+ await expect(form.getByLabel('วาง Affiliate Link ที่สร้างแล้ว')).toHaveValue('');
+ await expect(form.getByRole('link',{name:'ตรวจสินค้าต้นทาง'})).toHaveAttribute('href',second.listingUrl);
+ await form.getByLabel('ชื่อสินค้าจากหน้าร้าน').fill('Synthetic product');
+ await form.getByLabel('ชื่อร้านค้าจากหน้าร้าน').fill('Synthetic store');
+ await form.getByLabel('วาง Affiliate Link ที่สร้างแล้ว').fill('https://s.shopee.co.th/fixture_right');
+ const save=form.getByRole('button',{name:'บันทึก Affiliate Link สำหรับรายการนี้'});
+ await expect(save).toBeDisabled();
+ await form.getByRole('checkbox').check();await save.click();
+ await expect(queue.getByRole('heading',{name:'รอสร้าง Affiliate Link 1'})).toBeVisible();
+ await expect(queue.getByText(/รอตรวจสอบลิงก์/)).toBeVisible();
+ expect(submitted.taskKey).toBe(second.taskKey);expect(submitted.providerUrl).toBe('https://s.shopee.co.th/fixture_right');expect(submitted.confirmed).toBe(true);
+ await expect(form).toHaveCount(0);
+});

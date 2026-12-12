@@ -78,7 +78,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   {compact&&<p className="text-xs text-muted-foreground">คัดลอกลิงก์จากแอป Shopee หรือ Lazada แล้วกดบันทึกไว้ในสินค้าเกี่ยวกับรถ</p>}
   {!compact&&<>
   <div><h1 className="text-xl font-bold">สินค้าที่บันทึก</h1><p className="text-sm text-muted-foreground">เก็บลิงก์ของคุณไว้ซื้อซ้ำ ไม่ใช่การรับรองสินค้าโดย SmartCarConnect</p></div>
-  <div className="grid grid-cols-2 gap-2"><Button disabled={blocked||!!edit} aria-pressed={scope==='VEHICLE'} onClick={()=>setScope('VEHICLE')}>เกี่ยวกับรถ</Button><Button disabled={blocked||!!edit} aria-pressed={scope==='PERSONAL'} onClick={()=>setScope('PERSONAL')} className="bg-surface text-action-ink ring-1 ring-border">สินค้าส่วนตัว</Button></div>
+  <div role="group" aria-label="พื้นที่จัดเก็บสินค้า" className="grid grid-cols-2 gap-2">{(['VEHICLE','PERSONAL'] as const).map(value=><Button key={value} type="button" disabled={blocked||!!edit} aria-pressed={scope===value} onClick={()=>setScope(value)} className={scope===value?'bg-primary text-primary-foreground hover:bg-primary':'bg-surface text-action-ink ring-1 ring-border hover:bg-surface'}>{value==='VEHICLE'?'เกี่ยวกับรถ':'สินค้าส่วนตัว'}</Button>)}</div>
   </>}
   {(!compact||manual)&&<form className="space-y-2 rounded-2xl border border-border bg-surface p-4" onSubmit={e=>{e.preventDefault();if(!blocked)void call({action:'save',requestId:crypto.randomUUID(),url:url.trim(),scope:compact?'VEHICLE':scope});}}>
    <label className="block text-sm font-medium">วางลิงก์สินค้า<input className={control} required value={url} maxLength={2000} inputMode="url" placeholder="https://shopee.co.th/..." onChange={e=>setUrl(e.target.value)} disabled={blocked}/></label>
@@ -99,7 +99,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    {edit?.id===i.id?<form className="space-y-2" onSubmit={e=>{e.preventDefault();void call({action:'edit',id:i.id,expectedRevision:edit.revision,title:edit.title??'',category:edit.category??'',scope:edit.scope});}}>
     <label className="block text-sm">ชื่อสินค้า (ไม่บังคับ)<input className={control} maxLength={160} value={edit.title??''} onChange={e=>setEdit({...edit,title:e.target.value})}/></label>
     <label className="block text-sm">หมวดหมู่ (ไม่บังคับ)<input className={control} maxLength={60} value={edit.category??''} onChange={e=>setEdit({...edit,category:e.target.value})}/></label>
-    <label className="block text-sm">พื้นที่<select className={control} value={edit.scope} onChange={e=>setEdit({...edit,scope:e.target.value as Scope})}><option value="VEHICLE">เกี่ยวกับรถ</option><option value="PERSONAL">สินค้าส่วนตัว</option></select></label>
+    <label className="block text-sm">พื้นที่<select aria-label="พื้นที่" className={control} value={edit.scope} onChange={e=>setEdit({...edit,scope:e.target.value as Scope})}><option value="VEHICLE">เกี่ยวกับรถ</option><option value="PERSONAL">สินค้าส่วนตัว</option></select></label>
     <Button disabled={blocked}>บันทึกการแก้ไข</Button> <Button type="button" disabled={blocked} onClick={()=>setEdit(null)}>ยกเลิก</Button>
    </form>:<div className="flex flex-wrap gap-2">
     <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} onClick={e=>{if(blocked){e.preventDefault();return;}void call({action:'click',id:i.id,requestId:crypto.randomUUID()});}} className="inline-flex items-center rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground">ซื้อซ้ำ</a>

@@ -18,6 +18,7 @@ test('saved products: share fragment, minimal save, original link and separate p
    expect(p.requestId).toBe(firstRequest);
   }
   if(p.action==='confirmPurchase'){rows[0].purchaseCount++;rows[0].lastPurchase='2026-12-12T00:00:00Z';}
+  if(p.action==='edit'){expect(p.id).toBe(rows[0].id);expect(p.expectedRevision).toBe(rows[0].revision);Object.assign(rows[0],{title:p.title,category:p.category,scope:p.scope,revision:rows[0].revision+1});}
   await r.fulfill({json:{status:'ready',items:rows}});
  });
  const link='https://shopee.co.th/product/123/456';
@@ -34,10 +35,35 @@ test('saved products: share fragment, minimal save, original link and separate p
  await expect(page.getByText(/ยืนยันซื้อ 0 ครั้ง/)).toBeVisible();
  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'ซื้อแล้ว',exact:true}).click();
  await expect(page.getByText(/ยืนยันซื้อ 1 ครั้ง/)).toBeVisible();
- await page.getByRole('button',{name:'สินค้าส่วนตัว',exact:true}).click();
+ const scopes=page.getByRole('group',{name:'พื้นที่จัดเก็บสินค้า'}),vehicle=scopes.getByRole('button',{name:'เกี่ยวกับรถ',exact:true}),personal=scopes.getByRole('button',{name:'สินค้าส่วนตัว',exact:true});
+ const assertScope=async(active:typeof vehicle,inactive:typeof vehicle)=>{
+  await expect(active).toHaveAttribute('aria-pressed','true');
+  await expect(inactive).toHaveAttribute('aria-pressed','false');
+  await expect(active).toHaveCSS('background-color','rgb(25, 195, 154)');
+  await expect(inactive).toHaveCSS('background-color','rgb(255, 255, 255)');
+ };
+ await assertScope(vehicle,personal);
+ await personal.click();await assertScope(personal,vehicle);
  await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveCount(0);
- await page.getByRole('button',{name:'เกี่ยวกับรถ',exact:true}).click();
+ await vehicle.click();await assertScope(vehicle,personal);
  await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveCount(1);
+ // Move the existing item without duplicating it; visible scope and actual style must agree.
+ await page.getByRole('button',{name:'แก้ไข',exact:true}).click();
+ await page.getByLabel('ชื่อสินค้า (ไม่บังคับ)').fill('ไฟฉายทดสอบ');
+ await page.getByLabel('หมวดหมู่ (ไม่บังคับ)').fill('อุปกรณ์ทั่วไป');
+ await page.getByLabel('พื้นที่',{exact:true}).selectOption('PERSONAL');
+ await page.getByRole('button',{name:'บันทึกการแก้ไข'}).click();
+ await expect(page.getByText('แก้ไขแล้ว',{exact:true})).toBeVisible();
+ await assertScope(vehicle,personal);
+ await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveCount(0);
+ await personal.click();await assertScope(personal,vehicle);
+ await expect(page.getByRole('heading',{name:'ไฟฉายทดสอบ'})).toBeVisible();
+ await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveAttribute('href',link);
+ await page.getByLabel('ค้นหาสินค้าที่บันทึก').fill('ไม่ตรง');
+ await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveCount(0);
+ await page.getByLabel('ค้นหาสินค้าที่บันทึก').fill('ไฟฉาย');
+ await expect(page.getByRole('heading',{name:'ไฟฉายทดสอบ'})).toBeVisible();
+ expect(rows).toHaveLength(1);
  const m=await (await page.request.get('/manifest.webmanifest')).json();expect(m.share_target.method).toBe('POST');
 });
 

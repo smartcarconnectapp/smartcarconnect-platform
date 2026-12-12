@@ -46,7 +46,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    }
    setItems(d.items);clearPending();
    if(payload.action==='save'){setScope(payload.scope as Scope);setSelectedCategory(null);setUrl('');setManual(false);setChoosing(false);onShareConsumed?.();setMessage('บันทึกแล้ว');}
-   if(payload.action==='edit'){setSelectedCategory(null);setEdit(null);setMessage('แก้ไขแล้ว');}
+   if(payload.action==='edit'){const moved=payload.scope!==scope;setScope(payload.scope as Scope);setSelectedCategory(null);if(moved)setQuery('');setEdit(null);setMessage(moved?'ย้ายสินค้าไปยัง'+(payload.scope==='PERSONAL'?'สินค้าส่วนตัว':'เกี่ยวกับรถ')+'แล้ว':'แก้ไขแล้ว');}
    if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
    if(payload.action==='confirmPurchase')setMessage('บันทึกการยืนยันซื้อแล้ว');
    return true;
@@ -128,7 +128,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   {message&&<p role="status" className="rounded-xl bg-accent p-3 text-sm">{message}</p>}
   {pending&&<div className="space-y-2"><Button disabled={busy} onClick={()=>void call(pending)}>ลองคำขอเดิม</Button><Button disabled={busy} onClick={()=>{void call({action:'list'});}}>ตรวจรายการล่าสุด</Button></div>}
   {!compact&&<>
-  <div className="flex gap-2"><input className={control} aria-label="ค้นหาสินค้าที่บันทึก" placeholder="ค้นหาชื่อ หมวด หรือ URL" value={query} onChange={e=>setQuery(e.target.value)}/><Button disabled={blocked} onClick={()=>void call({action:'list'})}>โหลดใหม่</Button></div>
+  <div className="flex gap-2"><input className={control} aria-label="ค้นหาสินค้าที่บันทึก" disabled={!!edit||blocked} placeholder="ค้นหาชื่อ หมวด หรือ URL" value={query} onChange={e=>setQuery(e.target.value)}/><Button disabled={blocked} onClick={()=>void call({action:'list'})}>โหลดใหม่</Button></div>
   {scope==='PERSONAL'&&<div className="min-w-0 max-w-full space-y-1">
    <div role="group" aria-label="กรองหมวดหมู่สินค้าส่วนตัว" className="flex min-w-0 max-w-full gap-2 overflow-x-auto pb-2">
     {[{key:null as string|null,label:'ทั้งหมด',count:scoped.length},...categories.map(([key,g])=>({key,...g}))].map(g=><Button key={g.key===null?'all':'category:'+g.key} type="button" disabled={blocked||!!edit} aria-pressed={activeCategory===g.key} onClick={()=>setSelectedCategory(g.key)} className={'shrink-0 max-w-full '+(activeCategory===g.key?'bg-primary text-primary-foreground hover:bg-primary':'bg-surface text-action-ink ring-1 ring-inset ring-border hover:bg-surface')}><span className="truncate">{g.label}</span><span>{g.count}</span></Button>)}
@@ -141,15 +141,19 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    <p className="text-xs text-muted-foreground">{i.category||'ยังไม่จัดหมวด'} · เปิดซื้อซ้ำ {i.clickCount} ครั้ง · ยืนยันซื้อ {i.purchaseCount} ครั้ง</p>
    {i.lastPurchase&&<p className="text-xs">ยืนยันซื้อล่าสุด {new Date(i.lastPurchase).toLocaleDateString('th-TH',{timeZone:'Asia/Bangkok'})}</p>}
    {edit?.id===i.id?<form className="space-y-2" onSubmit={e=>{e.preventDefault();void call({action:'edit',id:i.id,expectedRevision:edit.revision,title:edit.title??'',category:edit.category??'',scope:edit.scope});}}>
-    <label className="block text-sm">ชื่อสินค้า (ไม่บังคับ)<input className={control} maxLength={160} value={edit.title??''} onChange={e=>setEdit({...edit,title:e.target.value})}/></label>
-    <label className="block text-sm">หมวดหมู่ (ไม่บังคับ)<input className={control} maxLength={60} value={edit.category??''} onChange={e=>setEdit({...edit,category:e.target.value})} placeholder="เลือกหรือพิมพ์หมวดหมู่เอง"/></label>
-    {edit.scope==='PERSONAL'&&<label className="block text-sm">เลือกหมวดหมู่ที่แนะนำ<select className={control} aria-label="เลือกหมวดหมู่ที่แนะนำ" value="" onChange={e=>{if(e.target.value)setEdit({...edit,category:e.target.value});}}><option value="">เลือกหมวดหมู่ หรือพิมพ์เองด้านบน</option>{[...suggestions.values()].map(label=><option key={categoryKey(label)} value={label}>{label}</option>)}</select></label>}
-    <label className="block text-sm">พื้นที่<select aria-label="พื้นที่" className={control} value={edit.scope} onChange={e=>setEdit({...edit,scope:e.target.value as Scope})}><option value="VEHICLE">เกี่ยวกับรถ</option><option value="PERSONAL">สินค้าส่วนตัว</option></select></label>
+    <div role="group" aria-label="เปลี่ยนประเภทสินค้า" className="space-y-2">
+     <p className="text-sm font-semibold">ประเภทสินค้า</p>
+     <div className="grid grid-cols-2 gap-2">{(['VEHICLE','PERSONAL'] as const).map(value=><Button key={value} type="button" disabled={blocked} aria-pressed={edit.scope===value} onClick={()=>setEdit({...edit,scope:value})} className={edit.scope===value?'bg-primary text-primary-foreground hover:bg-primary':'bg-surface text-action-ink ring-1 ring-border hover:bg-surface'}>{value==='VEHICLE'?'เกี่ยวกับรถ':'สินค้าส่วนตัว'}</Button>)}</div>
+     <p className="text-xs text-muted-foreground">{edit.scope!==i.scope?'สินค้าจะย้ายเมื่อกดบันทึก โดยเก็บลิงก์และประวัติเดิมไว้':'เลือกประเภทใหม่ได้หากบันทึกผิด'}</p>
+    </div>
+    <label className="block text-sm">ชื่อสินค้า (ไม่บังคับ)<input disabled={blocked} className={control} maxLength={160} value={edit.title??''} onChange={e=>setEdit({...edit,title:e.target.value})}/></label>
+    <label className="block text-sm">หมวดหมู่ (ไม่บังคับ)<input disabled={blocked} className={control} maxLength={60} value={edit.category??''} onChange={e=>setEdit({...edit,category:e.target.value})} placeholder="เลือกหรือพิมพ์หมวดหมู่เอง"/></label>
+    {edit.scope==='PERSONAL'&&<label className="block text-sm">เลือกหมวดหมู่ที่แนะนำ<select disabled={blocked} className={control} aria-label="เลือกหมวดหมู่ที่แนะนำ" value="" onChange={e=>{if(e.target.value)setEdit({...edit,category:e.target.value});}}><option value="">เลือกหมวดหมู่ หรือพิมพ์เองด้านบน</option>{[...suggestions.values()].map(label=><option key={categoryKey(label)} value={label}>{label}</option>)}</select></label>}
     <Button disabled={blocked}>บันทึกการแก้ไข</Button> <Button type="button" disabled={blocked} onClick={()=>setEdit(null)}>ยกเลิก</Button>
    </form>:<div className="flex flex-wrap gap-2">
     <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} onClick={e=>{if(blocked){e.preventDefault();return;}void call({action:'click',id:i.id,requestId:crypto.randomUUID()});}} className="inline-flex items-center rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground">ซื้อซ้ำ</a>
     <Button disabled={blocked||!!edit} onClick={()=>{if(window.confirm('ยืนยันว่าซื้อสินค้านี้แล้วจริงหรือไม่?'))void call({action:'confirmPurchase',id:i.id,requestId:crypto.randomUUID()});}}>ซื้อแล้ว</Button>
-    <Button disabled={blocked||!!edit} onClick={()=>setEdit(i)}>แก้ไข</Button>
+    <Button disabled={blocked||!!edit} onClick={()=>setEdit(i)}>แก้ไข / ย้ายหมวด</Button>
     <Button disabled={blocked||!!edit} onClick={()=>{if(window.confirm('ลบรายการนี้และประวัติซื้อซ้ำส่วนตัวหรือไม่?'))void call({action:'remove',id:i.id,expectedRevision:i.revision});}}>ลบ</Button>
    </div>}
   </article>)}

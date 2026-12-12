@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {readSevenSegment,readLcdRegion} from '../src/seven-segment';
+import {readSevenSegment,readLcdRegion,readLcdWithEdgeRecovery} from '../src/seven-segment';
 test('actual local OCR suggests odometer; explicit review and canonical save only',async({page})=>{
  test.setTimeout(160000);
   await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
@@ -65,7 +65,7 @@ test('actual local OCR suggests odometer; explicit review and canonical save onl
  await page.mouse.move(b.x+b.width*350/380,b.y+b.height*220/240,{steps:8});await page.mouse.up();
  await page.getByRole('button',{name:'อ่านเฉพาะกรอบที่เลือก'}).click();
  await expect(page.getByLabel('เลขไมล์ที่ตรวจสอบแล้ว')).toHaveValue('907012',{timeout:65000});
- await expect(page.getByText(/Local seven-segment v2/)).toBeVisible();
+ await expect(page.getByText(/Local seven-segment v3/)).toBeVisible();
  expect(writes).toEqual([]);await expect(page.getByLabel('เลขไมล์ (กม.)')).toHaveValue('');
  await page.getByLabel('เลขไมล์ที่ตรวจสอบแล้ว').fill('435086');
  await page.getByRole('button',{name:'ใช้เลขไมล์นี้ในแบบฟอร์ม'}).click();
@@ -104,4 +104,19 @@ test('LCD border trimming tolerates a reasonable loose crop without guessing dig
   expect(readLcdRegion(g,w,h)).toBeNull();
  }
  expect(readLcdRegion(new Uint8Array(200*50).fill(170),200,50)).toBeNull();
+});
+
+test('one-sided LCD bezel recovery retains full digits and rejects detached decimal marks',()=>{
+ const patterns=['1111110','0110000','1101101','1111001','0110011','1011011','1011111','1110000','1111111','1111011'];
+ const segs=[[7,2,31,8],[32,5,38,29],[32,36,38,60],[7,57,31,63],[0,36,6,60],[0,5,6,29],[7,29,31,35]];
+ for(const text of ['907012','204689','314159'])for(const side of ['top','bottom']){
+  const w=text.length*49+12,h=96,g=new Uint8Array(w*h).fill(170),offset=side==='top'?22:5;
+  for(let y=0;y<h;y++)if(side==='top'?y<17:y>=78)g.fill(24,y*w,(y+1)*w);
+  for(let i=0;i<text.length;i++)for(let j=0;j<7;j++)if(patterns[Number(text[i])][j]==='1'){const[l,t,r,b]=segs[j];for(let y=t+offset;y<=b+offset;y++)for(let x=l+6+i*49;x<=r+6+i*49;x++)g[y*w+x]=35;}
+  expect(readLcdRegion(g,w,h)).toBeNull();
+  expect(readLcdWithEdgeRecovery(g,w,h)).toBe(text);
+  for(let y=offset+58;y<offset+63;y++)for(let x=48;x<52;x++)g[y*w+x]=35;
+  expect(readLcdWithEdgeRecovery(g,w,h)).toBeNull();
+ }
+ expect(readLcdWithEdgeRecovery(new Uint8Array(200*50).fill(170),200,50)).toBeNull();
 });

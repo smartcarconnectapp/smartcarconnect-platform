@@ -25,7 +25,7 @@ function isJpeg(b:Buffer){
  return false;
 }
 function parsedImage(v:unknown):Buffer|null{
- if(typeof v!=='string'||v.length>699052||!/^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(v))return null;
+ if(typeof v!=='string'||v.length>699052||v.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(v))return null;
  const b=Buffer.from(v,'base64');return b.toString('base64')===v&&isJpeg(b)?b:null;
 }
 function safe(r:EvidenceResult):EvidenceResponse{

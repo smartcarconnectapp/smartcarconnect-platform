@@ -63,3 +63,16 @@ ALTER FUNCTION scc.personal_maintenance(uuid,uuid,uuid,jsonb) OWNER TO scc_migra
 ALTER TABLE scc."SavedProduct" OWNER TO scc_migration_login;
 ALTER TABLE scc."SavedProductEvent" OWNER TO scc_migration_login;
 ALTER FUNCTION scc.personal_saved_products(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+
+-- A10 seller/offer uses existing canonical commercial tables and restricted migration owner.
+ALTER TABLE scc."Marketplace" OWNER TO scc_migration_login;
+ALTER TABLE scc."Seller" OWNER TO scc_migration_login;
+ALTER TABLE scc."SellerEvidence" OWNER TO scc_migration_login;
+ALTER TABLE scc."Offer" OWNER TO scc_migration_login;
+ALTER TABLE scc."CatalogReview" OWNER TO scc_migration_login;
+ALTER TABLE scc."FeatureRelease" OWNER TO scc_migration_login;
+ALTER TABLE scc."Product" OWNER TO scc_migration_login;
+ALTER TABLE scc."PlatformOperator" OWNER TO scc_migration_login;
+ALTER TABLE scc."AuditEvent" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a10_offer_digest(uuid,int,uuid,text,text,text,timestamptz) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a10_catalog_offers(uuid,uuid,jsonb) OWNER TO scc_migration_login;

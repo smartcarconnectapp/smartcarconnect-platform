@@ -3,6 +3,7 @@ import {Button} from './components/ui/button';
 import {Package,UsersRound,ShieldCheck} from 'lucide-react';
 import {useNavigationGuard,NavigationContext} from './navigation';
 import {CuratedCatalog} from './curated-catalog';
+import {SellerOffers} from './seller-offers';
 import type {GarageAccess} from './identity';
 export type Role='OWNER'|'ADMIN'|'STAFF';
 type Member={accountId:string;role:'ADMIN'|'STAFF';assignmentId:string;active:boolean};
@@ -24,7 +25,7 @@ export function AdminEntryShortcut({access}:{access:GarageAccess}){
  return <section className="rounded-xl border border-border bg-surface p-4"><h2 className="font-semibold">จัดการแพลตฟอร์ม</h2><Button onClick={()=>{if(canLeave())window.location.assign('/admin');}}>เข้าสู่ระบบหลังบ้าน</Button></section>;
 }
 export function AdminWorkspace({access}:{access:GarageAccess}){
- const [data,setData]=useState<Team|null>(null),[phase,setPhase]=useState<'loading'|'denied'|'error'|'ready'>('loading'),[tab,setTab]=useState<'catalog'|'team'>('catalog'),[account,setAccount]=useState(''),[role,setRole]=useState<'ADMIN'|'STAFF'>('STAFF'),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[reload,setReload]=useState(0);
+ const [data,setData]=useState<Team|null>(null),[phase,setPhase]=useState<'loading'|'denied'|'error'|'ready'>('loading'),[tab,setTab]=useState<'catalog'|'team'|'offers'>('catalog'),[account,setAccount]=useState(''),[role,setRole]=useState<'ADMIN'|'STAFF'>('STAFF'),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[reload,setReload]=useState(0);
  const [diagnostic,setDiagnostic]=useState('');
  const pendingKey='scc-a09-team-pending:'+access.accountId;
  const [pending,setPending]=useState<Record<string,unknown>|null>(()=>{try{return JSON.parse(sessionStorage.getItem(pendingKey)??'null');}catch{return null;}});
@@ -45,8 +46,9 @@ export function AdminWorkspace({access}:{access:GarageAccess}){
  <nav aria-label="เมนูหลังบ้าน" className="grid grid-cols-2 gap-2 lg:grid-cols-1">
  <Button aria-current={tab==='catalog'?'page':undefined} className={'admin-nav '+(tab==='catalog'?'admin-nav-active':'admin-nav-inactive')} onClick={()=>{if(!pending&&!busy&&canLeave())setTab('catalog');}} disabled={!!pending||busy}><Package size={19} className="shrink-0"/>คลังสินค้าคัดสรร</Button>
  {data.role==='OWNER'&&<Button aria-current={tab==='team'?'page':undefined} className={'admin-nav '+(tab==='team'?'admin-nav-active':'admin-nav-inactive')} disabled={!!pending||busy} onClick={()=>{if(canLeave())setTab('team');}}><UsersRound size={19} className="shrink-0"/>จัดการทีมงาน</Button>}
+ {data.role==='OWNER'&&<Button aria-current={tab==='offers'?'page':undefined} className={'admin-nav '+(tab==='offers'?'admin-nav-active':'admin-nav-inactive')} disabled={!!pending||busy} onClick={()=>{if(canLeave())setTab('offers');}}>ร้านค้าและรายการจำหน่าย</Button>}
  </nav></aside>
- <div className="min-w-0"> {tab==='catalog'||data.role!=='OWNER'?<CuratedCatalog access={access} role={data.role}/>:<section aria-label="จัดการทีมงาน" className="admin-panel space-y-4"><div><p className="text-xs font-medium text-action-ink">สิทธิ์และการเข้าถึง</p><h2 className="mt-1 text-xl font-bold">จัดการทีมงาน</h2><p className="mt-2 text-sm text-muted-foreground">เพิ่มบัญชีที่เข้าสู่ระบบแล้วด้วย Account ID ที่เจ้าตัวส่งให้คุณ ไม่ต้องเปิดเผยรหัสผ่าน</p></div><div className="grid grid-cols-2 gap-3"><div className="rounded-xl border border-border p-3"><p className="text-xs text-muted-foreground">Admin ที่ใช้งาน</p><p className="text-2xl font-bold">{data.members.filter(m=>m.active&&m.role==='ADMIN').length}</p></div><div className="rounded-xl border border-border p-3"><p className="text-xs text-muted-foreground">พนักงานที่ใช้งาน</p><p className="text-2xl font-bold">{data.members.filter(m=>m.active&&m.role==='STAFF').length}</p></div></div>
+ <div className="min-w-0"> {tab==='catalog'||data.role!=='OWNER'?<CuratedCatalog access={access} role={data.role}/>:tab==='offers'?<SellerOffers access={access}/>:<section aria-label="จัดการทีมงาน" className="admin-panel space-y-4"><div><p className="text-xs font-medium text-action-ink">สิทธิ์และการเข้าถึง</p><h2 className="mt-1 text-xl font-bold">จัดการทีมงาน</h2><p className="mt-2 text-sm text-muted-foreground">เพิ่มบัญชีที่เข้าสู่ระบบแล้วด้วย Account ID ที่เจ้าตัวส่งให้คุณ ไม่ต้องเปิดเผยรหัสผ่าน</p></div><div className="grid grid-cols-2 gap-3"><div className="rounded-xl border border-border p-3"><p className="text-xs text-muted-foreground">Admin ที่ใช้งาน</p><p className="text-2xl font-bold">{data.members.filter(m=>m.active&&m.role==='ADMIN').length}</p></div><div className="rounded-xl border border-border p-3"><p className="text-xs text-muted-foreground">พนักงานที่ใช้งาน</p><p className="text-2xl font-bold">{data.members.filter(m=>m.active&&m.role==='STAFF').length}</p></div></div>
  {notice&&<p role="status">{notice}</p>}
  {pending?<Button disabled={busy} onClick={()=>void mutate(pending)}>ลองอีกครั้งด้วยคำขอเดิม</Button>:<form className="grid gap-3 rounded-xl border border-border bg-background p-3 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();if(window.confirm('ให้สิทธิ์ '+roleName[role]+' กับบัญชี '+account+' หรือไม่?'))void mutate({action:'grant',requestId:crypto.randomUUID(),accountId:account.trim(),role});}}>
  <label className="block text-sm">Account ID พนักงาน<input required className="admin-input mt-1" value={account} onChange={e=>setAccount(e.target.value)} /></label>

@@ -279,3 +279,52 @@ test('unified login discovers roles, offers choice, preserves personal session a
  unavailable=true;await page.reload();await expect(selector.getByText('ยังตรวจสอบสิทธิ์เพิ่มเติมไม่ได้')).toBeVisible();await expect(selector.getByRole('button',{name:/เข้าสู่ระบบหลังบ้าน/})).toHaveCount(0);
  await selector.getByRole('button',{name:'ดูแลรถส่วนตัว'}).click();await expect(selector).toHaveCount(0);
 });
+
+test('profile displays admitted account and switch signs out locally then requests Google account chooser',async({page})=>{
+ const origin='https://dlgqnjsyseshrsetdvte.supabase.co';
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:origin,publishableKey:'sb_publishable_fixture_only',providers:['google'],manualLinking:true}}));
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'00000000-0000-4000-8000-00000007810f',providers:['google']}}));
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.route('**/api/family',r=>r.fulfill({json:{status:'ready',incoming:[],outgoing:[],shared:[]}}));
+ await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
+ await page.route(origin+'/**',r=>r.abort());
+ await page.route('https://lh3.googleusercontent.com/**',r=>r.fulfill({status:404,body:''}));
+ const logoutScopes:string[]=[];
+ await page.route(origin+'/auth/v1/logout**',async r=>{
+  logoutScopes.push(new URL(r.request().url()).searchParams.get('scope')??'');
+  await r.fulfill({status:204,body:'',headers:{'Access-Control-Allow-Origin':'*'}});
+ });
+ let authorization:URL|null=null;
+ await page.route(origin+'/auth/v1/authorize**',async r=>{
+  authorization=new URL(r.request().url());await r.fulfill({status:200,contentType:'text/html',body:'<h1>OAuth chooser fixture</h1>'});
+ });
+ await page.addInitScript(()=>{
+  if(sessionStorage.getItem('fixture-initialized'))return;
+  sessionStorage.setItem('fixture-initialized','1');
+  const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,email:'recipient@example.test',aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{full_name:'Family Recipient',avatar_url:'https://lh3.googleusercontent.com/avatar-fixture'},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+ await page.goto('/');
+ await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
+ await expect(page.getByText('recipient@example.test')).toHaveCount(0);
+ await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
+ await expect(page.getByText('Family Recipient',{exact:true})).toBeVisible();
+ await expect(page.getByText('recipient@example.test',{exact:true})).toBeVisible();
+ await expect(page.getByText('รหัสสมาชิกลงท้าย 7810f')).toBeVisible();
+ await page.setViewportSize({width:360,height:780});
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await expect(page.getByRole('button',{name:'ออกจากระบบเฉพาะอุปกรณ์นี้'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'ออกจากระบบทุกอุปกรณ์'})).toBeVisible();
+ page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'สลับบัญชี'}).click();
+ expect(logoutScopes).toEqual([]);await expect(page.getByText('recipient@example.test')).toBeVisible();
+ page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'สลับบัญชี'}).click();
+ await expect(page.getByRole('button',{name:'เข้าสู่ระบบด้วย Google'})).toBeEnabled();
+ expect(logoutScopes).toEqual(['local']);
+ await expect(page.getByText('recipient@example.test')).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'ออกจากระบบทุกอุปกรณ์'})).toHaveCount(0);
+ await page.getByRole('button',{name:'เข้าสู่ระบบด้วย Google'}).click();
+ await expect.poll(()=>authorization?.searchParams.get('prompt')).toBe('select_account');
+ expect(authorization?.searchParams.get('provider')).toBe('google');
+});

@@ -40,3 +40,50 @@ test('saved products: share fragment, minimal save, original link and separate p
  await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveCount(1);
  const m=await (await page.request.get('/manifest.webmanifest')).json();expect(m.share_target.method).toBe('POST');
 });
+
+test('one tap clipboard capture from home: private, duplicate safe, denied and ambiguous fallback',async({page})=>{
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'saved-fixture',providers:['google']}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000101',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+
+ await page.addInitScript(()=>{
+  const fixture={reads:0,mode:'ok',value:'ชื่อสินค้า ข้อความส่วนตัว https://s.shopee.co.th/fixtureA'};
+  Object.defineProperty(window,'__clipboardFixture',{value:fixture});
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:async()=>{fixture.reads++;if(fixture.mode==='denied')throw new DOMException('Denied','NotAllowedError');return fixture.value;}}});
+ });
+ const link='https://s.shopee.co.th/fixtureA',rows:any[]=[],writes:any[]=[];
+ let uncertain=false;
+ await page.route('**/api/saved-products',async r=>{
+  const p=r.request().postDataJSON();
+  if(p.action==='save'){
+   writes.push(p);expect(Object.keys(p).sort()).toEqual(['action','requestId','scope','url']);expect(p.scope).toBe('VEHICLE');
+   if(!rows.some(i=>i.url===p.url))rows.push({id:p.requestId,url:p.url,title:null,category:null,scope:p.scope,revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:0,lastPurchase:null});
+   if(uncertain){uncertain=false;return r.fulfill({status:503,json:{error:'saved_products_unavailable'}});}
+  }
+  await r.fulfill({json:{status:'ready',items:rows}});
+ });
+ await page.goto('/');
+ const home=page.getByRole('region',{name:'บันทึกสินค้าด่วน'}),quick=home.getByRole('button',{name:'บันทึกสินค้าจากลิงก์ที่คัดลอก'});
+ await expect(quick).toBeEnabled();
+ const reads=()=>page.evaluate(()=>((window as any).__clipboardFixture).reads);
+ const change=(value:string,mode='ok')=>page.evaluate(({value,mode})=>Object.assign((window as any).__clipboardFixture,{value,mode}),{value,mode});
+ expect(await reads()).toBe(0);expect(writes).toHaveLength(0);
+ await quick.click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();
+ expect(await reads()).toBe(1);expect(writes[0].url).toBe(link);expect(rows).toHaveLength(1);
+ await quick.click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(rows).toHaveLength(1);
+ await change('ข้อความส่วนตัว https://evil.example/private');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);
+ await change(link+' https://s.lazada.co.th/another');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);
+ await change('do not read','denied');await quick.click();await expect(home.getByText(/อ่านลิงก์ที่คัดลอกไม่ได้/)).toBeVisible();expect(writes).toHaveLength(2);await expect(home.getByLabel('วางลิงก์สินค้า')).toBeVisible();
+ await home.getByLabel('วางลิงก์สินค้า').fill(link);await home.getByRole('button',{name:'บันทึกสินค้า',exact:true}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(rows).toHaveLength(1);
+ await change('https://s.lazada.co.th/fixtureB');uncertain=true;await quick.click();
+ await expect(home.getByRole('button',{name:'ลองคำขอเดิม'})).toBeVisible();const request=writes.at(-1).requestId;
+ await expect(quick).toBeDisabled();await home.getByRole('button',{name:'ลองคำขอเดิม'}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(writes.at(-1).requestId).toBe(request);expect(rows).toHaveLength(2);
+ await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveCount(2);expect(await reads()).toBe(6);
+});

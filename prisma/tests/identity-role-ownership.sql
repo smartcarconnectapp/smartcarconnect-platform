@@ -87,3 +87,11 @@ ALTER TABLE scc."LubricantRequirement" OWNER TO scc_migration_login;
 ALTER TABLE scc."LubricantSpecification" OWNER TO scc_migration_login;
 ALTER TABLE scc."PartLubricantSpecification" OWNER TO scc_migration_login;
 ALTER FUNCTION scc.personal_product_matches(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;
+
+-- A11 isolated parity with restricted native function/table owner.
+ALTER TABLE scc."AffiliateAccount" OWNER TO scc_migration_login;
+ALTER TABLE scc."AffiliateLink" OWNER TO scc_migration_login;
+ALTER TABLE scc."AffiliateOrder" OWNER TO scc_migration_login;
+ALTER TABLE scc."AffiliateOrderLine" OWNER TO scc_migration_login;
+ALTER TABLE scc."CommissionEvent" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a11_affiliate_admin(uuid,uuid,jsonb) OWNER TO scc_migration_login;

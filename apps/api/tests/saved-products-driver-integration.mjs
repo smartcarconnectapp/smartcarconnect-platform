@@ -18,6 +18,9 @@ try{
  for(const r of await Promise.all([post(saved,click),post(saved,click)])){assert.equal(r.status,200);const row=(await r.json()).items.find(i=>i.id===id);assert.equal(row.clickCount,1);assert.equal(row.purchaseCount,0);}
  const exported=await post(saved,{action:'export'});assert.equal(exported.status,200);assert.equal((await exported.json()).items.find(i=>i.id===id).events.length,1);
  assert.equal((await post(offers,{action:'list'})).status,403);
+ assert.equal((await post('/api/admin/affiliate',{action:'list'},'invalid')).status,401);
+ assert.equal((await post('/api/admin/affiliate',{action:'list'})).status,403);
+ assert.equal((await post('/api/admin/affiliate',{action:'draftAccount',requestId:'a1100000-0000-4000-8000-000000000010',externalAccountRef:'denied-fixture'},'other')).status,403);
  const pull=await post(offers,{action:'pull',vehicleId:'20000000-0000-4000-8000-000000000004',category:'ENGINE_OIL'});assert.equal(pull.status,200);const result=await pull.json();assert.equal(result.releaseReady,false);assert.deepEqual(result.items,[]);
  assert.equal((await post(offers,{action:'pull',vehicleId:'20000000-0000-4000-8000-000000000099',category:'ENGINE_OIL'})).status,403);
  const removed=await post(saved,{action:'remove',id,expectedRevision:1});assert.equal(removed.status,200);assert.equal((await removed.json()).items.some(i=>i.id===id),false);

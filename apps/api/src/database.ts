@@ -9,6 +9,7 @@ export type GarageResult={status:'ready';garageId:string|null;selectedVehicleId:
 export type UsageResult={status:'ready';vehicleId:string;periodId:string;odometer:unknown[];estimates:unknown[];energy:unknown[];latestActual:unknown;latestEstimate:unknown;metrics:unknown;replayed:boolean;historyLimit:number}|{status:'invalid'|'denied'|'unavailable'};
 export type ExpenseResult={status:'ready';vehicleId:string;periodId:string;period:string;scope:string;entries:unknown[];totals:unknown[];byCategory:unknown[];byVehicle:unknown[];categories:unknown[];count:number;truncated:boolean;replayed:boolean;cashPerKm:unknown;economicTco:null}|{status:'invalid'|'denied'|'unavailable'};
 export type BackofficeResult={status:'ready';role:'OWNER'|'ADMIN'|'STAFF';members:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
+export type AffiliateResult={status:'ready';accounts:unknown[];offers:unknown[];links:unknown[];observations:unknown[];activationEnabled:false;payoutEnabled:false}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export type SavedResult={status:'ready';items:unknown[]}|{status:'invalid'|'denied'|'conflict'|'limit'|'unavailable'};
 export type CuratedResult={status:'ready';items:unknown[];categories:unknown[];truncated:boolean}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export type ProductMatchResult={status:'ready';vehicleId:string;periodId:string;category:string;variantKnown:boolean;matches:unknown[];requirements:unknown[];truncated:boolean}|{status:'invalid'|'denied'|'unavailable'};
@@ -18,7 +19,7 @@ export type IdentifierResult={status:'ready';registration:string|null;vin:string
 export function createDatabase(env: NodeJS.ProcessEnv) {
   const codec=createVehicleIdentifierCodec(env.SCC_VEHICLE_IDENTIFIER_KEY_V1);
   const url=env.DATABASE_URL;
-  if (!url) return {health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),personalExpenses:async():Promise<ExpenseResult>=>({status:'unavailable'}),personalServices:async():Promise<ServiceResult>=>({status:'unavailable'}),personalMaintenance:async():Promise<MaintenanceResult>=>({status:'unavailable'}),productMatches:async():Promise<ProductMatchResult>=>({status:'unavailable'}),backoffice:async():Promise<BackofficeResult>=>({status:'unavailable'}),catalogOffers:async():Promise<SavedResult>=>({status:'unavailable'}),savedProducts:async():Promise<SavedResult>=>({status:'unavailable'}),curatedProducts:async():Promise<CuratedResult>=>({status:'unavailable'}),close:async()=>{}};
+  if (!url) return {health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),personalExpenses:async():Promise<ExpenseResult>=>({status:'unavailable'}),personalServices:async():Promise<ServiceResult>=>({status:'unavailable'}),personalMaintenance:async():Promise<MaintenanceResult>=>({status:'unavailable'}),productMatches:async():Promise<ProductMatchResult>=>({status:'unavailable'}),backoffice:async():Promise<BackofficeResult>=>({status:'unavailable'}),affiliateAdmin:async():Promise<AffiliateResult>=>({status:'unavailable'}),catalogOffers:async():Promise<SavedResult>=>({status:'unavailable'}),savedProducts:async():Promise<SavedResult>=>({status:'unavailable'}),curatedProducts:async():Promise<CuratedResult>=>({status:'unavailable'}),close:async()=>{}};
   const parsed=new URL(url);
   if (!['postgres:','postgresql:'].includes(parsed.protocol)) throw new Error('Invalid database protocol');
   if (env.SCC_ENV==='dev') {
@@ -79,6 +80,12 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     if(r?.status==='ready'&&['OWNER','ADMIN','STAFF'].includes(r.role)&&Array.isArray(r.members))return r as BackofficeResult;
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':r?.status==='conflict'?'conflict':'unavailable'};
    }catch(e){const code=e&&typeof e==='object'&&'code' in e&&typeof e.code==='string'&&/^[0-9A-Z]{5}$/.test(e.code)?e.code:'UNKNOWN';console.warn('A09 backoffice database failure code='+code);return {status:'unavailable'};}
+  },affiliateAdmin:async(subject:string,session:string,payload:unknown):Promise<AffiliateResult>=>{
+   try{const {rows}=await pool.query('SELECT scc.a11_affiliate_admin($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);
+    const r=rows[0]?.result;
+    if(r?.status==='ready'&&Array.isArray(r.accounts)&&Array.isArray(r.offers)&&Array.isArray(r.links)&&Array.isArray(r.observations)&&r.activationEnabled===false&&r.payoutEnabled===false)return r as AffiliateResult;
+    return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':r?.status==='conflict'?'conflict':'unavailable'};
+   }catch{return {status:'unavailable'};}
   },catalogOffers:async(subject:string,session:string,payload:unknown):Promise<SavedResult>=>{
    try{const {rows}=await pool.query('SELECT scc.a10_catalog_offers($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);
     const r=rows[0]?.result;

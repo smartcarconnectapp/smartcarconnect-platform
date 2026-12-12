@@ -16,7 +16,7 @@ const commonCategories=['ของใช้ในบ้าน','ของใช�
 const categoryKey=(category:string|null)=> (category??'').trim().normalize('NFC').toLocaleLowerCase('th-TH');
 export function SavedProducts({access,initialUrl='',shareError=false,onShareConsumed,compact=false}:{access:GarageAccess;initialUrl?:string;shareError?:boolean;onShareConsumed?:()=>void;compact?:boolean}){
  const [items,setItems]=useState<Item[]>([]),[scope,setScope]=useState<Scope>('VEHICLE'),[url,setUrl]=useState(initialUrl||(retained?.accountId===access.accountId&&retained.payload.action==='save'?String(retained.payload.url):'')),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(()=>retained?.accountId===access.accountId?retained.payload:null);
- const [reading,setReading]=useState(false),[manual,setManual]=useState(false);
+ const [reading,setReading]=useState(false),[manual,setManual]=useState(false),[choosing,setChoosing]=useState(false);
  const [selectedCategory,setSelectedCategory]=useState<string|null>(null);
  const {canLeave}=useContext(NavigationContext);
  const lock=useRef(false),clipboardLock=useRef(false),generation=useRef(0),controller=useRef<AbortController|null>(null),latest=useRef(access);
@@ -45,7 +45,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     const href=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=href;anchor.download='smartcarconnect-saved-products.json';anchor.click();setTimeout(()=>URL.revokeObjectURL(href),1000);setMessage('ส่งออกข้อมูลสินค้าส่วนตัวแล้ว');return true;
    }
    setItems(d.items);clearPending();
-   if(payload.action==='save'){setSelectedCategory(null);setUrl('');setManual(false);onShareConsumed?.();setMessage('บันทึกแล้ว');}
+   if(payload.action==='save'){setScope(payload.scope as Scope);setSelectedCategory(null);setUrl('');setManual(false);setChoosing(false);onShareConsumed?.();setMessage('บันทึกแล้ว');}
    if(payload.action==='edit'){setSelectedCategory(null);setEdit(null);setMessage('แก้ไขแล้ว');}
    if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
    if(payload.action==='confirmPurchase')setMessage('บันทึกการยืนยันซื้อแล้ว');
@@ -57,10 +57,9 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  useEffect(()=>{if(retained?.accountId===access.accountId)setMessage('มีคำขอก่อนหน้าที่ยังต้องตรวจผล');return()=>{generation.current++;controller.current?.abort();lock.current=false;clipboardLock.current=false;};},[access.accountId]);
  useEffect(()=>{if(!compact&&retained?.accountId!==access.accountId)void call({action:'list'});},[access.accountId,compact]);
  async function quickCapture(){
-  if(lock.current||clipboardLock.current||pending||edit||url.trim()||(compact&&!canLeave()))return;
+  if(lock.current||clipboardLock.current||pending||edit||choosing||url.trim()||(compact&&!canLeave()))return;
   clipboardLock.current=true;setReading(true);setMessage('');
   const n=generation.current;const currentAccount=access.accountId;
-  const captureScope=compact?'VEHICLE':scope;
   try{
    // Invoke the browser API directly in the trusted click handler, before any await.
    if(!navigator.clipboard?.readText)throw Error('unsupported');
@@ -68,9 +67,8 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    if(n!==generation.current||latest.current.accountId!==currentAccount)return;
    const productUrl=copiedProductUrl(copied);
    if(!productUrl){setManual(true);setMessage('ไม่พบลิงก์ Shopee หรือ Lazada เพียงรายการเดียว กรุณาวางลิงก์สินค้าที่ต้องการ');return;}
-   setScope(captureScope);
-   // Only the validated original URL leaves the device; no other clipboard text.
-   await call({action:'save',requestId:crypto.randomUUID(),url:productUrl,scope:captureScope});
+   // Keep the validated URL in transient memory until the user chooses its destination.
+   setUrl(productUrl);setManual(true);setChoosing(true);
   }catch{if(n===generation.current){setManual(true);setMessage('อ่านลิงก์ที่คัดลอกไม่ได้ กรุณาวางลิงก์ด้วยตนเอง');}}
   finally{clipboardLock.current=false;setReading(false);}
  }
@@ -87,17 +85,42 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  const visible=scoped.filter(i=>(activeCategory===null||categoryKey(i.category)===activeCategory)&&[i.title,i.category,i.url].some(x=>(x??'').toLocaleLowerCase('th-TH').includes(term)));
  const suggestions=new Map(commonCategories.map(label=>[categoryKey(label),label]));
  for(const i of items)if(i.scope==='PERSONAL'&&categoryKey(i.category))suggestions.set(categoryKey(i.category),i.category!.trim());
- const blocked=busy||reading||!!pending;
+ const unavailable=busy||reading||!!pending;
+ const blocked=unavailable||choosing;
+ function chooseDestination(){
+  if(blocked||edit||lock.current)return;
+  const original=url.trim();
+  if(copiedProductUrl(original)!==original){setMessage('ตรวจสอบลิงก์ Shopee หรือ Lazada ที่ต้องการบันทึก');return;}
+  setMessage('');setChoosing(true);
+ }
+ function saveTo(destination:Scope){
+  if(unavailable||lock.current||!choosing)return;
+  const original=url.trim();
+  if(copiedProductUrl(original)!==original){setChoosing(false);setMessage('ตรวจสอบลิงก์ Shopee หรือ Lazada ที่ต้องการบันทึก');return;}
+  setChoosing(false);setManual(true);
+  void call({action:'save',requestId:crypto.randomUUID(),url:original,scope:destination});
+ }
+ function cancelCapture(){
+  if(unavailable||lock.current)return;
+  setChoosing(false);setUrl('');setManual(false);setMessage('');onShareConsumed?.();
+ }
  return <section className={compact?'space-y-2 rounded-2xl border border-border bg-surface p-3':'space-y-4'} aria-label={compact?'บันทึกสินค้าด่วน':'สินค้าที่บันทึก'}>
   <Button type="button" className="w-full" disabled={blocked||!!edit||!!url.trim()} onClick={()=>void quickCapture()}><ClipboardPlus size={20}/>{reading?'กำลังอ่านลิงก์…':'บันทึกสินค้าจากลิงก์ที่คัดลอก'}</Button>
-  {compact&&<p className="text-xs text-muted-foreground">คัดลอกลิงก์จากแอป Shopee หรือ Lazada แล้วกดบันทึกไว้ในสินค้าเกี่ยวกับรถ</p>}
+  {compact&&<p className="text-xs text-muted-foreground">คัดลอกลิงก์จาก Shopee หรือ Lazada แล้วเลือกว่าจะเก็บไว้ที่ไหน</p>}
   {!compact&&<>
   <div><h1 className="text-xl font-bold">สินค้าที่บันทึก</h1><p className="text-sm text-muted-foreground">เก็บลิงก์ของคุณไว้ซื้อซ้ำ ไม่ใช่การรับรองสินค้าโดย SmartCarConnect</p></div>
   <div role="group" aria-label="พื้นที่จัดเก็บสินค้า" className="grid grid-cols-2 gap-2">{(['VEHICLE','PERSONAL'] as const).map(value=><Button key={value} type="button" disabled={blocked||!!edit} aria-pressed={scope===value} onClick={()=>{setScope(value);setSelectedCategory(null);}} className={scope===value?'bg-primary text-primary-foreground hover:bg-primary':'bg-surface text-action-ink ring-1 ring-border hover:bg-surface'}>{value==='VEHICLE'?'เกี่ยวกับรถ':'สินค้าส่วนตัว'}</Button>)}</div>
   </>}
-  {(!compact||manual)&&<form className="space-y-2 rounded-2xl border border-border bg-surface p-4" onSubmit={e=>{e.preventDefault();if(!blocked)void call({action:'save',requestId:crypto.randomUUID(),url:url.trim(),scope:compact?'VEHICLE':scope});}}>
+  {choosing&&<section role="group" aria-label="เลือกประเภทก่อนบันทึก" className="space-y-3 rounded-2xl border border-border bg-surface p-4">
+   <h2 className="font-semibold">คุณต้องการเก็บสินค้าไว้ที่ไหน?</h2>
+   <p className="break-all text-xs text-muted-foreground">{url}</p>
+   <Button type="button" className="w-full" disabled={unavailable} onClick={()=>saveTo('VEHICLE')}>เกี่ยวกับรถ</Button>
+   <Button type="button" className="w-full" disabled={unavailable} onClick={()=>saveTo('PERSONAL')}>สินค้าส่วนตัว</Button>
+   <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={unavailable} onClick={cancelCapture}>ยกเลิก</Button>
+  </section>}
+  {!choosing&&(!compact||manual||!!url)&&<form className="space-y-2 rounded-2xl border border-border bg-surface p-4" onSubmit={e=>{e.preventDefault();chooseDestination();}}>
    <label className="block text-sm font-medium">วางลิงก์สินค้า<input className={control} required value={url} maxLength={2000} inputMode="url" placeholder="https://shopee.co.th/..." onChange={e=>setUrl(e.target.value)} disabled={blocked}/></label>
-   <Button className="w-full" disabled={blocked||!url.trim()}>บันทึกสินค้า</Button>{url&&<Button type="button" disabled={blocked} onClick={()=>{setUrl('');onShareConsumed?.();}}>ล้างลิงก์</Button>}
+   <Button className="w-full" disabled={blocked||!!edit||!url.trim()}>บันทึกสินค้า</Button>{url&&<Button type="button" disabled={blocked} onClick={()=>{setUrl('');onShareConsumed?.();}}>ล้างลิงก์</Button>}
    <p className="text-xs text-muted-foreground">ไม่ต้องกรอกชื่อหรือหมวดหมู่ก่อนบันทึก</p>
   </form>}
   {compact&&manual&&!blocked&&!url.trim()&&<Button type="button" className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>setManual(false)}>ปิดช่องวางลิงก์</Button>}

@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
+import {readSevenSegment} from '../src/seven-segment';
 test('actual local OCR suggests odometer; explicit review and canonical save only',async({page})=>{
- test.setTimeout(100000);
+ test.setTimeout(160000);
   await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  // Isolated UI fixture: no real OAuth credentials or live account writes.
  await page.route('**/api/identity/config',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true})}));
@@ -46,6 +47,26 @@ test('actual local OCR suggests odometer; explicit review and canonical save onl
  await galleryChooser.setFiles({name:'synthetic-odometer.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')});
  await expect(page.getByLabel('เลขไมล์ที่ตรวจสอบแล้ว')).toHaveValue('435085',{timeout:65000});
  expect(writes).toEqual([]);await expect(page.getByLabel('เลขไมล์ (กม.)')).toHaveValue('');
+ // A separate synthetic dashboard-style fixture (no owner image). Test crop from the actual rendered preview.
+ const lcd=await page.evaluate(()=>{
+  const text='907012',c=document.createElement('canvas');c.width=380;c.height=240;const ctx=c.getContext('2d')!;
+  ctx.fillStyle='#060606';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='#aaaaaa';ctx.fillRect(30,130,310,74);
+  const segs=[[7,2,31,8],[32,5,38,29],[32,36,38,60],[7,57,31,63],[0,36,6,60],[0,5,6,29],[7,29,31,35]];
+  const patterns=['1111110','0110000','1101101','1111001','0110011','1011011','1011111','1110000','1111111','1111011'];
+  ctx.fillStyle='#232323';
+  for(let i=0;i<text.length;i++)for(let s=0;s<7;s++)if(patterns[Number(text[i])][s]==='1'){const [l,t,r,b]=segs[s];ctx.fillRect(38+i*49+l,135+t,r-l+1,b-t+1);}
+  return c.toDataURL('image/png').split(',')[1];
+ });
+ await file.setInputFiles({name:'synthetic-lcd.png',mimeType:'image/png',buffer:Buffer.from(lcd,'base64')});
+ await expect(page.getByRole('button',{name:'เลือกกรอบตัวเลข'})).toBeEnabled({timeout:65000});
+ await page.getByRole('button',{name:'เลือกกรอบตัวเลข'}).click();
+ const region=page.getByLabel('พื้นที่เลือกกรอบเลขไมล์');await region.scrollIntoViewIfNeeded();const b=await region.boundingBox();if(!b)throw Error('missing crop region');
+ await page.mouse.move(b.x+b.width*32/380,b.y+b.height*132/240);await page.mouse.down();
+ await page.mouse.move(b.x+b.width*338/380,b.y+b.height*202/240,{steps:8});await page.mouse.up();
+ await page.getByRole('button',{name:'อ่านเฉพาะกรอบที่เลือก'}).click();
+ await expect(page.getByLabel('เลขไมล์ที่ตรวจสอบแล้ว')).toHaveValue('907012',{timeout:65000});
+ await expect(page.getByText(/Local seven-segment v1/)).toBeVisible();
+ expect(writes).toEqual([]);await expect(page.getByLabel('เลขไมล์ (กม.)')).toHaveValue('');
  await page.getByLabel('เลขไมล์ที่ตรวจสอบแล้ว').fill('435086');
  await page.getByRole('button',{name:'ใช้เลขไมล์นี้ในแบบฟอร์ม'}).click();
  await expect(page.getByLabel('เลขไมล์ (กม.)')).toHaveValue('435086');expect(writes).toEqual([]);
@@ -54,4 +75,18 @@ test('actual local OCR suggests odometer; explicit review and canonical save onl
  await expect.poll(()=>writes.length).toBe(1);
  expect(writes[0]).toMatchObject({vehicleId,details:{action:'odometer',odometerKm:'435086',requestId:expect.any(String)}});
  expect(JSON.stringify(writes[0])).not.toContain('data:image');expect(external).toEqual([]);
+});
+
+test('seven-segment patterns recognize all digits and reject blank or ambiguous marks',()=>{
+ const patterns=['1111110','0110000','1101101','1111001','0110011','1011011','1011111','1110000','1111111','1111011'];
+ const segs=[[7,2,31,8],[32,5,38,29],[32,36,38,60],[7,57,31,63],[0,36,6,60],[0,5,6,29],[7,29,31,35]];
+ for(const text of ['123456789','907012','204689']){
+  const w=text.length*49+12,h=74,gray=new Uint8Array(w*h).fill(170);
+  for(let i=0;i<text.length;i++)for(let j=0;j<7;j++)if(patterns[Number(text[i])][j]==='1'){const [l,t,r,b]=segs[j];for(let y=t+5;y<=b+5;y++)for(let x=l+6+i*49;x<=r+6+i*49;x++)gray[y*w+x]=35;}
+  expect(readSevenSegment(gray,w,h)).toBe(text);
+  // A visible decimal mark is not silently removed.
+  for(let y=63;y<68;y++)for(let x=48;x<52;x++)gray[y*w+x]=35;
+  expect(readSevenSegment(gray,w,h)).toBeNull();
+ }
+ expect(readSevenSegment(new Uint8Array(200*50).fill(170),200,50)).toBeNull();
 });

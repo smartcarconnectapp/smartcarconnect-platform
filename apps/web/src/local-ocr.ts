@@ -1,6 +1,8 @@
+import {readSevenSegment} from './seven-segment';
 // Local transient OCR. No image or extracted text is sent to a remote OCR service.
 export const OCR_ENGINE='Tesseract.js 6.0.1 / core 6.1.2 / eng best_int';
-export type OdometerSuggestion={km:string|null;confidence:number|null;text:string};
+export type OdometerSuggestion={km:string|null;confidence:number|null;text:string;engine?:string};
+export type ImageCrop={x:number;y:number;w:number;h:number};
 const MAX_BYTES=10*1024*1024,MAX_PIXELS=24_000_000;
 function dimensions(b:Uint8Array):[number,number]{
  const d=new DataView(b.buffer,b.byteOffset,b.byteLength);
@@ -33,6 +35,30 @@ export async function prepareImage(file:File):Promise<HTMLCanvasElement>{
   const ctx=canvas.getContext('2d');if(!ctx)throw Error('อุปกรณ์นี้ไม่รองรับการอ่านภาพ');
   ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);return canvas;
  }finally{bitmap.close();}
+}
+export async function cropOdometerImage(blob:Blob,crop:ImageCrop):Promise<HTMLCanvasElement>{
+ const bitmap=await createImageBitmap(blob);
+ try{
+  const x=Math.max(0,Math.floor(crop.x*bitmap.width)),y=Math.max(0,Math.floor(crop.y*bitmap.height));
+  const w=Math.min(bitmap.width-x,Math.ceil(crop.w*bitmap.width)),h=Math.min(bitmap.height-y,Math.ceil(crop.h*bitmap.height));
+  if(w<16||h<16)throw Error('กรอบเล็กเกินไป กรุณาเลือกตัวเลขทั้งหมดอีกครั้ง');
+  const scale=Math.min(1,1600/w,600/h),canvas=document.createElement('canvas');
+  canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+  const ctx=canvas.getContext('2d');if(!ctx)throw Error('อุปกรณ์นี้ไม่รองรับการอ่านภาพ');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,x,y,w,h,0,0,canvas.width,canvas.height);
+  return canvas;
+ }finally{bitmap.close();}
+}
+export async function recognizeCroppedOdometer(canvas:HTMLCanvasElement,signal:AbortSignal,progress:(value:number)=>void):Promise<OdometerSuggestion>{
+ signal.throwIfAborted();
+ const ctx=canvas.getContext('2d');if(!ctx)throw Error('อุปกรณ์นี้ไม่รองรับการอ่านภาพ');
+ const rgba=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+ const gray=new Uint8Array(canvas.width*canvas.height);
+ for(let i=0;i<gray.length;i++)gray[i]=Math.round(.299*rgba[4*i]+.587*rgba[4*i+1]+.114*rgba[4*i+2]);
+ const digits=readSevenSegment(gray,canvas.width,canvas.height);
+ if(digits!==null)return {km:String(Number(digits)),confidence:null,text:digits,engine:'Local seven-segment v1'};
+ // Generic printed digits remain supported. Do not turn ambiguous segments into guessed values.
+ return recognizeOdometer(canvas,signal,progress);
 }
 export function suggestOdometer(text:string,confidence:number):OdometerSuggestion{
  const shown=text.trim().slice(0,300);

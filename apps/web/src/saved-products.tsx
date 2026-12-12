@@ -6,8 +6,8 @@ type Scope='VEHICLE'|'PERSONAL';
 type Item={id:string;url:string;title:string|null;category:string|null;scope:Scope;revision:number;createdAt:string;clickCount:number;purchaseCount:number;lastPurchase:string|null};
 type Payload=Record<string,unknown>;
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
-export function SavedProducts({access}:{access:GarageAccess}){
- const [items,setItems]=useState<Item[]>([]),[scope,setScope]=useState<Scope>('VEHICLE'),[url,setUrl]=useState(''),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[pending,setPending]=useState<Payload|null>(null);
+export function SavedProducts({access,initialUrl='',shareError=false,onShareConsumed}:{access:GarageAccess;initialUrl?:string;shareError?:boolean;onShareConsumed?:()=>void}){
+ const [items,setItems]=useState<Item[]>([]),[scope,setScope]=useState<Scope>('VEHICLE'),[url,setUrl]=useState(initialUrl),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(null);
  const lock=useRef(false),generation=useRef(0),controller=useRef<AbortController|null>(null);
  useNavigationGuard(busy||!!pending||!!edit||!!url.trim());
  async function call(payload:Payload){
@@ -26,7 +26,7 @@ export function SavedProducts({access}:{access:GarageAccess}){
    }
    if(d.status!=='ready'||!Array.isArray(d.items))throw Error('invalid response');
    setItems(d.items);setPending(null);
-   if(payload.action==='save'){setUrl('');setMessage('บันทึกแล้ว');}
+   if(payload.action==='save'){setUrl('');onShareConsumed?.();setMessage('บันทึกแล้ว');}
    if(payload.action==='edit'){setEdit(null);setMessage('แก้ไขแล้ว');}
    if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
    if(payload.action==='confirmPurchase')setMessage('บันทึกการยืนยันซื้อแล้ว');
@@ -34,7 +34,7 @@ export function SavedProducts({access}:{access:GarageAccess}){
   }catch{if(n===generation.current){setMessage(payload.action==='list'?'โหลดรายการไม่ได้ กรุณาลองใหม่':'ยังยืนยันผลไม่ได้ กรุณาลองคำขอเดิมหรือโหลดรายการเพื่อกระทบยอด');if(payload.action!=='list')setPending(payload);}return false;}
   finally{clearTimeout(timer);if(n===generation.current){lock.current=false;setBusy(false);}}
  }
- useEffect(()=>{void call({action:'list'});return()=>{generation.current++;controller.current?.abort();lock.current=false;};},[access.accountId,access.token]);
+ useEffect(()=>{void call({action:'list'});return()=>{generation.current++;controller.current?.abort();lock.current=false;};},[access.accountId]);
  const visible=items.filter(i=>i.scope===scope&&[i.title,i.category,i.url].some(x=>(x??'').toLowerCase().includes(query.toLowerCase())));
  const blocked=busy||!!pending;
  return <section className="space-y-4" aria-label="สินค้าที่บันทึก">
@@ -42,7 +42,7 @@ export function SavedProducts({access}:{access:GarageAccess}){
   <div className="grid grid-cols-2 gap-2"><Button disabled={blocked||!!edit} aria-pressed={scope==='VEHICLE'} onClick={()=>setScope('VEHICLE')}>เกี่ยวกับรถ</Button><Button disabled={blocked||!!edit} aria-pressed={scope==='PERSONAL'} onClick={()=>setScope('PERSONAL')} className="bg-surface text-action-ink ring-1 ring-border">สินค้าส่วนตัว</Button></div>
   <form className="space-y-2 rounded-2xl border border-border bg-surface p-4" onSubmit={e=>{e.preventDefault();if(!blocked)void call({action:'save',requestId:crypto.randomUUID(),url:url.trim(),scope});}}>
    <label className="block text-sm font-medium">วางลิงก์สินค้า<input className={control} required value={url} maxLength={2000} inputMode="url" placeholder="https://shopee.co.th/..." onChange={e=>setUrl(e.target.value)} disabled={blocked}/></label>
-   <Button className="w-full" disabled={blocked||!url.trim()}>บันทึกสินค้า</Button>
+   <Button className="w-full" disabled={blocked||!url.trim()}>บันทึกสินค้า</Button>{url&&<Button type="button" disabled={blocked} onClick={()=>{setUrl('');onShareConsumed?.();}}>ล้างลิงก์</Button>}
    <p className="text-xs text-muted-foreground">ไม่ต้องกรอกชื่อหรือหมวดหมู่ก่อนบันทึก</p>
   </form>
   {message&&<p role="status" className="rounded-xl bg-accent p-3 text-sm">{message}</p>}

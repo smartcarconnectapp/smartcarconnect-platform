@@ -37,8 +37,16 @@ try{
  await Promise.all([...Array.from({length:4},()=>record('/api/expenses/record',expense,'003')),record('/api/usage/record',{action:'fuel',requestId:'40000000-0000-4000-8000-000000000135',occurredAt:'2025-04-01T01:00:00Z',amount:'500',odometerKm:'1000'},'004')]);
  const totals=await record('/api/expenses/list',list);assert.equal(totals.entries.length,2);assert.equal(totals.totals[0].amount,'625.50');
  assert.equal((await record('/api/expenses/list',list,'003')).totals[0].amount,'625.50');
- await family({action:'revoke',inviteId:editorId});
+ const racing={...expense,requestId:'40000000-0000-4000-8000-000000000136',amount:'10.00'};
+ const write=fetch(base+'/api/expenses/record',{method:'POST',headers:{Authorization:'Bearer fixture-003','Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:racing})});
+ const [race]=await Promise.all([write,family({action:'revoke',inviteId:editorId})]);
+ assert.ok([200,403].includes(race.status),'concurrent revoke/write status '+race.status);
+ await race.json();
  await record('/api/expenses/record',expense,'003',403);
- assert.equal((await record('/api/expenses/list',list)).totals[0].amount,'625.50');
+ await record('/api/expenses/record',racing,'003',403);
+ const final=await record('/api/expenses/list',list);
+ assert.equal(final.totals[0].amount,race.status===200?'635.50':'625.50');
+ assert.equal(final.entries.filter(x=>x.id===racing.requestId).length,race.status===200?1:0);
+ await record('/api/maintenance/list',{action:'list'},'003',403);
  console.log('PASS A13 isolated HTTP family invitation, role isolation, concurrent canonical writers, retry and revocation');
 }finally{await new Promise(resolve=>api.close(resolve));await db.close();}

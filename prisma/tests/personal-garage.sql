@@ -120,6 +120,23 @@ BEGIN
  IF scc.a13_family(a,sa,invite)->>'status'<>'conflict' THEN RAISE EXCEPTION 'historical invite replay'; END IF;
 END $family_test$;
 RESET ROLE;
+-- Expiry uses an actually expired isolated grant, not a modified production clock.
+SET LOCAL ROLE scc_app_login;
+DO $expiry$
+DECLARE target uuid;
+BEGIN
+ target:=(scc.identity_admit('00000000-0000-4000-8000-000000000132','10000000-0000-4000-8000-000000000132')->>'accountId')::uuid;
+ IF scc.a13_family('00000000-0000-4000-8000-000000000131','10000000-0000-4000-8000-000000000131',jsonb_build_object('action','invite','vehicleId','20000000-0000-4000-8000-000000000131','recipientCode',target,'role','VIEWER','inviteId','30000000-0000-4000-8000-000000000136'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'expiry fixture grant'; END IF;
+END $expiry$;
+RESET ROLE;
+UPDATE scc."VehicleMembership" SET "shareExpiresAt"=clock_timestamp()-interval '1 second' WHERE "shareInviteId"='30000000-0000-4000-8000-000000000136';
+SET LOCAL ROLE scc_app_login;
+DO $expiry$
+DECLARE b uuid:='00000000-0000-4000-8000-000000000132';sb uuid:='10000000-0000-4000-8000-000000000132';v uuid:='20000000-0000-4000-8000-000000000131';
+BEGIN
+ IF scc.a13_family(b,sb,'{"action":"accept","inviteId":"30000000-0000-4000-8000-000000000136"}')->>'status' IS DISTINCT FROM 'conflict' OR scc.personal_usage(b,sb,v,'{"action":"list"}')->>'status' IS DISTINCT FROM 'denied' OR jsonb_array_length(scc.a13_family(b,sb,'{"action":"list"}')->'incoming') IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'expired grant admitted'; END IF;
+END $expiry$;
+RESET ROLE;
 DO $family_verify$
 BEGIN
  IF (SELECT count(*) FROM scc."Expense" WHERE id IN ('40000000-0000-4000-8000-000000000131','40000000-0000-4000-8000-000000000132') AND "recordedById"=(SELECT id FROM scc."AppUser" WHERE "authSubject"='00000000-0000-4000-8000-000000000132'))<>2 THEN RAISE EXCEPTION 'editor attribution'; END IF;

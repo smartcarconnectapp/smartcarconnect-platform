@@ -78,7 +78,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   {compact&&<p className="text-xs text-muted-foreground">คัดลอกลิงก์จากแอป Shopee หรือ Lazada แล้วกดบันทึกไว้ในสินค้าเกี่ยวกับรถ</p>}
   {!compact&&<>
   <div><h1 className="text-xl font-bold">สินค้าที่บันทึก</h1><p className="text-sm text-muted-foreground">เก็บลิงก์ของคุณไว้ซื้อซ้ำ ไม่ใช่การรับรองสินค้าโดย SmartCarConnect</p></div>
-  <div className="grid grid-cols-2 gap-2"><Button disabled={blocked||!!edit} aria-pressed={scope==='VEHICLE'} onClick={()=>setScope('VEHICLE')}>เกี่ยวกับรถ</Button><Button disabled={blocked||!!edit} aria-pressed={scope==='PERSONAL'} onClick={()=>setScope('PERSONAL')} className="bg-surface text-action-ink ring-1 ring-border">สินค้าส่วนตัว</Button></div>
+  <div role="group" aria-label="พื้นที่จัดเก็บสินค้า" className="grid grid-cols-2 gap-2">{(['VEHICLE','PERSONAL'] as const).map(value=><Button key={value} type="button" disabled={blocked||!!edit} aria-pressed={scope===value} onClick={()=>setScope(value)} className={scope===value?'bg-primary text-primary-foreground hover:bg-primary':'bg-surface text-action-ink ring-1 ring-border hover:bg-surface'}>{value==='VEHICLE'?'เกี่ยวกับรถ':'สินค้าส่วนตัว'}</Button>)}</div>
   </>}
   {(!compact||manual)&&<form className="space-y-2 rounded-2xl border border-border bg-surface p-4" onSubmit={e=>{e.preventDefault();if(!blocked)void call({action:'save',requestId:crypto.randomUUID(),url:url.trim(),scope:compact?'VEHICLE':scope});}}>
    <label className="block text-sm font-medium">วางลิงก์สินค้า<input className={control} required value={url} maxLength={2000} inputMode="url" placeholder="https://shopee.co.th/..." onChange={e=>setUrl(e.target.value)} disabled={blocked}/></label>

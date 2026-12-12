@@ -78,8 +78,8 @@ export function GaragePanel({access}:{access:GarageAccess}){
  const models=catalog.models.filter(m=>m.makeId===form?.details.makeId);
  const variants=catalog.variants.filter(v=>v.modelId===form?.details.modelId&&(!form?.details.modelYear||((v.yearFrom===null||Number(form.details.modelYear)>=v.yearFrom)&&(v.yearTo===null||Number(form.details.modelYear)<=v.yearTo))));
  const inputClass='w-full rounded-xl border border-border bg-surface px-3 py-3 text-sm text-foreground';
+ function renderOwnedCard(id:string){const v=snapshot?.vehicles.find(x=>x.id===id&&x.status==='ACTIVE');if(!v)return null;return <article key={v.id+':'+v.periodId}><button type="button" disabled={busy} aria-label={'เลือกรถ '+carTitle(v)} onClick={()=>void choose(v)} className="w-full rounded-2xl border border-border bg-surface px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2"><span className="flex min-w-0 items-center gap-2"><span role="heading" aria-level={2} className="min-w-0 flex-1 break-words text-base font-semibold sm:text-lg">{carTitle(v)}</span>{(v.modelYear||knownFuel(v))&&<span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{[v.modelYear,knownFuel(v)].filter(Boolean).join(' · ')}</span>}<ChevronRight className="shrink-0 text-action-ink" size={17}/></span><VehicleSummary access={access} vehicleId={v.id} periodId={v.periodId}/></button></article>;}
  return <section aria-label="โรงรถส่วนตัว" className="space-y-4">
-  {snapshot&&!selected&&!form&&!privateForm&&<div className="flex items-center justify-between gap-3"><h1 className="text-2xl font-bold">รถของฉัน</h1>{snapshot&&<Button disabled={busy} onClick={create}><Plus size={17}/> เพิ่มรถ</Button>}</div>}
   {selected&&!form&&!privateForm&&<div className="flex items-center gap-3"><button type="button" aria-label={work?'กลับเมนูรถ':'กลับรายการรถ'} onClick={back} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-action-ink"><ArrowLeft size={22}/></button><h1 className="min-w-0 break-words text-xl font-bold">{carTitle(selected)}</h1></div>}
   {message&&<p role="status" className="text-sm text-error">{message}</p>}
   {!snapshot&&<><p className="text-sm text-muted-foreground">{busy?'กำลังตรวจสอบโรงรถ':'ยังไม่สามารถโหลดโรงรถ'}</p><Button disabled={busy} onClick={()=>setRetry(v=>v+1)}>ตรวจสอบอีกครั้ง</Button></>}
@@ -99,9 +99,18 @@ export function GaragePanel({access}:{access:GarageAccess}){
    <Button className="w-full" type="submit" disabled={busy}>บันทึกข้อมูลรถ</Button><Button className="w-full bg-surface text-action-ink ring-1 ring-action-ink" type="button" disabled={busy} onClick={()=>setForm(null)}>ยกเลิก</Button>
   </form>}
   {snapshot&&!selected&&!form&&!privateForm&&<>
-   {!snapshot.vehicles.some(v=>v.status==='ACTIVE')&&<div className="rounded-2xl bg-accent p-5"><CarFront size={36} className="text-action-ink"/><h3 className="mt-2 font-semibold">ยังไม่มีรถในโรงรถ</h3><p className="text-sm text-muted-foreground">เพิ่มรถคันแรกเพื่อเริ่มดูแลรถของคุณ</p></div>}
-   {snapshot.vehicles.filter(v=>v.status==='ACTIVE').map(v=><article key={v.id+':'+v.periodId}><button type="button" disabled={busy} aria-label={'เลือกรถ '+carTitle(v)} onClick={()=>void choose(v)} className="w-full rounded-2xl border border-border bg-surface px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2"><span className="flex min-w-0 items-center gap-2"><span role="heading" aria-level={2} className="min-w-0 flex-1 break-words text-base font-semibold sm:text-lg">{carTitle(v)}</span>{(v.modelYear||knownFuel(v))&&<span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{[v.modelYear,knownFuel(v)].filter(Boolean).join(' · ')}</span>}<ChevronRight className="shrink-0 text-action-ink" size={17}/></span><VehicleSummary access={access} vehicleId={v.id} periodId={v.periodId}/></button></article>)}
-   <FamilyPanel access={access} owned={snapshot.vehicles.filter(v=>v.status==='ACTIVE').map(v=>({id:v.id,title:carTitle(v)}))}/>
+   <FamilyPanel access={access} owned={snapshot.vehicles.filter(v=>v.status==='ACTIVE').map(v=>({id:v.id,title:carTitle(v)}))}
+    renderPersonal={(familyIds,hasReceived,detailOpen)=>{
+     if(detailOpen)return null;
+     const personal=snapshot.vehicles.filter(v=>v.status==='ACTIVE'&&!familyIds.has(v.id));
+     const hasFamily=familyIds.size>0||hasReceived;
+     return <div className="space-y-4">
+      {(personal.length>0||!hasFamily)&&<div className="flex items-center justify-between gap-3"><h1 className="text-2xl font-bold">รถของฉัน</h1><Button disabled={busy} onClick={create}><Plus size={17}/> เพิ่มรถ</Button></div>}
+      {personal.length===0&&!hasFamily&&<div className="rounded-2xl bg-accent p-5"><CarFront size={36} className="text-action-ink"/><h3 className="mt-2 font-semibold">ยังไม่มีรถในโรงรถ</h3><p className="text-sm text-muted-foreground">เพิ่มรถคันแรกเพื่อเริ่มดูแลรถของคุณ</p></div>}
+      {personal.map(v=>renderOwnedCard(v.id))}
+     </div>;
+    }}
+    renderOwnedCard={renderOwnedCard} onAddVehicle={create}/>
    {snapshot.vehicles.some(v=>v.status==='ARCHIVED')&&<><Button className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>setArchiveOpen(x=>!x)}><Archive size={17}/> รถที่เก็บเข้าคลัง</Button>{archiveOpen&&snapshot.vehicles.filter(v=>v.status==='ARCHIVED').map(v=><article key={v.id} className="rounded-xl border border-border bg-surface p-4"><h3 className="font-semibold">{carTitle(v)}</h3><Button disabled={busy} onClick={()=>void call('restore',v.id)}><RotateCcw size={16}/> นำกลับมาใช้</Button></article>)}</>}
   </>}
   {selected&&!form&&!privateForm&&<div key={selected.id} className="space-y-3">

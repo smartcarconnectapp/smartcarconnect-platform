@@ -29,7 +29,7 @@ BEGIN
  WHERE e.status='ACTIVE' AND e."occurredAt">=first_at AND e."occurredAt"<end_at
  ), totals AS (SELECT currency,sum(amount)::text amount,count(*) n FROM cash GROUP BY currency),
  cats AS (SELECT code,name,currency,sum(amount)::text amount,count(*) n FROM cash GROUP BY code,name,currency),
- months AS (SELECT to_char(at AT TIME ZONE 'Asia/Bangkok','YYYY-MM') month,currency,sum(amount)::text amount,count(*) n FROM cash GROUP BY 1,2),
+ months AS (SELECT to_char(at AT TIME ZONE 'Asia/Bangkok','YYYY-MM') AS "month",currency,sum(amount)::text amount,count(*) n FROM cash GROUP BY 1,2),
  cars AS (SELECT vid,label,currency,sum(amount)::text amount,count(*) n FROM cash GROUP BY vid,label,currency),
  chain AS (
  SELECT o.id root,o.id,o."periodId" pid,o."vehicleId" vid,o."occurredAt" at,o."valueKm" km,o.source,o."verificationStatus" verified,o."resetReason" reset_reason
@@ -95,7 +95,7 @@ BEGIN
  SELECT jsonb_build_object('status','ready','vehicleId',p_vehicle,'period',period_text,'scope',scope_text,'from',first_at,'toExclusive',end_at,
  'totals',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY currency),'[]'::jsonb) FROM totals t),
  'categories',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY currency,code),'[]'::jsonb) FROM cats t),
- 'months',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY month,currency),'[]'::jsonb) FROM months t),
+ 'months',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY "month",currency),'[]'::jsonb) FROM months t),
  'cars',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY vid,currency),'[]'::jsonb) FROM cars t),
  'vehicles',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY vid),'[]'::jsonb) FROM vehicles t),
  'distance',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY vid,lo,pid),'[]'::jsonb) FROM distance t),

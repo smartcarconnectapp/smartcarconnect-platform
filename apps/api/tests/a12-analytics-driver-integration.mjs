@@ -35,6 +35,19 @@ try{
  await post(fv,undefined,'owner',403);await post(vehicle,undefined,'foreign',403);await post(vehicle,undefined,'none',401);await post(vehicle,{action:'record',period:'2025',scope:'all'},'owner',400);
  await post(vehicle,{action:'list',period:'2025-13',scope:'all'},'owner',400);
  assert.deepEqual((await q('SELECT count(*)::int n FROM scc."Expense"')).rows,before.rows);
+ // Verify actual canonical service payment and explicit no-payment service, not duplicated line estimates.
+ const service=await db.personalServices(subject,sessionId,vehicle,{action:'record',requestId:randomUUID(),performedAt:'2025-04-06T00:00:00Z',workType:'Synthetic service',lines:[{id:randomUUID(),type:'PART',description:'Fixture',quantity:'2',unitCost:'300'}],payments:[{id:randomUUID(),mode:'new',amount:'250.00',category:'MAINTENANCE',paidAt:'2025-04-06T00:00:00Z'}]});
+ assert.equal(service.status,'ready');let report=await post();assert.equal(report.totals[0].amount,'2350.25');assert.equal(report.services[0].n,1);assert.equal(report.serviceCash[0].amount,'250.00');
+ const root=(await q('SELECT id FROM scc."OdometerRecord" WHERE "vehicleId"=$1 AND "valueKm"=1400',[vehicle])).rows[0].id;
+ assert.equal((await db.personalUsage(subject,sessionId,vehicle,{action:'correction',requestId:randomUUID(),correctionOfId:root,odometerKm:'1500'})).status,'ready');
+ report=await post();assert.equal(report.distance[0].km,500);assert.equal(report.fuel[0].km_per_l,'12.50');
+ await use(vehicle,'fuel','2025-04-12T00:00:00Z',{amount:'250',fuelType:'DIESEL'});
+ await use(vehicle,'fuel','2025-04-15T00:00:00Z',{amount:'1000',unitPrice:'25',fuelType:'DIESEL',fullTank:true,odometerKm:'1900'});
+ report=await post();assert.equal(report.fuel.length,0);assert.equal(report.energy[0].n,4);assert.equal(report.energy[0].known,3);assert.equal(report.energy[0].derived_count,1);
+ await use(vehicle,'reset','2025-04-20T00:00:00Z',{odometerKm:'10',resetReason:'Synthetic meter replacement'});
+ report=await post();assert.equal(report.distance.length,0);assert.equal(report.fuel.length,0);
+ await use(second,'charging','2025-04-15T00:00:00Z',{amount:'120',quantity:'20'});
+ report=await post(second);assert.equal(report.totals[0].amount,'320.00');assert.equal(report.energy[0].unit,'kWh');assert.equal(report.evEfficiency,null);
  const acl=(await q(`SELECT has_table_privilege('scc_app_login','scc."Expense"','SELECT') raw,has_function_privilege('scc_app_login','scc.personal_analytics(uuid,uuid,uuid,jsonb)','EXECUTE') admitted`)).rows[0];assert.deepEqual(acl,{raw:false,admitted:true});
  console.log('A12 actual native HTTP report: exact cash, Bangkok month, multi-car, covered distance, full-to-full, no write, access denial PASS');
 }finally{if(api.listening)await new Promise(r=>api.close(r));await db.close();await admin.end();}

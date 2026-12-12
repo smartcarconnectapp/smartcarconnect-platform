@@ -1,11 +1,13 @@
 import {useEffect,useRef,useState} from 'react';
-import {Camera} from 'lucide-react';
+import {Camera,Image as ImageIcon} from 'lucide-react';
 import {Button} from './components/ui/button';
 import {OCR_ENGINE,prepareImage,recognizeOdometer,type OdometerSuggestion} from './local-ocr';
 
 export function OdometerOcr({disabled,onApply}:{disabled:boolean;onApply:(km:string)=>void}){
  const [preview,setPreview]=useState(''),[result,setResult]=useState<OdometerSuggestion|null>(null),[km,setKm]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false);
  const job=useRef<AbortController|null>(null),sequence=useRef(0),url=useRef('');
+ const cameraInput=useRef<HTMLInputElement>(null),galleryInput=useRef<HTMLInputElement>(null);
+ function selected(e:React.ChangeEvent<HTMLInputElement>){const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f)void scan(f);}
  function clearPreview(){if(url.current)URL.revokeObjectURL(url.current);url.current='';setPreview('');}
  useEffect(()=>()=>{++sequence.current;job.current?.abort();if(url.current)URL.revokeObjectURL(url.current);},[]);
  function cancel(){++sequence.current;job.current?.abort();job.current=null;clearPreview();setResult(null);setKm('');setBusy(false);setStatus('ยกเลิกแล้ว สามารถกรอกเลขไมล์เองได้');}
@@ -30,7 +32,13 @@ export function OdometerOcr({disabled,onApply}:{disabled:boolean;onApply:(km:str
  return <div aria-label="อ่านเลขไมล์จากภาพ" className="rounded-xl border border-border p-3 space-y-2">
  <p className="font-medium flex gap-2 items-center"><Camera size={17}/> อ่านเลขไมล์จากภาพ</p>
  <p className="text-xs text-muted-foreground">จอดรถก่อนถ่ายภาพ ให้เห็นเฉพาะเลขไมล์สะสม ODO ไม่ใช่ Trip ภาพจะไม่ถูกอัปโหลดหรือเก็บเป็นหลักฐานในขั้นตอนนี้</p>
- <label className="block text-sm">ถ่ายหรือเลือกภาพเลขไมล์<input aria-label="ถ่ายหรือเลือกภาพเลขไมล์" className="block w-full text-sm" type="file" accept="image/jpeg,image/png" capture="environment" disabled={disabled||busy} onChange={e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f)void scan(f);}}/></label>
+ <div className="grid grid-cols-2 gap-2">
+ <input ref={cameraInput} aria-label="ไฟล์ภาพจากกล้อง" className="hidden" type="file" accept="image/jpeg,image/png" capture="environment" disabled={disabled||busy} onChange={selected}/>
+ <input ref={galleryInput} aria-label="ไฟล์ภาพจากคลัง" className="hidden" type="file" accept="image/jpeg,image/png" disabled={disabled||busy} onChange={selected}/>
+ <Button type="button" className="min-w-0 px-2" disabled={disabled||busy} onClick={()=>cameraInput.current?.click()}><Camera size={17} className="shrink-0"/> ถ่ายภาพ</Button>
+ <Button type="button" className="min-w-0 px-2 bg-surface text-action-ink ring-1 ring-border" disabled={disabled||busy} onClick={()=>galleryInput.current?.click()}><ImageIcon size={17} className="shrink-0"/> เลือกจากคลัง</Button>
+ </div>
+ <p className="text-xs text-muted-foreground">รองรับ JPEG / PNG ไม่เกิน 10 MB</p>
  {preview&&<img alt="ภาพสำหรับตรวจเลขไมล์" src={preview} className="max-h-48 w-full object-contain"/>}
  {status&&<p role="status" className="text-sm">{status}</p>}
  {result&&<><p className="text-xs break-words text-muted-foreground">ผลอ่าน: {result.text||'ไม่พบตัวเลข'} · ความเชื่อมั่น OCR {result.confidence===null?'ไม่ทราบ':Math.round(result.confidence)+'%'} (ไม่ใช่ความถูกต้องที่รับรอง) · {OCR_ENGINE}</p>

@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
 import type {Identity} from './identity.js';
-import type {AccountIdentity,AccountRequest,DatabaseHealth,GarageAction,GarageResult,IdentifierResult,UsageResult,ExpenseResult,ServiceResult,MaintenanceResult,ProductMatchResult,CuratedResult,BackofficeResult,SavedResult,AffiliateResult} from './database.js';
+import type {AccountIdentity,AccountRequest,DatabaseHealth,GarageAction,GarageResult,IdentifierResult,UsageResult,AnalyticsResult,ExpenseResult,ServiceResult,MaintenanceResult,ProductMatchResult,CuratedResult,BackofficeResult,SavedResult,AffiliateResult} from './database.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function readGarageBody(req:import('node:http').IncomingMessage,maxBytes=8192):Promise<{vehicleId:string;details:unknown}|null>{
  try{
@@ -17,7 +17,7 @@ async function readCuratedBody(req:import('node:http').IncomingMessage):Promise<
  const chunks:Buffer[]=[];let size=0;for await(const chunk of req){const b=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);size+=b.length;if(size>16384)return null;chunks.push(b);}
  const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));return data&&typeof data==='object'&&!Array.isArray(data)?data:null;}catch{return null;}
 }
-export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;personalUsage?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<UsageResult>;personalExpenses?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ExpenseResult>;personalServices?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ServiceResult>;personalMaintenance?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<MaintenanceResult>;backoffice?:(subject:string,session:string,payload:unknown)=>Promise<BackofficeResult>;affiliateAdmin?:(subject:string,session:string,payload:unknown)=>Promise<AffiliateResult>;catalogOffers?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;savedProducts?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;curatedProducts?:(subject:string,session:string,payload:unknown)=>Promise<CuratedResult>;productMatches?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ProductMatchResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity) {
+export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;personalUsage?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<UsageResult>;personalAnalytics?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<AnalyticsResult>;personalExpenses?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ExpenseResult>;personalServices?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ServiceResult>;personalMaintenance?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<MaintenanceResult>;backoffice?:(subject:string,session:string,payload:unknown)=>Promise<BackofficeResult>;affiliateAdmin?:(subject:string,session:string,payload:unknown)=>Promise<AffiliateResult>;catalogOffers?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;savedProducts?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;curatedProducts?:(subject:string,session:string,payload:unknown)=>Promise<CuratedResult>;productMatches?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ProductMatchResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity) {
  return createServer(async(req,res)=>{
   res.setHeader('Content-Type','application/json; charset=utf-8');
   res.setHeader('Cache-Control','no-store');
@@ -28,6 +28,7 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
   const garageAction:GarageAction|undefined=path==='/api/garage'? 'list':path==='/api/garage/vehicles/create'?'create':path==='/api/garage/vehicles/edit'?'edit':path==='/api/garage/vehicles/select'?'select':path==='/api/garage/vehicles/archive'?'archive':path==='/api/garage/vehicles/restore'?'restore':undefined;
   const identifierAction=path==='/api/garage/identifiers/read'?'read':path==='/api/garage/identifiers/write'?'write':undefined;
   const usageAction=path==='/api/usage/list'||path==='/api/usage/record';
+  const analyticsAction=path==='/api/analytics/list';
   const expenseAction=path==='/api/expenses/list'||path==='/api/expenses/record';
   const serviceAction=path==='/api/services/list'||path==='/api/services/record';
   const maintenanceAction=path==='/api/maintenance/list'||path==='/api/maintenance/record';
@@ -37,7 +38,7 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
   const curatedAction=path==='/api/catalog/curated';
   const backofficeAction=path==='/api/admin/team';
   const affiliateAction=path==='/api/admin/affiliate';
-  if((identityMutation||identifierAction||usageAction||expenseAction||serviceAction||maintenanceAction||productMatchAction||offerAction||savedAction||curatedAction||backofficeAction||affiliateAction||(garageAction&&garageAction!=='list'))?req.method!=='POST':req.method!=='GET')return send(405,{error:'method_not_allowed'});
+  if((identityMutation||identifierAction||usageAction||analyticsAction||expenseAction||serviceAction||maintenanceAction||productMatchAction||offerAction||savedAction||curatedAction||backofficeAction||affiliateAction||(garageAction&&garageAction!=='list'))?req.method!=='POST':req.method!=='GET')return send(405,{error:'method_not_allowed'});
   if(identityMutation&&(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)!==0))return send(400,{error:'unexpected_request_body'});
   if(path==='/api/health/live')return send(200,{status:'live',service:'smartcarconnect-api',revision});
   if(path==='/api/health/ready'){
@@ -145,6 +146,18 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
     if(!result||result.status==='unavailable')return send(503,{error:'maintenance_unavailable'});
     if(result.status==='denied')return send(403,{error:'maintenance_denied'});
     if(result.status==='invalid')return send(400,{error:'invalid_maintenance'});
+    return send(200,result);
+  }
+  if(analyticsAction){
+    const verified=await identity?.verify(req.headers.authorization);
+    if(!verified||verified.kind==='unavailable')return send(503,{error:'identity_unavailable'});
+    if(verified.kind!=='verified')return send(401,{error:'identity_required'});
+    const body=await readGarageBody(req);
+    if(!body||!body.details||typeof body.details!=='object'||Array.isArray(body.details)||(body.details as Record<string,unknown>).action!=='list')return send(400,{error:'invalid_analytics'});
+    const result=await db.personalAnalytics?.(verified.subject,verified.sessionId,body.vehicleId,body.details);
+    if(!result||result.status==='unavailable')return send(503,{error:'analytics_unavailable'});
+    if(result.status==='denied')return send(403,{error:'analytics_denied'});
+    if(result.status==='invalid')return send(400,{error:'invalid_analytics'});
     return send(200,result);
   }
   if(expenseAction){

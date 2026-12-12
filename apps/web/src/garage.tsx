@@ -1,9 +1,10 @@
 import {useContext,useEffect,useRef,useState} from 'react';
-import {CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck} from 'lucide-react';
+import {CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck,ChartNoAxesCombined} from 'lucide-react';
 import {NavigationContext,useNavigationGuard,readWorkLocation,rememberWorkLocation,clearWorkLocation} from './navigation';
 import {Button} from './components/ui/button';
 import {UsagePanel} from './usage';
 import {ExpensePanel} from './expenses';
+import {AnalyticsPanel} from './analytics';
 import {ServicePanel} from './services';
 import {MaintenancePanel} from './maintenance';
 import {VehicleSummary} from './vehicle-summary';
@@ -16,7 +17,7 @@ type Snapshot={status:'ready';garageId:string|null;selectedVehicleId:string|null
 const empty:Details={nickname:'',make:'',model:'',variant:'',engine:'',transmission:'',drivetrain:'',makeId:'',modelId:'',variantId:'',vehicleType:'',modelYear:''};
 const types=[['','ยังไม่ระบุ'],['CAR','รถยนต์'],['PICKUP','รถกระบะ'],['MOTORCYCLE','จักรยานยนต์'],['HYBRID','Hybrid'],['EV','EV'],['OTHER','อื่น ๆ']];
 const noCatalog:Catalog={makes:[],models:[],variants:[]};
-const workMenu=[{id:'odometer',label:'เลขไมล์',Icon:Gauge},{id:'energy',label:'เติมน้ำมัน / ชาร์จไฟ',Icon:Fuel},{id:'expense',label:'ค่าใช้จ่าย',Icon:Wallet},{id:'service',label:'ซ่อมบำรุง',Icon:Wrench},{id:'plan',label:'แผนดูแลรถ',Icon:CalendarCheck},{id:'tax',label:'ภาษีและ พ.ร.บ.',Icon:FileCheck},{id:'insurance',label:'ประกันภัย',Icon:ShieldCheck},{id:'details',label:'ข้อมูลรถ',Icon:CarFront},{id:'products',label:'สินค้าและอะไหล่',Icon:Wrench}] as const;
+const workMenu=[{id:'odometer',label:'เลขไมล์',Icon:Gauge},{id:'energy',label:'เติมน้ำมัน / ชาร์จไฟ',Icon:Fuel},{id:'expense',label:'ค่าใช้จ่าย',Icon:Wallet},{id:'analytics',label:'วิเคราะห์ค่าใช้จ่าย',Icon:ChartNoAxesCombined},{id:'service',label:'ซ่อมบำรุง',Icon:Wrench},{id:'plan',label:'แผนดูแลรถ',Icon:CalendarCheck},{id:'tax',label:'ภาษีและ พ.ร.บ.',Icon:FileCheck},{id:'insurance',label:'ประกันภัย',Icon:ShieldCheck},{id:'details',label:'ข้อมูลรถ',Icon:CarFront},{id:'products',label:'สินค้าและอะไหล่',Icon:Wrench}] as const;
 type Work=typeof workMenu[number]['id'];
 const knownFuel=(v:Vehicle)=>{const engine=v.engine??'';return /(?:ดีเซล|\bdiesel\b)/i.test(engine)?'ดีเซล':/(?:เบนซิน|\bgasoline\b|\bpetrol\b)/i.test(engine)?'เบนซิน':null;};
 const carTitle=(v:Vehicle)=>[v.catalogMake??v.make,v.catalogModel??v.model].filter(Boolean).join(' ')||v.nickname||'รถของฉัน';
@@ -105,6 +106,7 @@ export function GaragePanel({access}:{access:GarageAccess}){
   {selected&&!form&&!privateForm&&<div key={selected.id} className="space-y-3">
    {!work&&<nav aria-label="เมนูงานรถ" className="grid grid-cols-3 gap-2">{workMenu.map(({id,label,Icon})=><button key={id} type="button" onClick={()=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}} className="flex min-h-28 min-w-0 flex-col items-center justify-center gap-2 rounded-2xl border border-border bg-surface px-2 py-3 text-center focus-visible:outline-2 focus-visible:outline-offset-2"><span className="grid size-11 place-items-center rounded-xl bg-accent text-action-ink"><Icon size={24}/></span><span className="text-sm font-medium leading-snug">{label}</span></button>)}</nav>}
    {(work==='odometer'||work==='energy')&&<UsagePanel key={work} mode={work} refreshRevision={usageRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
+   {work==='analytics'&&<AnalyticsPanel access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='expense'&&<ExpensePanel onSaved={()=>setServiceRevision(n=>n+1)} refreshRevision={expenseRevision} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='service'&&<ServicePanel refreshRevision={serviceRevision} onSaved={()=>{setExpenseRevision(n=>n+1);setUsageRevision(n=>n+1);}} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {(work==='plan'||work==='tax'||work==='insurance')&&<MaintenancePanel key={work} mode={work} refreshRevision={usageRevision+expenseRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}

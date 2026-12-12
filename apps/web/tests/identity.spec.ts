@@ -134,7 +134,14 @@ test('verified session keeps account controls out of home and accessible in prof
  summaryFixture=false;
  await expect(menu).toHaveCount(0);
  await expect(page.getByRole('region',{name:'บันทึกการใช้งานรถ'})).toHaveCount(0);
- await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('button')).toHaveCount(9);
+ await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('button')).toHaveCount(10);
+ let analyticsRequests=0;
+ await page.route('**/api/analytics/list',async r=>{const p=r.request().postDataJSON();analyticsRequests++;await r.fulfill({json:{status:'ready',vehicleId:p.vehicleId,period:p.details.period,scope:p.details.scope,from:'2025-01-01T00:00:00Z',toExclusive:'2026-01-01T00:00:00Z',totals:[{currency:'THB',amount:'650.25',n:2}],categories:[{currency:'THB',code:'FUEL',name:'เชื้อเพลิง',amount:'500.00',n:1}],months:[],cars:[],vehicles:[],distance:[],fuel:[],energy:[],services:[],serviceCash:[],economicTco:null,evEfficiency:null}});});
+ await go('วิเคราะห์ค่าใช้จ่าย');const analytics=page.getByRole('region',{name:'วิเคราะห์ค่าใช้จ่าย'});
+ await expect(analytics.getByText('650.25 บาท',{exact:true})).toBeVisible();
+ await expect(analytics.getByText('ข้อมูลประสิทธิภาพเต็มถังถึงเต็มถังไม่เพียงพอ')).toBeVisible();
+ await analytics.getByLabel('ขอบเขต').selectOption('all');await expect.poll(()=>analyticsRequests).toBeGreaterThan(1);
+ await expect(analytics.getByRole('button',{name:'ส่งออกรายงาน CSV'})).toBeEnabled();await back();
  let offerPulls=0;
  await page.route('**/api/catalog/offers',async r=>{const p=r.request().postDataJSON();expect(p.action).toBe('pull');expect(p.category).toBe('ENGINE_OIL');expect(typeof p.vehicleId).toBe('string');offerPulls++;await r.fulfill({json:{status:'ready',items:[],releaseReady:false,variantKnown:false}});});
  await go('สินค้าและอะไหล่');expect(offerPulls).toBe(0);

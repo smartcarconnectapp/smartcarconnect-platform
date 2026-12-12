@@ -4,7 +4,7 @@ import {CarFront,ShieldCheck,WifiOff,RefreshCw,Home,UserRound,ArrowLeft} from 'l
 import {Button} from './components/ui/button';
 import {IdentityPanel,type GarageAccess,type Phase} from './identity';
 import {GaragePanel} from './garage';
-import {SavedProducts} from './saved-products';
+import {SavedProducts,clearSavedProductPending} from './saved-products';
 import {AdminWorkspace,AdminEntryShortcut,discoverWorkspaceRole,roleName,type Role} from './admin-workspace';
 import {clearAdminReturn,clearWorkspaceChoice,personalChosen,choosePersonal,workspaceSession} from './admin-return';
 import {NavigationContext,clearWorkLocation} from './navigation';
@@ -45,6 +45,8 @@ function App(){
  function enterAdmin(){if(!garageAccess||!activeEntry?.role||!canLeave())return;clearWorkspaceChoice();window.location.assign('/admin');}
  const selectWorkspace=!!garageAccess&&(!activeEntry||activeEntry.state==='checking'||activeEntry.state==='choice'||activeEntry.state==='error');
 
+ const priorAccount=useRef<string|null>(null);
+ useEffect(()=>{if(garageAccess){if(priorAccount.current&&priorAccount.current!==garageAccess.accountId){clearSavedProductPending();setSharedUrl('');setSharedError(false);setSavedOpen(false);}priorAccount.current=garageAccess.accountId;}else if(identityPhase==='guest'&&priorAccount.current){clearSavedProductPending();priorAccount.current=null;setSharedUrl('');setSharedError(false);setSavedOpen(false);}},[garageAccess?.accountId,identityPhase]);
  const resolving=identityPhase==='loading'||identityPhase==='verifying';
  useEffect(()=>registerPwa(setWaiting),[]);
  useEffect(()=>{

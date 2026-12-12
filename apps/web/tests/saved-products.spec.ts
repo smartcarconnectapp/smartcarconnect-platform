@@ -21,7 +21,10 @@ test('saved products: share fragment, minimal save, original link and separate p
   await r.fulfill({json:{status:'ready',items:rows}});
  });
  const link='https://shopee.co.th/product/123/456';
- await page.goto('/#scc-share='+encodeURIComponent(link));
+ await page.goto('/');
+ await expect.poll(()=>page.evaluate(()=>Boolean(navigator.serviceWorker.controller))).toBe(true);
+ // Real navigation POST through the installed worker, not just a simulated fragment.
+ await page.evaluate(url=>{const f=document.createElement('form');f.method='POST';f.action='/share-product';const input=document.createElement('input');input.name='text';input.value='สินค้าทดสอบ '+url;f.append(input);document.body.append(f);f.submit();},link);
  await expect(page.getByLabel('วางลิงก์สินค้า')).toHaveValue(link);
  expect(new URL(page.url()).hash).toBe('');
  await page.getByRole('button',{name:'บันทึกสินค้า',exact:true}).click();

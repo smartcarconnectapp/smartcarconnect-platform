@@ -31,7 +31,12 @@ BEGIN
  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
  IF p_payload IS NULL OR jsonb_typeof(p_payload)<>'object' OR jsonb_typeof(p_payload->'action') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status','invalid');END IF;
  act:=p_payload->>'action';
- IF act='list' THEN
+ IF act='export' THEN
+  IF p_payload<>'{"action":"export"}'::jsonb THEN RETURN jsonb_build_object('status','invalid');END IF;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id',p.id,'originalUrl',p."originalUrl",'title',p.title,'category',p.category,'scope',p.scope,'createdAt',p."createdAt",'updatedAt',p."updatedAt",'events',
+    (SELECT coalesce(jsonb_agg(jsonb_build_object('kind',e.kind,'occurredAt',e."occurredAt") ORDER BY e."occurredAt",e.id),'[]'::jsonb) FROM scc."SavedProductEvent" e WHERE e."savedProductId"=p.id)) ORDER BY p."createdAt",p.id),'[]'::jsonb) INTO items FROM scc."SavedProduct" p WHERE p."userId"=u;
+  RETURN jsonb_build_object('status','ready','items',items,'exportedAt',now_at);
+ ELSIF act='list' THEN
   IF p_payload<>'{"action":"list"}'::jsonb THEN RETURN jsonb_build_object('status','invalid');END IF;
  ELSIF act='save' THEN
   IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId','url','scope'))
@@ -45,6 +50,8 @@ BEGIN
   SELECT * INTO item FROM scc."SavedProduct" WHERE id=rid;
   IF FOUND THEN
    IF item."userId"<>u OR item."originalUrl"<>url_value THEN RETURN jsonb_build_object('status','conflict');END IF;
+  ELSIF EXISTS(SELECT 1 FROM scc."SavedProduct" WHERE "userId"=u AND "originalUrl"=url_value AND scope<>scope_value) THEN
+   RETURN jsonb_build_object('status','conflict');
   ELSIF NOT EXISTS(SELECT 1 FROM scc."SavedProduct" WHERE "userId"=u AND "originalUrl"=url_value) THEN
    IF (SELECT count(*) FROM scc."SavedProduct" WHERE "userId"=u)>=200 THEN RETURN jsonb_build_object('status','limit');END IF;
    INSERT INTO scc."SavedProduct"(id,"userId","originalUrl",scope,"updatedAt") VALUES(rid,u,url_value,scope_value,now_at);
@@ -217,6 +224,8 @@ BEGIN
      UPDATE scc."Seller" SET status='RETIRED',"updatedAt"=now_at WHERE id=sid;
      UPDATE scc."CatalogReview" SET state='WITHDRAWN',"updatedAt"=now_at WHERE "sellerId"=sid AND state='APPROVED';
      UPDATE scc."SellerEvidence" SET status='REJECTED',"updatedAt"=now_at WHERE "sellerId"=sid AND status='VERIFIED';
+     UPDATE scc."Offer" SET availability='UNAVAILABLE',"updatedAt"=now_at WHERE "sellerId"=sid;
+     UPDATE scc."CatalogReview" SET state='WITHDRAWN',"updatedAt"=now_at WHERE "offerId" IN (SELECT id FROM scc."Offer" WHERE "sellerId"=sid) AND state='APPROVED';
     ELSE
      UPDATE scc."Offer" SET availability='UNAVAILABLE',"updatedAt"=now_at WHERE id=oid;
      UPDATE scc."CatalogReview" SET state='WITHDRAWN',"updatedAt"=now_at WHERE "offerId"=oid AND state='APPROVED';

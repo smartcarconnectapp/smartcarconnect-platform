@@ -32,6 +32,9 @@ BEGIN
  r:=scc.personal_saved_products(u,s,e||'{"action":"confirmPurchase","requestId":"a1000000-0000-4000-8000-000000000004"}');
  IF r->'items'->0->>'purchaseCount'<>'1' THEN RAISE EXCEPTION 'purchase';END IF;
  BEGIN PERFORM 1 FROM scc."SavedProduct";RAISE EXCEPTION 'direct read accepted';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ r:=scc.personal_saved_products(u,s,'{"action":"export"}');
+ IF jsonb_array_length(r->'items')<>1 OR jsonb_array_length(r->'items'->0->'events')<>2 OR r->'items'->0->>'originalUrl'<>'https://shopee.co.th/product/123/456' THEN RAISE EXCEPTION 'private export';END IF;
+ IF jsonb_array_length(scc.personal_saved_products(v,t,'{"action":"export"}')->'items')<>0 THEN RAISE EXCEPTION 'cross account export';END IF;
  r:=scc.personal_saved_products(u,s,jsonb_build_object('action','remove','id',rid,'expectedRevision',2));
  IF r->>'status'<>'ready' OR jsonb_array_length(r->'items')<>0 THEN RAISE EXCEPTION 'remove';END IF;
 END $t$;

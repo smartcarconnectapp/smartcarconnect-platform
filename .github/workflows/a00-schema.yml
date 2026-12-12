@@ -239,4 +239,6 @@ jobs:
           psql_ci < prisma/tests/curated-drafts.sql
           psql_ci < prisma/tests/a09-backoffice.sql
           psql_ci < prisma/tests/a10-saved-products.sql
+          psql_ci < prisma/tests/a10-offers.sql
+          node apps/api/tests/saved-products-driver-integration.mjs
           node apps/api/tests/maintenance-driver-integration.mjs

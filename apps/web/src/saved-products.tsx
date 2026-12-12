@@ -5,13 +5,19 @@ import {useNavigationGuard} from './navigation';
 type Scope='VEHICLE'|'PERSONAL';
 type Item={id:string;url:string;title:string|null;category:string|null;scope:Scope;revision:number;createdAt:string;clickCount:number;purchaseCount:number;lastPurchase:string|null};
 type Payload=Record<string,unknown>;
+// Only transient memory; never persist URLs or private mutations in web storage.
+let retained:{accountId:string;payload:Payload}|null=null;
+export function clearSavedProductPending(){retained=null;}
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
 export function SavedProducts({access,initialUrl='',shareError=false,onShareConsumed}:{access:GarageAccess;initialUrl?:string;shareError?:boolean;onShareConsumed?:()=>void}){
- const [items,setItems]=useState<Item[]>([]),[scope,setScope]=useState<Scope>('VEHICLE'),[url,setUrl]=useState(initialUrl),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(null);
+ const [items,setItems]=useState<Item[]>([]),[scope,setScope]=useState<Scope>('VEHICLE'),[url,setUrl]=useState(initialUrl||(retained?.accountId===access.accountId&&retained.payload.action==='save'?String(retained.payload.url):'')),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(()=>retained?.accountId===access.accountId?retained.payload:null);
  const lock=useRef(false),generation=useRef(0),controller=useRef<AbortController|null>(null);
  useNavigationGuard(busy||!!pending||!!edit||!!url.trim());
  async function call(payload:Payload){
   if(lock.current)return false;lock.current=true;setBusy(true);setMessage('');
+  const mutation=!['list','export'].includes(String(payload.action));
+  if(mutation){retained={accountId:access.accountId,payload};setPending(payload);}
+  const clearPending=()=>{if(retained?.accountId===access.accountId)retained=null;setPending(null);};
   const n=++generation.current,ctrl=new AbortController();controller.current=ctrl;
   const timer=setTimeout(()=>ctrl.abort(),15000);
   try{
@@ -19,22 +25,26 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    const d=await r.json();
    if(n!==generation.current)return false;
    if(!r.ok){
-    if(r.status===401||r.status===403){setItems([]);setPending(null);setMessage('ไม่สามารถเข้าถึงข้อมูล กรุณาตรวจสอบบัญชี');}
-    else if(r.status===400||r.status===409){setPending(null);setMessage(d.error==='saved_product_limit'?'รายการเต็ม (200 รายการ) กรุณาลบรายการที่ไม่ใช้':r.status===400?'ตรวจสอบลิงก์ Shopee หรือ Lazada และข้อมูลที่กรอก':'ข้อมูลเปลี่ยนแปลง กรุณาโหลดรายการใหม่');}
+    if(r.status===401||r.status===403){setItems([]);clearPending();setMessage('ไม่สามารถเข้าถึงข้อมูล กรุณาตรวจสอบบัญชี');}
+    else if(r.status===400||r.status===409){clearPending();setMessage(d.error==='saved_product_limit'?'รายการเต็ม (200 รายการ) กรุณาลบรายการที่ไม่ใช้':r.status===400?'ตรวจสอบลิงก์ Shopee หรือ Lazada และข้อมูลที่กรอก':'อาจมีรายการเดิมในอีกพื้นที่ หรือข้อมูลเปลี่ยนแปลง กรุณาตรวจรายการล่าสุด');}
     else throw Error('unavailable');
     return false;
    }
    if(d.status!=='ready'||!Array.isArray(d.items))throw Error('invalid response');
-   setItems(d.items);setPending(null);
+   if(payload.action==='export'){
+    const blob=new Blob([JSON.stringify({exportedAt:d.exportedAt,items:d.items},null,2)],{type:'application/json'});
+    const href=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=href;anchor.download='smartcarconnect-saved-products.json';anchor.click();setTimeout(()=>URL.revokeObjectURL(href),1000);setMessage('ส่งออกข้อมูลสินค้าส่วนตัวแล้ว');return true;
+   }
+   setItems(d.items);clearPending();
    if(payload.action==='save'){setUrl('');onShareConsumed?.();setMessage('บันทึกแล้ว');}
    if(payload.action==='edit'){setEdit(null);setMessage('แก้ไขแล้ว');}
    if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
    if(payload.action==='confirmPurchase')setMessage('บันทึกการยืนยันซื้อแล้ว');
    return true;
-  }catch{if(n===generation.current){setMessage(payload.action==='list'?'โหลดรายการไม่ได้ กรุณาลองใหม่':'ยังยืนยันผลไม่ได้ กรุณาลองคำขอเดิมหรือโหลดรายการเพื่อกระทบยอด');if(payload.action!=='list')setPending(payload);}return false;}
+  }catch{if(n===generation.current){setMessage(payload.action==='list'?'โหลดรายการไม่ได้ กรุณาลองใหม่':'ยังยืนยันผลไม่ได้ กรุณาลองคำขอเดิมหรือโหลดรายการเพื่อกระทบยอด');if(mutation)setPending(payload);}return false;}
   finally{clearTimeout(timer);if(n===generation.current){lock.current=false;setBusy(false);}}
  }
- useEffect(()=>{void call({action:'list'});return()=>{generation.current++;controller.current?.abort();lock.current=false;};},[access.accountId]);
+ useEffect(()=>{if(!retained||retained.accountId!==access.accountId)void call({action:'list'});else setMessage('มีคำขอก่อนหน้าที่ยังต้องตรวจผล');return()=>{generation.current++;controller.current?.abort();lock.current=false;};},[access.accountId]);
  const visible=items.filter(i=>i.scope===scope&&[i.title,i.category,i.url].some(x=>(x??'').toLowerCase().includes(query.toLowerCase())));
  const blocked=busy||!!pending;
  return <section className="space-y-4" aria-label="สินค้าที่บันทึก">
@@ -45,8 +55,9 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    <Button className="w-full" disabled={blocked||!url.trim()}>บันทึกสินค้า</Button>{url&&<Button type="button" disabled={blocked} onClick={()=>{setUrl('');onShareConsumed?.();}}>ล้างลิงก์</Button>}
    <p className="text-xs text-muted-foreground">ไม่ต้องกรอกชื่อหรือหมวดหมู่ก่อนบันทึก</p>
   </form>
+  {shareError&&<p className="rounded-xl bg-accent p-3 text-sm">ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง</p>}
   {message&&<p role="status" className="rounded-xl bg-accent p-3 text-sm">{message}</p>}
-  {pending&&<div className="space-y-2"><Button disabled={busy} onClick={()=>void call(pending)}>ลองคำขอเดิม</Button><Button disabled={busy} onClick={()=>{setPending(null);void call({action:'list'});}}>ตรวจรายการล่าสุด</Button></div>}
+  {pending&&<div className="space-y-2"><Button disabled={busy} onClick={()=>void call(pending)}>ลองคำขอเดิม</Button><Button disabled={busy} onClick={()=>{void call({action:'list'});}}>ตรวจรายการล่าสุด</Button></div>}
   <div className="flex gap-2"><input className={control} aria-label="ค้นหาสินค้าที่บันทึก" placeholder="ค้นหาชื่อ หมวด หรือ URL" value={query} onChange={e=>setQuery(e.target.value)}/><Button disabled={blocked} onClick={()=>void call({action:'list'})}>โหลดใหม่</Button></div>
   {!visible.length&&<p className="rounded-xl bg-accent p-4 text-sm">{busy?'กำลังโหลด…':'ยังไม่มีรายการในหมวดนี้'}</p>}
   {visible.map(i=><article className="space-y-3 rounded-2xl border border-border bg-surface p-4" key={i.id}>
@@ -65,5 +76,6 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     <Button disabled={blocked||!!edit} onClick={()=>{if(window.confirm('ลบรายการนี้และประวัติซื้อซ้ำส่วนตัวหรือไม่?'))void call({action:'remove',id:i.id,expectedRevision:i.revision});}}>ลบ</Button>
    </div>}
   </article>)}
+  <Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={blocked||!!edit} onClick={()=>void call({action:'export'})}>ส่งออกข้อมูลสินค้าของฉัน</Button>
  </section>;
 }

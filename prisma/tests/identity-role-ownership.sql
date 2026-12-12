@@ -76,3 +76,14 @@ ALTER TABLE scc."PlatformOperator" OWNER TO scc_migration_login;
 ALTER TABLE scc."AuditEvent" OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a10_offer_digest(uuid,int,uuid,text,text,text,timestamptz) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a10_catalog_offers(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+
+-- Actual DEV owns all 118 baseline tables and A08 matcher through the same restricted owner.
+-- Complete matcher dependency parity; no new runtime grants or live ownership changes.
+ALTER TABLE scc."Part" OWNER TO scc_migration_login;
+ALTER TABLE scc."Manufacturer" OWNER TO scc_migration_login;
+ALTER TABLE scc."PartCategory" OWNER TO scc_migration_login;
+ALTER TABLE scc."PartCompatibility" OWNER TO scc_migration_login;
+ALTER TABLE scc."LubricantRequirement" OWNER TO scc_migration_login;
+ALTER TABLE scc."LubricantSpecification" OWNER TO scc_migration_login;
+ALTER TABLE scc."PartLubricantSpecification" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.personal_product_matches(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;

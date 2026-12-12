@@ -189,6 +189,7 @@ model AppUser {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   userPreferenceViaUser UserPreference? @relation("UserPreference_userId")
+  savedProducts SavedProduct[]
   consentViaUser Consent[] @relation("Consent_userId")
   garageViaCreatedBy Garage[] @relation("Garage_createdById")
   garageMembershipViaUser GarageMembership[] @relation("GarageMembership_userId")
@@ -2880,5 +2881,31 @@ model CareOutcome {
   @@index([opportunityId, state, kind], map: "CareOutcome_opportunityId_state_kind_idx")
   @@index([source, sourceCorrelationKey, observedAt], map: "CareOutcome_source_sourceCorrelationKey_observedAt_idx")
   @@index([exposureId], map: "CareOutcome_exposureId_idx")
+  @@schema("scc")
+}
+
+model SavedProduct {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  originalUrl String
+  title String?
+  category String?
+  scope String @default("VEHICLE")
+  revision Int @default(1)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events SavedProductEvent[]
+  @@index([userId, scope, createdAt])
+  @@schema("scc")
+}
+
+model SavedProductEvent {
+  id String @id @default(uuid()) @db.Uuid
+  savedProductId String @db.Uuid
+  kind String
+  occurredAt DateTime @default(now()) @db.Timestamptz(3)
+  savedProduct SavedProduct @relation(fields: [savedProductId], references: [id], onDelete: Cascade)
+  @@index([savedProductId, kind, occurredAt])
   @@schema("scc")
 }

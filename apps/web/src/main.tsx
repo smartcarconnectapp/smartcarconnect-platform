@@ -4,6 +4,7 @@ import {CarFront,ShieldCheck,WifiOff,RefreshCw,Home,UserRound,ArrowLeft} from 'l
 import {Button} from './components/ui/button';
 import {IdentityPanel,type GarageAccess,type Phase} from './identity';
 import {GaragePanel} from './garage';
+import {SavedProducts,clearSavedProductPending} from './saved-products';
 import {AdminWorkspace,AdminEntryShortcut,discoverWorkspaceRole,roleName,type Role} from './admin-workspace';
 import {clearAdminReturn,clearWorkspaceChoice,personalChosen,choosePersonal,workspaceSession} from './admin-return';
 import {NavigationContext,clearWorkLocation} from './navigation';
@@ -12,16 +13,21 @@ import './style.css';
 type Status='checking'|'ready'|'unavailable'|'offline';
 // Both ordinary and privileged accounts use the same verified login entry.
 const adminPath=/^\/admin\/?$/.test(window.location.pathname);
+// Only the dedicated share fragment is consumed; OAuth callback fragments remain untouched.
+const shareFragment=window.location.hash.startsWith('#scc-share=')||window.location.hash==='#scc-share-error=1';
+let initialShare='';let shareError=false;
+if(!adminPath&&shareFragment){try{if(window.location.hash.startsWith('#scc-share='))initialShare=decodeURIComponent(window.location.hash.slice(11));else shareError=true;}catch{shareError=true;}history.replaceState(history.state,'',window.location.pathname+window.location.search);}
+
 type Entry={session:string;state:'checking'|'personal'|'choice'|'error';role?:Role};
 function App(){
- const [status,setStatus]=useState<Status>('checking'),[revision,setRevision]=useState(''),[waiting,setWaiting]=useState<ServiceWorker|null>(null),[attempt,setAttempt]=useState(0),[profileOpen,setProfileOpen]=useState(false);
+ const [status,setStatus]=useState<Status>('checking'),[revision,setRevision]=useState(''),[waiting,setWaiting]=useState<ServiceWorker|null>(null),[attempt,setAttempt]=useState(0),[profileOpen,setProfileOpen]=useState(false),[savedOpen,setSavedOpen]=useState(shareFragment&&!adminPath),[sharedUrl,setSharedUrl]=useState(initialShare),[sharedError,setSharedError]=useState(shareError);
  const [identityPhase,setIdentityPhase]=useState<Phase>('loading');
  const [garageAccess,setGarageAccess]=useState<GarageAccess|null>(null);
  const [homeRevision,setHomeRevision]=useState(0),[navNotice,setNavNotice]=useState('');
  const guards=useRef(new Set<()=>boolean>());
  const register=useCallback((check:()=>boolean)=>{guards.current.add(check);return()=>{guards.current.delete(check);};},[]);
  const canLeave=useCallback(()=>{if([...guards.current].some(check=>check())){setNavNotice('กรุณาบันทึก ตรวจสอบรายการเดิม หรือยกเลิกก่อนออกจากหน้านี้');return false;}setNavNotice('');return true;},[]);
- const navigate=(open:boolean,home=false)=>{if(!canLeave())return;setProfileOpen(open);if(home){clearWorkLocation();setHomeRevision(n=>n+1);}window.scrollTo(0,0);};
+ const navigate=(open:boolean,home=false)=>{if(!canLeave())return;setProfileOpen(open);setSavedOpen(false);setSharedUrl('');setSharedError(false);if(home){clearWorkLocation();setHomeRevision(n=>n+1);}window.scrollTo(0,0);};
  const [entry,setEntry]=useState<Entry|null>(null),[entryRetry,setEntryRetry]=useState(0),[personalOverride,setPersonalOverride]=useState<string|null>(null);
  // Stable session key avoids re-prompting during normal access-token rotation.
  const sessionKey=garageAccess?(workspaceSession(garageAccess)??garageAccess.accountId+':'+garageAccess.token):null;
@@ -39,6 +45,8 @@ function App(){
  function enterAdmin(){if(!garageAccess||!activeEntry?.role||!canLeave())return;clearWorkspaceChoice();window.location.assign('/admin');}
  const selectWorkspace=!!garageAccess&&(!activeEntry||activeEntry.state==='checking'||activeEntry.state==='choice'||activeEntry.state==='error');
 
+ const priorAccount=useRef<string|null>(null);
+ useEffect(()=>{if(garageAccess){if(priorAccount.current&&priorAccount.current!==garageAccess.accountId){clearSavedProductPending();setSharedUrl('');setSharedError(false);setSavedOpen(false);}priorAccount.current=garageAccess.accountId;}else if(identityPhase==='guest'&&priorAccount.current){clearSavedProductPending();priorAccount.current=null;setSharedUrl('');setSharedError(false);setSavedOpen(false);}},[garageAccess?.accountId,identityPhase]);
  const resolving=identityPhase==='loading'||identityPhase==='verifying';
  useEffect(()=>registerPwa(setWaiting),[]);
  useEffect(()=>{
@@ -77,12 +85,13 @@ function App(){
      <Button className="w-full" onClick={enterAdmin}>เข้าสู่ระบบหลังบ้าน · {activeEntry.role&&roleName[activeEntry.role]}</Button>
     </>:<><h2 className="font-semibold">ยังตรวจสอบสิทธิ์เพิ่มเติมไม่ได้</h2><p className="text-sm">คุณยังใช้พื้นที่ดูแลรถส่วนตัวได้ สิทธิ์หลังบ้านต้องตรวจสอบก่อนเข้าใช้งาน</p><Button className="w-full" onClick={()=>setEntryRetry(n=>n+1)}>ตรวจสอบพื้นที่ใช้งานอีกครั้ง</Button><Button className="w-full" onClick={enterPersonal}>ดูแลรถส่วนตัว</Button></>}
    </section>}
+   {!garageAccess&&savedOpen&&(sharedUrl||sharedError)&&<p role="status" className="rounded-xl border border-border bg-surface p-3 text-sm">เข้าสู่ระบบเพื่อบันทึกสินค้าที่แชร์ หรือคัดลอกลิงก์มาวางใหม่ภายหลัง</p>}
    {!profileOpen&&resolving&&<p role="status" className="py-8 text-center text-sm text-muted-foreground">กำลังเปิดแอป…</p>}
    {!profileOpen&&!resolving&&!selectWorkspace&&<>{!garageAccess&&<section><p className="text-sm text-muted-foreground">โรงรถของคุณ</p><h1 className="mt-1 text-2xl font-bold tracking-tight">ดูแลรถในที่เดียว</h1><p className="mt-2 text-sm leading-relaxed text-muted-foreground">บันทึกเลขไมล์ เติมเชื้อเพลิง และค่าใช้จ่ายของรถที่เลือก</p></section>}
-   {garageAccess?<GaragePanel key={garageAccess.accountId+':'+homeRevision} access={garageAccess}/>:<section className="rounded-3xl border border-border bg-accent p-6"><CarFront className="text-action-ink" size={42} strokeWidth={1.5}/><h2 className="mt-4 text-xl font-semibold">โรงรถของคุณ</h2><p className="mt-2 text-sm text-muted-foreground">เข้าสู่ระบบและเชื่อมต่ออินเทอร์เน็ตเพื่อเพิ่มหรือจัดการรถของคุณ</p></section>}
+   {garageAccess?(savedOpen?<SavedProducts key={garageAccess.accountId} access={garageAccess} initialUrl={priorAccount.current&&priorAccount.current!==garageAccess.accountId?'':sharedUrl} shareError={sharedError&&(!priorAccount.current||priorAccount.current===garageAccess.accountId)} onShareConsumed={()=>{setSharedUrl('');setSharedError(false);}}/>:<GaragePanel key={garageAccess.accountId+':'+homeRevision} access={garageAccess}/>):<section className="rounded-3xl border border-border bg-accent p-6"><CarFront className="text-action-ink" size={42} strokeWidth={1.5}/><h2 className="mt-4 text-xl font-semibold">โรงรถของคุณ</h2><p className="mt-2 text-sm text-muted-foreground">เข้าสู่ระบบและเชื่อมต่ออินเทอร์เน็ตเพื่อเพิ่มหรือจัดการรถของคุณ</p></section>}
    </>}
    {(profileOpen||(!garageAccess&&!resolving))&&<section aria-label="สถานะการเชื่อมต่อ" className="rounded-2xl border border-border bg-surface p-4"><div className="flex items-start gap-3"><div className="rounded-xl bg-accent p-3 text-action-ink">{status==='offline'?<WifiOff/>:<ShieldCheck/>}</div><div className="min-w-0 flex-1"><h2 className="font-semibold">สถานะระบบ</h2><p role="status" className="mt-1 text-sm text-muted-foreground">{copy[status]}</p>{revision&&<p className="mt-1 text-xs text-muted-foreground">API {revision}</p>}</div></div><Button className="mt-4 w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={status==='checking'} onClick={()=>setAttempt(a=>a+1)}><RefreshCw size={16}/> ตรวจสอบอีกครั้ง</Button></section>}
-  </main><footer className="fixed inset-x-0 bottom-0 z-10 mx-auto max-w-2xl border-t border-border bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"><button type="button" aria-current={!profileOpen?'page':undefined} onClick={()=>navigate(false,true)} className="flex w-full items-center justify-center gap-2 py-1 text-sm font-semibold text-action-ink"><Home size={19}/> หน้าหลัก</button></footer>
+  </main><footer className="fixed inset-x-0 bottom-0 z-10 mx-auto flex max-w-2xl border-t border-border bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"><button type="button" aria-current={!profileOpen&&!savedOpen?'page':undefined} onClick={()=>navigate(false,true)} className="flex w-full items-center justify-center gap-2 py-1 text-sm font-semibold text-action-ink"><Home size={19}/> หน้าหลัก</button>{garageAccess&&!selectWorkspace&&<button type="button" aria-current={savedOpen?'page':undefined} onClick={()=>{if(canLeave()){setProfileOpen(false);setSavedOpen(true);window.scrollTo(0,0);}}} className="flex w-full items-center justify-center gap-2 py-1 text-sm font-semibold text-action-ink">สินค้าที่บันทึก</button>}</footer>
  </div></NavigationContext.Provider>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);

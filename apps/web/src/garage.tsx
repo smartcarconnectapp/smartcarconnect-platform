@@ -7,6 +7,7 @@ import {ExpensePanel} from './expenses';
 import {ServicePanel} from './services';
 import {MaintenancePanel} from './maintenance';
 import {VehicleSummary} from './vehicle-summary';
+import {CuratedOffers} from './curated-offers';
 import type {GarageAccess} from './identity';
 type Details={nickname:string;make:string;model:string;variant:string;engine:string;transmission:string;drivetrain:string;makeId:string;modelId:string;variantId:string;vehicleType:string;modelYear:string};
 type Vehicle={id:string;periodId:string;status:'ACTIVE'|'ARCHIVED';nickname:string|null;make:string|null;model:string|null;variant:string|null;engine:string|null;transmission?:string|null;drivetrain?:string|null;makeId?:string|null;modelId?:string|null;variantId?:string|null;catalogMake?:string|null;catalogModel?:string|null;catalogVariant?:string|null;vehicleType:string|null;modelYear:number|null};
@@ -15,7 +16,7 @@ type Snapshot={status:'ready';garageId:string|null;selectedVehicleId:string|null
 const empty:Details={nickname:'',make:'',model:'',variant:'',engine:'',transmission:'',drivetrain:'',makeId:'',modelId:'',variantId:'',vehicleType:'',modelYear:''};
 const types=[['','ยังไม่ระบุ'],['CAR','รถยนต์'],['PICKUP','รถกระบะ'],['MOTORCYCLE','จักรยานยนต์'],['HYBRID','Hybrid'],['EV','EV'],['OTHER','อื่น ๆ']];
 const noCatalog:Catalog={makes:[],models:[],variants:[]};
-const workMenu=[{id:'odometer',label:'เลขไมล์',Icon:Gauge},{id:'energy',label:'เติมน้ำมัน / ชาร์จไฟ',Icon:Fuel},{id:'expense',label:'ค่าใช้จ่าย',Icon:Wallet},{id:'service',label:'ซ่อมบำรุง',Icon:Wrench},{id:'plan',label:'แผนดูแลรถ',Icon:CalendarCheck},{id:'tax',label:'ภาษีและ พ.ร.บ.',Icon:FileCheck},{id:'insurance',label:'ประกันภัย',Icon:ShieldCheck},{id:'details',label:'ข้อมูลรถ',Icon:CarFront}] as const;
+const workMenu=[{id:'odometer',label:'เลขไมล์',Icon:Gauge},{id:'energy',label:'เติมน้ำมัน / ชาร์จไฟ',Icon:Fuel},{id:'expense',label:'ค่าใช้จ่าย',Icon:Wallet},{id:'service',label:'ซ่อมบำรุง',Icon:Wrench},{id:'plan',label:'แผนดูแลรถ',Icon:CalendarCheck},{id:'tax',label:'ภาษีและ พ.ร.บ.',Icon:FileCheck},{id:'insurance',label:'ประกันภัย',Icon:ShieldCheck},{id:'details',label:'ข้อมูลรถ',Icon:CarFront},{id:'products',label:'สินค้าและอะไหล่',Icon:Wrench}] as const;
 type Work=typeof workMenu[number]['id'];
 const knownFuel=(v:Vehicle)=>{const engine=v.engine??'';return /(?:ดีเซล|\bdiesel\b)/i.test(engine)?'ดีเซล':/(?:เบนซิน|\bgasoline\b|\bpetrol\b)/i.test(engine)?'เบนซิน':null;};
 const carTitle=(v:Vehicle)=>[v.catalogMake??v.make,v.catalogModel??v.model].filter(Boolean).join(' ')||v.nickname||'รถของฉัน';
@@ -107,6 +108,7 @@ export function GaragePanel({access}:{access:GarageAccess}){
    {work==='expense'&&<ExpensePanel onSaved={()=>setServiceRevision(n=>n+1)} refreshRevision={expenseRevision} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='service'&&<ServicePanel refreshRevision={serviceRevision} onSaved={()=>{setExpenseRevision(n=>n+1);setUsageRevision(n=>n+1);}} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {(work==='plan'||work==='tax'||work==='insurance')&&<MaintenancePanel key={work} mode={work} refreshRevision={usageRevision+expenseRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
+   {work==='products'&&<CuratedOffers key={selected.id} access={access} vehicleId={selected.id}/>}
    {work==='details'&&<section aria-label="ข้อมูลรถ" className="rounded-2xl border border-border bg-surface p-4 space-y-3"><h2 className="text-lg font-semibold">ข้อมูลรถ</h2><p className="text-sm">{[selected.nickname,selected.catalogMake??selected.make,selected.catalogModel??selected.model,selected.modelYear,selected.catalogVariant??selected.variant,selected.engine,selected.transmission,selected.drivetrain].filter(Boolean).join(' · ')}</p><Button className="w-full" disabled={busy} onClick={()=>edit(selected)}><Pencil size={17}/> แก้ไข</Button><Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy||!snapshot?.privateAvailable} onClick={()=>void privateCall('read',selected.id)}>ข้อมูลส่วนตัว</Button>{!snapshot?.privateAvailable&&<p className="text-xs text-muted-foreground">ทะเบียนรถและ VIN ยังไม่เปิดจนกว่าระบบเข้ารหัสจะพร้อม</p>}<Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>{if(window.confirm('เก็บรถเข้าคลังโดยไม่ลบประวัติ?'))void call('archive',selected.id).then(ok=>{if(ok){clearWorkLocation();setChosen(null);setWork(null);}});}}><Archive size={16}/> เก็บเข้าคลัง</Button></section>}
   </div>}
  </section>;

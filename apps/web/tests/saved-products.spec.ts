@@ -64,6 +64,35 @@ test('saved products: share fragment, minimal save, original link and separate p
  await page.getByLabel('ค้นหาสินค้าที่บันทึก').fill('ไฟฉาย');
  await expect(page.getByRole('heading',{name:'ไฟฉายทดสอบ'})).toBeVisible();
  expect(rows).toHaveLength(1);
+ // Additional private categories, including unclassified and a custom category; no cross-scope grouping.
+ const extra=(id:string,title:string,category:string|null,scope='PERSONAL')=>({...rows[0],id,title,category,scope,url:'https://shopee.co.th/product/123/'+id,revision:1});
+ rows.push(extra('501','ไฟฉายสำรอง','อุปกรณ์ทั่วไป'),extra('502','อาหารแมว','สัตว์เลี้ยง'),extra('503','ของที่ยังไม่จัด',null),extra('504','น้ำมันเครื่อง','เฉพาะรถ','VEHICLE'));
+ await page.getByLabel('ค้นหาสินค้าที่บันทึก').fill('');
+ await page.getByRole('button',{name:'โหลดใหม่'}).click();
+ const filters=page.getByRole('group',{name:'กรองหมวดหมู่สินค้าส่วนตัว'});
+ await expect(filters.getByRole('button',{name:'ทั้งหมด 4',exact:true})).toBeVisible();
+ await expect(filters.getByRole('button',{name:'เฉพาะรถ 1',exact:true})).toHaveCount(0);
+ await filters.getByRole('button',{name:'อุปกรณ์ทั่วไป 2',exact:true}).click();
+ await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveCount(2);
+ await page.getByLabel('ค้นหาสินค้าที่บันทึก').fill('สำรอง');
+ await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveCount(1);
+ await expect(page.getByRole('heading',{name:'ไฟฉายสำรอง'})).toBeVisible();
+ await page.getByLabel('ค้นหาสินค้าที่บันทึก').fill('');
+ await filters.getByRole('button',{name:'ยังไม่จัดหมวดหมู่ 1',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'ของที่ยังไม่จัด'})).toBeVisible();
+ await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveCount(1);
+ await filters.getByRole('button',{name:'ทั้งหมด 4',exact:true}).click();
+ await page.getByRole('heading',{name:'ไฟฉายทดสอบ'}).locator('..').getByRole('button',{name:'แก้ไข',exact:true}).click();
+ await page.getByLabel('เลือกหมวดหมู่ที่แนะนำ').selectOption('ของใช้ในบ้าน');
+ await expect(page.getByLabel('หมวดหมู่ (ไม่บังคับ)')).toHaveValue('ของใช้ในบ้าน');
+ await page.getByLabel('หมวดหมู่ (ไม่บังคับ)').fill('งานอดิเรก');
+ await page.getByRole('button',{name:'บันทึกการแก้ไข'}).click();
+ await expect(filters.getByRole('button',{name:'งานอดิเรก 1',exact:true})).toBeVisible();
+ await filters.getByRole('button',{name:'งานอดิเรก 1',exact:true}).click();
+ await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveAttribute('href',link);
+ await vehicle.click();await expect(filters).toHaveCount(0);
+ await personal.click();await expect(filters.getByRole('button',{name:'ทั้งหมด 4',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('link',{name:'ซื้อซ้ำ'})).toHaveCount(4);
  const m=await (await page.request.get('/manifest.webmanifest')).json();expect(m.share_target.method).toBe('POST');
 });
 

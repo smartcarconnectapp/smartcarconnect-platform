@@ -142,7 +142,9 @@ try{
  if(!hosted){
   const fixture=readFileSync('prisma/tests/curated-drafts.sql','utf8');
   const adapted=fixture.replaceAll('00000000-0000-4000-8000-000000000004','00000000-0000-4000-8000-000000000071').replaceAll('10000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000071').replaceAll('20000000-0000-4000-8000-000000000004','20000000-0000-4000-8000-000000000071');
-  query(admin,adapted);
+  const stable=adapted.replaceAll("'OWNER','ACTIVE',now(),now()", "'OWNER','ACTIVE',date_trunc('milliseconds',now())-interval '1 second',now()").replaceAll("RAISE EXCEPTION 'create';","RAISE EXCEPTION 'create %',r;");
+  assert(stable!==adapted,'expected synthetic owner fixture');
+  query(admin,stable);
   assert.deepEqual(snapshot(),preserved,'isolated catalog fixture rollback must preserve all prior records');
   console.log('PASS restricted-owner curated draft/review/replay/conflict/fluids, actual A08 matching, disable/revocation and fixture rollback');
  }

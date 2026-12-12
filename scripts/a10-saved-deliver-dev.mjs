@@ -89,7 +89,12 @@ try{
  assert.equal(scalar(admin,"SELECT count(*) FROM pg_tables WHERE schemaname='scc' AND tablename IN ('SavedProduct','SavedProductEvent')"),'0','M16 already present; reconcile');
  assert.equal(scalar(admin,"SELECT count(*) FROM scc.\"FeatureRelease\" WHERE \"featureKey\"='A10_CURATED_FITMENT'"),'0','recommendation release must be absent');
  assert.equal(scalar(admin,"SELECT count(*) FROM scc.\"PlatformRoleAssignment\" WHERE state='ACTIVE'"),'0','unexpected delegated role');
- if(hosted){
+ if(!hosted){
+  // Reconstruct the shape of the already accepted DEV draft using the real M15 writer.
+  // No real listing or vehicle information is used in the isolated database.
+  query(admin, "SET ROLE scc_app_login; DO $t$ DECLARE r jsonb; p jsonb:='{\"action\":\"create\",\"requestId\":\"a1000000-0000-4000-8000-000000000081\",\"title\":\"Synthetic existing draft\",\"category\":\"ENGINE_OIL\",\"listingUrl\":\"https://shopee.co.th/product/123/456\",\"listingVariant\":\"Synthetic variant\",\"imageUrl\":\"\",\"fitmentNote\":\"No compatibility claim\",\"sourceReference\":\"https://example.test/source\",\"rightsNote\":\"Isolated fixture only\"}'; BEGIN r:=scc.curated_products('00000000-0000-4000-8000-000000000071','10000000-0000-4000-8000-000000000071',p); IF r->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'seed draft %',r; END IF; r:=scc.curated_products('00000000-0000-4000-8000-000000000071','10000000-0000-4000-8000-000000000071',p||'{\"action\":\"edit\",\"requestId\":\"a1000000-0000-4000-8000-000000000082\",\"productId\":\"a1000000-0000-4000-8000-000000000081\",\"expectedRevision\":1,\"fitmentNote\":\"Still unverified\"}'); IF r->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'seed edit %',r; END IF; END $t$;");
+ }
+ {
   assert.equal(scalar(admin,"SELECT count(*) FROM scc.\"Product\" WHERE status='DRAFT' AND \"partVerificationStatus\"='UNVERIFIED' AND \"curationRevision\"=2"),'1','preserve exact draft');
   assert.equal(scalar(admin,"SELECT count(*) FROM scc.\"PartCompatibility\""),'0');
   assert.equal(scalar(admin,"SELECT count(*) FROM scc.\"Seller\""),'0');

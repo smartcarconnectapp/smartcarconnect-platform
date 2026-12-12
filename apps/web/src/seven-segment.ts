@@ -14,6 +14,16 @@ export function readSevenSegment(gray:Uint8Array,width:number,height:number):str
  for(const invert of [false,true]){
   const mask=Uint8Array.from(gray,v=>Number(invert?v>threshold:v<=threshold));let ink=0;for(const v of mask)ink+=v;
   if(ink/count<.06||ink/count>.48)continue;
+  // A small compact lower mark may be a decimal point; reject rather than omit it.
+  let firstY=height,lastY=-1;for(let i=0;i<mask.length;i++)if(mask[i]){const y=Math.floor(i/width);firstY=Math.min(firstY,y);lastY=Math.max(lastY,y);}
+  const span=lastY-firstY+1,seen=mask.slice(),stack=new Int32Array(mask.length);let punctuation=false;
+  for(let i=0;i<seen.length&&!punctuation;i++)if(seen[i]){
+   let size=0,n=0,l=width,r=-1,t=height,b=-1;seen[i]=0;stack[size++]=i;
+   while(size){const j=stack[--size],y=Math.floor(j/width),x=j%width;n++;l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx<0||nx>=width||ny<0||ny>=height)continue;const k=ny*width+nx;if(seen[k]){seen[k]=0;stack[size++]=k;}}}
+   const w=r-l+1,h=b-t+1;if(n>=6&&w>=2&&h>=2&&Math.max(w,h)<=span*.23&&n/(w*h)>=.45&&(t+b)/2>firstY+span*.68)punctuation=true;
+  }
+  if(punctuation)continue;
   for(const slope of [0,.08,.16,.24,-.08,-.16,-.24]){
    const pad=Math.ceil(height*.25)+2,W=width+pad*2,buf=new Uint8Array(W*height),cols=new Uint32Array(W);
    let top=height,bottom=-1;

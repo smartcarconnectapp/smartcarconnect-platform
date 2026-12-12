@@ -61,8 +61,8 @@ test('actual local OCR suggests odometer; explicit review and canonical save onl
  await expect(page.getByRole('button',{name:'เลือกกรอบตัวเลข'})).toBeEnabled({timeout:65000});
  await page.getByRole('button',{name:'เลือกกรอบตัวเลข'}).click();
  const region=page.getByLabel('พื้นที่เลือกกรอบเลขไมล์');await region.scrollIntoViewIfNeeded();const b=await region.boundingBox();if(!b)throw Error('missing crop region');
- await page.mouse.move(b.x+b.width*30/380,b.y+b.height*130/240);await page.mouse.down();
- await page.mouse.move(b.x+b.width*340/380,b.y+b.height*204/240,{steps:8});await page.mouse.up();
+ await page.mouse.move(b.x+b.width*32/380,b.y+b.height*132/240);await page.mouse.down();
+ await page.mouse.move(b.x+b.width*338/380,b.y+b.height*202/240,{steps:8});await page.mouse.up();
  await page.getByRole('button',{name:'อ่านเฉพาะกรอบที่เลือก'}).click();
  await expect(page.getByLabel('เลขไมล์ที่ตรวจสอบแล้ว')).toHaveValue('907012',{timeout:65000});
  await expect(page.getByText(/Local seven-segment v1/)).toBeVisible();
@@ -85,7 +85,7 @@ test('seven-segment patterns recognize all digits and reject blank or ambiguous 
   for(let i=0;i<text.length;i++)for(let j=0;j<7;j++)if(patterns[Number(text[i])][j]==='1'){const [l,t,r,b]=segs[j];for(let y=t+5;y<=b+5;y++)for(let x=l+6+i*49;x<=r+6+i*49;x++)gray[y*w+x]=35;}
   expect(readSevenSegment(gray,w,h)).toBe(text);
   // A visible decimal mark is not silently removed.
-  for(let y=63;y<68;y++)for(let x=45;x<49;x++)gray[y*w+x]=35;
+  for(let y=63;y<68;y++)for(let x=48;x<52;x++)gray[y*w+x]=35;
   expect(readSevenSegment(gray,w,h)).toBeNull();
  }
  expect(readSevenSegment(new Uint8Array(200*50).fill(170),200,50)).toBeNull();

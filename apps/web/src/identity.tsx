@@ -1,6 +1,7 @@
-import {useEffect,useRef,useState} from 'react';
+import {useContext,useEffect,useRef,useState} from 'react';
+import {UserRound,ArrowLeftRight,LogOut} from 'lucide-react';
 import {createClient,type SupabaseClient,type Session} from '@supabase/supabase-js';
-import {clearWorkLocation} from './navigation';
+import {clearWorkLocation,NavigationContext} from './navigation';
 import {clearAdminReturn,clearWorkspaceChoice} from './admin-return';
 import {Button} from './components/ui/button';
 type Provider='google'|'custom:line'|'facebook';
@@ -31,7 +32,29 @@ function connect(){
  return authPromise;
 }
 export type GarageAccess={accountId:string;token:string};
+type ProfileDisplay={accountId:string;name:string;email:string;avatar:string|null};
+function displayText(value:unknown,max:number){return typeof value==='string'?value.trim().slice(0,max):'';}
+// Display only: provider metadata must never decide admission, account linking or access.
+function ownProfile(session:Session,accountId:string):ProfileDisplay{
+ const u=session.user,m=u.user_metadata??{};
+ let avatar:string|null=null;
+ try{const url=new URL(displayText(m.avatar_url??m.picture,2048));
+  // Only the existing Google image CDN; avoid arbitrary URLs, tracking hosts and credentials.
+  if(url.protocol==='https:'&&/^lh[1-6]\.googleusercontent\.com$/.test(url.hostname)&&!url.username&&!url.password&&!url.port)avatar=url.href;
+ }catch{/* use local icon */}
+ return {accountId,name:displayText(m.full_name??m.name??m.display_name,120),email:displayText(u.email,254),avatar};
+}
+function ProfileCard({profile}:{profile:ProfileDisplay}){
+ const [failed,setFailed]=useState(false);
+ return <div aria-label="บัญชีที่กำลังใช้งาน" className="flex min-w-0 items-center gap-3 rounded-2xl bg-accent p-3">
+ <div className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-full bg-surface text-action-ink">
+ {profile.avatar&&!failed?<img src={profile.avatar} alt="รูปโปรไฟล์" referrerPolicy="no-referrer" className="size-full object-cover" onError={()=>setFailed(true)}/>:<UserRound size={28} aria-hidden="true"/>}</div>
+ <div className="min-w-0 flex-1"><p className="text-xs text-muted-foreground">บัญชีที่กำลังใช้งาน</p><p className="break-words font-semibold">{profile.name||'สมาชิก SmartCarConnect'}</p>
+ <p className="break-all text-sm">{profile.email||'ผู้ให้บริการไม่ได้ระบุอีเมล'}</p><p className="mt-1 break-all text-xs text-muted-foreground">รหัสสมาชิกลงท้าย {profile.accountId.slice(-5)}</p></div></div>;
+}
 export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,onPhaseChange}:{profileOpen?:boolean;adminMode?:boolean;onGarageAccess?:(access:GarageAccess|null)=>void;onPhaseChange?:(phase:Phase)=>void}){
+ const {canLeave}=useContext(NavigationContext);
+ const [profile,setProfile]=useState<ProfileDisplay|null>(null);
  const [phase,setPhaseState]=useState<Phase>('loading'),[config,setConfig]=useState<Config|null>(null),[linked,setLinked]=useState<Provider[]>([]),[notice,setNotice]=useState(callbackNotice),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
  const setPhase=(p:Phase)=>{setPhaseState(p);onPhaseChange?.(p);};
  const client=useRef<SupabaseClient|null>(null),version=useRef(0);
@@ -43,14 +66,14 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
    if(session&&navigator.onLine&&checkingToken===session.access_token)return;
    const seq=++version.current;controller?.abort();checkingToken=null;
    const same=!!session&&admitted?.token===session.access_token&&navigator.onLine;
-   if(!same){admitted=null;setLinked([]);onGarageAccess?.(null);}
+   if(!same){admitted=null;setProfile(null);setLinked([]);onGarageAccess?.(null);}
    if(!navigator.onLine){setPhase('offline');return;}
    if(!session){clearWorkLocation();setPhase('guest');return;}
    if(!same)setPhase('verifying');
    // Re-admit every distinct auth event; a same-token check keeps the previously
    // admitted view mounted. All business requests still use verified server scope.
    checkingToken=session.access_token;controller=new AbortController();
-   const deny=(p:Phase)=>{admitted=null;setLinked([]);onGarageAccess?.(null);setPhase(p);};
+   const deny=(p:Phase)=>{admitted=null;setProfile(null);setLinked([]);onGarageAccess?.(null);setPhase(p);};
    void fetch('/api/identity/session',{method:'POST',headers:{Authorization:'Bearer '+session.access_token},cache:'no-store',signal:controller.signal}).then(async r=>{
     if(!active||seq!==version.current)return;
     if(!r.ok){if(r.status===401||r.status===403)clearWorkLocation();deny(r.status===401?'guest':'unavailable');if(r.status===401)setNotice('เซสชันไม่ผ่านการตรวจสอบ กรุณาเข้าสู่ระบบอีกครั้ง');return;}
@@ -60,10 +83,10 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
     const next={accountId:j.accountId,token:session.access_token};
     if(admitted&&admitted.accountId!==next.accountId)clearWorkLocation();
     const unchanged=admitted?.accountId===next.accountId&&admitted?.token===next.token;
-    admitted=next;setLinked(j.providers.filter((p:unknown)=>choices.some(x=>x.id===p)));setPhase('verified');if(!unchanged)onGarageAccess?.(next);
+    admitted=next;setProfile(ownProfile(session,next.accountId));setLinked(j.providers.filter((p:unknown)=>choices.some(x=>x.id===p)));setPhase('verified');if(!unchanged)onGarageAccess?.(next);
    }).catch(()=>{if(active&&seq===version.current)deny(navigator.onLine?'unavailable':'offline');}).finally(()=>{if(seq===version.current)checkingToken=null;});
   }
-  const offline=()=>{++version.current;controller?.abort();checkingToken=null;admitted=null;setLinked([]);onGarageAccess?.(null);setPhase('offline');};
+  const offline=()=>{++version.current;controller?.abort();checkingToken=null;admitted=null;setProfile(null);setLinked([]);onGarageAccess?.(null);setPhase('offline');};
   const online=()=>setRetry(n=>n+1);
   window.addEventListener('offline',offline);window.addEventListener('online',online);
   if(navigator.onLine){setPhase('loading');void connect().then(({client:c,config:cfg})=>{
@@ -84,17 +107,23 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
     if(!check.ok)throw new Error('identity required');
    }
    clearAdminReturn();if(!link)clearWorkspaceChoice();
-   const options={redirectTo:window.location.origin+'/'};
+   const options={redirectTo:window.location.origin+'/',...(!link&&p==='google'?{queryParams:{prompt:'select_account'}}:{})};
    const r=link?await client.current.auth.linkIdentity({provider:p,options}):await client.current.auth.signInWithOAuth({provider:p,options});
    if(r.error)throw r.error;
   }catch(e){if(adminMode)clearAdminReturn();setNotice(e&&typeof e==='object'&&'code' in e&&e.code==='identity_already_exists'?identityConflictNotice:'ยังไม่สามารถเริ่มการยืนยันตัวตนได้ กรุณาลองใหม่');}
   finally{setBusy(false);}
  }
- async function logout(){
-  if(phase!=='verified'||!client.current||busy||!navigator.onLine||!profileOpen)return;
+ async function logout(scope:'local'|'global'='global',switchAccount=false){
+  if(phase!=='verified'||!client.current||busy||!navigator.onLine||!profileOpen||!canLeave())return;
+  if(!window.confirm(scope==='global'?'ออกจากระบบทุกอุปกรณ์หรือไม่?':switchAccount?'ออกจากบัญชีนี้ในเบราว์เซอร์เพื่อเลือกบัญชีอื่นหรือไม่? อุปกรณ์อื่นยังใช้งานได้':'ออกจากระบบเฉพาะเซสชันของเบราว์เซอร์นี้หรือไม่?'))return;
   setBusy(true);setNotice('');
-  try{clearAdminReturn();clearWorkspaceChoice();const {error}=await client.current.auth.signOut({scope:'global'});if(error)throw error;clearWorkLocation();setLinked([]);onGarageAccess?.(null);setPhase('guest');}
-  catch{setNotice('ยังไม่สามารถยืนยันการออกจากระบบได้ กรุณาลองใหม่');}
+  try{
+   clearAdminReturn();clearWorkspaceChoice();
+   const {error}=await client.current.auth.signOut({scope});
+   if(error)throw error;
+   clearWorkLocation();setProfile(null);setLinked([]);onGarageAccess?.(null);setPhase('guest');
+   if(switchAccount)setNotice('เลือกช่องทางเข้าสู่ระบบและบัญชีที่ต้องการใช้ ข้อมูลรถและสิทธิ์ยังอยู่กับบัญชีเดิม');
+  }catch{setNotice('ยังไม่สามารถยืนยันการออกจากระบบได้ กรุณาตรวจสอบอีกครั้ง');}
   finally{setBusy(false);}
  }
  async function requestAccount(kind:'export'|'delete'){
@@ -118,11 +147,16 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
   <h2 className="text-lg font-semibold">บัญชี SmartCarConnect</h2>
   <p className="text-sm text-muted-foreground">{phase==='verified'?'จัดการบัญชีและช่องทางเข้าสู่ระบบของคุณ':phase==='offline'?'ออฟไลน์ — สำรวจหน้าแอปได้ แต่ยังยืนยันบัญชีไม่ได้':phase==='verifying'?'กำลังตรวจสอบตัวตน':phase==='loading'?'กำลังเตรียมระบบสมาชิก':phase==='unavailable'?'ระบบสมาชิกยังไม่พร้อม กรุณาลองใหม่':'เข้าสู่ระบบได้โดยไม่ต้องสร้างรหัสผ่านใหม่'}</p>
   {phase==='verified'?<>
+   {profile&&<ProfileCard key={profile.accountId+':'+(profile.avatar??'')} profile={profile}/>}
    <h3 className="pt-2 font-semibold">บัญชีที่เชื่อมต่อ</h3>
    <p className="text-sm">บัญชีที่เชื่อมต่อ: {choices.filter(x=>linked.includes(x.id)).map(x=>x.name).join(', ')}</p>
    {config?.manualLinking&&choices.filter(x=>config.providers.includes(x.id)&&!linked.includes(x.id)).map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={busy} onClick={()=>void login(x.id,true)}>เชื่อมบัญชี {x.name}</Button>)}
    <p className="text-xs text-muted-foreground">ใช้ช่องทางที่เชื่อมไว้เพื่อกลับเข้าบัญชีเดิม หากเข้าใช้ช่องทางหนึ่งไม่ได้</p>
-   <div className="border-t border-border pt-4 space-y-3"><h3 className="font-semibold">ความปลอดภัย</h3><Button className="w-full" disabled={busy} onClick={()=>void logout()}>ออกจากระบบทุกอุปกรณ์</Button></div>
+   <div className="border-t border-border pt-4 space-y-3"><h3 className="font-semibold">ความปลอดภัย</h3>
+   <Button className="w-full" disabled={busy} onClick={()=>void logout('local',true)}><ArrowLeftRight size={17}/>สลับบัญชี</Button>
+   <Button className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={busy} onClick={()=>void logout('local')}><LogOut size={17}/>ออกจากระบบเฉพาะอุปกรณ์นี้</Button>
+   <p className="text-xs text-muted-foreground">แท็บที่ใช้เซสชันเดียวกันจะออกจากระบบด้วย อุปกรณ์อื่นยังใช้งานได้</p>
+   <Button className="w-full bg-surface text-error ring-1 ring-border" disabled={busy} onClick={()=>void logout()}>ออกจากระบบทุกอุปกรณ์</Button></div>
    <h3 className="border-t border-border pt-4 font-semibold">ความเป็นส่วนตัวและข้อมูล</h3>
    <div className="flex flex-wrap gap-4 pt-2 text-sm"><button type="button" disabled={busy} className="text-action-ink underline" onClick={()=>void requestAccount('export')}>ขอรับข้อมูลบัญชี</button><button type="button" disabled={busy} className="text-error underline" onClick={()=>void requestAccount('delete')}>ส่งคำขอลบบัญชี</button></div>
   </>:<>

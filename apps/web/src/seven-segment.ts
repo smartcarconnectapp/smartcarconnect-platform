@@ -74,3 +74,19 @@ export function readLcdRegion(gray:Uint8Array,width:number,height:number):string
  }
  return guesses.size===1&&successes>=2?[...guesses][0]:null;
 }
+
+// Recover a one-sided or partially included LCD bezel only after the existing reader abstains.
+// Require a broad, nearly monotonic light transition and a bright separator. Never move
+// an inset beyond that separator. Repeated identical integer pixel rectangles are not votes.
+export function readLcdWithEdgeRecovery(gray:Uint8Array,w:number,h:number):string|null {
+ if(w<16||h<24||w>1600||h>600||gray.length!==w*h)return null;
+ const direct=readLcdRegion(gray,w,h);if(direct!==null)return direct;
+ const hist=new Uint32Array(256);for(const v of gray)hist[v]++;
+ const q=(f:number)=>{let n=0;for(let i=0;i<256;i++){n+=hist[i];if(n>=gray.length*f)return i;}return 255;};
+ const dark=q(.2),light=q(.85);if(light-dark<50)return null;const th=(dark+light)/2;
+ const rows=Array.from({length:h},(_,y)=>{let n=0;for(let x=0;x<w;x++)if(gray[y*w+x]>th)n++;return n/w;});
+ function edge(c:number[]){const limit=Math.floor(h*.30);if(c[0]>=.85)return null;for(let n=1;n<=limit;n++){if(c[n]>=.92&&c[n+1]>=.92){if(c.slice(0,n).some((v,i)=>i>1&&v<c[i-1]-.12))return null;let end=n+1;while(end+1<h&&c[end+1]>=.92)end++;return {start:n,end};}}return null;}
+ const top=edge(rows),bot=edge(rows.slice().reverse());if(!top&&!bot)return null;const vals=new Set<string>(),attempts=new Set<string>();let k=0;
+ for(const fraction of [0,.015,.03,.045]){const inset=Math.round(h*fraction),t=top?Math.min(top.start+inset,top.end):0,b=bot?Math.min(bot.start+inset,bot.end):0;if(h-t-b<24)continue;const key=t+':'+b;if(attempts.has(key))continue;attempts.add(key);const s=readSevenSegment(gray.subarray(t*w,(h-b)*w),w,h-t-b);if(s){vals.add(s);k++;}}
+ return vals.size===1&&k>=2?[...vals][0]:null;
+}

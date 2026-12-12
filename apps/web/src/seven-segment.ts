@@ -46,3 +46,31 @@ export function readSevenSegment(gray:Uint8Array,width:number,height:number):str
  if(votes.size!==1)return null;
  const [value,n]=[...votes][0];return n>=2?value:null;
 }
+
+// Only trim a bright LCD band bounded by dark margins, not arbitrary digit bounding boxes.
+export function readLcdRegion(gray:Uint8Array,width:number,height:number):string|null{
+ if(width<16||height<16||width>1600||height>600||gray.length!==width*height)return null;
+ const hist=new Uint32Array(256);for(const v of gray)hist[v]++;
+ function quantile(q:number){let n=0;for(let i=0;i<256;i++){n+=hist[i];if(n>=gray.length*q)return i;}return 255;}
+ const dark=quantile(.20),light=quantile(.85);
+ if(light-dark<50)return readSevenSegment(gray,width,height);
+ const threshold=(dark+light)/2;
+ let top=height,bottom=-1;
+ for(let y=0;y<height;y++){let n=0;for(let x=0;x<width;x++)if(gray[y*width+x]>threshold)n++;if(n>=width*.45){top=Math.min(top,y);bottom=Math.max(bottom,y);}}
+ const span=bottom-top+1,margin=Math.max(2,Math.ceil(height*.035));
+ if(top<margin||height-1-bottom<margin||span<height*.35||span<24)return readSevenSegment(gray,width,height);
+ // Require dark top and bottom strips. A light-background printed image uses the ordinary path.
+ for(const y of [0,1,height-2,height-1]){let n=0;for(let x=0;x<width;x++)if(gray[y*width+x]>threshold)n++;if(n>width*.10)return readSevenSegment(gray,width,height);}
+ let left=width,right=-1;
+ for(let x=0;x<width;x++){let n=0;for(let y=top;y<=bottom;y++)if(gray[y*width+x]>threshold)n++;if(n>=span*.35){left=Math.min(left,x);right=Math.max(right,x);}}
+ if(right-left+1<width*.65)return null;
+ const guesses=new Set<string>();let successes=0;
+ for(const fraction of [.04,.055,.07]){
+  const inset=Math.max(2,Math.round(span*fraction)),y0=top+inset,y1=bottom+1-inset;
+  const x0=left>=margin?left+inset:0,x1=width-1-right>=margin?right+1-inset:width;
+  const w=x1-x0,h=y1-y0;if(w<16||h<16)continue;
+  const interior=new Uint8Array(w*h);for(let y=y0;y<y1;y++)interior.set(gray.subarray(y*width+x0,y*width+x1),(y-y0)*w);
+  const value=readSevenSegment(interior,w,h);if(value!==null){guesses.add(value);successes++;}
+ }
+ return guesses.size===1&&successes>=2?[...guesses][0]:null;
+}

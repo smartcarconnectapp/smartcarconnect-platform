@@ -1,4 +1,4 @@
-import {readSevenSegment} from './seven-segment';
+import {readLcdRegion} from './seven-segment';
 // Local transient OCR. No image or extracted text is sent to a remote OCR service.
 export const OCR_ENGINE='Tesseract.js 6.0.1 / core 6.1.2 / eng best_int';
 export type OdometerSuggestion={km:string|null;confidence:number|null;text:string;engine?:string};
@@ -55,8 +55,8 @@ export async function recognizeCroppedOdometer(canvas:HTMLCanvasElement,signal:A
  const rgba=ctx.getImageData(0,0,canvas.width,canvas.height).data;
  const gray=new Uint8Array(canvas.width*canvas.height);
  for(let i=0;i<gray.length;i++)gray[i]=Math.round(.299*rgba[4*i]+.587*rgba[4*i+1]+.114*rgba[4*i+2]);
- const digits=readSevenSegment(gray,canvas.width,canvas.height);
- if(digits!==null)return {km:String(Number(digits)),confidence:null,text:digits,engine:'Local seven-segment v1'};
+ const digits=readLcdRegion(gray,canvas.width,canvas.height);
+ if(digits!==null)return {km:String(Number(digits)),confidence:null,text:digits,engine:'Local seven-segment v2'};
  // Generic printed digits remain supported. Do not turn ambiguous segments into guessed values.
  return recognizeOdometer(canvas,signal,progress);
 }

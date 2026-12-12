@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {readSevenSegment} from '../src/seven-segment';
+import {readSevenSegment,readLcdRegion} from '../src/seven-segment';
 test('actual local OCR suggests odometer; explicit review and canonical save only',async({page})=>{
  test.setTimeout(160000);
   await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
@@ -61,11 +61,11 @@ test('actual local OCR suggests odometer; explicit review and canonical save onl
  await expect(page.getByRole('button',{name:'เลือกกรอบตัวเลข'})).toBeEnabled({timeout:65000});
  await page.getByRole('button',{name:'เลือกกรอบตัวเลข'}).click();
  const region=page.getByLabel('พื้นที่เลือกกรอบเลขไมล์');await region.scrollIntoViewIfNeeded();const b=await region.boundingBox();if(!b)throw Error('missing crop region');
- await page.mouse.move(b.x+b.width*32/380,b.y+b.height*132/240);await page.mouse.down();
- await page.mouse.move(b.x+b.width*338/380,b.y+b.height*202/240,{steps:8});await page.mouse.up();
+ await page.mouse.move(b.x+b.width*20/380,b.y+b.height*115/240);await page.mouse.down();
+ await page.mouse.move(b.x+b.width*350/380,b.y+b.height*220/240,{steps:8});await page.mouse.up();
  await page.getByRole('button',{name:'อ่านเฉพาะกรอบที่เลือก'}).click();
  await expect(page.getByLabel('เลขไมล์ที่ตรวจสอบแล้ว')).toHaveValue('907012',{timeout:65000});
- await expect(page.getByText(/Local seven-segment v1/)).toBeVisible();
+ await expect(page.getByText(/Local seven-segment v2/)).toBeVisible();
  expect(writes).toEqual([]);await expect(page.getByLabel('เลขไมล์ (กม.)')).toHaveValue('');
  await page.getByLabel('เลขไมล์ที่ตรวจสอบแล้ว').fill('435086');
  await page.getByRole('button',{name:'ใช้เลขไมล์นี้ในแบบฟอร์ม'}).click();
@@ -89,4 +89,19 @@ test('seven-segment patterns recognize all digits and reject blank or ambiguous 
   expect(readSevenSegment(gray,w,h)).toBeNull();
  }
  expect(readSevenSegment(new Uint8Array(200*50).fill(170),200,50)).toBeNull();
+});
+
+test('LCD border trimming tolerates a reasonable loose crop without guessing digits',()=>{
+ const patterns=['1111110','0110000','1101101','1111001','0110011','1011011','1011111','1110000','1111111','1111011'];
+ const segs=[[7,2,31,8],[32,5,38,29],[32,36,38,60],[7,57,31,63],[0,36,6,60],[0,5,6,29],[7,29,31,35]];
+ for(const text of ['907012','204689','123456789']){
+  const w=text.length*49+36,h=112,g=new Uint8Array(w*h).fill(24);
+  for(let y=15;y<97;y++)g.fill(170,y*w+10,y*w+w-10);
+  for(let i=0;i<text.length;i++)for(let j=0;j<7;j++)if(patterns[Number(text[i])][j]==='1'){const[l,t,r,b]=segs[j];for(let y=t+24;y<=b+24;y++)for(let x=l+18+i*49;x<=r+18+i*49;x++)g[y*w+x]=35;}
+  expect(readSevenSegment(g,w,h)).toBeNull();
+  expect(readLcdRegion(g,w,h)).toBe(text);
+  for(let y=82;y<87;y++)for(let x=60;x<64;x++)g[y*w+x]=35;
+  expect(readLcdRegion(g,w,h)).toBeNull();
+ }
+ expect(readLcdRegion(new Uint8Array(200*50).fill(170),200,50)).toBeNull();
 });

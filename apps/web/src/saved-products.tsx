@@ -1,11 +1,12 @@
 import {useContext,useEffect,useRef,useState} from 'react';
+import type {MouseEvent} from 'react';
 import {ClipboardPlus} from 'lucide-react';
 import {copiedProductUrl} from './clipboard-product';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
 import {NavigationContext,useNavigationGuard} from './navigation';
 type Scope='VEHICLE'|'PERSONAL';
-type Item={id:string;url:string;title:string|null;category:string|null;scope:Scope;revision:number;createdAt:string;clickCount:number;purchaseCount:number;lastPurchase:string|null};
+type Item={id:string;url:string;title:string|null;category:string|null;scope:Scope;revision:number;createdAt:string;clickCount:number;purchaseCount:number;lastPurchase:string|null;affiliateAvailable?:boolean};
 type Payload=Record<string,unknown>;
 // Only transient memory; never persist URLs or private mutations in web storage.
 let retained:{accountId:string;payload:Payload}|null=null;
@@ -22,7 +23,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  const lock=useRef(false),clipboardLock=useRef(false),generation=useRef(0),controller=useRef<AbortController|null>(null),latest=useRef(access);
  latest.current=access;
  useNavigationGuard(busy||reading||!!pending||!!edit||!!url.trim());
- async function call(payload:Payload){
+ async function call(payload:Payload,onResolved?:(result:unknown)=>void){
   if(lock.current)return false;lock.current=true;setBusy(true);setMessage('');
   const mutation=!['list','export'].includes(String(payload.action));
   if(mutation){retained={accountId:access.accountId,payload};setPending(payload);}
@@ -49,6 +50,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    if(payload.action==='edit'){const moved=payload.scope!==scope;setScope(payload.scope as Scope);setSelectedCategory(null);if(moved)setQuery('');setEdit(null);setMessage(moved?'ย้ายสินค้าไปยัง'+(payload.scope==='PERSONAL'?'สินค้าส่วนตัว':'เกี่ยวกับรถ')+'แล้ว':'แก้ไขแล้ว');}
    if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
    if(payload.action==='confirmPurchase')setMessage('บันทึกการยืนยันซื้อแล้ว');
+   if(payload.action==='click')onResolved?.(d.reorder);
    return true;
   }catch{if(n===generation.current){setMessage(payload.action==='list'?'โหลดรายการไม่ได้ กรุณาลองใหม่':'ยังยืนยันผลไม่ได้ กรุณาลองคำขอเดิมหรือโหลดรายการเพื่อกระทบยอด');if(mutation)setPending(payload);}return false;}
   finally{clearTimeout(timer);if(n===generation.current){lock.current=false;setBusy(false);}}
@@ -71,6 +73,26 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    setUrl(productUrl);setManual(true);setChoosing(true);
   }catch{if(n===generation.current){setManual(true);setMessage('อ่านลิงก์ที่คัดลอกไม่ได้ กรุณาวางลิงก์ด้วยตนเอง');}}
   finally{clipboardLock.current=false;setReading(false);}
+ }
+
+ // Keep the href original for copy/context menus; normal clicks resolve latest server state.
+ function reorder(e:MouseEvent<HTMLAnchorElement>,item:Item,preferOriginal=false){
+  if(busy||reading||pending||choosing||lock.current){e.preventDefault();return;}
+  const payload={action:'click',id:item.id,requestId:crypto.randomUUID(),preferOriginal};
+  if(preferOriginal||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey){void call({...payload,preferOriginal:true});return;}
+  const popup=window.open('about:blank','_blank');
+  if(!popup){void call({...payload,preferOriginal:true});return;}
+  e.preventDefault();
+  popup.opener=null;
+  const currentAccount=access.accountId;
+  void call(payload,result=>{
+   if(popup.closed||latest.current.accountId!==currentAccount)return;
+   const r=result as {originalUrl?:unknown;effectiveUrl?:unknown;source?:unknown;disclosure?:unknown}|undefined;
+   let destination=item.url;
+   if(r?.originalUrl===item.url&&r.source==='AFFILIATE'&&typeof r.effectiveUrl==='string'
+    &&/^https:\/\/(s\.shopee\.co\.th|th\.shp\.ee)\/[A-Za-z0-9_-]{1,200}$/.test(r.effectiveUrl)&&typeof r.disclosure==='string'&&r.disclosure.trim())destination=r.effectiveUrl;
+   const a=popup.document.createElement('a');a.href=destination;a.rel='noopener noreferrer';a.target='_self';popup.document.body.append(a);a.click();
+  }).then(ok=>{if(!ok&&!popup.closed)popup.close();});
  }
 
  const scoped=items.filter(i=>i.scope===scope);
@@ -135,6 +157,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    </div>
    <p className="text-xs text-muted-foreground" aria-live="polite">แสดง {visible.length} จาก {scoped.length} รายการ</p>
   </div>}
+  {visible.length>0&&<p className="text-xs text-muted-foreground">ปุ่มซื้อซ้ำอาจเปิดผ่านลิงก์ Affiliate ที่แพลตฟอร์มได้รับค่าคอมมิชชัน คุณเลือกเปิดลิงก์ต้นฉบับได้เสมอ</p>}
   {!visible.length&&<p className="rounded-xl bg-accent p-4 text-sm">{busy?'กำลังโหลด…':'ยังไม่มีรายการในหมวดนี้'}</p>}
   {visible.map(i=><article className="space-y-3 rounded-2xl border border-border bg-surface p-4" key={i.id}>
    <h2 className="break-words font-semibold">{i.title||'สินค้าจากลิงก์'}</h2><p className="break-all text-xs text-muted-foreground">{i.url}</p>
@@ -151,7 +174,8 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     {edit.scope==='PERSONAL'&&<label className="block text-sm">เลือกหมวดหมู่ที่แนะนำ<select disabled={blocked} className={control} aria-label="เลือกหมวดหมู่ที่แนะนำ" value="" onChange={e=>{if(e.target.value)setEdit({...edit,category:e.target.value});}}><option value="">เลือกหมวดหมู่ หรือพิมพ์เองด้านบน</option>{[...suggestions.values()].map(label=><option key={categoryKey(label)} value={label}>{label}</option>)}</select></label>}
     <Button disabled={blocked}>บันทึกการแก้ไข</Button> <Button type="button" disabled={blocked} onClick={()=>setEdit(null)}>ยกเลิก</Button>
    </form>:<div className="flex flex-wrap gap-2">
-    <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} onClick={e=>{if(blocked){e.preventDefault();return;}void call({action:'click',id:i.id,requestId:crypto.randomUUID()});}} className="inline-flex items-center rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground">ซื้อซ้ำ</a>
+    <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} onClick={e=>reorder(e,i)} className="inline-flex items-center rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground">ซื้อซ้ำ</a>
+    <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} onClick={e=>reorder(e,i,true)} className="inline-flex items-center rounded-xl px-3 py-3 text-xs text-action-ink underline">เปิดลิงก์ต้นฉบับ</a>
     <Button disabled={blocked||!!edit} onClick={()=>{if(window.confirm('ยืนยันว่าซื้อสินค้านี้แล้วจริงหรือไม่?'))void call({action:'confirmPurchase',id:i.id,requestId:crypto.randomUUID()});}}>ซื้อแล้ว</Button>
     <Button disabled={blocked||!!edit} onClick={()=>setEdit(i)}>แก้ไข / ย้ายหมวด</Button>
     <Button disabled={blocked||!!edit} onClick={()=>{if(window.confirm('ลบรายการนี้และประวัติซื้อซ้ำส่วนตัวหรือไม่?'))void call({action:'remove',id:i.id,expectedRevision:i.revision});}}>ลบ</Button>

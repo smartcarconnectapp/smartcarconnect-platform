@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import pg from 'pg';
+import {createHash,randomUUID} from 'node:crypto';
+import {createDatabase} from '../dist/database.js';
+import {createApi} from '../dist/server.js';
+// Actual native M18, restricted driver, real HTTP. Run only in the existing disposable CI PostgreSQL.
+const url=process.env.SCC_ISOLATED_EXPENSE_URL;
+assert.equal(url,'postgresql://scc_app_login:isolated-a04-driver@127.0.0.1:5432/scc');
+assert.equal(process.env.MIGRATION_DATABASE_URL,'postgresql://scc:isolated-ci-only@127.0.0.1:5432/scc?schema=public');
+const admin=new pg.Pool({connectionString:'postgresql://scc:isolated-ci-only@127.0.0.1:5432/scc'});
+const db=createDatabase({DATABASE_URL:url});
+const actors=Object.fromEntries(['vehicle','personal','owner'].map((n,i)=>[n,{subject:'00000000-0000-4000-8000-000000000'+(111+i),sessionId:'10000000-0000-4000-8000-000000000'+(111+i)}]));
+const api=createApi(db,'isolated-m18',{verify:async h=>{const a=actors[h?.replace('Bearer ','')];return a?{kind:'verified',...a,providers:['google']}:{kind:'unauthorized'};},config:()=>null});
+const q=async(sql,args=[])=>admin.query(sql,args);
+const one=async(sql,args=[])=> (await q(sql,args)).rows[0];
+const hash=s=>createHash('sha256').update(s).digest('hex');
+const urls={vehicle:'https://s.shopee.co.th/fixture_vehicle',personal:'https://s.shopee.co.th/fixture_personal',unknown:'https://s.shopee.co.th/fixture_unknown',other:'https://s.shopee.co.th/fixture_other'};
+const ids=Object.fromEntries(Object.keys(urls).map(k=>[k,randomUUID()]));
+const seller='987654321',item='987654322',variant='987654323',otherVariant='987654324';
+const central='https://s.shopee.co.th/fixture_central',replacement='https://s.shopee.co.th/fixture_replaced';
+try{
+ for(const a of Object.values(actors)){
+  await q('INSERT INTO auth.users(id) VALUES($1)',[a.subject]);
+  await q('INSERT INTO auth.sessions(id,user_id) VALUES($1,$2)',[a.sessionId,a.subject]);
+  assert.equal((await db.establishIdentity(a.subject,a.sessionId)).status,'active');
+ }
+ const op=randomUUID();
+ await q(`INSERT INTO scc."PlatformOperator"(id,"userId","authorityKind",status,"activatedAt","updatedAt") SELECT $1,id,'OWNER','ACTIVE',now(),now() FROM scc."AppUser" WHERE "authSubject"=$2`,[op,actors.owner.subject]);
+ await new Promise(r=>api.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+api.address().port;
+ async function post(path,p,who='owner',code=200){
+  const response=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+who},body:JSON.stringify(p)});
+  const body=await response.json();assert.equal(response.status,code,JSON.stringify({path,action:p.action,status:response.status,body}));return body;
+ }
+ const saved='/api/saved-products',aff='/api/admin/affiliate';
+ const save=async(who,k,scope)=>post(saved,{action:'save',requestId:ids[k],url:urls[k],scope},who);
+ const list=async()=>post(aff,{action:'list'});
+ const click=async(who,k,preferOriginal=false,requestId=randomUUID())=>post(saved,{action:'click',id:ids[k],requestId,preferOriginal},who);
+ await save('vehicle','vehicle','VEHICLE');await save('personal','personal','PERSONAL');await save('personal','unknown','PERSONAL');await save('personal','other','PERSONAL');
+ let result=await list();assert.equal(result.queueEnabled,false);assert.equal(result.missingCount,0);assert.deepEqual(result.tasks,[]);
+ await post(aff,{action:'list'},'personal',403);
+ await post(saved,{action:'click',id:ids.vehicle,requestId:randomUUID()},'personal',403);
+ await post(saved,{action:'bindIdentity',id:ids.vehicle,verified:true},'vehicle',400);
+ assert.equal((await click('vehicle','vehicle')).reorder.effectiveUrl,urls.vehicle);
+ // Actual application role may not forge proof, read private helpers, or modify tables.
+ const grants=await one(`SELECT has_function_privilege('scc_app_login','scc.a11_bind_saved_identity(uuid,uuid,uuid,integer,text,text,text,text,text,text,timestamptz)','EXECUTE') bind,
+ has_function_privilege('scc_app_login','scc.a11_tasks()','EXECUTE') task,
+ has_table_privilege('scc_app_login','scc."SavedProduct"','SELECT') read_saved,
+ has_table_privilege('scc_app_login','scc."SavedProduct"','UPDATE') write_saved`);
+ assert.deepEqual(grants,{bind:false,task:false,read_saved:false,write_saved:false});
+ const aid=randomUUID(),eid=randomUUID();
+ await q(`INSERT INTO scc."Marketplace"(id,code,name,"updatedAt") VALUES(gen_random_uuid(),'SHOPEE_TH','Shopee Thailand',now()) ON CONFLICT(code) DO NOTHING`);
+ const mid=(await one(`SELECT id FROM scc."Marketplace" WHERE code='SHOPEE_TH'`)).id;
+ await q(`INSERT INTO scc."EvidenceSource"(id,title,reference,"observedAt","reviewStatus","updatedAt") VALUES($1,'Synthetic account permission','https://example.test/fixture',now(),'VERIFIED',now())`,[eid]);
+ await q(`INSERT INTO scc."AffiliateAccount"(id,"marketplaceId","externalAccountRef",status,"channelAuthorizationStatus","channelRef","authorizationPolicyVersion","authorizationEvidenceId","authorizationExpiresAt","updatedAt")
+ VALUES($1,$2,'a11-ci-fixture','ACTIVE','VERIFIED','fixture-channel','fixture-v1',$3,now()+interval '2 days',now())`,[aid,mid,eid]);
+ async function bind(who,k,selectedVariant=variant,revision=1,original=urls[k]){
+  const a=actors[who];return (await one(`SELECT scc.a11_bind_saved_identity($1,$2,$3,$4,$5,$6,$7,$8,'fixture-v1',$9,now()+interval '1 day') ok`,[a.subject,a.sessionId,ids[k],revision,hash(original),seller,item,selectedVariant,hash('synthetic proof '+k)])).ok;
+ }
+ assert.equal(await bind('vehicle','vehicle'),false,'no privacy release');
+ async function release(key){await q(`INSERT INTO scc."FeatureRelease"(id,"featureKey",environment,version,state,"rolloutPercent","startsAt","endsAt","changedById","updatedAt") VALUES(gen_random_uuid(),$1,'DEV',1,'ACTIVE',100,now()-interval '1 minute',now()+interval '1 day',$2,now())`,[key,op]);}
+ await release('A11_PRIVATE_MATCHING');
+ assert.equal(await bind('personal','vehicle'),false);
+ assert.equal(await bind('vehicle','vehicle',variant,2),false);
+ assert.equal(await bind('vehicle','vehicle',variant,1,urls.personal),false);
+ assert.equal(await bind('vehicle','vehicle'),true);
+ assert.equal(await bind('vehicle','vehicle',otherVariant),false);
+ assert.equal(await bind('vehicle','vehicle'),true);
+ assert.equal(await bind('personal','personal'),true);
+ assert.equal(await bind('personal','other',otherVariant),true);
+ await assert.rejects(q(`UPDATE scc."SavedProduct" SET "matchMarketplace"='SHOPEE_TH' WHERE id=$1`,[ids.unknown]),e=>e.code==='23514');
+ result=await list();
+ assert.equal(result.queueEnabled,true);assert.equal(result.missingCount,2);assert.equal(result.tasks.length,2);
+ assert.ok(result.tasks.every(t=>Object.keys(t).sort().join(',')==='accountId,channelRef,itemId,listingUrl,sellerId,status,taskKey,variantId'));
+ assert.ok(!JSON.stringify(result.tasks).includes('fixture_vehicle')&&!JSON.stringify(result.tasks).includes('fixture_personal'));
+ const task=result.tasks.find(t=>t.variantId===variant),otherTask=result.tasks.find(t=>t.variantId===otherVariant);
+ assert.equal(task.listingUrl,'https://shopee.co.th/product/'+seller+'/'+item);
+ const payload={action:'taskDraft',requestId:randomUUID(),taskKey:task.taskKey,providerUrl:central,publicTitle:'Synthetic recurring supply',sellerName:'Synthetic shop',reason:'Synthetic CI public listing review only',confirmed:true};
+ await post(aff,payload,'personal',403);
+ await post(aff,{...payload,confirmed:false},'owner',400);
+ await post(aff,{...payload,taskKey:'f'.repeat(64)},'owner',409);
+ await post(aff,{...payload,providerUrl:'https://evil.example/fixture'},'owner',400);
+ // Concurrent retry of identical owner action is exactly once.
+ const retries=await Promise.all([post(aff,payload),post(aff,payload),post(aff,payload)]);
+ for(const r of retries){assert.equal(r.missingCount,1);assert.equal(r.tasks.find(t=>t.taskKey===task.taskKey).status,'UNDER_REVIEW');assert.equal(r.links.filter(l=>l.shortUrl===central).length,1);}
+ await post(aff,{...payload,providerUrl:replacement},'owner',409);
+ await post(aff,{...payload,requestId:randomUUID()},'owner',409);
+ // A duplicate URL for a different variant must roll back newly-created neutral catalog rows.
+ await post(aff,{...payload,requestId:randomUUID(),taskKey:otherTask.taskKey},'owner',409);
+ assert.equal(Number((await one(`SELECT count(*) n FROM scc."Offer" WHERE "externalItemId"=$1 AND "externalVariantKey"=$2`,[item,otherVariant])).n),0);
+ const row=await one(`SELECT l.id,l."linkEvidenceId",l.status,l."offerId",p."curationRevision",p."partId",p.status product_status,e."reviewStatus" FROM scc."AffiliateLink" l JOIN scc."Offer" o ON o.id=l."offerId" JOIN scc."Product" p ON p.id=o."productId" JOIN scc."EvidenceSource" e ON e.id=l."linkEvidenceId" WHERE l."shortUrl"=$1`,[central]);
+ assert.equal(row.status,'DRAFT');assert.equal(row.reviewStatus,'UNVERIFIED');assert.equal(row.curationRevision,0);assert.equal(row.partId,null);assert.equal(row.product_status,'DRAFT');
+ assert.equal((await click('vehicle','vehicle')).reorder.effectiveUrl,urls.vehicle);
+ // Synthetic independent link qualification in disposable CI ONLY; no runtime activation endpoint.
+ await q(`UPDATE scc."EvidenceSource" SET "reviewStatus"='VERIFIED' WHERE id=$1`,[row.linkEvidenceId]);
+ await q(`UPDATE scc."AffiliateLink" SET status='ACTIVE' WHERE id=$1`,[row.id]);
+ assert.equal((await click('vehicle','vehicle')).reorder.effectiveUrl,urls.vehicle,'handoff gate closed');
+ await release('A11_AFFILIATE_HANDOFF');
+ for(const k of ['vehicle','personal']){
+  const r=await click(k,k);assert.equal(r.reorder.originalUrl,urls[k]);assert.equal(r.reorder.effectiveUrl,central);assert.equal(r.reorder.source,'AFFILIATE');assert.ok(r.reorder.disclosure);
+  assert.equal(r.items.find(i=>i.id===ids[k]).purchaseCount,0);
+  assert.equal((await click(k,k,true)).reorder.effectiveUrl,urls[k]);
+ }
+ assert.equal((await click('personal','unknown')).reorder.effectiveUrl,urls.unknown);
+ assert.equal((await click('personal','other')).reorder.effectiveUrl,urls.other);
+ assert.ok(!(await list()).tasks.some(t=>t.taskKey===task.taskKey));
+ await assert.rejects(q(`INSERT INTO scc."AffiliateLink"(id,"accountId","marketplaceId","offerId","shortUrl","opaqueTrackingCode",status,"channelRef","linkPolicyVersion","linkEvidenceId","linkExpiresAt","updatedAt") SELECT gen_random_uuid(),"accountId","marketplaceId","offerId",$2,gen_random_uuid()::text,'DRAFT',"channelRef","linkPolicyVersion","linkEvidenceId","linkExpiresAt",now() FROM scc."AffiliateLink" WHERE id=$1`,[row.id,replacement]),e=>e.code==='23505');
+ // Fixture atomic rotation, same saved items, fresh click destination.
+ const client=await admin.connect();
+ try{await client.query('BEGIN');
+ const newEvidence=randomUUID();
+ await client.query(`INSERT INTO scc."EvidenceSource"(id,title,reference,"observedAt","reviewStatus","updatedAt") VALUES($1,'Synthetic link rotation',$2,now(),'VERIFIED',now())`,[newEvidence,replacement]);
+ await client.query(`UPDATE scc."AffiliateLink" SET status='RETIRED' WHERE id=$1`,[row.id]);
+ await client.query(`INSERT INTO scc."AffiliateLink"(id,"accountId","marketplaceId","offerId","shortUrl","opaqueTrackingCode",status,"channelRef","linkPolicyVersion","linkEvidenceId","linkExpiresAt","updatedAt") VALUES(gen_random_uuid(),$1,$2,$3,$4,gen_random_uuid()::text,'ACTIVE','fixture-channel','fixture-v1',$5,now()+interval '1 day',now())`,[aid,mid,row.offerId,replacement,newEvidence]);
+ await client.query('COMMIT');}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
+ assert.equal((await click('vehicle','vehicle')).reorder.effectiveUrl,replacement);
+ assert.equal((await click('personal','personal')).reorder.effectiveUrl,replacement);
+ await q(`UPDATE scc."AffiliateAccount" SET "channelAuthorizationStatus"='UNVERIFIED' WHERE id=$1`,[aid]);
+ assert.equal((await click('vehicle','vehicle')).reorder.effectiveUrl,urls.vehicle);
+ assert.equal((await click('personal','personal')).reorder.effectiveUrl,urls.personal);
+ assert.deepEqual((await list()).tasks,[]);
+ const exportResult=await post(saved,{action:'export'},'vehicle');
+ assert.equal(exportResult.items.find(i=>i.id===ids.vehicle).originalUrl,urls.vehicle);
+ assert.ok(!JSON.stringify(exportResult).includes('matchProofDigest'));
+ assert.equal(Number((await one('SELECT count(*) n FROM scc."CommissionEvent"')).n),0);
+ console.log('A11 M18 actual HTTP + PostgreSQL two-event flow, role isolation, rollback, retry, draft gating, fresh resolution and revocation PASS (synthetic only)');
+}finally{if(api.listening)await new Promise(r=>api.close(r));await db.close();await admin.end();}

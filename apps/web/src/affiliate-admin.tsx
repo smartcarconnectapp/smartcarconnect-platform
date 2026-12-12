@@ -6,7 +6,8 @@ type Account={id:string;externalAccountRef:string;status:string;channelAuthoriza
 type Offer={id:string;title:string;seller:string;variant:string;url:string;availability:string};
 type Link={id:string;accountId:string;offerId:string;shortUrl:string;status:string;title:string;seller:string;variant:string;originalUrl:string};
 type Observation={id:string;accountId:string;orderKey:string;lineKey:string;eventKey:string;status:string;amount:string;currency:string;occurredAt:string};
-type Data={status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
+type Task={taskKey:string;accountId:string;channelRef:string;sellerId:string;itemId:string;variantId:string;listingUrl:string;status:'MISSING'|'UNDER_REVIEW'|'BLOCKED'};
+type Data={queueEnabled?:boolean;missingCount?:number;tasks?:Task[];status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
 type Payload=Record<string,unknown>;
 // Local revenue collection is retained as dormant source; Shopee is the reporting authority for this release.
 const LOCAL_REVENUE_ENABLED:boolean=false;
@@ -15,8 +16,10 @@ const labels={ESTIMATED:'ประมาณการ',PENDING:'รอตรว�
 export function AffiliateAdmin({access}:{access:GarageAccess}){
  const [data,setData]=useState<Data|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[pending,setPending]=useState<Payload|null>(null);
  const [tab,setTab]=useState<'links'|'revenue'>('links'),[accountRef,setAccountRef]=useState(''),[accountId,setAccountId]=useState(''),[offerId,setOfferId]=useState(''),[providerUrl,setProviderUrl]=useState(''),[confirmed,setConfirmed]=useState(false),[record,setRecord]=useState(blank),[sourceConfirmed,setSourceConfirmed]=useState(false),[offerQuery,setOfferQuery]=useState(''),[linkQuery,setLinkQuery]=useState('');
+ const [taskKey,setTaskKey]=useState(''),[taskUrl,setTaskUrl]=useState(''),[taskTitle,setTaskTitle]=useState(''),[taskSeller,setTaskSeller]=useState(''),[taskConfirmed,setTaskConfirmed]=useState(false);
+ function clearTask(key=''){setTaskKey(key);setTaskUrl('');setTaskTitle('');setTaskSeller('');setTaskConfirmed(false);}
  const lock=useRef(false),sequence=useRef(0),ctrl=useRef<AbortController|null>(null);
- const dirty=!!(accountRef||providerUrl||confirmed||Object.entries(record).some(([k,v])=>v!==blank[k as keyof typeof blank])||sourceConfirmed);
+ const dirty=!!(taskUrl||taskTitle||taskSeller||taskConfirmed||accountRef||providerUrl||confirmed||Object.entries(record).some(([k,v])=>v!==blank[k as keyof typeof blank])||sourceConfirmed);
  useNavigationGuard(busy||!!pending||dirty);
  async function call(p:Payload){
   if(lock.current)return;lock.current=true;setBusy(true);setMessage('');if(p.action!=='list')setPending(p);
@@ -25,21 +28,24 @@ export function AffiliateAdmin({access}:{access:GarageAccess}){
    const r=await fetch('/api/admin/affiliate',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify(p),cache:'no-store',signal:c.signal});
    if(n!==sequence.current)return;
    if(!r.ok){
-    if([400,401,403,409].includes(r.status)){setPending(null);if(r.status===401||r.status===403){setData(null);setAccountId('');setOfferId('');setAccountRef('');setProviderUrl('');setConfirmed(false);setRecord(blank);setSourceConfirmed(false);}setMessage(r.status===409?'ข้อมูลขัดแย้งหรือหลักฐานร้านค้าไม่พร้อม กรุณาตรวจรายการใหม่':r.status===400?'ข้อมูลไม่ถูกต้องหรือยังไม่มีหลักฐานที่จำเป็น':'ไม่ได้รับสิทธิ์');return;}throw Error();
+    if([400,401,403,409].includes(r.status)){setPending(null);if(r.status===401||r.status===403){setData(null);clearTask();setAccountId('');setOfferId('');setAccountRef('');setProviderUrl('');setConfirmed(false);setRecord(blank);setSourceConfirmed(false);}setMessage(r.status===409?'ข้อมูลขัดแย้งหรือหลักฐานร้านค้าไม่พร้อม กรุณาตรวจรายการใหม่':r.status===400?'ข้อมูลไม่ถูกต้องหรือยังไม่มีหลักฐานที่จำเป็น':'ไม่ได้รับสิทธิ์');return;}throw Error();
    }
    const d=await r.json();if(n!==sequence.current)return;
    if(d.status!=='ready'||!Array.isArray(d.accounts)||!Array.isArray(d.offers)||!Array.isArray(d.links)||!Array.isArray(d.observations)||d.activationEnabled!==false||d.payoutEnabled!==false)throw Error();
    setData(d);setPending(null);
+   if(p.action==='taskDraft'||!d.queueEnabled||(taskKey&&!d.tasks?.some((t:Task)=>t.taskKey===taskKey&&t.status==='MISSING')))clearTask();
    setAccountId(old=>d.accounts.some((a:Account)=>a.id===old&&a.status==='DRAFT')?old:d.accounts.find((a:Account)=>a.status==='DRAFT')?.id??'');
    if(p.action==='draftAccount')setAccountRef('');
    if(p.action==='draftLink'){setProviderUrl('');setConfirmed(false);}
    if(p.action==='recordObservation'){setRecord(blank);setSourceConfirmed(false);}
-   if(p.action!=='list')setMessage('บันทึกข้อมูลแล้ว — ไม่ได้เปิด Affiliate หรือรับเงินจริง');
+   if(p.action==='taskDraft')setMessage('บันทึกลิงก์ฉบับร่างแล้ว — รอตรวจสอบก่อนใช้จริง');
+   else if(p.action!=='list')setMessage('บันทึกข้อมูลแล้ว — ไม่ได้เปิด Affiliate หรือรับเงินจริง');
   }catch{if(n===sequence.current)setMessage(p.action==='list'?'โหลดข้อมูลไม่ได้ กรุณาลองใหม่':'ยังยืนยันผลไม่ได้ กรุณาลองคำขอเดิม');}
   finally{clearTimeout(timer);if(n===sequence.current){lock.current=false;setBusy(false);}}
  }
  useEffect(()=>{void call({action:'list'});return()=>{sequence.current++;ctrl.current?.abort();lock.current=false;};},[access.token,access.accountId]);
  const blocked=busy||!!pending||!data;
+ const selectedTask=data?.queueEnabled===true?data.tasks?.find(t=>t.taskKey===taskKey&&t.status==='MISSING'):undefined;
  const chosen=data?.offers.find(o=>o.id===offerId);
  const existingDraft=data?.links.find(l=>l.accountId===accountId&&l.offerId===offerId&&l.status==='DRAFT');
  const normalize=(v:string)=>v.trim().normalize('NFC').toLocaleLowerCase('th');
@@ -50,10 +56,36 @@ export function AffiliateAdmin({access}:{access:GarageAccess}){
  return <section aria-label="จัดการ Affiliate" className="admin-panel space-y-4">
  <h2 className="text-xl font-bold">จัดการ Affiliate Link</h2>
  <div className="rounded-xl border border-border p-3 space-y-1"><p className="font-semibold">รายงานคำสั่งซื้อและค่าคอมมิชชัน</p><p className="text-sm text-muted-foreground">Shopee เป็นผู้จัดทำรายงานและจ่ายค่าคอมมิชชัน ไม่ต้องบันทึกซ้ำใน SmartCarConnect</p><a href="https://affiliate.shopee.co.th/" target="_blank" rel="noopener noreferrer" className="underline text-action-ink">ดูรายงานใน Shopee Affiliate Portal</a></div>
- <p className="rounded-xl bg-accent p-3 text-sm">DEV — ยังไม่เปิดลิงก์สร้างรายได้ ไม่ใช้ข้อมูลรายการส่วนตัวของลูกค้า และยังไม่รับรองสิทธิ์ช่องทาง Shopee</p>
+ <p className="rounded-xl bg-accent p-3 text-sm">{data?.queueEnabled?'แสดงเฉพาะรายการสินค้าส่วนกลางที่ผ่านสิทธิ์ ไม่แสดงข้อมูลส่วนตัวลูกค้า — การบันทึกยังเป็นฉบับร่าง':'DEV — ยังไม่เปิดลิงก์สร้างรายได้ ไม่ใช้ข้อมูลรายการส่วนตัวของลูกค้า และยังไม่รับรองสิทธิ์ช่องทาง Shopee'}</p>
  <Button className="admin-secondary" disabled={busy||!!pending} onClick={()=>void call({action:'list'})}>โหลดข้อมูล Affiliate ใหม่</Button>
  {message&&<p role="status">{message}</p>}{pending&&<Button disabled={busy} onClick={()=>void call(pending)}>ลองคำขอเดิม</Button>}
  {data&&<>
+ <section className="space-y-3 rounded-xl border border-border p-3" aria-label="รายการรอสร้าง Affiliate Link">
+ <h3 className="font-semibold">รอสร้าง Affiliate Link {data.queueEnabled===true?<span className="ml-2 rounded-full bg-accent px-3 py-1">{data.missingCount??0}</span>:null}</h3>
+ {data.queueEnabled!==true?<p className="text-sm text-muted-foreground">ยังไม่เปิดรายการจากลูกค้า — รอสิทธิ์ช่องทางและการใช้ข้อมูลที่ได้รับอนุญาต</p>:<>
+ <p className="text-sm text-muted-foreground">หนึ่งรายการต่อร้าน สินค้า และตัวเลือกที่ตรวจสอบแล้ว</p>
+ {!data.tasks?.length&&<p className="text-sm">ไม่มีรายการค้าง</p>}
+ <div className="space-y-2">{(data.tasks??[]).map(t=><article key={t.taskKey} className="rounded-xl border border-border p-3 text-sm space-y-1">
+ <p className="font-semibold">สินค้า {t.itemId} · ร้าน {t.sellerId}</p>
+ <p>ตัวเลือก {t.variantId==='SINGLE_VERIFIED'?'ตัวเลือกเดียวที่ยืนยันแล้ว':t.variantId} · {t.status==='MISSING'?'รอสร้างลิงก์':t.status==='UNDER_REVIEW'?'รอตรวจสอบลิงก์':'ต้องตรวจสอบหลักฐาน'}</p>
+ {t.status==='MISSING'&&<Button type="button" className="admin-secondary" disabled={blocked} aria-pressed={taskKey===t.taskKey} onClick={()=>{if(taskKey!==t.taskKey)clearTask(t.taskKey);}}>จัดการสินค้า {t.itemId}</Button>}
+ </article>)}</div>
+ {(data.missingCount??0)>200&&<p className="text-sm">แสดงงานไม่เกิน 200 รายการต่อครั้ง เมื่อจัดการแล้วโหลดรายการถัดไป</p>}
+ {selectedTask&&<form aria-label="สร้างลิงก์สำหรับรายการที่เลือก" className="space-y-3 rounded-xl bg-accent p-3" onSubmit={e=>{e.preventDefault();if(!taskConfirmed||!selectedTask||blocked)return;void call({action:'taskDraft',requestId:crypto.randomUUID(),taskKey:selectedTask.taskKey,providerUrl:taskUrl.trim(),publicTitle:taskTitle.trim(),sellerName:taskSeller.trim(),reason:'ตรวจสอบร้าน สินค้า ตัวเลือก และลิงก์จาก Shopee Affiliate Portal แล้ว',confirmed:true});}}>
+ <p className="font-semibold">ร้าน {selectedTask.sellerId} · สินค้า {selectedTask.itemId} · ตัวเลือก {selectedTask.variantId}</p>
+ <p className="text-sm">ช่องทาง: {selectedTask.channelRef} · บัญชี {data.accounts.find(a=>a.id===selectedTask.accountId)?.externalAccountRef??'ที่ตรวจสอบแล้ว'}</p>
+ <p className="break-all text-sm">{selectedTask.listingUrl}</p>
+ <Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>void navigator.clipboard.writeText(selectedTask.listingUrl).then(()=>setMessage('คัดลอกลิงก์สินค้ากลางแล้ว')).catch(()=>setMessage('กรุณาคัดลอก URL ด้วยตนเอง'))}>คัดลอกลิงก์สินค้ากลาง</Button>
+ <div className="flex flex-wrap gap-3 text-sm"><a href={selectedTask.listingUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">ตรวจสินค้าต้นทาง</a><a href="https://affiliate.shopee.co.th/" target="_blank" rel="noopener noreferrer" className="underline text-action-ink">สร้างลิงก์ใน Shopee Portal</a></div>
+ <label className="block text-sm">ชื่อสินค้าจากหน้าร้าน<input required maxLength={160} className="admin-input mt-1" value={taskTitle} disabled={blocked} onChange={e=>{setTaskTitle(e.target.value);setTaskConfirmed(false);}}/></label>
+ <label className="block text-sm">ชื่อร้านค้าจากหน้าร้าน<input required maxLength={160} className="admin-input mt-1" value={taskSeller} disabled={blocked} onChange={e=>{setTaskSeller(e.target.value);setTaskConfirmed(false);}}/></label>
+ <label className="block text-sm">วาง Affiliate Link ที่สร้างแล้ว<input required className="admin-input mt-1" value={taskUrl} disabled={blocked} onChange={e=>{setTaskUrl(e.target.value);setTaskConfirmed(false);}} placeholder="https://s.shopee.co.th/..."/></label>
+ <label className="flex gap-2 text-sm"><input type="checkbox" checked={taskConfirmed} disabled={blocked} onChange={e=>setTaskConfirmed(e.target.checked)}/>ตรวจร้าน สินค้า ตัวเลือก และบัญชีตรงกับรายการนี้แล้ว</label>
+ <div className="flex flex-wrap gap-2"><Button disabled={blocked||!taskConfirmed||!taskTitle.trim()||!taskSeller.trim()||!taskUrl.trim()}>บันทึก Affiliate Link สำหรับรายการนี้</Button><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>clearTask()}>ปิดรายการ</Button></div>
+ <p className="text-xs text-muted-foreground">เก็บเป็นฉบับร่างจนกว่าจะมีหลักฐานและสิทธิ์เปิดใช้งานครบถ้วน</p>
+ </form>}
+ </>}
+ </section>
  <form className="space-y-2 rounded-xl border border-border p-3" onSubmit={e=>{e.preventDefault();void call({action:'draftAccount',requestId:crypto.randomUUID(),externalAccountRef:accountRef.trim()});}}>
  <h3 className="font-semibold">บัญชี Shopee Affiliate</h3><label className="block text-sm">ชื่ออ้างอิงบัญชี (ไม่ใช่รหัสผ่านหรือ API Key)<input required maxLength={80} className="admin-input mt-1" value={accountRef} disabled={blocked} onChange={e=>setAccountRef(e.target.value)}/></label>
  <Button disabled={blocked||!accountRef.trim()}>บันทึกบัญชีฉบับร่าง</Button>

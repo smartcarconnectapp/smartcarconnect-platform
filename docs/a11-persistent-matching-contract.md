@@ -1,8 +1,8 @@
-# A11 — Persistent matching proposal (not an applied migration)
+# A11 — Persistent matching M18 candidate (not applied to DEV)
 
-Authority: Blueprint §20G–J; A11 PR32. This is an isolated schema experiment, not a canonical schema mutation, provider contract, or live activation. M01–17 and 120 models remain unchanged. The SQL test executes against the migrated disposable database and rolls back all DDL and data. Do not run it against DEV or production.
+Authority: Blueprint §20G–J; A11 PR32. Owner-authorized additive candidate. Canonical Prisma and M18 are versioned on PR32 only; actual DEV M01–17 and 120 models remain unchanged. No provider entitlement, live data processing or activation. The disposable PostgreSQL CI replays M18 and runs the actual restricted HTTP driver test. Never run synthetic proof setup against DEV or production.
 
-## Minimal additive delta proposed for M18
+## Minimal additive delta in M18 candidate
 
 - SavedProduct: nullable matchMarketplace, matchSellerId, matchItemId, matchVariantId, matchPolicyVersion, matchProofDigest, matchExpiresAt. All-null or all-present; strict typed Shopee identity, digest only (private evidence reference, never a raw URL or token), verified expiry; partial identity index. No foreign key to an AffiliateLink: replace a central link without rewriting bookmarks. Clear binding when authorization/proof is invalidated; deletion cascades as before. No scope/title/category in identity.
 - AffiliateAccount: nullable channelRef, authorizationPolicyVersion, authorizationEvidenceId (FK EvidenceSource), authorizationExpiresAt; all-null or all-present. DRAFT/unverified legacy accounts stay ineligible.
@@ -18,6 +18,8 @@ Authority: Blueprint §20G–J; A11 PR32. This is an isolated schema experiment,
 
 Future Cashback §20I remains deferred. No user tracking token, order attribution, payout or ledger schema here. Product-level identity is not proof of a particular user's order.
 
-## Qualification scope
+## Actual candidate boundaries and qualification
 
-The rollback test proves the existing real M16 save boundary, proposed column constraints, deduplicated product identities across VEHICLE/PERSONAL, unresolved original-only, neutral catalog isolation, link uniqueness/rotation, fresh effective-link projection and preservation of originals in the actual isolated PostgreSQL schema. Synthetic proof fields are inserted by the test administrator only. It does not prove a live identity adapter, owner API writer, full RLS/transaction concurrency/recovery for new runtime, provider permission, hosting eligibility or actual UI. These remain required before promotion and publication. Scoped approval is required before committing canonical Prisma/M18 changes; separate approval is required before applying to DEV.
+The migration provides gated native binding, product-only task projection, owner taskDraft transaction and M16 wrapper for fresh reorder. A11_PRIVATE_MATCHING and A11_AFFILIATE_HANDOFF are independent closed-by-default release conditions, no release or evidence seeded. The application role cannot call the trusted binding or projection helpers directly. Real provider identity resolution/authorized evidence source and activation remain unimplemented/unqualified. Save remains nonblocking; without independently trusted binding the result is original-only. The owner can create an exact neutral offer from a reviewed public listing and paste the central link in the pinned task, but only DRAFT/UNVERIFIED evidence is created; no app activation route. Existing M17 draft/retire paths remain; active replacement is future independently authorized operation, exercised in disposable CI as a synthetic privileged transaction only. Original choice/disclosure and fresh server resolution integrated into saved UI. Browser normal click requests current destination; context-menu or modified click keeps original URL.
+
+The isolated M18 schema and actual HTTP driver tests cover closed default, both scopes, trusted binding and mismatch rejection, owner-only deduplicated queue, concurrent identical draft retry, duplicate URL rollback, neutral catalog isolation, draft/handoff gates, original choice, fresh replacement and revocation. Actual provider resolver, production/commercial authorization, real private processing, real provider link verification, activation, exact DEV acceptance and financial/Cashback remain outstanding. No claims of test pass until exact CI readback. Separate authority required for actual migration/publication.

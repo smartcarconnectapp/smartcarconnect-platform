@@ -1,3 +1,4 @@
+import {FamilyPanel} from './family';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck} from 'lucide-react';
 import {NavigationContext,useNavigationGuard,readWorkLocation,rememberWorkLocation,clearWorkLocation} from './navigation';
@@ -100,6 +101,7 @@ export function GaragePanel({access}:{access:GarageAccess}){
   {snapshot&&!selected&&!form&&!privateForm&&<>
    {!snapshot.vehicles.some(v=>v.status==='ACTIVE')&&<div className="rounded-2xl bg-accent p-5"><CarFront size={36} className="text-action-ink"/><h3 className="mt-2 font-semibold">ยังไม่มีรถในโรงรถ</h3><p className="text-sm text-muted-foreground">เพิ่มรถคันแรกเพื่อเริ่มดูแลรถของคุณ</p></div>}
    {snapshot.vehicles.filter(v=>v.status==='ACTIVE').map(v=><article key={v.id+':'+v.periodId}><button type="button" disabled={busy} aria-label={'เลือกรถ '+carTitle(v)} onClick={()=>void choose(v)} className="w-full rounded-2xl border border-border bg-surface px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2"><span className="flex min-w-0 items-center gap-2"><span role="heading" aria-level={2} className="min-w-0 flex-1 break-words text-base font-semibold sm:text-lg">{carTitle(v)}</span>{(v.modelYear||knownFuel(v))&&<span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{[v.modelYear,knownFuel(v)].filter(Boolean).join(' · ')}</span>}<ChevronRight className="shrink-0 text-action-ink" size={17}/></span><VehicleSummary access={access} vehicleId={v.id} periodId={v.periodId}/></button></article>)}
+   <FamilyPanel access={access} owned={snapshot.vehicles.filter(v=>v.status==='ACTIVE').map(v=>({id:v.id,title:carTitle(v)}))}/>
    {snapshot.vehicles.some(v=>v.status==='ARCHIVED')&&<><Button className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>setArchiveOpen(x=>!x)}><Archive size={17}/> รถที่เก็บเข้าคลัง</Button>{archiveOpen&&snapshot.vehicles.filter(v=>v.status==='ARCHIVED').map(v=><article key={v.id} className="rounded-xl border border-border bg-surface p-4"><h3 className="font-semibold">{carTitle(v)}</h3><Button disabled={busy} onClick={()=>void call('restore',v.id)}><RotateCcw size={16}/> นำกลับมาใช้</Button></article>)}</>}
   </>}
   {selected&&!form&&!privateForm&&<div key={selected.id} className="space-y-3">

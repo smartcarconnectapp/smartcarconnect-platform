@@ -1,0 +1,32 @@
+import {test,expect} from '@playwright/test';
+test('owner affiliate management links to provider reports, prevents redundant draft entry and filters central listings',async({page})=>{
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['custom:line'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'workspace-fixture',providers:['custom:line']}}));
+ await page.route('**/api/admin/team',r=>r.fulfill({json:{status:'ready',role:'OWNER',members:[]}}));
+ await page.route('**/api/catalog/curated',r=>r.fulfill({json:{status:'ready',items:[],categories:[],truncated:false}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ const offers=[{id:'offer-1',title:'Fixture lamp',seller:'Fixture shop',variant:'Blue',url:'https://shopee.co.th/product/123/456',availability:'AVAILABLE'},{id:'offer-2',title:'Fixture filter',seller:'Other shop',variant:'Small',url:'https://shopee.co.th/product/222/333',availability:'AVAILABLE'}];
+ const links=[{id:'link-1',accountId:'account-1',offerId:'offer-1',shortUrl:'https://s.shopee.co.th/fixtureOnly',status:'DRAFT',title:offers[0].title,seller:offers[0].seller,variant:offers[0].variant,originalUrl:offers[0].url}];
+ const actions:string[]=[];
+ await page.route('**/api/admin/affiliate',r=>{const p=r.request().postDataJSON();actions.push(p.action);return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}],offers,links,observations:[],activationEnabled:false,payoutEnabled:false}});});
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated',session_id:'10000000-0000-4000-8000-000000000001'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'custom:line'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+ await page.goto('/admin');
+ await page.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
+ const panel=page.getByRole('region',{name:'จัดการ Affiliate'});
+ await expect(panel.getByRole('link',{name:'ดูรายงานใน Shopee Affiliate Portal'})).toHaveAttribute('href','https://affiliate.shopee.co.th/');
+ await expect(panel.getByRole('button',{name:'บันทึกข้อมูลจากรายงาน'})).toHaveCount(0);
+ await expect(panel.getByLabel('รหัสคำสั่งซื้อจากผู้ให้บริการ')).toHaveCount(0);
+ const select=panel.getByLabel('รายการจำหน่ายสำหรับตรวจสอบ');
+ await expect(select.getByRole('option')).toHaveCount(3);
+ await panel.getByLabel('ค้นหารายการจำหน่าย').fill('lamp');await expect(select.getByRole('option')).toHaveCount(2);
+ await select.selectOption('offer-1');await expect(panel.getByText('รายการนี้มี Affiliate Link ฉบับร่างสำหรับบัญชีที่เลือกแล้ว ไม่ต้องสร้างซ้ำ')).toBeVisible();
+ await expect(panel.getByRole('button',{name:'บันทึกลิงก์ฉบับร่าง'})).toBeDisabled();
+ await panel.getByLabel('ค้นหาลิงก์ส่วนกลาง').fill('missing');await expect(panel.getByText('ไม่พบลิงก์ตามคำค้น')).toBeVisible();
+ await panel.getByLabel('ค้นหาลิงก์ส่วนกลาง').fill('Blue');await expect(panel.getByText('แสดง 1 จาก 1 รายการที่โหลด')).toBeVisible();
+ expect(actions).toEqual(['list']);
+});

@@ -140,7 +140,7 @@ BEGIN
  JOIN scc."GarageMembership" gm ON gm."garageId"=g.id AND gm."userId"=a.id AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL
  WHERE p."endedAt" IS NULL AND o.eligibility='ELIGIBLE' AND o."detectedAt">=lo AND o."detectedAt"<hi AND o."detectedAt">=p."startedAt"
  AND EXISTS(SELECT 1 FROM scc."Consent" c WHERE c."userId"=a.id AND c.purpose='A12_CARE_ANALYTICS' AND c."policyVersion"='A12_CARE_ANALYTICS_V1' AND c."grantedAt"<=o."detectedAt" AND c."revokedAt" IS NULL
-  AND NOT EXISTS(SELECT 1 FROM scc."Consent" newer WHERE newer."userId"=c."userId" AND newer.purpose=c.purpose AND newer."grantedAt">=c."grantedAt" AND newer.id<>c.id AND newer."revokedAt" IS NOT NULL))
+  AND NOT EXISTS(SELECT 1 FROM scc."Consent" newer WHERE newer."userId"=c."userId" AND newer.purpose=c.purpose AND newer."grantedAt">=c."grantedAt" AND newer.id<>c.id))
  ), exposures AS MATERIALIZED (
  SELECT e.id,e."opportunityId",e."presentedAt" FROM scc."RecommendationExposure" e JOIN cohort c ON c.id=e."opportunityId"
  WHERE e."presentedAt">=c."detectedAt" AND e."presentedAt"<=coalesce(c."observationWindowEndsAt",hi) AND e."presentedAt"<cutoff AND e."recordedAt"<=cutoff
@@ -159,6 +159,7 @@ BEGIN
  AND l."occurredAt">=c."actualDueAt" AND l."occurredAt"<=c."observationWindowEndsAt"
  -- Conflicting or parallel terminal records cannot be counted as an established outcome.
  AND (SELECT count(*) FROM leaf q WHERE q."opportunityId"=l."opportunityId")=1
+ AND NOT EXISTS(SELECT 1 FROM scc."CareOutcome" other WHERE other.source=l.source AND other."sourceCorrelationKey"=l."sourceCorrelationKey" AND other."opportunityId"<>l."opportunityId")
  ), flags AS (
  SELECT c.id,c.owner_id,c.mature,
  EXISTS(SELECT 1 FROM exposures e WHERE e."opportunityId"=c.id) exposed,

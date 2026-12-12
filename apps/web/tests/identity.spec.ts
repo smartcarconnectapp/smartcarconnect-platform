@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {readFile} from 'node:fs/promises';
 test('identity panel never claims provider login when configuration is missing',async({page,context})=>{
  await page.route('**/api/identity/config',r=>r.fulfill({status:503,contentType:'application/json',body:'{"error":"identity_unconfigured"}'}));
  await page.goto('/');
@@ -141,7 +142,11 @@ test('verified session keeps account controls out of home and accessible in prof
  await expect(analytics.getByText('650.25 บาท',{exact:true})).toBeVisible();
  await expect(analytics.getByText('ข้อมูลประสิทธิภาพเต็มถังถึงเต็มถังไม่เพียงพอ')).toBeVisible();
  await analytics.getByLabel('ขอบเขต').selectOption('all');await expect.poll(()=>analyticsRequests).toBeGreaterThan(1);
- await expect(analytics.getByRole('button',{name:'ส่งออกรายงาน CSV'})).toBeEnabled();await back();
+ await expect(analytics.getByRole('button',{name:'ส่งออกรายงาน CSV'})).toBeEnabled();
+ const downloadPromise=page.waitForEvent('download');await analytics.getByRole('button',{name:'ส่งออกรายงาน CSV'}).click();const downloaded=await downloadPromise;
+ expect(downloaded.suggestedFilename()).toMatch(/^smartcarconnect-analytics-.*\.csv$/);
+ const csv=await readFile((await downloaded.path())!,'utf8');expect(csv).toContain('"ค่าใช้จ่ายรวม","","THB","650.25","2"');expect(csv).toContain('"ขอบเขต","all"');expect(csv).toContain('"EV km/kWh"');
+ await back();
  let offerPulls=0;
  await page.route('**/api/catalog/offers',async r=>{const p=r.request().postDataJSON();expect(p.action).toBe('pull');expect(p.category).toBe('ENGINE_OIL');expect(typeof p.vehicleId).toBe('string');offerPulls++;await r.fulfill({json:{status:'ready',items:[],releaseReady:false,variantKnown:false}});});
  await go('สินค้าและอะไหล่');expect(offerPulls).toBe(0);

@@ -36,8 +36,8 @@ try{
   const p=(await one('SELECT id FROM scc."VehicleOwnershipPeriod" WHERE "vehicleId"=$1',[v])).id;users.push(a.accountId);
   await q('UPDATE scc."VehicleOwnershipPeriod" SET "startedAt"=$2 WHERE id=$1',[p,times.start]);
   await q(`INSERT INTO scc."Consent"(id,"userId",purpose,"policyVersion","grantedAt","updatedAt") VALUES(gen_random_uuid(),$1,'A12_CARE_ANALYTICS','A12_CARE_ANALYTICS_V1',$2,now())`,[a.accountId,times.start]);
-  await q(`INSERT INTO scc."VehicleDocumentExpiry"(id,"vehicleId","periodId",type,"expiresOn","updatedAt") VALUES($1,$2,$3,'ROAD_TAX',$4::date,now())`,[x,v,p,times.due]);
-  await q(`INSERT INTO scc."CareOpportunity"(id,"vehicleId","periodId","expiryId","cycleKey","triggerState",eligibility,"triggerVersion","dueOn","detectedAt","actualDueAt","observationWindowEndsAt","updatedAt") VALUES($1,$2,$3,$4,'fixture-cycle','DUE','ELIGIBLE','fixture-v1',$5::date,$6,$5,$7,now())`,[o,v,p,x,times.due,times.start,times.finish]);
+  await q(`INSERT INTO scc."VehicleDocumentExpiry"(id,"vehicleId","periodId",type,"expiresOn","updatedAt") VALUES($1,$2,$3,'ROAD_TAX',($4::timestamptz AT TIME ZONE 'Asia/Bangkok')::date,now())`,[x,v,p,times.due]);
+  await q(`INSERT INTO scc."CareOpportunity"(id,"vehicleId","periodId","expiryId","cycleKey","triggerState",eligibility,"triggerVersion","dueOn","detectedAt","actualDueAt","observationWindowEndsAt","updatedAt") VALUES($1,$2,$3,$4,'fixture-cycle','DUE','ELIGIBLE','fixture-v1',($5::timestamptz AT TIME ZONE 'Asia/Bangkok')::date,$6,$5,$7,now())`,[o,v,p,x,times.due,times.start,times.finish]);
   if(i<5||i>=10){
    await q(`INSERT INTO scc."RecommendationExposure"(id,"opportunityId","vehicleId","periodId","serviceOfferingId","eventKey","presentedAt","recordedAt","rankingVersion",position,channel,"presentationVersion","updatedAt") VALUES($1,$2,$3,$4,$5,$1::text,$6,$6,'fixture',1,'fixture','fixture',now())`,[e,o,v,p,so,times.due]);
    if(i>=10){for(let j=0;j<2;j++)await q(`INSERT INTO scc."RecommendationEngagementEvent"(id,"exposureId","opportunityId","eventKey",kind,"occurredAt","recordedAt","updatedAt") VALUES($1,$2,$3,$1::text,'CLICK',$4,$4,now())`,[randomUUID(),e,o,times.done]);}
@@ -57,7 +57,7 @@ try{
  assert.ok(!JSON.stringify(r).includes(users[0]));assert.deepEqual(await one('SELECT count(*)::int n FROM scc."CareOutcome"'),before);
  await q('UPDATE scc."Consent" SET "revokedAt"=now() WHERE "userId"=$1 AND purpose=\'A12_CARE_ANALYTICS\'',[users[0]]);
  const small=await post();assert.equal(small.availability,'INSUFFICIENT');assert.equal(small.metrics,null);
- await q(`UPDATE scc."FeatureRelease" SET state='DISABLED' WHERE "featureKey"='A12_CARE_ANALYTICS'`);
+ await q(`UPDATE scc."FeatureRelease" SET state='PAUSED' WHERE "featureKey"='A12_CARE_ANALYTICS'`);
  assert.equal((await post()).availability,'DISABLED');
  console.log('A12 actual care HTTP/PostgreSQL: closed release, consent, owner scope, unique cycles, clicks not conversions, reversed reports, small-cell suppression PASS');
 }finally{if(api.listening)await new Promise(r=>api.close(r));await db.close();await admin.end();}

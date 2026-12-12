@@ -58,3 +58,8 @@ ALTER TABLE scc."VehicleInsurancePolicy" OWNER TO scc_migration_login;
 ALTER TABLE scc."VehicleInspectionRecord" OWNER TO scc_migration_login;
 ALTER FUNCTION scc.maintenance_assess(scc."MaintenanceTrigger",date,int,int,int,int,date) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.personal_maintenance(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;
+
+-- A10: actual restricted migration owner parity for new private data.
+ALTER TABLE scc."SavedProduct" OWNER TO scc_migration_login;
+ALTER TABLE scc."SavedProductEvent" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.personal_saved_products(uuid,uuid,jsonb) OWNER TO scc_migration_login;

@@ -1,0 +1,69 @@
+import {useEffect,useRef,useState} from 'react';
+import {Button} from './components/ui/button';
+import type {GarageAccess} from './identity';
+import {useNavigationGuard} from './navigation';
+type Scope='VEHICLE'|'PERSONAL';
+type Item={id:string;url:string;title:string|null;category:string|null;scope:Scope;revision:number;createdAt:string;clickCount:number;purchaseCount:number;lastPurchase:string|null};
+type Payload=Record<string,unknown>;
+const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
+export function SavedProducts({access}:{access:GarageAccess}){
+ const [items,setItems]=useState<Item[]>([]),[scope,setScope]=useState<Scope>('VEHICLE'),[url,setUrl]=useState(''),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[pending,setPending]=useState<Payload|null>(null);
+ const lock=useRef(false),generation=useRef(0),controller=useRef<AbortController|null>(null);
+ useNavigationGuard(busy||!!pending||!!edit||!!url.trim());
+ async function call(payload:Payload){
+  if(lock.current)return false;lock.current=true;setBusy(true);setMessage('');
+  const n=++generation.current,ctrl=new AbortController();controller.current=ctrl;
+  const timer=setTimeout(()=>ctrl.abort(),15000);
+  try{
+   const r=await fetch('/api/saved-products',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store',signal:ctrl.signal});
+   const d=await r.json();
+   if(n!==generation.current)return false;
+   if(!r.ok){
+    if(r.status===401||r.status===403){setItems([]);setPending(null);setMessage('ไม่สามารถเข้าถึงข้อมูล กรุณาตรวจสอบบัญชี');}
+    else if(r.status===400||r.status===409){setPending(null);setMessage(d.error==='saved_product_limit'?'รายการเต็ม (200 รายการ) กรุณาลบรายการที่ไม่ใช้':r.status===400?'ตรวจสอบลิงก์ Shopee หรือ Lazada และข้อมูลที่กรอก':'ข้อมูลเปลี่ยนแปลง กรุณาโหลดรายการใหม่');}
+    else throw Error('unavailable');
+    return false;
+   }
+   if(d.status!=='ready'||!Array.isArray(d.items))throw Error('invalid response');
+   setItems(d.items);setPending(null);
+   if(payload.action==='save'){setUrl('');setMessage('บันทึกแล้ว');}
+   if(payload.action==='edit'){setEdit(null);setMessage('แก้ไขแล้ว');}
+   if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
+   if(payload.action==='confirmPurchase')setMessage('บันทึกการยืนยันซื้อแล้ว');
+   return true;
+  }catch{if(n===generation.current){setMessage(payload.action==='list'?'โหลดรายการไม่ได้ กรุณาลองใหม่':'ยังยืนยันผลไม่ได้ กรุณาลองคำขอเดิมหรือโหลดรายการเพื่อกระทบยอด');if(payload.action!=='list')setPending(payload);}return false;}
+  finally{clearTimeout(timer);if(n===generation.current){lock.current=false;setBusy(false);}}
+ }
+ useEffect(()=>{void call({action:'list'});return()=>{generation.current++;controller.current?.abort();lock.current=false;};},[access.accountId,access.token]);
+ const visible=items.filter(i=>i.scope===scope&&[i.title,i.category,i.url].some(x=>(x??'').toLowerCase().includes(query.toLowerCase())));
+ const blocked=busy||!!pending;
+ return <section className="space-y-4" aria-label="สินค้าที่บันทึก">
+  <div><h1 className="text-xl font-bold">สินค้าที่บันทึก</h1><p className="text-sm text-muted-foreground">เก็บลิงก์ของคุณไว้ซื้อซ้ำ ไม่ใช่การรับรองสินค้าโดย SmartCarConnect</p></div>
+  <div className="grid grid-cols-2 gap-2"><Button disabled={blocked||!!edit} aria-pressed={scope==='VEHICLE'} onClick={()=>setScope('VEHICLE')}>เกี่ยวกับรถ</Button><Button disabled={blocked||!!edit} aria-pressed={scope==='PERSONAL'} onClick={()=>setScope('PERSONAL')} className="bg-surface text-action-ink ring-1 ring-border">สินค้าส่วนตัว</Button></div>
+  <form className="space-y-2 rounded-2xl border border-border bg-surface p-4" onSubmit={e=>{e.preventDefault();if(!blocked)void call({action:'save',requestId:crypto.randomUUID(),url:url.trim(),scope});}}>
+   <label className="block text-sm font-medium">วางลิงก์สินค้า<input className={control} required value={url} maxLength={2000} inputMode="url" placeholder="https://shopee.co.th/..." onChange={e=>setUrl(e.target.value)} disabled={blocked}/></label>
+   <Button className="w-full" disabled={blocked||!url.trim()}>บันทึกสินค้า</Button>
+   <p className="text-xs text-muted-foreground">ไม่ต้องกรอกชื่อหรือหมวดหมู่ก่อนบันทึก</p>
+  </form>
+  {message&&<p role="status" className="rounded-xl bg-accent p-3 text-sm">{message}</p>}
+  {pending&&<div className="space-y-2"><Button disabled={busy} onClick={()=>void call(pending)}>ลองคำขอเดิม</Button><Button disabled={busy} onClick={()=>{setPending(null);void call({action:'list'});}}>ตรวจรายการล่าสุด</Button></div>}
+  <div className="flex gap-2"><input className={control} aria-label="ค้นหาสินค้าที่บันทึก" placeholder="ค้นหาชื่อ หมวด หรือ URL" value={query} onChange={e=>setQuery(e.target.value)}/><Button disabled={blocked} onClick={()=>void call({action:'list'})}>โหลดใหม่</Button></div>
+  {!visible.length&&<p className="rounded-xl bg-accent p-4 text-sm">{busy?'กำลังโหลด…':'ยังไม่มีรายการในหมวดนี้'}</p>}
+  {visible.map(i=><article className="space-y-3 rounded-2xl border border-border bg-surface p-4" key={i.id}>
+   <h2 className="break-words font-semibold">{i.title||'สินค้าจากลิงก์'}</h2><p className="break-all text-xs text-muted-foreground">{i.url}</p>
+   <p className="text-xs text-muted-foreground">{i.category||'ยังไม่จัดหมวด'} · เปิดซื้อซ้ำ {i.clickCount} ครั้ง · ยืนยันซื้อ {i.purchaseCount} ครั้ง</p>
+   {i.lastPurchase&&<p className="text-xs">ยืนยันซื้อล่าสุด {new Date(i.lastPurchase).toLocaleDateString('th-TH',{timeZone:'Asia/Bangkok'})}</p>}
+   {edit?.id===i.id?<form className="space-y-2" onSubmit={e=>{e.preventDefault();void call({action:'edit',id:i.id,expectedRevision:edit.revision,title:edit.title??'',category:edit.category??'',scope:edit.scope});}}>
+    <label className="block text-sm">ชื่อสินค้า (ไม่บังคับ)<input className={control} maxLength={160} value={edit.title??''} onChange={e=>setEdit({...edit,title:e.target.value})}/></label>
+    <label className="block text-sm">หมวดหมู่ (ไม่บังคับ)<input className={control} maxLength={60} value={edit.category??''} onChange={e=>setEdit({...edit,category:e.target.value})}/></label>
+    <label className="block text-sm">พื้นที่<select className={control} value={edit.scope} onChange={e=>setEdit({...edit,scope:e.target.value as Scope})}><option value="VEHICLE">เกี่ยวกับรถ</option><option value="PERSONAL">สินค้าส่วนตัว</option></select></label>
+    <Button disabled={blocked}>บันทึกการแก้ไข</Button> <Button type="button" disabled={blocked} onClick={()=>setEdit(null)}>ยกเลิก</Button>
+   </form>:<div className="flex flex-wrap gap-2">
+    <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} onClick={e=>{if(blocked){e.preventDefault();return;}void call({action:'click',id:i.id,requestId:crypto.randomUUID()});}} className="inline-flex items-center rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground">ซื้อซ้ำ</a>
+    <Button disabled={blocked||!!edit} onClick={()=>{if(window.confirm('ยืนยันว่าซื้อสินค้านี้แล้วจริงหรือไม่?'))void call({action:'confirmPurchase',id:i.id,requestId:crypto.randomUUID()});}}>ซื้อแล้ว</Button>
+    <Button disabled={blocked||!!edit} onClick={()=>setEdit(i)}>แก้ไข</Button>
+    <Button disabled={blocked||!!edit} onClick={()=>{if(window.confirm('ลบรายการนี้และประวัติซื้อซ้ำส่วนตัวหรือไม่?'))void call({action:'remove',id:i.id,expectedRevision:i.revision});}}>ลบ</Button>
+   </div>}
+  </article>)}
+ </section>;
+}

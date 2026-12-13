@@ -106,3 +106,42 @@ BEGIN
  RAISE NOTICE 'PASS A16 verified recipient claim, canonical history write and no money/identity duplication';
 END $native_intake$;
 ROLLBACK;
+
+-- 2,000 scoped rows in disposable PostgreSQL; no customer data or hosted writes.
+BEGIN;
+INSERT INTO auth.users(id) VALUES('00000000-0000-4000-8000-000000000281'),('00000000-0000-4000-8000-000000000282');
+INSERT INTO auth.sessions(id,user_id) VALUES('10000000-0000-4000-8000-000000000281','00000000-0000-4000-8000-000000000281'),('10000000-0000-4000-8000-000000000282','00000000-0000-4000-8000-000000000282');
+DO $portfolio_seed$
+DECLARE a uuid:='00000000-0000-4000-8000-000000000281'; b uuid:='00000000-0000-4000-8000-000000000282'; sa uuid:='10000000-0000-4000-8000-000000000281'; sb uuid:='10000000-0000-4000-8000-000000000282'; pr uuid:='20000000-0000-4000-8000-000000000281'; u uuid; g uuid; owner_id uuid;
+BEGIN
+ owner_id:=(scc.identity_admit(a,sa)->>'accountId')::uuid;
+ u:=(scc.identity_admit(b,sb)->>'accountId')::uuid;
+ IF scc.personal_garage(a,sa,'list',NULL,NULL)->>'status' IS DISTINCT FROM 'ready' OR scc.a16_partner_workspace(b,sb,jsonb_build_object('action','register','providerId',pr,'name','Scale fixture'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'scale setup';END IF;
+ SELECT id INTO g FROM scc."Garage" WHERE "createdById"=owner_id AND kind='PERSONAL';
+ IF g IS NULL THEN RAISE EXCEPTION 'personal garage';END IF;
+ INSERT INTO scc."Vehicle"(id,"garageId","enteredMake","enteredModel","updatedAt") SELECT md5('a16-scale-v'||n)::uuid,g,'Scale fixture',CASE WHEN n=2000 THEN 'Needle' ELSE 'Regular' END,now() FROM generate_series(1,2000) n;
+ INSERT INTO scc."VehicleOwnershipPeriod"(id,"vehicleId","garageId","startedAt","updatedAt") SELECT md5('a16-scale-p'||n)::uuid,md5('a16-scale-v'||n)::uuid,g,now()-interval '1 year',now() FROM generate_series(1,2000) n;
+ INSERT INTO scc."ProviderVehicleLink"(id,"providerId","vehicleId","periodId","invitedById",status,"ownerApprovedAt","providerAcceptedAt","expiresAt","readCategories","customRead","customerGroup","updatedAt")
+ SELECT md5('a16-scale-l'||n)::uuid,pr,md5('a16-scale-v'||n)::uuid,md5('a16-scale-p'||n)::uuid,u,'ACTIVE',now(),now(),now()+interval '1 day',CASE WHEN n=1999 THEN ARRAY['SERVICE']::scc."ProviderReadCategory"[] ELSE ARRAY['BASIC','COMPLIANCE']::scc."ProviderReadCategory"[] END,true,CASE WHEN n IN (1999,2000) THEN 'Fleet B' ELSE 'Fleet A' END,now() FROM generate_series(1,2000) n;
+ INSERT INTO scc."VehicleDocumentExpiry"(id,"vehicleId","periodId",type,"expiresOn","updatedAt") SELECT md5('a16-scale-d'||n)::uuid,md5('a16-scale-v'||n)::uuid,md5('a16-scale-p'||n)::uuid,'ROAD_TAX',(now() AT TIME ZONE 'Asia/Bangkok')::date+5,now() FROM generate_series(1999,2000) n;
+END $portfolio_seed$;
+SET LOCAL ROLE scc_app_login;
+DO $portfolio_check$
+DECLARE b uuid:='00000000-0000-4000-8000-000000000282'; sb uuid:='10000000-0000-4000-8000-000000000282'; a uuid:='00000000-0000-4000-8000-000000000281'; sa uuid:='10000000-0000-4000-8000-000000000281'; pr uuid:='20000000-0000-4000-8000-000000000281'; r jsonb; q jsonb; curs text; seen int:=0; pages int:=0;
+BEGIN
+ q:=jsonb_build_object('action','portfolio','providerId',pr);
+ LOOP
+  r:=scc.a16_partner_workspace(b,sb,q||jsonb_build_object('after',curs));
+  IF r->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'portfolio query %',r;END IF;
+  seen:=seen+jsonb_array_length(r->'links');pages:=pages+1;curs:=r->>'next';EXIT WHEN curs IS NULL OR pages>21;
+ END LOOP;
+ IF seen<>2000 OR pages>21 THEN RAISE EXCEPTION 'portfolio pagination % %',seen,pages;END IF;
+ r:=scc.a16_partner_workspace(b,sb,q||'{"query":"needle","group":"Fleet B","due":"DUE30","dueType":"ROAD_TAX"}');
+ IF jsonb_array_length(r->'links')<>1 OR r->'links'->0->'basic'->>'model' IS DISTINCT FROM 'Needle' THEN RAISE EXCEPTION 'global filtered match %',r;END IF;
+ r:=scc.a16_partner_workspace(b,sb,q||'{"group":"Fleet B","due":"DUE30","dueType":"ROAD_TAX"}');
+ IF jsonb_array_length(r->'links')<>1 THEN RAISE EXCEPTION 'hidden compliance inference %',r;END IF;
+ IF scc.a16_partner_workspace(a,sa,q||'{"query":"needle"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'foreign portfolio search';END IF;
+ RAISE NOTICE 'PASS A16 2000 canonical links, global filter and hidden-category inference denial';
+END $portfolio_check$;
+RESET ROLE;
+ROLLBACK;

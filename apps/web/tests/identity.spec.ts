@@ -134,7 +134,7 @@ test('verified session keeps account controls out of home and accessible in prof
  summaryFixture=false;
  await expect(menu).toHaveCount(0);
  await expect(page.getByRole('region',{name:'บันทึกการใช้งานรถ'})).toHaveCount(0);
- await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('button')).toHaveCount(10);
+ await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('button')).toHaveCount(11);await expect(menu.getByRole('button',{name:'ผู้ที่เชื่อมโยงกับรถ'})).toBeVisible();
 
  const received=page.getByRole('region',{name:'ประวัติที่ได้รับจากเจ้าของเดิม'});
  await page.route('**/api/lifecycle/transfer',async r=>{const p=r.request().postDataJSON();expect(p.action).toBe('received');expect(p.vehicleId).toBe(cars[0].id);await r.fulfill({json:{status:'ready',vehicleId:p.vehicleId,received:[{id:'received-fixture',acceptedAt:'2026-01-01T00:00:00Z',snapshot:{vehicle:{make:'Toyota',model:'Fortuner'},facts:[{id:'odo-fixture',kind:'odometer',when:'2025-12-01T00:00:00Z',km:419000}]}}]}});});

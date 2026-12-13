@@ -1,18 +1,20 @@
-name: A00 isolated schema qualification
+name: M25 exact DEV member overview migration
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened]
+  push:
+    branches: [a16/m25-dev-delivery]
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 concurrency:
-  group: a00-schema-${{ github.ref }}
-  cancel-in-progress: true
+  group: scc-m25-exact-dev
+  cancel-in-progress: false
 jobs:
-  schema:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  rehearsal:
+    if: github.repository == 'smartcarconnectapp/smartcarconnect-platform' && github.ref == 'refs/heads/a16/m25-dev-delivery' && (github.event_name == 'push' || (github.actor == 'smartcarconnectapp' && github.run_attempt == 1))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
     services:
       postgres:
         image: postgres:17
@@ -20,243 +22,117 @@ jobs:
           POSTGRES_USER: scc
           POSTGRES_PASSWORD: isolated-ci-only
           POSTGRES_DB: scc
-        ports:
-          - 5432:5432
+        ports: ['5432:5432']
         options: >-
           --health-cmd "pg_isready -U scc -d scc"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    env:
-      MIGRATION_DATABASE_URL: postgresql://scc:isolated-ci-only@127.0.0.1:5432/scc?schema=public
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
+          path: delivery
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ca8a98d81025472963044c4420b1dd7117498d27
+          path: source
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install locked dependencies
-        run: |
-          node --version
-          npm ci
-          npx --no-install prisma --version
-      - name: Validate and generate
-        run: |
-          npm run schema:validate
-          npm run schema:generate
-      - name: Create disposable client and runtime role fixtures
+      - name: Install exact source dependencies
+        working-directory: source
+        run: npm ci
+      - name: Verify exact PR54 and existing qualification evidence
         env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS; CREATE ROLE scc_runtime NOLOGIN NOBYPASSRLS;'
-      - name: Prepare isolated A01 provider boundary fixture
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/identity-provider-fixture.sql
-          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < scripts/a01-auth-provider-boundary.sql
-      - name: Replay committed migrations
-        run: |
-          set -euo pipefail
-          test -f prisma/migrations/20261210_initial/migration.sql
-          test -f prisma/migrations/20261210_m02_insurance_commerce/migration.sql
-          test -f prisma/migrations/20261210_m03_fleet_access/migration.sql
-          test -f prisma/migrations/20261210_m04_private_baseline/migration.sql
-          test -f prisma/migrations/20261210_m05_lifecycle_analytics/migration.sql
-          test -f prisma/migrations/20261210_m06_identity_access/migration.sql
-          test -f prisma/migrations/20261210_m07_personal_garage/migration.sql
-          test -f prisma/migrations/migration_lock.toml
-          npx --no-install prisma migrate deploy
-          npx --no-install prisma migrate status
-          npx --no-install prisma migrate deploy
-          git diff --exit-code -- package-lock.json prisma/migrations/
-      - name: Verify isolated database inventory
+          GH_TOKEN: ${{ github.token }}
+        run: node delivery/scripts/m25-github-read.mjs --source
+      - name: Qualify bounded read transport
+        if: github.event_name == 'push'
+        run: node delivery/scripts/m25-github-read.mjs --self-test
+      - name: Exact M24 to M25 restricted-owner upgrade and partner relationship proof
+        if: github.event_name == 'push'
+        working-directory: source
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
-          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'SELECT version();'
-          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c "SELECT count(*) AS tables FROM pg_tables WHERE schemaname='scc';"
-          test "$(docker exec "$PG_CONTAINER" psql -X -At -U scc -d scc -c "SELECT count(*) FROM pg_tables WHERE schemaname='scc';")" = 122
-          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c "SELECT contype,count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace WHERE n.nspname='scc' GROUP BY contype ORDER BY contype;"
-      - name: Test existing financial and vehicle scope constraints
+          test "$(git rev-parse HEAD)" = 'ca8a98d81025472963044c4420b1dd7117498d27'
+          psql_local() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
+          psql_local -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS; CREATE ROLE scc_runtime NOLOGIN NOBYPASSRLS;'
+          psql_local < prisma/tests/identity-provider-fixture.sql
+          psql_local < scripts/a01-auth-provider-boundary.sql
+          migration=prisma/migrations/20261213_zz_a16_provider_relationship
+          tmp="$(mktemp -d)"
+          cleanup() {
+            if test -d "$tmp/20261213_zz_a16_provider_relationship"; then mv "$tmp/20261213_zz_a16_provider_relationship" "$migration"; fi
+            psql_local -c 'ALTER ROLE scc_migration_login NOLOGIN PASSWORD NULL;' >/dev/null
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          mv "$migration" "$tmp/"
+          test "$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d | wc -l)" = 24
+          MIGRATION_DATABASE_URL='postgresql://scc:isolated-ci-only@127.0.0.1:5432/scc?schema=scc_migration' npx --no-install prisma migrate deploy
+          mv "$tmp/20261213_zz_a16_provider_relationship" "$migration"
+          psql_local <<'SQL'
+          ALTER SCHEMA scc OWNER TO scc_migration_login;
+          ALTER SCHEMA scc_migration OWNER TO scc_migration_login;
+          ALTER TABLE scc_migration._prisma_migrations OWNER TO scc_migration_login;
+          DO $parity$
+          DECLARE q record;
+          BEGIN
+            FOR q IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' LOOP EXECUTE format('ALTER TABLE scc.%I OWNER TO scc_migration_login',q.relname); END LOOP;
+            FOR q IN SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='scc' AND t.typtype='e' LOOP EXECUTE format('ALTER TYPE scc.%I OWNER TO scc_migration_login',q.typname); END LOOP;
+            FOR q IN SELECT p.oid::regprocedure signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.prokind='f' LOOP EXECUTE format('ALTER FUNCTION %s OWNER TO scc_migration_login',q.signature); END LOOP;
+            IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity AND c.relowner='scc_migration_login'::regrole)<>120 OR (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.proowner='scc_migration_login'::regrole)<>39 THEN RAISE EXCEPTION 'M24 ownership parity'; END IF;
+            IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='scc_migration_login' AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)) THEN RAISE EXCEPTION 'unexpected role privileges'; END IF;
+          END $parity$;
+          DO $seed$
+          DECLARE n int; u uuid; sid uuid; g uuid; v uuid; p uuid;
+          BEGIN
+            FOR n IN 1..12 LOOP
+              u:=('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid;
+              sid:=('10000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid;
+              INSERT INTO auth.users(id) VALUES(u);
+              INSERT INTO auth.sessions(id,user_id) VALUES(sid,u);
+              INSERT INTO scc."AppUser"(id,"authSubject","displayName","updatedAt") VALUES(u,u,'PRIVATE_FIXTURE_DO_NOT_RETURN',now());
+              IF n=1 THEN INSERT INTO scc."PlatformOperator"(id,"userId","authorityKind",status,"activatedAt","updatedAt") VALUES(gen_random_uuid(),u,'OWNER','ACTIVE',now(),now()); END IF;
+              IF n<=5 THEN
+                g:=gen_random_uuid();v:=gen_random_uuid();p:=gen_random_uuid();
+                INSERT INTO scc."Garage"(id,kind,name,"createdById","updatedAt") VALUES(g,'PERSONAL','private fixture',u,now());
+                INSERT INTO scc."GarageMembership"(id,"garageId","userId",role,"updatedAt") VALUES(gen_random_uuid(),g,u,'OWNER',now());
+                INSERT INTO scc."Vehicle"(id,"garageId","updatedAt") VALUES(v,g,now());
+                INSERT INTO scc."VehicleOwnershipPeriod"(id,"vehicleId","garageId","startedAt","updatedAt") VALUES(p,v,g,now(),now());
+                IF n<=2 THEN INSERT INTO scc."OdometerRecord"(id,"vehicleId","periodId","occurredAt","valueKm",source,"recordedById","updatedAt") VALUES(gen_random_uuid(),v,p,now(),1234,'MANUAL',u,now()); END IF;
+              END IF;
+              IF n<=11 THEN INSERT INTO scc."SavedProduct"(id,"userId","originalUrl","updatedAt") VALUES(gen_random_uuid(),u,'https://shopee.co.th/m25-private-fixture',now()); END IF;
+            END LOOP;
+          END $seed$;
+          ALTER ROLE scc_app_login LOGIN;
+          SQL
+          psql_local -At -c "SELECT migration_name||'|'||checksum FROM scc_migration._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name" > "$tmp/prior"
+          test "$(wc -l < "$tmp/prior")" = 24
+          node ../delivery/scripts/m25-deliver-dev.mjs isolated
+          psql_local -At -c "SELECT migration_name||'|'||checksum FROM scc_migration._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name" > "$tmp/after"
+          test "$(wc -l < "$tmp/after")" = 25
+          head -n 24 "$tmp/after" > "$tmp/preserved"
+          cmp "$tmp/prior" "$tmp/preserved"
+          psql_local < prisma/tests/a16-partner-relationships.sql
+          psql_local < prisma/tests/lifecycle-analytics.sql
+          git diff --exit-code -- prisma/migrations/
+          echo 'PASS isolated M25 restricted-owner upgrade and existing records, relationship transactions and ACL'
+      - name: Verify exact successful delivery rehearsal
+        if: github.event_name == 'workflow_dispatch'
         env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/baseline-integrity.sql
-      - name: Test insurance and fleet relational integrity
+          GH_TOKEN: ${{ github.token }}
+        run: node delivery/scripts/m25-github-read.mjs --rehearsal
+      - name: Owner-dispatched exact M25 DEV migration
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: source
         env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/insurance-fleet-integrity.sql
-      - name: Test private boundary and typed financial ownership invariants
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/private-baseline.sql
-      - name: Test lifecycle analytics attribution boundaries
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/lifecycle-analytics.sql
-      - name: Qualify the actual restricted identity function owner
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/identity-role-ownership.sql
-      - name: Test A01 provider session and private identity operations
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/identity-boundary.sql
-      - name: Test A02 personal garage and vehicle ownership
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/personal-garage.sql
-      - name: Test A03 personal usage and canonical energy expense
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/personal-usage.sql
-      - name: Test A16 native partner relationship and owner category controls
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/a16-partner-relationships.sql
-      - name: Test A14 temporary evidence native lifecycle (provider transitions are fixtures)
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/a14-temporary-evidence.sql
-      - name: Test A04 canonical expense, scope, money and calendar
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/personal-expenses.sql
-      - name: Verify concurrent first-login and request idempotency
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -qAt -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
-          subject='00000000-0000-4000-8000-000000000003'
-          session='10000000-0000-4000-8000-000000000003'
-          psql_ci -c "INSERT INTO auth.users(id) VALUES('$subject'); INSERT INTO auth.sessions(id,user_id) VALUES('$session','$subject');"
-          out="$(mktemp -d)"
-          trap 'rm -rf "$out"' EXIT
-          pids=()
-          for i in 1 2 3 4 5 6; do
-            psql_ci -c "SET ROLE scc_app_login; SELECT scc.identity_admit('$subject','$session')->>'accountId';" > "$out/login-$i" &
-            pids+=("$!")
-          done
-          for pid in "${pids[@]}"; do wait "$pid"; done
-          test "$(cat "$out"/login-* | grep -Ec '^[0-9a-f-]{36}$')" = 6
-          test "$(cat "$out"/login-* | sort -u | wc -l)" = 1
-          test "$(psql_ci -c "SELECT count(*) FROM scc.\"AppUser\" WHERE \"authSubject\"='$subject'")" = 1
-          test "$(psql_ci -c "SELECT count(*) FROM scc.\"UserPreference\" WHERE \"userId\"=(SELECT id FROM scc.\"AppUser\" WHERE \"authSubject\"='$subject')")" = 1
-          pids=()
-          for i in 1 2 3 4 5 6; do
-            psql_ci -c "SET ROLE scc_app_login; SELECT scc.identity_account_request('$subject','$session','delete')->>'requestId';" > "$out/request-$i" &
-            pids+=("$!")
-          done
-          for pid in "${pids[@]}"; do wait "$pid"; done
-          test "$(cat "$out"/request-* | grep -Ec '^[0-9a-f-]{36}$')" = 6
-          test "$(cat "$out"/request-* | sort -u | wc -l)" = 1
-          test "$(psql_ci -c "SELECT count(*) FROM scc.\"DeletionRequest\" WHERE \"userId\"=(SELECT id FROM scc.\"AppUser\" WHERE \"authSubject\"='$subject')")" = 1
-          echo 'A01 concurrent projection/request PASS'
-
-      - name: Verify concurrent personal garage creation and retried vehicle UUID
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -qAt -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
-          subject='00000000-0000-4000-8000-000000000004'
-          session='10000000-0000-4000-8000-000000000004'
-          a='20000000-0000-4000-8000-000000000004'
-          b='20000000-0000-4000-8000-000000000005'
-          psql_ci -c "INSERT INTO auth.users(id) VALUES('$subject'); INSERT INTO auth.sessions(id,user_id) VALUES('$session','$subject');"
-          psql_ci -c "SET ROLE scc_app_login; SELECT scc.identity_admit('$subject','$session')->>'status';"
-          out="$(mktemp -d)"
-          trap 'rm -rf "$out"' EXIT
-          pids=()
-          for i in 1 2 3 4 5 6; do
-            vehicle="$a"; if (( i % 2 == 0 )); then vehicle="$b"; fi
-            psql_ci -c "SET ROLE scc_app_login; SELECT scc.personal_garage('$subject','$session','create','$vehicle',jsonb_build_object('nickname','CI retry'))->>'status';" > "$out/create-$i" &
-            pids+=("$!")
-          done
-          for pid in "${pids[@]}"; do wait "$pid"; done
-          test "$(cat "$out"/create-* | grep -cx ready)" = 6
-          test "$(psql_ci -c "SELECT count(*) FROM scc.\"Garage\" WHERE \"createdById\"=(SELECT id FROM scc.\"AppUser\" WHERE \"authSubject\"='$subject')")" = 1
-          test "$(psql_ci -c "SELECT count(*) FROM scc.\"Vehicle\" WHERE id IN ('$a','$b')")" = 2
-          test "$(psql_ci -c "SELECT count(*) FROM scc.\"VehicleOwnershipPeriod\" WHERE \"vehicleId\" IN ('$a','$b')")" = 2
-          test "$(psql_ci -c "SELECT count(*) FROM scc.\"GarageMembership\" WHERE \"userId\"=(SELECT id FROM scc.\"AppUser\" WHERE \"authSubject\"='$subject') AND role='OWNER' AND status='ACTIVE'")" = 1
-          echo 'A02 concurrent garage/vehicle retry PASS'
-
-      - name: Verify concurrent A03 energy request replay
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -qAt -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
-          subject='00000000-0000-4000-8000-000000000004'
-          session='10000000-0000-4000-8000-000000000004'
-          vehicle='20000000-0000-4000-8000-000000000004'
-          req='30000000-0000-4000-8000-000000000004'
-          out="$(mktemp -d)"
-          trap 'rm -rf "$out"' EXIT
-          pids=()
-          for i in 1 2 3 4 5 6; do
-            psql_ci -c "SET ROLE scc_app_login; SELECT scc.personal_usage('$subject','$session','$vehicle',jsonb_build_object('action','fuel','requestId','$req','occurredAt','2025-04-01T00:00:00Z','amount','500','odometerKm','1000'))->>'status';" > "$out/energy-$i" &
-            pids+=("$!")
-          done
-          for pid in "${pids[@]}"; do wait "$pid"; done
-          test "$(cat "$out"/energy-* | grep -cx ready)" = 6
-          test "$(psql_ci -c "SELECT count(*) FROM scc.\"Expense\" WHERE id='$req'")" = 1
-          test "$(psql_ci -c "SELECT count(*) FROM scc.\"FuelRecord\" WHERE \"expenseId\"='$req'")" = 1
-          test "$(psql_ci -c "SELECT count(*) FROM scc.\"OdometerRecord\" WHERE id='$req'")" = 1
-          echo 'A03 concurrent canonical expense retry PASS'
-
-      - name: Verify concurrent A04 general expense replay
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -qAt -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
-          subject='00000000-0000-4000-8000-000000000004'
-          session='10000000-0000-4000-8000-000000000004'
-          vehicle='20000000-0000-4000-8000-000000000004'
-          req='30000000-0000-4000-8000-000000000049'
-          out="$(mktemp -d)"
-          trap 'rm -rf "$out"' EXIT
-          pids=()
-          for i in 1 2 3 4 5 6; do
-            psql_ci -c "SET ROLE scc_app_login; SELECT scc.personal_expenses('$subject','$session','$vehicle',jsonb_build_object('action','record','period','2025','scope','vehicle','requestId','$req','occurredAt','2025-04-01T00:00:00Z','amount','150.25','category','CAR_WASH'))->>'status';" > "$out/expense-$i" &
-            pids+=("$!")
-          done
-          for pid in "${pids[@]}"; do wait "$pid"; done
-          test "$(cat "$out"/expense-* | grep -cx ready)" = 6
-          test "$(psql_ci -c "SELECT count(*) FROM scc.\"Expense\" WHERE id='$req' AND kind='GENERAL'")" = 1
-          echo 'A04 concurrent canonical expense retry PASS'
-
-      - name: Verify A04 actual API and PostgreSQL application driver in isolated CI
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-          SCC_ISOLATED_EXPENSE_URL: postgresql://scc_app_login:isolated-a04-driver@127.0.0.1:5432/scc
-        run: |
-          set -euo pipefail
-          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
-          psql_ci -c "ALTER ROLE scc_app_login LOGIN PASSWORD 'isolated-a04-driver';"
-          trap 'psql_ci -c "ALTER ROLE scc_app_login NOLOGIN PASSWORD NULL;"' EXIT
-          npm ci --prefix apps/api
-          npm run build --prefix apps/api
-          node apps/api/tests/expense-driver-integration.mjs
-          node apps/api/tests/service-driver-integration.mjs
-          node apps/api/tests/a13-family-driver-integration.mjs
-          psql_ci < prisma/tests/maintenance-assess.sql
-          psql_ci < prisma/tests/curated-drafts.sql
-          psql_ci < prisma/tests/a09-backoffice.sql
-          psql_ci < prisma/tests/a10-saved-products.sql
-          psql_ci < prisma/tests/a10-offers.sql
-          psql_ci < prisma/tests/a11-affiliate-admin.sql
-          psql_ci < prisma/tests/a11-persistent-matching-proposal.sql
-          node apps/api/tests/saved-products-driver-integration.mjs
-          node apps/api/tests/maintenance-driver-integration.mjs
-          node apps/api/tests/a11-central-driver-integration.mjs
-
-      - name: Rehearse only the A13 migration under restricted owner in separate disposable PostgreSQL
-        if: github.event_name == 'pull_request' && github.head_ref == 'a13/family-garage'
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: bash prisma/tests/a13-isolated-rehearsal.sh
+          GH_TOKEN: ${{ github.token }}
+          SCC_DEV_ADMIN_URL: ${{ secrets.SCC_DEV_ADMIN_URL }}
+          SCC_DEV_CA_PEM: ${{ secrets.SCC_DEV_CA_PEM }}
+        run: node ../delivery/scripts/m25-deliver-dev.mjs hosted

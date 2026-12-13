@@ -130,6 +130,7 @@ test('persistent category contract: empty category, icon, assignment, rename, de
 
  const categories:any[]=[];
  const item:any={id:'a1000000-0000-4000-8000-000000000099',url:'https://shopee.co.th/product/123/456',title:'น้ำมันเครื่อง',category:null,categoryId:null,scope:'VEHICLE',revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:2,purchaseCount:1,lastPurchase:null};
+ const ownedVehicles=[{periodId:'fixture-owner-period',title:'รถทดสอบ'}];
  const calls:any[]=[];let uncertain=true;
  await page.route('**/api/saved-products',async r=>{
  const p=r.request().postDataJSON();calls.push(p);
@@ -137,7 +138,8 @@ test('persistent category contract: empty category, icon, assignment, rename, de
  if(p.action==='edit'){const c=categories.find(c=>c.name===p.category);Object.assign(item,{title:p.title,category:c?.name??null,categoryId:c?.id??null,revision:item.revision+1});}
  if(p.action==='categoryEdit'){const c=categories.find(c=>c.id===p.id);expect(c.revision).toBe(p.expectedRevision);Object.assign(c,{name:p.name,iconKey:p.iconKey,revision:c.revision+1});if(item.categoryId===c.id){item.category=c.name;item.revision++;}}
  if(p.action==='categoryRemove'){const c=categories.find(c=>c.id===p.id);expect(c.revision).toBe(p.expectedRevision);categories.splice(categories.indexOf(c),1);if(item.categoryId===p.id){item.category=null;item.categoryId=null;item.revision++;}}
- await r.fulfill({json:{status:'ready',items:[item],categories}});
+ if(p.action==='vehicleAssociation'){expect(item.revision).toBe(p.expectedRevision);Object.assign(item,{vehiclePeriodId:p.periodId,revision:item.revision+1});}
+ await r.fulfill({json:{status:'ready',items:[item],categories,ownedVehicles}});
  });
  await page.goto('/');await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  await page.getByRole('button',{name:'จัดการหมวดหมู่',exact:true}).click();
@@ -157,5 +159,14 @@ test('persistent category contract: empty category, icon, assignment, rename, de
  page.once('dialog',d=>d.accept());await panel.getByRole('button',{name:'ลบหมวดหมู่'}).click();
  await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toBeVisible();await expect(panel.getByRole('button',{name:'แก้ไขหมวดหมู่ อะไหล่'})).toHaveCount(0);
  expect(item.categoryId).toBeNull();expect(item.url).toBe('https://shopee.co.th/product/123/456');expect(item.clickCount).toBe(2);expect(item.purchaseCount).toBe(1);
+ await page.getByRole('button',{name:'แก้ไข น้ำมันเครื่อง'}).click();
+ await page.getByLabel('ผูกกับรถ (ไม่บังคับ)').selectOption('fixture-owner-period');
+ await expect(page.getByLabel('ผูกกับรถ (ไม่บังคับ)')).toHaveCount(0);
+ expect(item.vehiclePeriodId).toBe('fixture-owner-period');
+ await page.getByRole('button',{name:'แก้ไข น้ำมันเครื่อง'}).click();
+ await expect(page.getByLabel('ผูกกับรถ (ไม่บังคับ)')).toHaveValue('fixture-owner-period');
+ await page.getByLabel('ผูกกับรถ (ไม่บังคับ)').selectOption('');
+ await expect(page.getByLabel('ผูกกับรถ (ไม่บังคับ)')).toHaveCount(0);
+ expect(item.vehiclePeriodId).toBeNull();
  expect(calls.filter(p=>p.action==='categoryCreate')).toHaveLength(1);
 });

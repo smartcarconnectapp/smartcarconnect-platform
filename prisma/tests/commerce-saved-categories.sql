@@ -6,7 +6,7 @@ DO $t$
 DECLARE u uuid:='00000000-0000-4000-8000-000000000151';s uuid:='10000000-0000-4000-8000-000000000151';
  v uuid:='00000000-0000-4000-8000-000000000152';t uuid:='10000000-0000-4000-8000-000000000152';
  cid text:='c5500000-0000-4000-8000-000000000001';bid text:='c5500000-0000-4000-8000-000000000002';
- r jsonb; p jsonb; q jsonb; url text:='https://shopee.co.th/product/123/456';
+ r jsonb; p jsonb; q jsonb; period uuid; car uuid:='c5500000-0000-4000-8000-000000000080'; url text:='https://shopee.co.th/product/123/456';
 BEGIN
  IF scc.identity_admit(u,s)->>'status' IS DISTINCT FROM 'active' OR scc.identity_admit(v,t)->>'status' IS DISTINCT FROM 'active' THEN RAISE EXCEPTION 'fixture admission';END IF;
  p:=jsonb_build_object('action','categoryCreate','requestId',cid,'name','Oil','iconKey','car');
@@ -37,6 +37,20 @@ BEGIN
  IF r->>'status' IS DISTINCT FROM 'ready' OR jsonb_array_length(r->'categories')<>0 OR jsonb_array_length(r->'items')<>1 OR r->'items'->0->>'id' IS DISTINCT FROM bid OR r->'items'->0->>'categoryId' IS NOT NULL OR r->'items'->0->>'url' IS DISTINCT FROM url OR r->'items'->0->>'clickCount' IS DISTINCT FROM '1' THEN RAISE EXCEPTION 'detach preserve';END IF;
  r:=scc.a11_saved_products(u,s,'{"action":"export"}');
  IF r->>'status' IS DISTINCT FROM 'ready' OR r->'items'->0->>'originalUrl' IS DISTINCT FROM url OR jsonb_array_length(r->'items'->0->'events')<>1 THEN RAISE EXCEPTION 'export preserve';END IF;
+ r:=scc.personal_garage(u,s,'create',car,'{"nickname":"Private fixture"}'::jsonb);
+ IF r->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'vehicle fixture';END IF;
+ r:=scc.a11_saved_products(u,s,'{"action":"list"}');period:=(r->'ownedVehicles'->0->>'periodId')::uuid;
+ IF period IS NULL THEN RAISE EXCEPTION 'owned vehicle missing';END IF;
+ q:=jsonb_build_object('action','vehicleAssociation','id',bid,'expectedRevision',(r->'items'->0->>'revision')::int,'periodId',period);
+ r:=scc.a11_saved_products(u,s,q);
+ IF r->>'status' IS DISTINCT FROM 'ready' OR r->'items'->0->>'vehiclePeriodId' IS DISTINCT FROM period::text THEN RAISE EXCEPTION 'association';END IF;
+ IF jsonb_array_length(scc.a11_saved_products(v,t,'{"action":"list"}')->'ownedVehicles')<>0 THEN RAISE EXCEPTION 'foreign vehicle projection';END IF;
+ IF scc.personal_garage(u,s,'archive',car,'{}'::jsonb)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'archive fixture';END IF;
+ r:=scc.a11_saved_products(u,s,'{"action":"list"}');
+ IF r->'items'->0->>'vehiclePeriodId' IS NOT NULL OR jsonb_array_length(r->'ownedVehicles')<>0 THEN RAISE EXCEPTION 'archived association disclosure';END IF;
+ IF scc.a11_saved_products(u,s,q)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'stale association accepted';END IF;
+ r:=scc.a11_saved_products(u,s,q||jsonb_build_object('expectedRevision',(r->'items'->0->>'revision')::int,'periodId',NULL));
+ IF r->>'status' IS DISTINCT FROM 'ready' OR r->'items'->0->>'vehiclePeriodId' IS NOT NULL THEN RAISE EXCEPTION 'private detach';END IF;
  BEGIN PERFORM 1 FROM scc."SavedProductCategory";RAISE EXCEPTION 'direct read accepted';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
 END $t$;
 RESET ROLE;

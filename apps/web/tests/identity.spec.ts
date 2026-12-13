@@ -134,7 +134,7 @@ test('verified session keeps account controls out of home and accessible in prof
  summaryFixture=false;
  await expect(menu).toHaveCount(0);
  await expect(page.getByRole('region',{name:'บันทึกการใช้งานรถ'})).toHaveCount(0);
- await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('button')).toHaveCount(10);
+ await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('button')).toHaveCount(11);await expect(menu.getByRole('button',{name:'ผู้ที่เชื่อมโยงกับรถ'})).toBeVisible();
 
  const received=page.getByRole('region',{name:'ประวัติที่ได้รับจากเจ้าของเดิม'});
  await page.route('**/api/lifecycle/transfer',async r=>{const p=r.request().postDataJSON();expect(p.action).toBe('received');expect(p.vehicleId).toBe(cars[0].id);await r.fulfill({json:{status:'ready',vehicleId:p.vehicleId,received:[{id:'received-fixture',acceptedAt:'2026-01-01T00:00:00Z',snapshot:{vehicle:{make:'Toyota',model:'Fortuner'},facts:[{id:'odo-fixture',kind:'odometer',when:'2025-12-01T00:00:00Z',km:419000}]}}]}});});
@@ -343,4 +343,45 @@ test('profile displays admitted account and switch signs out locally then reques
  await page.getByRole('button',{name:'เข้าสู่ระบบด้วย Google'}).click();
  await expect.poll(()=>authorization?.searchParams.get('prompt')).toBe('select_account');
  expect(authorization?.searchParams.get('provider')).toBe('google');
+});
+
+test('A16 owner reviews proposed service history and explicitly chooses existing vehicle and sharing',async({page})=>{
+ const origin='https://dlgqnjsyseshrsetdvte.supabase.co',car='20000000-0000-4000-8000-000000000161',intake='30000000-0000-4000-8000-000000000161';
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:origin,publishableKey:'sb_publishable_fixture_only',providers:['google'],manualLinking:true}}));
+ await page.route(origin+'/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'owner-fixture',providers:['google']}}));
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:'garage-fixture',selectedVehicleId:null,vehicles:[{id:car,periodId:'period-fixture',nickname:'Existing car',make:'Fixture',model:'Existing car',status:'ACTIVE'}],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.route('**/api/family',r=>r.fulfill({json:{status:'ready',incoming:[],outgoing:[],shared:[]}}));
+ await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+ let claimed=false;
+ const claims:Record<string,unknown>[]=[];
+ await page.route('**/api/partners/intake',async r=>{
+  const p=r.request().postDataJSON();
+  if(p.action==='claim'){claims.push(p);claimed=true;await r.fulfill({json:{status:'ready',state:'CLAIMED',vehicleId:car}});return;}
+  await r.fulfill({json:{status:'ready',accountCode:'owner-fixture',intakes:claimed?[]:[{id:intake,providerName:'Fixture workshop',make:'Fixture',model:'Existing car',serviceProposals:[{id:'proposal-fixture',performedAt:'2025-03-01T00:00:00Z',workType:'Brake service fixture',part:'Brake pads'}]}]}});
+ });
+ await page.goto('/');
+ await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'รับข้อมูลรถจากสถานบริการ',exact:true}).click();
+ const box=page.getByRole('region',{name:'รับข้อมูลรถจากสถานบริการ'});
+ await expect(box.getByText('Brake pads',{exact:false})).toBeVisible();
+ const confirm=box.getByRole('button',{name:'ยืนยันรับข้อมูลและเชื่อมโยง'});
+ await expect(confirm).toBeDisabled();
+ await box.getByLabel('เลือกรถของคุณ').selectOption(car);
+ await box.getByLabel('ยืนยันรับประวัติซ่อมที่แสดงทั้งหมด (1 รายการ)').check();
+ await box.getByText('กำหนดหมวดข้อมูลที่แบ่งปัน (ไม่บังคับ)',{exact:true}).click();
+ await box.getByLabel('เติมน้ำมัน / ชาร์จไฟ',{exact:true}).uncheck();
+ page.once('dialog',d=>d.accept());
+ await confirm.click();
+ await expect.poll(()=>claims.length).toBe(1);
+ expect(claims[0]).toMatchObject({action:'claim',intakeId:intake,vehicleId:car,newVehicle:false,importDates:false,importServices:true,categories:['BASIC','ODOMETER','SERVICE','COMPLIANCE']});
+ await expect(box.getByText('ไม่มีคำเชิญรอยืนยัน')).toBeVisible();
+ await page.setViewportSize({width:360,height:780});
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });

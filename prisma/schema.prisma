@@ -196,6 +196,7 @@ model AppUser {
   garageMembershipViaUser GarageMembership[] @relation("GarageMembership_userId")
   vehicleMembershipViaUser VehicleMembership[] @relation("VehicleMembership_userId")
   familyInvitationsIssued VehicleMembership[] @relation("VehicleMembership_shareInvitedById")
+  providerInvitationsIssued ProviderVehicleLink[] @relation("ProviderVehicleLink_invitedById")
   odometerRecordViaRecordedBy OdometerRecord[] @relation("OdometerRecord_recordedById")
   expenseViaRecordedBy Expense[] @relation("Expense_recordedById")
   serviceRecordViaRecordedBy ServiceRecord[] @relation("ServiceRecord_recordedById")
@@ -222,6 +223,8 @@ model AppUser {
   fleetMembershipViaGrantedBy FleetMembership[] @relation("FleetMembership_grantedById")
   fleetDriverAssignmentViaUser FleetDriverAssignment[] @relation("FleetDriverAssignment_userId")
   fleetDriverAssignmentViaAssignedBy FleetDriverAssignment[] @relation("FleetDriverAssignment_assignedById")
+  providerIntakesIssued ProviderVehicleIntake[] @relation("ProviderIntake_creator")
+  providerIntakesInvited ProviderVehicleIntake[] @relation("ProviderIntake_recipient")
   @@schema("scc")
 }
 // D01
@@ -390,6 +393,7 @@ model Vehicle {
   variant VehicleVariant? @relation("Vehicle_variantId", fields: [variantId], references: [id], onDelete: Restrict)
   vehiclePrivateIdentifierViaVehicle VehiclePrivateIdentifier? @relation("VehiclePrivateIdentifier_vehicleId")
   vehicleMembershipViaVehicle VehicleMembership[] @relation("VehicleMembership_vehicleId")
+  providerLinks ProviderVehicleLink[] @relation("ProviderVehicleLink_vehicleId")
   vehicleOwnershipPeriodViaVehicle VehicleOwnershipPeriod[] @relation("VehicleOwnershipPeriod_vehicleId")
   odometerRecordViaVehicle OdometerRecord[] @relation("OdometerRecord_vehicleId")
   usageEstimateViaVehicle UsageEstimate[] @relation("UsageEstimate_vehicleId")
@@ -495,6 +499,7 @@ model VehicleOwnershipPeriod {
   vehicleComplianceExpenseViaPeriod VehicleComplianceExpense[] @relation("VehicleComplianceExpense_periodId")
   vehicleComplianceAttachmentViaPeriod VehicleComplianceAttachment[] @relation("VehicleComplianceAttachment_periodId")
   familyShares VehicleMembership[] @relation("VehicleMembership_sharePeriod")
+  providerLinks ProviderVehicleLink[] @relation("ProviderVehicleLink_periodId")
   @@unique([id, vehicleId])
   @@index([vehicleId, startedAt])
   @@index([garageId, startedAt])
@@ -887,7 +892,9 @@ model ServiceProvider {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   organizationGarage Garage? @relation("ServiceProvider_organizationGarageId", fields: [organizationGarageId], references: [id], onDelete: Restrict)
   serviceLocationViaProvider ServiceLocation[] @relation("ServiceLocation_providerId")
+  vehicleLinks ProviderVehicleLink[] @relation("ProviderVehicleLink_providerId")
   catalogReviewViaServiceProvider CatalogReview[] @relation("CatalogReview_serviceProviderId")
+  vehicleIntakes ProviderVehicleIntake[] @relation("ProviderIntake_provider")
   @@schema("scc")
 }
 // D14
@@ -1153,6 +1160,8 @@ model VehicleDocumentExpiry {
   insuranceQuoteRequestViaRenewalExpiry InsuranceQuoteRequest[] @relation("InsuranceQuoteRequest_renewalExpiryId")
   careOpportunityViaExpiry CareOpportunity[] @relation("CareOpportunity_expiryId")
   careOutcomeViaRenewalExpiry CareOutcome[] @relation("CareOutcome_renewalExpiryId")
+  providerLinkId String? @db.Uuid
+  providerLink ProviderVehicleLink? @relation("ProviderLink_expiries", fields: [providerLinkId], references: [id], onDelete: Restrict)
   @@schema("scc")
 }
 // D08
@@ -2950,5 +2959,81 @@ model SavedProductEvent {
   occurredAt DateTime @default(now()) @db.Timestamptz(3)
   savedProduct SavedProduct @relation(fields: [savedProductId], references: [id], onDelete: Cascade)
   @@index([savedProductId, kind, occurredAt])
+  @@schema("scc")
+}
+
+enum ProviderReadCategory {
+  BASIC
+  ODOMETER
+  SERVICE
+  FUEL
+  COMPLIANCE
+  @@schema("scc")
+}
+
+model ProviderVehicleLink {
+  id String @id @default(uuid()) @db.Uuid
+  providerId String @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  invitedById String @db.Uuid
+  status MembershipStatus @default(PENDING)
+  readCategories ProviderReadCategory[] @default([BASIC, ODOMETER, SERVICE, FUEL, COMPLIANCE])
+  customRead Boolean @default(false)
+  writeCategories ProviderReadCategory[] @default([])
+  customerGroup String?
+  ownerApprovedAt DateTime? @db.Timestamptz(3)
+  providerAcceptedAt DateTime? @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  provider ServiceProvider @relation("ProviderVehicleLink_providerId", fields: [providerId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation("ProviderVehicleLink_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("ProviderVehicleLink_periodId", fields: [periodId, vehicleId], references: [id, vehicleId], onDelete: Restrict, onUpdate: Restrict)
+  invitedBy AppUser @relation("ProviderVehicleLink_invitedById", fields: [invitedById], references: [id], onDelete: Restrict)
+  // Native partial uniqueness fences pending and active links; revoked links retain provenance.
+  @@index([providerId, status, vehicleId])
+  @@index([vehicleId, periodId, status])
+  intakes ProviderVehicleIntake[] @relation("ProviderIntake_link")
+  expiryRecords VehicleDocumentExpiry[] @relation("ProviderLink_expiries")
+  @@schema("scc")
+}
+
+enum ProviderIntakeState {
+  DRAFT
+  INVITED
+  CLAIMED
+  CANCELLED
+  @@schema("scc")
+}
+
+// Provisional proposal, not a Vehicle or a legal ownership period.
+model ProviderVehicleIntake {
+  id String @id @default(uuid()) @db.Uuid
+  providerId String @db.Uuid
+  createdById String @db.Uuid
+  recipientId String? @db.Uuid
+  state ProviderIntakeState @default(DRAFT)
+  make String?
+  model String?
+  modelYear Int?
+  customerGroup String?
+  serviceProposals Json @default("[]") @db.JsonB // bounded provisional input, never canonical history or ACL
+  insuranceExpiresOn DateTime? @db.Date
+  compulsoryExpiresOn DateTime? @db.Date
+  taxExpiresOn DateTime? @db.Date
+  expiresAt DateTime? @db.Timestamptz(3)
+  linkId String? @db.Uuid
+  claimedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  provider ServiceProvider @relation("ProviderIntake_provider", fields: [providerId], references: [id], onDelete: Restrict)
+  creator AppUser @relation("ProviderIntake_creator", fields: [createdById], references: [id], onDelete: Restrict)
+  recipient AppUser? @relation("ProviderIntake_recipient", fields: [recipientId], references: [id], onDelete: Restrict)
+  link ProviderVehicleLink? @relation("ProviderIntake_link", fields: [linkId], references: [id], onDelete: Restrict)
+  @@index([providerId, state, id])
+  @@index([recipientId, state, expiresAt])
+  @@index([linkId])
   @@schema("scc")
 }

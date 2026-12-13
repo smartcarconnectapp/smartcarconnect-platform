@@ -82,6 +82,10 @@ try{
  assert.deepEqual(history(admin),expected.slice(0,25),'expected exact prior 25-migration ledger');
  inventory(122,57);closed();
  if(hosted){
+  assert.equal(scalar(admin,"SELECT (NOT scc.a11_release_current('A11_PRIVATE_MATCHING') AND NOT scc.a11_release_current('A11_AFFILIATE_HANDOFF'))::int"),'1','affiliate releases must remain disabled before any effect');
+  assert.equal(scalar(admin,"SELECT count(*) FROM scc.a11_eligible_links()"),'0','live eligible links are outside approved scope');
+ }
+ if(hosted){
   assert.equal(scalar(admin,"SELECT count(*) FROM storage.buckets"),'1');
   assert.equal(scalar(admin,"SELECT count(*) FROM storage.buckets WHERE id='scc-temp-evidence' AND public=false AND file_size_limit=524288 AND allowed_mime_types=ARRAY['image/jpeg']::text[] AND versioning_status='DISABLED' AND lifecycle_configuration IS NULL"),'1');
   assert.equal(scalar(admin,"SELECT count(*) FROM storage.objects WHERE bucket_id<>'scc-temp-evidence'"),'0');

@@ -25,6 +25,16 @@ BEGIN
  IF scc.a14_odometer_evidence(a,sa,v,p||'{"action":"markReady"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'missing object ready'; END IF;
  PERFORM set_config('scc_test.object_state','PRESENT',true);
  IF scc.a14_odometer_evidence(a,sa,v,p||'{"action":"markReady"}')->'evidence'->>'state' IS DISTINCT FROM 'READY' THEN RAISE EXCEPTION 'ready fixture'; END IF;
+END $test$;
+RESET ROLE;
+-- Real native clock-age fixture, no provider object or personal data.
+UPDATE scc."Attachment" SET "updatedAt"=now()-interval '8 days' WHERE id='40000000-0000-4000-8000-000000000241' AND "evidenceState"='READY';
+SET LOCAL ROLE scc_app_login;
+DO $test$
+DECLARE a uuid:='00000000-0000-4000-8000-000000000241'; b uuid:='00000000-0000-4000-8000-000000000242'; sa uuid:='10000000-0000-4000-8000-000000000241'; sb uuid:='10000000-0000-4000-8000-000000000242'; v uuid:='20000000-0000-4000-8000-000000000241'; w uuid:='20000000-0000-4000-8000-000000000242'; o uuid:='30000000-0000-4000-8000-000000000241'; c uuid:='30000000-0000-4000-8000-000000000242'; e uuid:='40000000-0000-4000-8000-000000000241'; f uuid:='40000000-0000-4000-8000-000000000242'; p jsonb; r jsonb; reserve jsonb; op jsonb;
+BEGIN
+ p:=jsonb_build_object('recordId',o::text,'attachmentId',e::text);
+ IF scc.a14_odometer_evidence(a,sa,v,jsonb_build_object('action','list','recordId',o::text))->'evidence'->>'state' IS DISTINCT FROM 'READY' THEN RAISE EXCEPTION 'submitted evidence expired before review'; END IF;
  IF scc.a14_odometer_evidence(a,sa,v,p||'{"action":"confirm","reviewedKm":"1235"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'wrong reading'; END IF;
  r:=scc.a14_odometer_evidence(a,sa,v,p||'{"action":"confirm","reviewedKm":"1234"}');
  IF r->'evidence'->>'state' IS DISTINCT FROM 'CONFIRMED_PENDING_DELETE' OR r->'evidence'->>'clearedAt' IS NOT NULL THEN RAISE EXCEPTION 'confirm before cleanup'; END IF;

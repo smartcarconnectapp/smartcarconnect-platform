@@ -66,9 +66,9 @@ BEGIN
  WHERE ve.id=a."vehicleId" AND ga.kind='PERSONAL' AND ga."createdById"=u AND gm."userId"=u AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL AND o.source='MANUAL';
  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(subject,session_id),false) THEN RETURN false; END IF;
  state:=a."evidenceState";
- -- Proposed DEV retention: abandoned reservation 24 hours; unreviewed READY evidence 7 days.
- -- Pending deletions remain durable until verified; no read or upload after expiry.
- IF p_op<>'delete' AND ((state='RESERVED' AND a."createdAt"<=statement_timestamp()-interval '24 hours') OR (state='READY' AND a."updatedAt"<=statement_timestamp()-interval '7 days')) THEN RETURN false; END IF;
+ -- Only abandoned reservations expire. READY evidence remains private until explicit review/removal.
+ -- Pending deletions remain durable until verified.
+ IF p_op<>'delete' AND (state='RESERVED' AND a."createdAt"<=statement_timestamp()-interval '24 hours') THEN RETURN false; END IF;
  IF p_op='upload' THEN RETURN state='RESERVED' AND vehicle_status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM scc."OdometerRecord" WHERE "correctionOfId"=a."odometerRecordId"); END IF;
  IF p_op='delete' THEN RETURN state IN ('CONFIRMED_PENDING_DELETE','REMOVAL_PENDING_DELETE') AND vehicle_status IN ('ACTIVE','ARCHIVED'); END IF;
  -- SELECT is needed for actual deletion; block normal reads once pending cleanup.
@@ -106,11 +106,10 @@ BEGIN
  WITH selected AS (
   SELECT id FROM scc."Attachment" WHERE "retentionClass"='ODOMETER_VERIFICATION_TEMP' AND status='ACTIVE'
   AND ("evidenceState" IN ('CONFIRMED_PENDING_DELETE','REMOVAL_PENDING_DELETE')
-  OR ("evidenceState"='RESERVED' AND "createdAt"<=statement_timestamp()-interval '24 hours')
-  OR ("evidenceState"='READY' AND "updatedAt"<=statement_timestamp()-interval '7 days'))
+  OR ("evidenceState"='RESERVED' AND "createdAt"<=statement_timestamp()-interval '24 hours') )
   ORDER BY "updatedAt",id LIMIT 32 FOR UPDATE SKIP LOCKED
  ), claimed AS (
-  UPDATE scc."Attachment" a SET "evidenceState"=CASE WHEN a."evidenceState" IN ('RESERVED','READY') THEN 'REMOVAL_PENDING_DELETE' ELSE a."evidenceState" END,
+  UPDATE scc."Attachment" a SET "evidenceState"=CASE WHEN a."evidenceState"='RESERVED' THEN 'REMOVAL_PENDING_DELETE' ELSE a."evidenceState" END,
   "updatedAt"=date_trunc('milliseconds',clock_timestamp()) FROM selected s WHERE a.id=s.id
   RETURNING a.id,a."storageObjectKey"
  ) SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'key',"storageObjectKey")),'[]'::jsonb) INTO items FROM claimed;

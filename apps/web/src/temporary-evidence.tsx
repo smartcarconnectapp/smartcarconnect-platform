@@ -58,7 +58,7 @@ export function TemporaryEvidencePanel({access,vehicleId,record,onClose}:{access
  return <section className="mt-3 space-y-2 rounded-xl border border-border p-3" aria-label="หลักฐานเลขไมล์ชั่วคราว">
   <div className="flex justify-between items-center gap-2"><p className="font-semibold">ภาพหลักฐานชั่วคราว</p><Button type="button" disabled={busy} className="bg-surface text-action-ink ring-1 ring-border" onClick={onClose}>ปิด</Button></div>
   <p className="text-sm">{record.valueKm.toLocaleString('th-TH')} กม. · เจ้าของตรวจสอบภาพเอง ไม่ใช่การรับรองโดยฝ่ายบัญชี</p>
-  <p className="text-xs text-muted-foreground">ระบบจะลบภาพหลังยืนยัน ภาพที่ยังส่งไม่สำเร็จหมดอายุใน 24 ชั่วโมง และภาพที่ยังไม่ตรวจสอบหมดอายุใน 7 วัน เก็บเฉพาะผลการตรวจสอบที่ยืนยันแล้ว</p>
+  <p className="text-xs text-muted-foreground">ระบบจะลบภาพหลังยืนยัน ภาพที่ยังส่งไม่สำเร็จหมดอายุใน 24 ชั่วโมง ส่วนภาพที่ส่งสำเร็จจะเก็บเป็นส่วนตัวจนกว่าจะยืนยันหรือลบโดยผู้มีสิทธิ์ เก็บเฉพาะผลการตรวจสอบที่ยืนยันแล้ว</p>
   {message&&<p role="status" className="text-sm">{message}</p>}
   {preview&&<img alt="ภาพหลักฐานเลขไมล์" className="max-h-72 w-full object-contain" src={preview} onLoad={()=>{if(state==='READY')setViewed(true);}}/>}
   {loaded&&!row&&!record.superseded&&<><input ref={camera} type="file" capture="environment" accept="image/jpeg,image/png" className="hidden" onChange={select}/><input ref={gallery} type="file" accept="image/jpeg,image/png" className="hidden" onChange={select}/><div className="flex flex-wrap gap-2"><Button type="button" disabled={busy||selected} onClick={()=>camera.current?.click()}><Camera size={16}/> ถ่ายภาพหลักฐาน</Button><Button type="button" disabled={busy||selected} onClick={()=>gallery.current?.click()}><ImageIcon size={16}/> เลือกภาพหลักฐาน</Button></div></>}

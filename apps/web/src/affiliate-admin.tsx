@@ -7,7 +7,11 @@ type Offer={id:string;title:string;seller:string;variant:string;url:string;avail
 type Link={id:string;accountId:string;offerId:string;shortUrl:string;status:string;title:string;seller:string;variant:string;originalUrl:string};
 type Observation={id:string;accountId:string;orderKey:string;lineKey:string;eventKey:string;status:string;amount:string;currency:string;occurredAt:string};
 type Task={taskKey:string;accountId:string;channelRef:string;sellerId:string;itemId:string;variantId:string;listingUrl:string;status:'MISSING'|'UNDER_REVIEW'|'BLOCKED'};
-type Data={queueEnabled?:boolean;missingCount?:number;tasks?:Task[];status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
+type Group={id:string;name:string;basis:string;variantId:string|null;active:boolean};
+type Member={id:string;groupId:string;offerId:string;brand:string;specification:string;active:boolean;digest:string;expiresAt:string};
+type Opportunity={taskKey:string;sellerId:string;itemId:string;variantId:string;savedBand:string;reorderBand:string|null;linkStatus:string;comparisonStatus?:string};
+type ReviewEvidence={offerId:string;evidenceId:string;reference:string};
+type Data={comparisonGroups?:Group[];comparisonMembers?:Member[];demandOpportunities?:Opportunity[];comparisonEvidence?:ReviewEvidence[];queueEnabled?:boolean;missingCount?:number;tasks?:Task[];status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
 type Payload=Record<string,unknown>;
 // Local revenue collection is retained as dormant source; Shopee is the reporting authority for this release.
 const LOCAL_REVENUE_ENABLED:boolean=false;
@@ -18,8 +22,9 @@ export function AffiliateAdmin({access}:{access:GarageAccess}){
  const [tab,setTab]=useState<'links'|'revenue'>('links'),[accountRef,setAccountRef]=useState(''),[accountId,setAccountId]=useState(''),[offerId,setOfferId]=useState(''),[providerUrl,setProviderUrl]=useState(''),[confirmed,setConfirmed]=useState(false),[record,setRecord]=useState(blank),[sourceConfirmed,setSourceConfirmed]=useState(false),[offerQuery,setOfferQuery]=useState(''),[linkQuery,setLinkQuery]=useState('');
  const [taskKey,setTaskKey]=useState(''),[taskUrl,setTaskUrl]=useState(''),[taskTitle,setTaskTitle]=useState(''),[taskSeller,setTaskSeller]=useState(''),[taskConfirmed,setTaskConfirmed]=useState(false);
  function clearTask(key=''){setTaskKey(key);setTaskUrl('');setTaskTitle('');setTaskSeller('');setTaskConfirmed(false);}
+ const [groupName,setGroupName]=useState(''),[basis,setBasis]=useState(''),[groupId,setGroupId]=useState(''),[memberOffer,setMemberOffer]=useState(''),[evidenceId,setEvidenceId]=useState(''),[brand,setBrand]=useState(''),[spec,setSpec]=useState('');
  const lock=useRef(false),sequence=useRef(0),ctrl=useRef<AbortController|null>(null);
- const dirty=!!(taskUrl||taskTitle||taskSeller||taskConfirmed||accountRef||providerUrl||confirmed||Object.entries(record).some(([k,v])=>v!==blank[k as keyof typeof blank])||sourceConfirmed);
+ const dirty=!!(groupName||basis||brand||spec||taskUrl||taskTitle||taskSeller||taskConfirmed||accountRef||providerUrl||confirmed||Object.entries(record).some(([k,v])=>v!==blank[k as keyof typeof blank])||sourceConfirmed);
  useNavigationGuard(busy||!!pending||dirty);
  async function call(p:Payload){
   if(lock.current)return;lock.current=true;setBusy(true);setMessage('');if(p.action!=='list')setPending(p);
@@ -38,6 +43,8 @@ export function AffiliateAdmin({access}:{access:GarageAccess}){
    if(p.action==='draftAccount')setAccountRef('');
    if(p.action==='draftLink'){setProviderUrl('');setConfirmed(false);}
    if(p.action==='recordObservation'){setRecord(blank);setSourceConfirmed(false);}
+   if(p.action==='comparisonGroupCreate'){setGroupName('');setBasis('');setGroupId(String(p.requestId));}
+   if(p.action==='comparisonMemberDraft'){setBrand('');setSpec('');setEvidenceId('');setMemberOffer('');}
    if(p.action==='taskDraft')setMessage('บันทึกลิงก์ฉบับร่างแล้ว — รอตรวจสอบก่อนใช้จริง');
    else if(p.action!=='list')setMessage('บันทึกข้อมูลแล้ว — ไม่ได้เปิด Affiliate หรือรับเงินจริง');
   }catch{if(n===sequence.current)setMessage(p.action==='list'?'โหลดข้อมูลไม่ได้ กรุณาลองใหม่':'ยังยืนยันผลไม่ได้ กรุณาลองคำขอเดิม');}
@@ -60,6 +67,28 @@ export function AffiliateAdmin({access}:{access:GarageAccess}){
  <Button className="admin-secondary" disabled={busy||!!pending} onClick={()=>void call({action:'list'})}>โหลดข้อมูล Affiliate ใหม่</Button>
  {message&&<p role="status">{message}</p>}{pending&&<Button disabled={busy} onClick={()=>void call(pending)}>ลองคำขอเดิม</Button>}
  {data&&<>
+ {data.demandOpportunities&&<section aria-label="โอกาสจากความต้องการสินค้า" className="space-y-2 rounded-xl border border-border p-3">
+ <h3 className="font-semibold">สินค้าที่สมาชิกต้องการ</h3><p className="text-sm">จัดลำดับจากจำนวนสมาชิกที่บันทึก แสดงเป็นช่วงจำนวนเมื่อมีสมาชิกอย่างน้อย 5 คน ไม่ใช่ยอดสั่งซื้อหรือรายได้</p>
+ {!data.demandOpportunities.length&&<p className="text-sm">ยังไม่มีข้อมูลรวมที่เข้าเงื่อนไขและได้รับอนุญาต</p>}
+ {data.demandOpportunities.map(o=><article key={o.taskKey} className="rounded-lg border border-border p-2 text-sm"><p className="font-semibold">สินค้า {o.itemId} · ร้าน {o.sellerId} · {o.variantId}</p><p>ผู้บันทึก {o.savedBand} · ผู้กดซื้อซ้ำ {o.reorderBand??'ไม่แสดงเพื่อความเป็นส่วนตัว'}</p><p>Affiliate: {o.linkStatus} · เปรียบเทียบ: {o.comparisonStatus??'ยังไม่ได้ประเมิน'}</p>{o.linkStatus==='MISSING'&&data.tasks?.some(t=>t.taskKey===o.taskKey&&t.status==='MISSING')&&<Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>clearTask(o.taskKey)}>จัดการลิงก์สินค้า {o.itemId}</Button>}</article>)}
+ </section>}
+ {data.comparisonGroups&&<section aria-label="จัดกลุ่มสินค้าเปรียบเทียบ" className="space-y-3 rounded-xl border border-border p-3">
+ <h3 className="font-semibold">จัดกลุ่มสินค้าเปรียบเทียบ</h3><p className="text-sm">กลุ่มสินค้าทั่วไปจากหลักฐานรายการจำหน่ายจริง การรับรองกลุ่มไม่ใช่การเปิด Affiliate Link</p>
+ <form className="space-y-2" onSubmit={e=>{e.preventDefault();void call({action:'comparisonGroupCreate',requestId:crypto.randomUUID(),name:groupName.trim(),basis:basis.trim()});}}>
+ <label className="block text-sm">ชื่อกลุ่ม<input required maxLength={120} className="admin-input" value={groupName} disabled={blocked} onChange={e=>setGroupName(e.target.value)}/></label>
+ <label className="block text-sm">เกณฑ์เปรียบเทียบ<input required maxLength={500} className="admin-input" value={basis} disabled={blocked} onChange={e=>setBasis(e.target.value)}/></label>
+ <Button disabled={blocked||!groupName.trim()||!basis.trim()}>สร้างกลุ่มเปรียบเทียบ</Button></form>
+ <label className="block text-sm">กลุ่มที่จัดการ<select className="admin-input" value={groupId} disabled={blocked} onChange={e=>setGroupId(e.target.value)}><option value="">เลือกกลุ่ม</option>{data.comparisonGroups.map(g=><option key={g.id} value={g.id}>{g.name}{g.active?'':' (ปิด)'}</option>)}</select></label>
+ {data.comparisonGroups.some(g=>g.id===groupId&&g.active)&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();void call({action:'comparisonMemberDraft',requestId:crypto.randomUUID(),groupId,offerId:memberOffer,evidenceId,brand:brand.trim(),specification:spec.trim()});}}>
+ <label className="block text-sm">สินค้าในกลุ่ม<select required className="admin-input" value={memberOffer} disabled={blocked} onChange={e=>{setMemberOffer(e.target.value);setEvidenceId('');}}><option value="">เลือกรายการที่มีหลักฐาน</option>{data.offers.filter(o=>data.comparisonEvidence?.some(x=>x.offerId===o.id)).map(o=><option key={o.id} value={o.id}>{o.title} · {o.seller} · {o.variant}</option>)}</select></label>
+ <label className="block text-sm">หลักฐานที่ตรวจสอบแล้ว<select required className="admin-input" value={evidenceId} disabled={blocked} onChange={e=>setEvidenceId(e.target.value)}><option value="">เลือกหลักฐาน</option>{data.comparisonEvidence?.filter(x=>x.offerId===memberOffer).map(x=><option key={x.evidenceId} value={x.evidenceId}>{x.reference}</option>)}</select></label>
+ <label className="block text-sm">ยี่ห้อ<input required maxLength={120} className="admin-input" value={brand} disabled={blocked} onChange={e=>setBrand(e.target.value)}/></label>
+ <label className="block text-sm">คุณสมบัติที่ตรวจสอบได้<input required maxLength={500} className="admin-input" value={spec} disabled={blocked} onChange={e=>setSpec(e.target.value)}/></label>
+ <Button disabled={blocked||!memberOffer||!evidenceId||!brand.trim()||!spec.trim()}>บันทึกสินค้าเปรียบเทียบฉบับร่าง</Button>
+ </form>}
+ {data.comparisonMembers?.filter(m=>m.groupId===groupId).map(m=><article key={m.id} className="rounded-lg border border-border p-2 space-y-1 text-sm"><p className="font-semibold">{data.offers.find(o=>o.id===m.offerId)?.title??m.offerId} · {m.brand}</p><p>{m.specification}</p><p>{m.active?'รับรองกลุ่มแล้ว':'ยังไม่เปิดแสดง'} · หมดอายุ {new Date(m.expiresAt).toLocaleDateString('th-TH')}</p>{m.active?<Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>void call({action:'comparisonMemberDisable',requestId:crypto.randomUUID(),memberId:m.id})}>ปิดสินค้านี้</Button>:<Button type="button" disabled={blocked} onClick={()=>{if(window.confirm('ยืนยันว่าตรวจหลักฐาน ยี่ห้อ คุณสมบัติและเกณฑ์เปรียบเทียบของรายการนี้แล้ว?'))void call({action:'comparisonMemberReview',requestId:crypto.randomUUID(),memberId:m.id,expectedDigest:m.digest,confirmed:true});}}>รับรองสินค้าในกลุ่ม</Button>}</article>)}
+ {data.comparisonGroups.some(g=>g.id===groupId&&g.active)&&<Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>{if(window.confirm('ปิดกลุ่มเปรียบเทียบนี้?'))void call({action:'comparisonGroupDisable',requestId:crypto.randomUUID(),groupId});}}>ปิดกลุ่มเปรียบเทียบ</Button>}
+ </section>}
  <section className="space-y-3 rounded-xl border border-border p-3" aria-label="รายการรอสร้าง Affiliate Link">
  <h3 className="font-semibold">รอสร้าง Affiliate Link {data.queueEnabled===true?<span className="ml-2 rounded-full bg-accent px-3 py-1">{data.missingCount??0}</span>:null}</h3>
  {data.queueEnabled!==true?<p className="text-sm text-muted-foreground">ยังไม่เปิดรายการจากลูกค้า — รอสิทธิ์ช่องทางและการใช้ข้อมูลที่ได้รับอนุญาต</p>:<>

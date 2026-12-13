@@ -9,7 +9,7 @@ type Work='odometer'|'energy'|'expense'|'service'|'tax'|'insurance';
 type Fact={id:string;kind:Kind;when:string;value:string;version:string;type?:string;currency?:string;expiresOn?:string|null;effectiveFrom?:string|null;quantity?:string|null;unitPrice?:string|null;paymentState?:string};
 type Capture={id:string;state:string;capturedAt:string;verifiedFact?:Fact|null;reviewedAt?:string|null;clearedAt?:string|null};
 const dt=(s:string)=>new Date(s).toLocaleString('th-TH',{timeZone:'Asia/Bangkok'});
-const label=(f:Fact)=>f.kind==='odometer'?f.value+' กม.':f.kind==='expense'?(f.type==='FUEL'?'เติมน้ำมัน':f.type==='CHARGING'?'ชาร์จไฟ':'ค่าใช้จ่าย')+' '+f.value+' '+(f.currency??'THB')+(f.quantity?' · ปริมาณ '+f.quantity:'')+(f.unitPrice?' · ราคา/หน่วย '+f.unitPrice:''):f.kind==='service'?'ซ่อมบำรุง · '+f.value+' · '+(f.paymentState??''):({'ROAD_TAX':'ภาษีรถยนต์','COMPULSORY_INSURANCE':'พ.ร.บ.','VOLUNTARY_INSURANCE':'ประกันภัย','INSPECTION':'ตรวจสภาพรถ','OTHER':'เอกสารอื่น'}[f.value]??f.value)+' · หมดอายุ '+(f.expiresOn??'ไม่ระบุ')+' · เริ่ม '+(f.effectiveFrom??'ไม่ระบุ');
+const label=(f:Fact)=>f.kind==='odometer'?f.value+' กม.':f.kind==='expense'?(f.type==='FUEL'?'เติมน้ำมัน':f.type==='CHARGING'?'ชาร์จไฟ':'ค่าใช้จ่าย')+' '+f.value+' '+(f.currency??'THB')+(f.quantity?' · ปริมาณ '+f.quantity:'')+(f.unitPrice?' · ราคา/หน่วย '+f.unitPrice:''):f.kind==='service'?'ซ่อมบำรุง · '+f.value+' · '+(f.paymentState??''):(({ROAD_TAX:'ภาษีรถยนต์',COMPULSORY_INSURANCE:'พ.ร.บ.',VOLUNTARY_INSURANCE:'ประกันภัย',INSPECTION:'ตรวจสภาพรถ',OTHER:'เอกสารอื่น'} as Record<string,string>)[f.value]??f.value)+' · หมดอายุ '+(f.expiresOn??'ไม่ระบุ')+' · เริ่ม '+(f.effectiveFrom??'ไม่ระบุ');
 export function PendingCapturePanel({access,vehicleId,onWork}:{access:GarageAccess;vehicleId:string;onWork:(work:Work)=>void}){
  const [items,setItems]=useState<Capture[]>([]),[selected,setSelected]=useState<Capture|null>(null),[targets,setTargets]=useState<Fact[]>([]),[chosen,setChosen]=useState(''),[preview,setPreview]=useState(''),[viewed,setViewed]=useState(false),[busy,setBusy]=useState(false),[unsent,setUnsent]=useState(false),[message,setMessage]=useState(''),[open,setOpen]=useState(false),[ready,setReady]=useState(false);
  const lock=useRef(false),seq=useRef(0),request=useRef<AbortController|null>(null),url=useRef(''),draft=useRef<{id:string;blob:Blob}|null>(null),camera=useRef<HTMLInputElement>(null),gallery=useRef<HTMLInputElement>(null);
@@ -19,6 +19,7 @@ export function PendingCapturePanel({access,vehicleId,onWork}:{access:GarageAcce
  function show(b:Blob){clearImage();url.current=URL.createObjectURL(b);setPreview(url.current);}
  async function call(details:Record<string,unknown>,signal:AbortSignal){
   const r=await fetch('/api/evidence/capture',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details}),cache:'no-store',signal});
+  if(signal.aborted)throw new DOMException('aborted','AbortError');
   if(!r.ok){if(r.status===401||r.status===403){clearImage();setSelected(null);setItems([]);setTargets([]);setChosen('');setReady(false);draft.current=null;setUnsent(false);}throw Error(r.status===429?'จำนวนภาพชั่วคราวเต็ม กรุณาบันทึกรายการเดิมก่อน':r.status===409?'ข้อมูลเปลี่ยนแปลง กรุณาโหลดรายการใหม่':r.status===503?'ระบบถ่ายภาพไว้ก่อนยังไม่พร้อม หรือยังไม่ยืนยันผล':'ยังไม่ยืนยันผล กรุณาลองรายการเดิม');}
   return await r.json() as {status:string;items?:Capture[];capture?:Capture;targets?:Fact[];image?:string;pending?:boolean};
  }
@@ -60,6 +61,7 @@ export function PendingCapturePanel({access,vehicleId,onWork}:{access:GarageAcce
  {fact&&<p className="text-sm">{label(fact)} · {dt(fact.when)}</p>}
  <Button type="button" disabled={busy||!viewed||!fact} onClick={()=>{if(fact&&window.confirm('ยืนยันว่าภาพตรงกับรายการที่เลือก และให้ลบภาพชั่วคราวจริงหรือไม่?'))finish('confirm',selected,fact);}}>ยืนยันรายการและลบภาพ</Button></div>}
  {selected?.state==='CONFIRMED_CLEARED'&&<p role="status">บันทึกการยืนยันแล้ว · ลบภาพจาก Storage แล้ว</p>}
+ {items.some(x=>x.state==='CONFIRMED_CLEARED')&&<details><summary>ประวัติยืนยันและลบภาพ</summary>{items.filter(x=>x.state==='CONFIRMED_CLEARED').map(x=><p key={x.id} className="text-sm">{x.verifiedFact?label(x.verifiedFact):'ยืนยันแล้ว'} · {x.reviewedAt?dt(x.reviewedAt):''} · ลบภาพแล้ว</p>)}</details>}
  {!pending.length&&<p className="text-sm text-muted-foreground">ไม่มีภาพรอบันทึก</p>}
  </>}
  </section>;

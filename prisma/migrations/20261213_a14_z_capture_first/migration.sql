@@ -144,7 +144,7 @@ BEGIN
  FOR SHARE OF gm,op FOR UPDATE OF ve;
  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied'); END IF;
  IF act='list' THEN
-  RETURN jsonb_build_object('status','ready','items',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'state',"evidenceState",'capturedAt',"createdAt",'verifiedFact',"captureVerifiedFact",'reviewedAt',"evidenceReviewedAt",'clearedAt',"evidenceClearedAt") ORDER BY "createdAt" DESC,id) FROM (SELECT * FROM scc."Attachment" WHERE "ownerUserId"=u AND "vehicleId"=p_vehicle AND "periodId"=pid AND "retentionClass"='CAPTURE_VERIFICATION_TEMP' AND status='ACTIVE' ORDER BY "createdAt" DESC,id LIMIT 10) q),'[]'::jsonb));
+  RETURN jsonb_build_object('status','ready','items',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'state',"evidenceState",'capturedAt',"createdAt",'verifiedFact',"captureVerifiedFact",'reviewedAt',"evidenceReviewedAt",'clearedAt',"evidenceClearedAt") ORDER BY "createdAt" DESC,id) FROM (SELECT * FROM scc."Attachment" WHERE "ownerUserId"=u AND "vehicleId"=p_vehicle AND "periodId"=pid AND "retentionClass"='CAPTURE_VERIFICATION_TEMP' AND (status='ACTIVE' OR "evidenceState"='CONFIRMED_CLEARED') ORDER BY (status='ACTIVE') DESC,"createdAt" DESC,id LIMIT 20) q),'[]'::jsonb));
  END IF;
  IF act='targets' THEN RETURN jsonb_build_object('status','ready','targets',scc.a14_capture_targets(u,p_vehicle,pid)); END IF;
  IF coalesce(p_payload->>'attachmentId','')!~*uuid_pattern THEN RETURN jsonb_build_object('status','invalid'); END IF;

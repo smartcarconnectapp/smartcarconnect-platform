@@ -9,6 +9,7 @@ import {AdminWorkspace,AdminEntryShortcut,discoverWorkspaceRole,roleName,type Ro
 import {clearAdminReturn,clearWorkspaceChoice,personalChosen,choosePersonal,workspaceSession} from './admin-return';
 import {NavigationContext,clearWorkLocation} from './navigation';
 import {registerPwa} from './pwa';
+import {InstallApp} from './install-app';
 import './style.css';
 type Status='checking'|'ready'|'unavailable'|'offline';
 // Both ordinary and privileged accounts use the same verified login entry.
@@ -77,6 +78,7 @@ function App(){
    {waiting&&<section className="rounded-2xl border border-border bg-accent p-4"><p className="font-semibold">มีเวอร์ชันใหม่พร้อมใช้งาน</p><Button className="mt-3" onClick={()=>{if(canLeave())waiting.postMessage({type:'ACTIVATE_UPDATE'});}}>อัปเดตแอป</Button></section>}
    {profileOpen?<div className="flex items-center gap-3"><button type="button" aria-label="กลับหน้าหลัก" className="grid size-11 place-items-center rounded-full bg-accent text-action-ink" onClick={()=>navigate(false)}><ArrowLeft size={22}/></button><h1 className="text-xl font-bold">โปรไฟล์ของฉัน</h1></div>:null}
    <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
+   <InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen))}/>
    {profileOpen&&garageAccess&&!selectWorkspace&&<AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/>}
    {selectWorkspace&&<section aria-label="เลือกพื้นที่ใช้งาน" className="space-y-4 rounded-2xl border border-border bg-surface p-5">
     {!activeEntry||activeEntry.state==='checking'?<p role="status">กำลังตรวจสอบพื้นที่ใช้งาน…</p>:activeEntry.state==='choice'?<>

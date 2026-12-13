@@ -33,6 +33,17 @@ BEGIN
  IF scc.personal_services(b,sb,v,q||'{"requestId":"70000000-0000-4000-8000-000000000372","performedAt":"2000-01-01T00:00:00Z"}')->>'status' IS DISTINCT FROM 'invalid' THEN RAISE EXCEPTION 'service outside assignment';END IF;
  r:=scc.personal_services(a,sa,v,'{"action":"list"}');
  IF r->>'status' IS DISTINCT FROM 'ready' OR jsonb_array_length(r->'entries')<>1 THEN RAISE EXCEPTION 'owner company service history';END IF;
+ r:=scc.personal_maintenance(a,sa,v,'{"action":"list"}');IF r->>'status' IS DISTINCT FROM 'ready' OR jsonb_typeof(r->'items') IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'owner company care'; END IF;
+ IF scc.personal_maintenance(b,sb,v,'{"action":"list"}')->>'status' IS DISTINCT FROM 'denied' OR scc.personal_maintenance(z,sz,v,'{"action":"list"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'driver/foreign care access'; END IF;
+ IF scc.personal_maintenance(a,sa,v,'{"action":"setPlan","requestId":"72000000-0000-4000-8000-000000000371","taskCode":"ENGINE_OIL","expectedRevision":"0","nextKm":"9000"}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'company maintenance plan'; END IF;
+ IF scc.a16_partner_workspace(z,sz,'{"action":"register","providerId":"73000000-0000-4000-8000-000000000371","name":"Fixture partner"}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'partner registration'; END IF;
+ r:=jsonb_build_object('action','invite','vehicleId',v,'providerId','73000000-0000-4000-8000-000000000371','linkId','74000000-0000-4000-8000-000000000371');
+ IF scc.a16_provider_link(b,sb,r)->>'status' IS DISTINCT FROM 'denied' OR scc.a16_provider_link(a,sa,r)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'company link owner authority';END IF;
+ IF scc.a16_provider_link(z,sz,'{"action":"accept","linkId":"74000000-0000-4000-8000-000000000371"}')->>'state' IS DISTINCT FROM 'ACTIVE' THEN RAISE EXCEPTION 'company provider accept'; END IF;
+ IF jsonb_array_length(scc.a16_provider_link(a,sa,jsonb_build_object('action','list','vehicleId',v))->'links')<>1 THEN RAISE EXCEPTION 'company connection list'; END IF;
+ r:=scc.a16_partner_workspace(z,sz,'{"action":"portfolio","providerId":"73000000-0000-4000-8000-000000000371"}');
+ IF r->>'status' IS DISTINCT FROM 'ready' OR jsonb_array_length(r->'links')<>1 OR r::text LIKE '%driverAssignmentId%' OR r::text LIKE '%recordedById%' OR r::text LIKE '%payments%' THEN RAISE EXCEPTION 'company partner portfolio privacy'; END IF;
+ IF scc.a16_provider_link(a,sa,'{"action":"revoke","linkId":"74000000-0000-4000-8000-000000000371"}')->>'state' IS DISTINCT FROM 'REVOKED' THEN RAISE EXCEPTION 'company link revoke'; END IF;
  IF scc.a17_fleet(a,sa,base||jsonb_build_object('action','revoke','membershipId',mid))->>'status' IS DISTINCT FROM 'ready' OR scc.a17_fleet(b,sb,base||'{"action":"vehicles"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'revoke';END IF;
  IF scc.personal_services(b,sb,v,q)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'revoked service replay';END IF;
 END $test$;
@@ -42,6 +53,7 @@ BEGIN
  IF (SELECT count(*) FROM scc."Vehicle" WHERE id='30000000-0000-4000-8000-000000000371')<>1 OR (SELECT count(*) FROM scc."FleetDriverAssignment" WHERE id='50000000-0000-4000-8000-000000000371' AND "revokedAt" IS NOT NULL)<>1 THEN RAISE EXCEPTION 'canonical identity/provenance';END IF;
  IF (SELECT count(*) FROM scc."Expense" WHERE id='60000000-0000-4000-8000-000000000371' AND "driverAssignmentId"='50000000-0000-4000-8000-000000000371' AND amount=100)<>1 OR (SELECT count(*) FROM scc."OdometerRecord" WHERE id='60000000-0000-4000-8000-000000000371' AND "driverAssignmentId"='50000000-0000-4000-8000-000000000371')<>1 OR (SELECT count(*) FROM scc."FuelRecord" WHERE "expenseId"='60000000-0000-4000-8000-000000000371')<>1 THEN RAISE EXCEPTION 'driver canonical provenance';END IF;
  IF (SELECT count(*) FROM scc."ServiceRecord" WHERE id='70000000-0000-4000-8000-000000000371' AND "driverAssignmentId"='50000000-0000-4000-8000-000000000371')<>1 OR (SELECT count(*) FROM scc."Expense" WHERE id='71000000-0000-4000-8000-000000000371' AND "driverAssignmentId"='50000000-0000-4000-8000-000000000371' AND amount=25.50 AND kind='SERVICE')<>1 OR (SELECT count(*) FROM scc."ServiceExpenseLink" WHERE "serviceRecordId"='70000000-0000-4000-8000-000000000371' AND "expenseId"='71000000-0000-4000-8000-000000000371')<>1 THEN RAISE EXCEPTION 'canonical service and expense provenance';END IF;
+ IF has_function_privilege('scc_app_login','scc.a17_has_company_owner(uuid,uuid)','EXECUTE') THEN RAISE EXCEPTION 'company owner helper ACL'; END IF;
  IF has_function_privilege('scc_app_login','scc.a17_record_scope(uuid,uuid)','EXECUTE') THEN RAISE EXCEPTION 'private scope ACL';END IF;
  IF has_function_privilege('authenticated','scc.a17_fleet(uuid,uuid,jsonb)','EXECUTE') OR has_table_privilege('scc_app_login','scc."FleetMembership"','SELECT,INSERT,UPDATE,DELETE') THEN RAISE EXCEPTION 'fleet ACL';END IF;
  RAISE NOTICE 'PASS A17 initial organization membership and driver assignment';

@@ -9,7 +9,7 @@ type Kind=typeof kinds[number][0];
 const categories=[['TOLL','ค่าทางด่วน'],['PARKING','ค่าจอดรถ'],['CAR_WASH','ล้างรถ'],['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','อะไหล่'],['LABOR','ค่าแรง'],['ACCESSORIES','อุปกรณ์'],['OTHER','อื่น ๆ']] as const;
 type Pending={path:string;details:Record<string,unknown>};
 function bangkokMonth(at:Date){const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).formatToParts(at);return p.find(x=>x.type==='year')?.value+'-'+p.find(x=>x.type==='month')?.value;}
-export function FleetDriverRecord({access,vehicleId,periodId,onClose}:{access:GarageAccess;vehicleId:string;periodId:string;onClose:()=>void}){
+export function FleetDriverRecord({access,vehicleId,periodId,onClose,role='DRIVER'}:{access:GarageAccess;vehicleId:string;periodId:string;onClose:()=>void;role?:string}){
  const [kind,setKind]=useState<Kind>('odometer'),[km,setKm]=useState(''),[amount,setAmount]=useState(''),[quantity,setQuantity]=useState(''),[fuel,setFuel]=useState(''),[category,setCategory]=useState('TOLL'),[note,setNote]=useState(''),[work,setWork]=useState(''),[when,setWhen]=useState('');
  const [busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const pending=useRef<Pending|null>(null),lock=useRef(false),alive=useRef(true),abort=useRef<AbortController|null>(null);
@@ -49,16 +49,16 @@ export function FleetDriverRecord({access,vehicleId,periodId,onClose}:{access:Ga
   }catch(e){if(alive.current){setUncertain(!!pending.current);setError(e instanceof Error?e.message:'ยังไม่สามารถยืนยันผลบันทึกได้');}}
   finally{lock.current=false;if(alive.current)setBusy(false);}
  }
- const frozen=busy||uncertain;
+ const frozen=busy||uncertain,manager=role==='FLEET_MANAGER';
  return <section aria-label="บันทึกข้อมูลรถบริษัท" className="space-y-3 rounded-xl border border-border bg-surface p-3">
-  <h4 className="font-semibold">บันทึกข้อมูลรถบริษัท</h4><p className="text-xs text-muted-foreground">บันทึกเฉพาะรถที่ได้รับมอบหมาย เลือกวันย้อนหลังได้ภายในช่วงที่ได้รับมอบหมาย ไม่ต้องบันทึกค่าใช้จ่ายน้ำมันหรือซ่อมซ้ำ</p>
+  <h4 className="font-semibold">บันทึกข้อมูลรถบริษัท</h4><p className="text-xs text-muted-foreground">{role==='DRIVER'?'บันทึกเฉพาะรถที่ได้รับมอบหมาย เลือกวันย้อนหลังได้ภายในช่วงที่ได้รับมอบหมาย':'บันทึกข้อมูลรถของบริษัทตามสิทธิ์ที่ได้รับ'} ไม่ต้องบันทึกค่าใช้จ่ายน้ำมันหรือซ่อมซ้ำ</p>
   <form className="space-y-3" onSubmit={save}>
-   <label className="block text-sm">ประเภทข้อมูล<select className={field} value={kind} disabled={frozen} onChange={e=>{setKind(e.target.value as Kind);setKm('');setAmount('');setQuantity('');setNote('');setWork('');setWhen('');setError('');setNotice('');}}>{kinds.map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label>
+   <label className="block text-sm">ประเภทข้อมูล<select className={field} value={kind} disabled={frozen} onChange={e=>{setKind(e.target.value as Kind);setKm('');setAmount('');setQuantity('');setNote('');setWork('');setWhen('');setError('');setNotice('');}}>{kinds.filter(([k])=>!manager||k==='odometer'||k==='service').map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label>
    <label className="block text-sm">วันเวลา (ไม่บังคับ · เวลาไทย)<input className={field} type="datetime-local" value={when} disabled={frozen} onChange={e=>setWhen(e.target.value)}/></label>
    {kind==='service'&&<label className="block text-sm">งานซ่อมบำรุง<input className={field} value={work} maxLength={240} required disabled={frozen} onChange={e=>setWork(e.target.value)}/></label>}
    {kind!=='expense'&&<label className="block text-sm">เลขไมล์{kind!=='odometer'?' (ไม่บังคับ)':''}<input className={field} inputMode="numeric" pattern="[0-9]{1,9}" required={kind==='odometer'} value={km} disabled={frozen} onChange={e=>setKm(e.target.value)}/></label>}
-   {kind!=='odometer'&&<label className="block text-sm">จำนวนเงิน (บาท){kind==='service'?' (จ่ายใหม่เท่านั้น · ไม่บังคับ)':''}<input className={field} inputMode="decimal" pattern="[0-9]{1,10}([.][0-9]{1,2})?" required={kind!=='service'} value={amount} disabled={frozen} onChange={e=>setAmount(e.target.value)}/></label>}
-   {kind==='service'&&<p className="text-xs text-muted-foreground">หากบันทึกค่าใช้จ่ายนี้ไว้แล้ว ไม่ต้องกรอกยอดซ้ำ</p>}
+   {!manager&&kind!=='odometer'&&<label className="block text-sm">จำนวนเงิน (บาท){kind==='service'?' (จ่ายใหม่เท่านั้น · ไม่บังคับ)':''}<input className={field} inputMode="decimal" pattern="[0-9]{1,10}([.][0-9]{1,2})?" required={kind!=='service'} value={amount} disabled={frozen} onChange={e=>setAmount(e.target.value)}/></label>}
+   {!manager&&kind==='service'&&<p className="text-xs text-muted-foreground">หากบันทึกค่าใช้จ่ายนี้ไว้แล้ว ไม่ต้องกรอกยอดซ้ำ</p>}
    {(kind==='fuel'||kind==='charging')&&<label className="block text-sm">{kind==='fuel'?'ลิตร':'kWh'} (ไม่บังคับ)<input className={field} inputMode="decimal" pattern="[0-9]{1,8}([.][0-9]{1,4})?" value={quantity} disabled={frozen} onChange={e=>setQuantity(e.target.value)}/></label>}
    {kind==='fuel'&&<label className="block text-sm">ชนิดน้ำมัน (ไม่บังคับ)<select className={field} value={fuel} disabled={frozen} onChange={e=>setFuel(e.target.value)}><option value="">ไม่ระบุ</option><option value="DIESEL">ดีเซล</option><option value="GASOLINE">เบนซิน</option><option value="GASOHOL">แก๊สโซฮอล์</option><option value="LPG">LPG</option></select></label>}
    {kind==='expense'&&<label className="block text-sm">หมวดค่าใช้จ่าย<select className={field} value={category} disabled={frozen} onChange={e=>setCategory(e.target.value)}>{categories.map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label>}

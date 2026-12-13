@@ -459,6 +459,13 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await entry.getByRole('button',{name:'บันทึกข้อมูล',exact:true}).click();
  await expect(entry.getByText('บันทึกข้อมูลรถบริษัทสำเร็จ')).toBeVisible();
  expect(records[0]).toMatchObject({vehicleId:car,details:{action:'odometer',odometerKm:'1234'}});
+ await page.route('**/api/services/record',async r=>{const p=r.request().postDataJSON();records.push(p);await r.fulfill({json:{status:'ready',vehicleId:car,periodId:'period-fixture',entries:[],eligible:[],tasks:[]}});});
+ await entry.getByLabel('ประเภทข้อมูล').selectOption('service');
+ await entry.getByLabel('งานซ่อมบำรุง',{exact:true}).fill('เปลี่ยนกรอง');
+ await entry.getByLabel(/จำนวนเงิน \(บาท\)/).fill('25.50');
+ await entry.getByRole('button',{name:'บันทึกข้อมูล',exact:true}).click();
+ await expect(entry.getByText('บันทึกข้อมูลรถบริษัทสำเร็จ')).toBeVisible();
+ expect(records[1]).toMatchObject({vehicleId:car,details:{action:'record',workType:'เปลี่ยนกรอง',payments:[{mode:'new',amount:'25.50',category:'MAINTENANCE'}]}});
 
  await page.setViewportSize({width:360,height:780});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

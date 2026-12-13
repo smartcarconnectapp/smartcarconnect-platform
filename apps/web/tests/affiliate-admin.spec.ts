@@ -8,8 +8,12 @@ test('owner affiliate management links to provider reports, prevents redundant d
  await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
  const offers=[{id:'offer-1',title:'Fixture lamp',seller:'Fixture shop',variant:'Blue',url:'https://shopee.co.th/product/123/456',availability:'AVAILABLE'},{id:'offer-2',title:'Fixture filter',seller:'Other shop',variant:'Small',url:'https://shopee.co.th/product/222/333',availability:'AVAILABLE'}];
  const links=[{id:'link-1',accountId:'account-1',offerId:'offer-1',shortUrl:'https://s.shopee.co.th/fixtureOnly',status:'DRAFT',title:offers[0].title,seller:offers[0].seller,variant:offers[0].variant,originalUrl:offers[0].url}];
- const actions:string[]=[];
- await page.route('**/api/admin/affiliate',r=>{const p=r.request().postDataJSON();actions.push(p.action);return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}],offers,links,observations:[],activationEnabled:false,payoutEnabled:false}});});
+ const actions:string[]=[];const groups:any[]=[],members:any[]=[];
+ await page.route('**/api/admin/affiliate',r=>{const p=r.request().postDataJSON();actions.push(p.action);
+ if(p.action==='comparisonGroupCreate')groups.push({id:p.requestId,name:p.name,basis:p.basis,variantId:p.variantId,active:true});
+ if(p.action==='comparisonMemberDraft')members.push({id:p.requestId,groupId:p.groupId,offerId:p.offerId,evidenceId:p.evidenceId,brand:p.brand,specification:p.specification,active:false,digest:'a'.repeat(64),expiresAt:'2027-01-01T00:00:00Z'});
+ if(p.action==='comparisonMemberReview'){const m=members.find(m=>m.id===p.memberId);expect(p.expectedDigest).toBe(m.digest);m.active=true;}
+ return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}],offers,links,observations:[],activationEnabled:false,payoutEnabled:false,comparisonGroups:groups,comparisonMembers:members,comparisonVariants:[{id:'variant-1',title:'Synthetic verified vehicle'}],comparisonEvidence:[{offerId:'offer-1',evidenceId:'evidence-1',reference:'https://example.test/public-review'}],demandOpportunities:[{taskKey:'fixture-task',sellerId:'123',itemId:'456',variantId:'789',savedBand:'5–9',reorderBand:null,linkStatus:'MISSING',comparisonStatus:'MISSING'}]}});});
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
   const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated',session_id:'10000000-0000-4000-8000-000000000001'})).replace(/=/g,'')+'.fixture';
@@ -29,6 +33,23 @@ test('owner affiliate management links to provider reports, prevents redundant d
  await panel.getByLabel('ค้นหาลิงก์ส่วนกลาง').fill('missing');await expect(panel.getByText('ไม่พบลิงก์ตามคำค้น')).toBeVisible();
  await panel.getByLabel('ค้นหาลิงก์ส่วนกลาง').fill('Blue');await expect(panel.getByText('แสดง 1 จาก 1 รายการที่โหลด')).toBeVisible();
  expect(actions).toEqual(['list']);
+ const demand=panel.getByRole('region',{name:'โอกาสจากความต้องการสินค้า'});
+ await expect(demand.getByText(/ผู้บันทึก 5–9/)).toBeVisible();
+ await expect(demand.getByText(/ยังขาดทางเลือกที่เข้าเงื่อนไข/)).toBeVisible();
+ const groupsPanel=panel.getByRole('region',{name:'จัดกลุ่มสินค้าเปรียบเทียบ'});
+ await groupsPanel.getByLabel('ชื่อกลุ่ม').fill('Fixture group');
+ await groupsPanel.getByLabel('เกณฑ์เปรียบเทียบ').fill('Same reviewed dimensions');
+ await groupsPanel.getByLabel('รุ่นรถสำหรับกลุ่ม').selectOption('variant-1');
+ await groupsPanel.getByRole('button',{name:'สร้างกลุ่มเปรียบเทียบ'}).click();
+ await groupsPanel.getByLabel('สินค้าในกลุ่ม').selectOption('offer-1');
+ await groupsPanel.getByLabel('หลักฐานที่ตรวจสอบแล้ว').selectOption('evidence-1');
+ await groupsPanel.getByLabel('ยี่ห้อ').fill('Fixture brand');await groupsPanel.getByLabel('คุณสมบัติที่ตรวจสอบได้').fill('Same dimensions');
+ await groupsPanel.getByRole('button',{name:'บันทึกสินค้าเปรียบเทียบฉบับร่าง'}).click();
+ await expect(groupsPanel.getByText(/ยังไม่เปิดแสดง/)).toBeVisible();
+ page.once('dialog',d=>d.accept());await groupsPanel.getByRole('button',{name:'รับรองสินค้าในกลุ่ม'}).click();
+ await expect(groupsPanel.getByText(/รับรองกลุ่มแล้ว/)).toBeVisible();
+ expect(groups[0].variantId).toBe('variant-1');
+ expect(actions).toEqual(['list','comparisonGroupCreate','comparisonMemberDraft','comparisonMemberReview']);
 });
 
 

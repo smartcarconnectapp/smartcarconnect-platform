@@ -133,6 +133,19 @@ try{
  await post(saved,select,'vehicle',409);
  await q(`UPDATE scc."CommerceComparableOffer" SET specification='Synthetic size and material' WHERE "offerId"=$1`,[altOffer]);
  assert.equal((await post(saved,select,'vehicle')).comparison.destination,altShort);
+ // Missing or stale evidence, inactive review and same-brand rows must never become an alternative.
+ await q(`UPDATE scc."CommerceComparableOffer" SET active=false WHERE "offerId"=$1`,[altOffer]);
+ await post(saved,select,'vehicle',409);
+ await q(`UPDATE scc."CommerceComparableOffer" SET active=true WHERE "offerId"=$1`,[altOffer]);
+ await q(`UPDATE scc."CommerceComparableOffer" SET brand='Fixture A' WHERE "offerId"=$1`,[altOffer]);
+ await q(`UPDATE scc."CommerceComparableOffer" SET "targetDigest"=scc.commerce_comparison_digest(id) WHERE "offerId"=$1`,[altOffer]);
+ await post(saved,select,'vehicle',409);
+ await q(`UPDATE scc."CommerceComparableOffer" SET brand='Fixture B' WHERE "offerId"=$1`,[altOffer]);
+ await q(`UPDATE scc."CommerceComparableOffer" SET "targetDigest"=scc.commerce_comparison_digest(id) WHERE "offerId"=$1`,[altOffer]);
+ await q(`UPDATE scc."EvidenceSource" SET "reviewStatus"='UNVERIFIED' WHERE id=$1`,[altEvidence]);
+ await post(saved,select,'vehicle',409);
+ await q(`UPDATE scc."EvidenceSource" SET "reviewStatus"='VERIFIED' WHERE id=$1`,[altEvidence]);
+ assert.equal((await post(saved,select,'vehicle')).comparison.destination,altShort);
  await q(`UPDATE scc."AffiliateLink" SET status='RETIRED' WHERE id=$1`,[altLink]);
  await post(saved,select,'vehicle',409);
  assert.equal((await post(saved,{action:'compare',id:ids.vehicle},'vehicle')).comparison,null);

@@ -166,7 +166,7 @@ CREATE FUNCTION scc.commerce_comparison_digest(p_member uuid) RETURNS text
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  SELECT encode(sha256(convert_to(jsonb_build_array(g.id,g.name,g."comparisonBasis",g."vehicleVariantId",m.brand,m.specification,
   m."evidenceId",e.reference,e."observedAt",m."reviewerId",m."reviewedAt",m."expiresAt",
-  o.id,o."productId",o."marketplaceId",o."sellerId",o."externalItemId",o."externalVariantKey",o.url,p.title,p."curationRevision",p."partId")::text,'UTF8')),'hex')
+  o.id,o."productId",o."marketplaceId",o."sellerId",o."externalItemId",o."externalVariantKey",o.url,p.title,p."curationRevision",p."partId",p."partEvidenceId",p."partVerificationStatus")::text,'UTF8')),'hex')
  FROM scc."CommerceComparableOffer" m JOIN scc."CommerceComparisonGroup" g ON g.id=m."groupId"
  JOIN scc."Offer" o ON o.id=m."offerId" JOIN scc."Product" p ON p.id=o."productId"
  JOIN scc."EvidenceSource" e ON e.id=m."evidenceId" WHERE m.id=p_member
@@ -178,7 +178,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  FROM scc."CommerceComparableOffer" m JOIN scc."CommerceComparisonGroup" g ON g.id=m."groupId"
  JOIN scc."Offer" o ON o.id=m."offerId" JOIN scc."Product" p ON p.id=o."productId"
  JOIN scc."EvidenceSource" e ON e.id=m."evidenceId"
- JOIN scc."PlatformOperator" reviewer ON reviewer.id=m."reviewerId" AND reviewer.authorityKind='OWNER' AND reviewer.status='ACTIVE' AND reviewer."revokedAt" IS NULL
+ JOIN scc."PlatformOperator" reviewer ON reviewer.id=m."reviewerId" AND reviewer."authorityKind"='OWNER' AND reviewer.status='ACTIVE' AND reviewer."revokedAt" IS NULL
  WHERE g.id=p_group AND g.active AND m.active AND m."reviewedAt"<=statement_timestamp() AND m."expiresAt">statement_timestamp()
  AND e."reviewStatus"='VERIFIED' AND e."observedAt"<=m."reviewedAt" AND length(btrim(e.reference))>0
  AND m."targetDigest"=scc.commerce_comparison_digest(m.id) AND scc.a11_offer_reviewed(o.id)
@@ -190,27 +190,38 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  AND (pc."validFrom" IS NULL OR pc."validFrom"<=CURRENT_DATE) AND (pc."validTo" IS NULL OR pc."validTo">=CURRENT_DATE))))
 $$;
 
-CREATE FUNCTION scc.commerce_compare_options(p_saved uuid,p_user uuid) RETURNS jsonb
-LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+CREATE FUNCTION scc.commerce_compare_options(p_saved uuid,p_user uuid,p_subject uuid,p_session uuid) RETURNS jsonb
+LANGUAGE sql VOLATILE SET search_path=pg_catalog AS $$
  WITH source AS (
- SELECT p.id, o.id offer_id, m."groupId" group_id, v."variantId" variant_id
+ SELECT p.id, o.id offer_id, m."groupId" group_id, v."variantId" variant_id,v.id vehicle_id,cat.code category_code
  FROM scc."SavedProduct" p JOIN scc.a11_policy_account() a ON p."matchMarketplace"='SHOPEE_TH' AND p."matchPolicyVersion"=a."authorizationPolicyVersion"
  JOIN scc."Seller" s ON s."marketplaceId"=a."marketplaceId" AND s."externalSellerId"=p."matchSellerId"
  JOIN scc."Offer" o ON o."marketplaceId"=a."marketplaceId" AND o."sellerId"=s.id AND o."externalItemId"=p."matchItemId" AND o."externalVariantKey"=p."matchVariantId"
  JOIN scc."CommerceComparableOffer" m ON m."offerId"=o.id
+ JOIN scc."Product" pr ON pr.id=o."productId"
+ LEFT JOIN scc."Part" part ON part.id=pr."partId"
+ LEFT JOIN scc."PartCategory" cat ON cat.id=part."categoryId"
  LEFT JOIN scc."VehicleOwnershipPeriod" op ON op.id=p."vehiclePeriodId" AND op."endedAt" IS NULL
  LEFT JOIN scc."Garage" ga ON ga.id=op."garageId" AND ga.kind='PERSONAL' AND ga."createdById"=p_user
  LEFT JOIN scc."GarageMembership" gm ON gm."garageId"=ga.id AND gm."userId"=p_user AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL
  LEFT JOIN scc."Vehicle" v ON v.id=op."vehicleId" AND v."garageId"=ga.id AND v.status='ACTIVE' AND gm.id IS NOT NULL
  WHERE p.id=p_saved AND p."userId"=p_user AND p."matchExpiresAt">statement_timestamp()
- ), original AS (
- SELECT s.*,src.brand,src.specification,src.title,src.product_id,g.name,g."comparisonBasis"
+ ), reviewed_source AS MATERIALIZED (
+ SELECT s.*,src.brand,src.specification,src.title,src.product_id,g.name,g."comparisonBasis",
+ g."vehicleVariantId" IS NOT NULL AS automotive,
+ CASE WHEN g."vehicleVariantId" IS NOT NULL AND s.vehicle_id IS NOT NULL AND s.category_code IS NOT NULL
+ THEN scc.personal_product_matches(p_subject,p_session,s.vehicle_id,jsonb_build_object('category',s.category_code))
+ ELSE NULL END AS fitment
  FROM source s JOIN scc."CommerceComparisonGroup" g ON g.id=s.group_id
  JOIN LATERAL scc.commerce_comparison_members(s.group_id,s.variant_id) src ON src.offer_id=s.offer_id
+ ), original AS (
+ SELECT * FROM reviewed_source r WHERE NOT r.automotive OR
+ (r.fitment->>'variantKnown'='true' AND EXISTS(SELECT 1 FROM jsonb_array_elements(r.fitment->'matches') a WHERE a->>'productId'=r.product_id::text))
  ), alternatives AS (
  SELECT x.offer_id,x.brand,x.specification,x.title
  FROM original o JOIN LATERAL scc.commerce_comparison_members(o.group_id,o.variant_id) x ON x.offer_id<>o.offer_id AND x.product_id<>o.product_id
  WHERE lower(btrim(x.brand))<>lower(btrim(o.brand))
+ AND (NOT o.automotive OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.fitment->'matches') a WHERE a->>'productId'=x.product_id::text))
  AND (SELECT count(*) FROM scc.a11_eligible_links() l WHERE l.offer_id=x.offer_id)=1
  ORDER BY x.brand,x.title,x.offer_id LIMIT 20
  )
@@ -220,7 +231,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  'alternatives',(SELECT jsonb_agg(jsonb_build_object('offerId',offer_id,'title',title,'brand',brand,'specification',specification) ORDER BY brand,title,offer_id) FROM alternatives))
  ELSE NULL END
 $$;
-REVOKE ALL ON FUNCTION scc.commerce_comparison_digest(uuid),scc.commerce_comparison_members(uuid,uuid),scc.commerce_compare_options(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+REVOKE ALL ON FUNCTION scc.commerce_comparison_digest(uuid),scc.commerce_comparison_members(uuid,uuid),scc.commerce_compare_options(uuid,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 
 CREATE FUNCTION scc.a11_saved_products(p_subject uuid,p_session uuid,p_payload jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
@@ -238,7 +249,7 @@ BEGIN
    OR jsonb_typeof(p_payload->'id') IS DISTINCT FROM 'string' OR (p_payload->>'id') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
   target:=(p_payload->>'id')::uuid;
   IF NOT EXISTS(SELECT 1 FROM scc."SavedProduct" WHERE id=target AND "userId"=u) THEN RETURN jsonb_build_object('status','denied');END IF;
-  comparison:=scc.commerce_compare_options(target,u);
+  comparison:=scc.commerce_compare_options(target,u,p_subject,p_session);
   IF act='compareOpen' THEN
    IF jsonb_typeof(p_payload->'offerId') IS DISTINCT FROM 'string' OR (p_payload->>'offerId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
    selected_offer:=(p_payload->>'offerId')::uuid;
@@ -332,7 +343,7 @@ BEGIN
  FROM scc."VehicleOwnershipPeriod" op JOIN scc."Vehicle" v ON v.id=op."vehicleId" AND v."garageId"=op."garageId" AND v.status='ACTIVE'
  JOIN scc."Garage" g ON g.id=op."garageId" AND g.kind='PERSONAL' AND g."createdById"=u
  JOIN scc."GarageMembership" gm ON gm."garageId"=g.id AND gm."userId"=u AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL WHERE op."endedAt" IS NULL;
- SELECT coalesce(jsonb_agg(x.item||jsonb_build_object('categoryId',p."categoryId",'compareAvailable',CASE WHEN act='export' THEN false ELSE scc.commerce_compare_options(p.id,u) IS NOT NULL END,'vehiclePeriodId',CASE WHEN act='export' OR EXISTS(SELECT 1 FROM jsonb_array_elements(vehicles) a WHERE a->>'periodId'=p."vehiclePeriodId"::text) THEN p."vehiclePeriodId" ELSE NULL END) ORDER BY x.ord),'[]'::jsonb)
+ SELECT coalesce(jsonb_agg(x.item||jsonb_build_object('categoryId',p."categoryId",'compareAvailable',CASE WHEN act='export' THEN false ELSE scc.commerce_compare_options(p.id,u,p_subject,p_session) IS NOT NULL END,'vehiclePeriodId',CASE WHEN act='export' OR EXISTS(SELECT 1 FROM jsonb_array_elements(vehicles) a WHERE a->>'periodId'=p."vehiclePeriodId"::text) THEN p."vehiclePeriodId" ELSE NULL END) ORDER BY x.ord),'[]'::jsonb)
  INTO enriched FROM jsonb_array_elements(r->'items') WITH ORDINALITY x(item,ord)
  JOIN scc."SavedProduct" p ON p.id=(x.item->>'id')::uuid AND p."userId"=u;
  RETURN jsonb_set(r,'{items}',enriched)||jsonb_build_object('categories',categories,'ownedVehicles',vehicles)||CASE WHEN act IN ('compare','compareOpen') THEN jsonb_build_object('comparison',comparison) ELSE '{}'::jsonb END;

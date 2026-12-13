@@ -114,3 +114,48 @@ test('A11 deliberate reorder resolves latest central destination with visible or
  eligible=false;await open(reorder,item.url);
  await expect(page.getByText(/ยืนยันซื้อ 0 ครั้ง/)).toHaveCount(0);
 });
+
+test('persistent category contract: empty category, icon, assignment, rename, detach and readback',async({page})=>{
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'saved-fixture',providers:['google']}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000101',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+
+
+ const categories:any[]=[];
+ const item:any={id:'a1000000-0000-4000-8000-000000000099',url:'https://shopee.co.th/product/123/456',title:'น้ำมันเครื่อง',category:null,categoryId:null,scope:'VEHICLE',revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:2,purchaseCount:1,lastPurchase:null};
+ const calls:any[]=[];let uncertain=true;
+ await page.route('**/api/saved-products',async r=>{
+ const p=r.request().postDataJSON();calls.push(p);
+ if(p.action==='categoryCreate'){if(!categories.some(c=>c.id===p.requestId))categories.push({id:p.requestId,name:p.name,iconKey:p.iconKey,revision:1});if(uncertain){uncertain=false;return r.fulfill({status:503,json:{error:'saved_products_unavailable'}});}}
+ if(p.action==='edit'){const c=categories.find(c=>c.name===p.category);Object.assign(item,{title:p.title,category:c?.name??null,categoryId:c?.id??null,revision:item.revision+1});}
+ if(p.action==='categoryEdit'){const c=categories.find(c=>c.id===p.id);expect(c.revision).toBe(p.expectedRevision);Object.assign(c,{name:p.name,iconKey:p.iconKey,revision:c.revision+1});if(item.categoryId===c.id){item.category=c.name;item.revision++;}}
+ if(p.action==='categoryRemove'){const c=categories.find(c=>c.id===p.id);expect(c.revision).toBe(p.expectedRevision);categories.splice(categories.indexOf(c),1);if(item.categoryId===p.id){item.category=null;item.categoryId=null;item.revision++;}}
+ await r.fulfill({json:{status:'ready',items:[item],categories}});
+ });
+ await page.goto('/');await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ await page.getByRole('button',{name:'จัดการหมวดหมู่',exact:true}).click();
+ const panel=page.getByRole('region',{name:'จัดการหมวดหมู่ส่วนตัว'});
+ await panel.getByRole('button',{name:'สร้างหมวดหมู่'}).click();let form=panel.getByRole('form',{name:'ข้อมูลหมวดหมู่'});
+ await form.getByLabel('ชื่อหมวดหมู่').fill('บำรุงรักษา');await form.getByRole('button',{name:'รถยนต์',exact:true}).click();await form.getByRole('button',{name:'บันทึกหมวดหมู่'}).click();
+ await page.getByRole('button',{name:'ตรวจรายการล่าสุด'}).click();await expect(panel.getByRole('button',{name:'แก้ไขหมวดหมู่ บำรุงรักษา'})).toBeVisible();expect(categories).toHaveLength(1);expect(categories[0].iconKey).toBe('car');
+ await page.getByLabel('หมวดหมู่สินค้า').selectOption('category:บำรุงรักษา');await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toHaveCount(0);
+ await page.getByLabel('หมวดหมู่สินค้า').selectOption('all');await page.getByRole('button',{name:'แก้ไข น้ำมันเครื่อง'}).click();
+ await page.getByLabel('เลือกหมวดหมู่ที่แนะนำ').selectOption('บำรุงรักษา');await page.getByRole('button',{name:'บันทึกการแก้ไข'}).click();
+ await expect(page.getByRole('button',{name:'แก้ไข น้ำมันเครื่อง'})).toBeEnabled();expect(item.categoryId).toBe(categories[0].id);
+ await page.reload();await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ await page.getByRole('button',{name:'จัดการหมวดหมู่',exact:true}).click();
+ await panel.getByRole('button',{name:'แก้ไขหมวดหมู่ บำรุงรักษา'}).click();form=panel.getByRole('form',{name:'ข้อมูลหมวดหมู่'});
+ await expect(form.getByRole('button',{name:'รถยนต์',exact:true})).toHaveAttribute('aria-pressed','true');await form.getByLabel('ชื่อหมวดหมู่').fill('อะไหล่');await form.getByRole('button',{name:'บันทึกหมวดหมู่'}).click();
+ await panel.getByRole('button',{name:'แก้ไขหมวดหมู่ อะไหล่'}).click();
+ page.once('dialog',d=>d.accept());await panel.getByRole('button',{name:'ลบหมวดหมู่'}).click();
+ await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toBeVisible();await expect(panel.getByRole('button',{name:'แก้ไขหมวดหมู่ อะไหล่'})).toHaveCount(0);
+ expect(item.categoryId).toBeNull();expect(item.url).toBe('https://shopee.co.th/product/123/456');expect(item.clickCount).toBe(2);expect(item.purchaseCount).toBe(1);
+ expect(calls.filter(p=>p.action==='categoryCreate')).toHaveLength(1);
+});

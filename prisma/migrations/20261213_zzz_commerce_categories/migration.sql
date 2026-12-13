@@ -162,6 +162,17 @@ ALTER TABLE scc."CommerceComparableOffer" ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON scc."CommerceComparisonGroup",scc."CommerceComparableOffer" FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 
 -- Bind a reviewed membership to exact group criteria, variant, offer identity, specification and evidence.
+CREATE FUNCTION scc.commerce_offer_evidence(p_offer uuid,p_evidence uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+ SELECT EXISTS(SELECT 1 FROM scc."CatalogReview" c JOIN scc."EvidenceSource" e ON e.id=c."evidenceId"
+ JOIN scc."Offer" o ON o.id=c."offerId" JOIN scc."Product" p ON p.id=o."productId"
+ WHERE o.id=p_offer AND e.id=p_evidence AND c.state='APPROVED' AND e."reviewStatus"='VERIFIED'
+ AND e."observedAt" BETWEEN statement_timestamp()-interval '7 days' AND statement_timestamp()
+ AND c."targetDigest"=scc.a10_offer_digest(p.id,p."curationRevision",o."sellerId",o."externalItemId",o."externalVariantKey",o.url,o."observedAt")
+ AND scc.a11_offer_reviewed(o.id))
+$$;
+REVOKE ALL ON FUNCTION scc.commerce_offer_evidence(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+
 CREATE FUNCTION scc.commerce_comparison_digest(p_member uuid) RETURNS text
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  SELECT encode(sha256(convert_to(jsonb_build_array(g.id,g.name,g."comparisonBasis",g."vehicleVariantId",m.brand,m.specification,
@@ -181,7 +192,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  JOIN scc."PlatformOperator" reviewer ON reviewer.id=m."reviewerId" AND reviewer."authorityKind"='OWNER' AND reviewer.status='ACTIVE' AND reviewer."revokedAt" IS NULL
  WHERE g.id=p_group AND g.active AND m.active AND m."reviewedAt"<=statement_timestamp() AND m."expiresAt">statement_timestamp()
  AND e."reviewStatus"='VERIFIED' AND e."observedAt"<=m."reviewedAt" AND length(btrim(e.reference))>0
- AND m."targetDigest"=scc.commerce_comparison_digest(m.id) AND scc.a11_offer_reviewed(o.id)
+ AND m."targetDigest"=scc.commerce_comparison_digest(m.id) AND scc.commerce_offer_evidence(o.id,m."evidenceId")
  AND ((g."vehicleVariantId" IS NULL AND p."partId" IS NULL AND p."curationCategoryCode" IS NULL)
  OR (g."vehicleVariantId"=p_variant AND p."partId" IS NOT NULL AND p."partVerificationStatus"='VERIFIED'
  AND EXISTS(SELECT 1 FROM scc."PartCompatibility" pc JOIN scc."EvidenceSource" pe ON pe.id=pc."evidenceId"
@@ -353,17 +364,6 @@ REVOKE ALL ON FUNCTION scc.a11_saved_products(uuid,uuid,jsonb) FROM PUBLIC,anon,
 GRANT EXECUTE ON FUNCTION scc.a11_saved_products(uuid,uuid,jsonb) TO scc_app_login;
 
 -- Exact approved offer evidence, not just any historical approved review.
-CREATE FUNCTION scc.commerce_offer_evidence(p_offer uuid,p_evidence uuid) RETURNS boolean
-LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
- SELECT EXISTS(SELECT 1 FROM scc."CatalogReview" c JOIN scc."EvidenceSource" e ON e.id=c."evidenceId"
- JOIN scc."Offer" o ON o.id=c."offerId" JOIN scc."Product" p ON p.id=o."productId"
- WHERE o.id=p_offer AND e.id=p_evidence AND c.state='APPROVED' AND e."reviewStatus"='VERIFIED'
- AND e."observedAt" BETWEEN statement_timestamp()-interval '7 days' AND statement_timestamp()
- AND c."targetDigest"=scc.a10_offer_digest(p.id,p."curationRevision",o."sellerId",o."externalItemId",o."externalVariantKey",o.url,o."observedAt")
- AND scc.a11_offer_reviewed(o.id))
-$$;
-REVOKE ALL ON FUNCTION scc.commerce_offer_evidence(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
-
 -- Owner workbench: central catalog reviews and privacy-safe demand, not financial reporting.
 ALTER FUNCTION scc.a11_central_admin(uuid,uuid,jsonb) RENAME TO commerce_central_admin_m18;
 REVOKE ALL ON FUNCTION scc.commerce_central_admin_m18(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;

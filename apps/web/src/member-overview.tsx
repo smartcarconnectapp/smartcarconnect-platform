@@ -1,0 +1,28 @@
+import {useEffect,useState} from 'react';
+import {Button} from './components/ui/button';
+import type {GarageAccess} from './identity';
+const core=[['registered','บัญชีที่ลงทะเบียน'],['enabled','บัญชีสถานะใช้งาน'],['newToday','สมาชิกใหม่วันนี้'],['new7d','สมาชิกใหม่ 7 วัน'],['new30d','สมาชิกใหม่ 30 วัน'],['activeVehicles','รถสถานะใช้งาน']] as const;
+const adoption=[['withPersonalVehicle','สมาชิกที่มีรถในโรงรถส่วนตัว'],['withCareRecord','สมาชิกที่มีบันทึกการดูแลรถ'],['withSavedProduct','สมาชิกที่บันทึกสินค้า']] as const;
+type Snapshot={counts:Record<string,number|null>;asOf:string};
+function parse(value:unknown):Snapshot{
+ const d=value as {status?:unknown;counts?:Record<string,unknown>;asOf?:unknown;minimumCohort?:unknown}|null;
+ if(!d||d.status!=='ready'||!d.counts||typeof d.asOf!=='string'||!Number.isFinite(Date.parse(d.asOf))||d.minimumCohort!==5)throw Error('invalid snapshot');
+ const counts:Record<string,number|null>={};
+ for(const [key] of [...core,...adoption]){const v=d.counts[key];if(v===null&&key.startsWith('with'))counts[key]=null;else if(typeof v==='number'&&Number.isSafeInteger(v)&&v>=0)counts[key]=v;else throw Error('invalid count');}
+ return {counts,asOf:d.asOf};
+}
+export function MemberOverview({access}:{access:GarageAccess}){
+ const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[phase,setPhase]=useState<'loading'|'ready'|'denied'|'error'>('loading'),[refresh,setRefresh]=useState(0);
+ useEffect(()=>{let alive=true;const ctrl=new AbortController();setSnapshot(null);setPhase('loading');
+  void fetch('/api/admin/member-overview',{headers:{Authorization:'Bearer '+access.token},cache:'no-store',signal:ctrl.signal}).then(async r=>{if(!alive)return;if(r.status===401||r.status===403){setPhase('denied');return;}if(!r.ok)throw Error('unavailable');const d=parse(await r.json());if(alive){setSnapshot(d);setPhase('ready');}}).catch(()=>{if(alive)setPhase('error');});
+  return()=>{alive=false;ctrl.abort();};
+ },[access.token,refresh]);
+ const tile=([key,label]:readonly [string,string])=><div key={key} className="min-w-0 rounded-xl border border-border bg-surface p-3"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-bold break-words">{snapshot?.counts[key]===null?'ไม่แสดง':snapshot?.counts[key]?.toLocaleString('th-TH')??'—'}</p></div>;
+ return <section aria-label="ภาพรวมแพลตฟอร์ม" className="admin-panel space-y-4">
+ <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs text-action-ink">บริหารแพลตฟอร์ม</p><h2 className="text-xl font-bold">ภาพรวมแพลตฟอร์ม</h2><p className="text-sm text-muted-foreground">ข้อมูลรวมจากบัญชีและรายการจริง ไม่แสดงข้อมูลรายบุคคล</p></div><Button className="admin-secondary" disabled={phase==='loading'} onClick={()=>setRefresh(x=>x+1)}>โหลดข้อมูลใหม่</Button></div>
+ {phase==='loading'&&<p role="status">กำลังโหลดข้อมูล</p>}
+ {phase==='denied'&&<p role="status">ไม่มีสิทธิ์ดูภาพรวมแพลตฟอร์ม</p>}
+ {phase==='error'&&<p role="status">ยังไม่สามารถโหลดข้อมูลได้ กรุณาลองใหม่</p>}
+ {phase==='ready'&&snapshot&&<><p className="text-xs text-muted-foreground">ข้อมูล ณ {new Date(snapshot.asOf).toLocaleString('th-TH',{timeZone:'Asia/Bangkok'})} · DEV รวมบัญชีเจ้าของและทดสอบ ไม่ใช่จำนวนลูกค้าภายนอก</p><h3 className="font-semibold">การเติบโตของสมาชิก</h3><div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{core.map(tile)}</div><p className="text-xs text-muted-foreground">นับบัญชี SmartCarConnect ที่ผ่านการรับเข้า ไม่ใช่จำนวนช่องทางเข้าสู่ระบบ สถานะใช้งานไม่ใช่จำนวนคนที่เข้าใช้วันนี้</p><h3 className="font-semibold">การเริ่มใช้งาน</h3><div className="grid gap-3 sm:grid-cols-3">{adoption.map(tile)}</div><p className="text-xs text-muted-foreground">ไม่แสดงกลุ่มหรือส่วนที่เหลือน้อยกว่า 5 บัญชี เพื่อรักษาความเป็นส่วนตัว ไม่มีรายละเอียดรถหรือรายการของสมาชิก</p><p className="text-sm text-muted-foreground">สถิติผู้เข้าใช้รายวัน ช่องทางเข้าสู่ระบบ และอุปกรณ์ ยังไม่มีข้อมูลที่ระบบหลังบ้านได้รับอนุญาตให้อ่าน</p></>}
+ </section>;
+}

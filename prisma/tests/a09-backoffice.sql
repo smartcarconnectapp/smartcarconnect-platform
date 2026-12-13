@@ -14,6 +14,9 @@ DECLARE os uuid:='00000000-0000-4000-8000-000000000004';ot uuid:='10000000-0000-
 BEGIN
  account:=scc.identity_admit(ss,st)->>'accountId';owner_account:=scc.identity_admit(os,ot)->>'accountId';
  IF scc.a09_backoffice(os,ot,'{"action":"access"}')->>'role' IS DISTINCT FROM 'OWNER' THEN RAISE EXCEPTION 'owner admission';END IF;
+ r:=scc.platform_member_overview(os,ot);
+ IF r->>'status' IS DISTINCT FROM 'ready' OR (r->'counts'->>'registered')::int<3 OR r->'counts'->'withPersonalVehicle' IS DISTINCT FROM 'null'::jsonb OR jsonb_typeof(r->'counts') IS DISTINCT FROM 'object' OR (SELECT count(*) FROM jsonb_object_keys(r->'counts'))<>9 THEN RAISE EXCEPTION 'member overview fixed result %',r;END IF;
+ IF scc.platform_member_overview(ss,st) IS DISTINCT FROM '{"status":"denied"}'::jsonb OR scc.platform_member_overview(os,st) IS DISTINCT FROM '{"status":"denied"}'::jsonb THEN RAISE EXCEPTION 'overview ordinary/foreign session admitted';END IF;
  IF scc.a09_backoffice(ss,st,'{"action":"access"}')->>'status' IS DISTINCT FROM 'denied' OR scc.curated_products(ss,st,'{"action":"list"}')->>'status' IS DISTINCT FROM 'denied' OR scc.a09_backoffice(os,st,'{"action":"access"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'ordinary/foreign admission';END IF;
  grant_req:=jsonb_build_object('action','grant','requestId','93000000-0000-4000-8000-000000000002','accountId',account,'role','STAFF');
  IF scc.a09_backoffice(os,ot,grant_req||jsonb_build_object('role','OWNER'))->>'status' IS DISTINCT FROM 'invalid' OR scc.a09_backoffice(os,ot,grant_req||jsonb_build_object('accountId',owner_account))->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'owner escalation';END IF;
@@ -25,6 +28,7 @@ BEGIN
  IF scc.a09_backoffice(os,ot,grant_req||'{"role":"ADMIN"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'altered replay';END IF;
  r:=scc.a09_backoffice(ss,st,'{"action":"access"}');
  IF r->>'role' IS DISTINCT FROM 'STAFF' OR jsonb_array_length(r->'members')<>0 THEN RAISE EXCEPTION 'staff access/team leak %',r;END IF;
+ IF scc.platform_member_overview(ss,st)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'staff overview';END IF;
  IF scc.a09_backoffice(ss,st,grant_req)->>'status' IS DISTINCT FROM 'denied' OR scc.curated_products(ss,st,'{"action":"approve"}')->>'status' IS DISTINCT FROM 'denied' OR scc.curated_products(ss,st,'{"action":"disable"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'staff escalation';END IF;
  r:=scc.curated_products(ss,st,draft);
  IF r->>'status' IS DISTINCT FROM 'ready' OR r->'items'->0->>'status' IS DISTINCT FROM 'DRAFT' THEN RAISE EXCEPTION 'staff draft %',r;END IF;
@@ -37,6 +41,7 @@ BEGIN
  r:=scc.a09_backoffice(os,ot,grant_req||'{"requestId":"93000000-0000-4000-8000-000000000004","role":"ADMIN"}');
  IF r->>'status' IS DISTINCT FROM 'ready' OR scc.a09_backoffice(ss,st,'{"action":"access"}')->>'role' IS DISTINCT FROM 'ADMIN' THEN RAISE EXCEPTION 'admin grant %',r;END IF;
  IF scc.a09_backoffice(ss,st,grant_req)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'admin team grant allowed';END IF;
+ IF scc.platform_member_overview(ss,st)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'admin overview';END IF;
  IF scc.a09_backoffice(os,ot,revoke_req||'{"requestId":"93000000-0000-4000-8000-000000000005"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'stale revoke';END IF;
  r:=scc.curated_products(ss,st,'{"action":"reject","requestId":"93000000-0000-4000-8000-000000000012","productId":"93000000-0000-4000-8000-000000000010","expectedRevision":2,"reviewReason":"Synthetic evidence rejection"}');
  IF r->>'status' IS DISTINCT FROM 'ready' OR r->'items'->0->>'evidenceStatus' IS DISTINCT FROM 'REJECTED' THEN RAISE EXCEPTION 'admin review %',r;END IF;
@@ -44,6 +49,7 @@ BEGIN
 END $t$;
 RESET ROLE;
 DO $t$ BEGIN
+ IF has_function_privilege('anon','scc.platform_member_overview(uuid,uuid)','EXECUTE') OR has_function_privilege('authenticated','scc.platform_member_overview(uuid,uuid)','EXECUTE') OR has_table_privilege('scc_app_login','scc."AppUser"','SELECT') THEN RAISE EXCEPTION 'overview ACL';END IF;
  IF (SELECT count(*) FROM scc."AuditEvent" WHERE action IN ('A09_TEAM_grant','A09_TEAM_revoke'))<>3 THEN RAISE EXCEPTION 'team audit count';END IF;
  IF (SELECT count(*) FROM scc."PlatformOperator" WHERE "authorityKind"='OWNER' AND status='ACTIVE')<>1 THEN RAISE EXCEPTION 'owner changed';END IF;
  IF has_function_privilege('scc_app_login','scc.a09_operator_role(uuid)','EXECUTE') OR has_table_privilege('scc_app_login','scc."PlatformOperator"','INSERT') OR has_table_privilege('scc_app_login','scc."PlatformRoleAssignment"','INSERT') THEN RAISE EXCEPTION 'broadened app grant';END IF;

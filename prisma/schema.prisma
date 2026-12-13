@@ -196,6 +196,7 @@ model AppUser {
   garageMembershipViaUser GarageMembership[] @relation("GarageMembership_userId")
   vehicleMembershipViaUser VehicleMembership[] @relation("VehicleMembership_userId")
   familyInvitationsIssued VehicleMembership[] @relation("VehicleMembership_shareInvitedById")
+  providerInvitationsIssued ProviderVehicleLink[] @relation("ProviderVehicleLink_invitedById")
   odometerRecordViaRecordedBy OdometerRecord[] @relation("OdometerRecord_recordedById")
   expenseViaRecordedBy Expense[] @relation("Expense_recordedById")
   serviceRecordViaRecordedBy ServiceRecord[] @relation("ServiceRecord_recordedById")
@@ -390,6 +391,7 @@ model Vehicle {
   variant VehicleVariant? @relation("Vehicle_variantId", fields: [variantId], references: [id], onDelete: Restrict)
   vehiclePrivateIdentifierViaVehicle VehiclePrivateIdentifier? @relation("VehiclePrivateIdentifier_vehicleId")
   vehicleMembershipViaVehicle VehicleMembership[] @relation("VehicleMembership_vehicleId")
+  providerLinks ProviderVehicleLink[] @relation("ProviderVehicleLink_vehicleId")
   vehicleOwnershipPeriodViaVehicle VehicleOwnershipPeriod[] @relation("VehicleOwnershipPeriod_vehicleId")
   odometerRecordViaVehicle OdometerRecord[] @relation("OdometerRecord_vehicleId")
   usageEstimateViaVehicle UsageEstimate[] @relation("UsageEstimate_vehicleId")
@@ -495,6 +497,7 @@ model VehicleOwnershipPeriod {
   vehicleComplianceExpenseViaPeriod VehicleComplianceExpense[] @relation("VehicleComplianceExpense_periodId")
   vehicleComplianceAttachmentViaPeriod VehicleComplianceAttachment[] @relation("VehicleComplianceAttachment_periodId")
   familyShares VehicleMembership[] @relation("VehicleMembership_sharePeriod")
+  providerLinks ProviderVehicleLink[] @relation("ProviderVehicleLink_periodId")
   @@unique([id, vehicleId])
   @@index([vehicleId, startedAt])
   @@index([garageId, startedAt])
@@ -887,6 +890,7 @@ model ServiceProvider {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   organizationGarage Garage? @relation("ServiceProvider_organizationGarageId", fields: [organizationGarageId], references: [id], onDelete: Restrict)
   serviceLocationViaProvider ServiceLocation[] @relation("ServiceLocation_providerId")
+  vehicleLinks ProviderVehicleLink[] @relation("ProviderVehicleLink_providerId")
   catalogReviewViaServiceProvider CatalogReview[] @relation("CatalogReview_serviceProviderId")
   @@schema("scc")
 }
@@ -2950,5 +2954,39 @@ model SavedProductEvent {
   occurredAt DateTime @default(now()) @db.Timestamptz(3)
   savedProduct SavedProduct @relation(fields: [savedProductId], references: [id], onDelete: Cascade)
   @@index([savedProductId, kind, occurredAt])
+  @@schema("scc")
+}
+
+enum ProviderReadCategory {
+  BASIC
+  ODOMETER
+  SERVICE
+  FUEL
+  COMPLIANCE
+  @@schema("scc")
+}
+
+model ProviderVehicleLink {
+  id String @id @default(uuid()) @db.Uuid
+  providerId String @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  invitedById String @db.Uuid
+  status MembershipStatus @default(PENDING)
+  readCategories ProviderReadCategory[] @default([BASIC, ODOMETER, SERVICE, FUEL, COMPLIANCE])
+  customRead Boolean @default(false)
+  ownerApprovedAt DateTime? @db.Timestamptz(3)
+  providerAcceptedAt DateTime? @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  provider ServiceProvider @relation("ProviderVehicleLink_providerId", fields: [providerId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation("ProviderVehicleLink_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("ProviderVehicleLink_periodId", fields: [periodId, vehicleId], references: [id, vehicleId], onDelete: Restrict, onUpdate: Restrict)
+  invitedBy AppUser @relation("ProviderVehicleLink_invitedById", fields: [invitedById], references: [id], onDelete: Restrict)
+  // Native partial uniqueness fences pending and active links; revoked links retain provenance.
+  @@index([providerId, status, vehicleId])
+  @@index([vehicleId, periodId, status])
   @@schema("scc")
 }

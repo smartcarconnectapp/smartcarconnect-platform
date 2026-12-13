@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-const installName='ติดตั้งแอป SmartCarConnect';
+const installName='สร้างไอคอนที่หน้าจอ';
 test.beforeEach(async({page})=>{
  await page.route('**/api/identity/config',r=>r.fulfill({status:503,json:{error:'identity_unconfigured'}}));
 });
@@ -10,7 +10,9 @@ test('iPhone and LINE guide uses clean home URL and never fabricates installatio
  await button.click();
  await expect(page.getByText('วิธีเพิ่มไอคอนบน iPhone / iPad')).toBeVisible();
  await expect(page.getByText(/Add to Home Screen/)).toBeVisible();
- await expect(page.getByRole('textbox',{name:'ลิงก์หน้าหลักสำหรับติดตั้ง'})).toHaveValue(new URL('/',page.url()).href);
+ await expect(page.getByText('เปิด SmartCarConnect ใน Safari หรือ Chrome')).toBeVisible();
+ await expect(page.getByRole('region',{name:'สร้างไอคอน SmartCarConnect'})).not.toContainText('ติดตั้ง');
+ await expect(page.getByRole('textbox',{name:'ลิงก์หน้าหลักสำหรับสร้างไอคอน'})).toHaveValue(new URL('/',page.url()).href);
  await page.getByRole('button',{name:'ปิดคำแนะนำ'}).click();
  await expect(page.getByText(/Add to Home Screen/)).toHaveCount(0);
  await expect(button).toBeVisible();
@@ -30,7 +32,7 @@ test('supported prompt runs only after a click and standalone hides install UI',
  await expect(page.locator('html')).not.toHaveAttribute('data-prompted','yes');
  await button.click();
  await expect(page.locator('html')).toHaveAttribute('data-prompted','yes');
- await expect(page.getByText(/ยังไม่ได้ติดตั้ง คุณสามารถลองใหม่/)).toBeVisible();
+ await expect(page.getByText(/ยังไม่ได้สร้างไอคอน คุณสามารถลองใหม่/)).toBeVisible();
  await page.evaluate(()=>window.dispatchEvent(new Event('appinstalled')));
  await expect(button).toHaveCount(0);
 });

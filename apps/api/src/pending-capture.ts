@@ -57,7 +57,7 @@ export function createCaptureService(db:CaptureDb,store:EvidenceStore):CaptureSe
    }
    if(action==='confirm'){
     if(!p.fact||typeof p.fact!=='object'||Array.isArray(p.fact))return {status:'invalid'};
-    const fact=JSON.stringify(p.fact);if(fact.length>4000)return {status:'invalid'};
+    const fact=JSON.stringify(p.fact);if(fact.length>8000)return {status:'invalid'};
     if(c.state==='READY'&&!await read(c))return {status:'conflict'};
     if(!['READY','CONFIRMED_PENDING_DELETE','CONFIRMED_CLEARED'].includes(c.state))return {status:'conflict'};
     r=await call('confirm',{fact});if(r.status!=='ready'||!r.capture)return safe(r);

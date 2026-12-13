@@ -16,7 +16,7 @@ ALTER TABLE scc."Attachment" ADD CONSTRAINT attachment_temporary_evidence_state 
  AND "evidenceState" IS NOT NULL AND "evidenceState" IN ('RESERVED','READY','CONFIRMED_PENDING_DELETE','REMOVAL_PENDING_DELETE','CONFIRMED_CLEARED','REMOVED')
  AND "storageObjectKey"='a14/'||"ownerUserId"::text||'/'||id::text||'.jpg'
  AND "contentType"='image/jpeg' AND "sizeBytes" BETWEEN 4 AND 524288 AND checksum IS NOT NULL AND checksum~'^[0-9a-f]{64}$'
- AND (("evidenceState" IN ('CONFIRMED_PENDING_DELETE','CONFIRMED_CLEARED') AND "evidenceReviewerId" IS NOT NULL AND "evidenceReviewedAt" IS NOT NULL AND "captureVerifiedFact" IS NOT NULL AND jsonb_typeof("captureVerifiedFact")='object'
+ AND (("evidenceState" IN ('CONFIRMED_PENDING_DELETE','CONFIRMED_CLEARED') AND "evidenceReviewerId" IS NOT NULL AND "evidenceReviewedAt" IS NOT NULL AND "captureVerifiedFact" IS NOT NULL AND jsonb_typeof("captureVerifiedFact")='object' AND "captureVerifiedFact"->>'kind' IS NOT NULL AND "captureVerifiedFact"->>'id' IS NOT NULL
  AND (("captureVerifiedFact"->>'kind'='odometer' AND "odometerRecordId" IS NOT NULL AND "captureVerifiedFact"->>'id'="odometerRecordId"::text AND "evidenceReviewedKm" IS NOT NULL AND "evidenceReviewedKm" BETWEEN 0 AND 999999999) OR ("captureVerifiedFact"->>'kind' IN ('expense','service','compliance') AND "odometerRecordId" IS NULL AND "evidenceReviewedKm" IS NULL)))
  OR ("evidenceState" NOT IN ('CONFIRMED_PENDING_DELETE','CONFIRMED_CLEARED') AND "captureVerifiedFact" IS NULL AND "evidenceReviewerId" IS NULL AND "evidenceReviewedAt" IS NULL AND "evidenceReviewedKm" IS NULL AND "odometerRecordId" IS NULL))
  AND (("evidenceState" IN ('CONFIRMED_CLEARED','REMOVED') AND status='ARCHIVED' AND "evidenceClearedAt" IS NOT NULL) OR ("evidenceState" NOT IN ('CONFIRMED_CLEARED','REMOVED') AND status='ACTIVE' AND "evidenceClearedAt" IS NULL))));
@@ -112,16 +112,17 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS
  SELECT jsonb_build_object('kind','odometer','id',o.id,'when',o."occurredAt",'value',o."valueKm"::text,'version',o."updatedAt") AS f
  FROM (SELECT * FROM scc."OdometerRecord" r WHERE r."vehicleId"=v AND r."periodId"=pid AND r."recordedById"=u AND r.source='MANUAL' AND r."verificationStatus"<>'REJECTED' AND NOT EXISTS(SELECT 1 FROM scc."OdometerRecord" c WHERE c."correctionOfId"=r.id) ORDER BY "occurredAt" DESC,id LIMIT 100) o
  UNION ALL
- SELECT jsonb_build_object('kind','expense','id',e.id,'when',e."occurredAt",'value',e.amount::text,'currency',e.currency,'type',e.kind,'version',e."updatedAt",
+ SELECT jsonb_build_object('kind','expense','id',e.id,'when',e."occurredAt",'value',e.amount::text,'currency',e.currency,'type',e.kind,'category',ec.name,'version',e."updatedAt",
  'quantity',coalesce(fr.litres,cr."kWh")::text,'unitPrice',coalesce(fr."unitPrice",cr."unitPrice")::text,'energyVersion',coalesce(fr."updatedAt",cr."updatedAt"))
  FROM (SELECT * FROM scc."Expense" r WHERE r."vehicleId"=v AND r."periodId"=pid AND r."recordedById"=u AND r.status='ACTIVE' ORDER BY "occurredAt" DESC,id LIMIT 100) e
+ JOIN scc."ExpenseCategory" ec ON ec.id=e."categoryId"
  LEFT JOIN scc."FuelRecord" fr ON fr."expenseId"=e.id AND fr."vehicleId"=v AND fr."periodId"=pid
  LEFT JOIN scc."ChargingRecord" cr ON cr."expenseId"=e.id AND cr."vehicleId"=v AND cr."periodId"=pid
  UNION ALL
- SELECT jsonb_build_object('kind','service','id',s.id,'when',s."performedAt",'value',s."workType",'version',s."updatedAt",'paymentState',s."paymentState")
+ SELECT jsonb_build_object('kind','service','id',s.id,'when',s."performedAt",'value',s."workType",'version',s."updatedAt",'paymentState',s."paymentState",'payments',coalesce((SELECT jsonb_agg(jsonb_build_object('id',e.id,'amount',e.amount::text,'currency',e.currency,'version',e."updatedAt") ORDER BY e.id) FROM scc."ServiceExpenseLink" l JOIN scc."Expense" e ON e.id=l."expenseId" AND e."vehicleId"=v AND e."periodId"=pid AND e.status='ACTIVE' WHERE l."serviceRecordId"=s.id AND l."vehicleId"=v AND l."periodId"=pid),'[]'::jsonb))
  FROM (SELECT * FROM scc."ServiceRecord" r WHERE r."vehicleId"=v AND r."periodId"=pid AND r."recordedById"=u AND r.status='ACTIVE' ORDER BY "performedAt" DESC,id LIMIT 100) s
  UNION ALL
- SELECT jsonb_build_object('kind','compliance','id',d.id,'when',d."createdAt",'value',d.type,'expiresOn',d."expiresOn",'effectiveFrom',d."effectiveFrom",'version',d."updatedAt")
+ SELECT jsonb_build_object('kind','compliance','id',d.id,'when',d."createdAt",'value',d.type,'expiresOn',d."expiresOn",'effectiveFrom',d."effectiveFrom",'version',d."updatedAt",'payments',coalesce((SELECT jsonb_agg(jsonb_build_object('id',e.id,'amount',e.amount::text,'currency',e.currency,'version',e."updatedAt") ORDER BY e.id) FROM scc."VehicleComplianceExpense" l JOIN scc."Expense" e ON e.id=l."expenseId" AND e."vehicleId"=v AND e."periodId"=pid AND e.status='ACTIVE' WHERE l."expiryId"=d.id AND l."vehicleId"=v AND l."periodId"=pid),'[]'::jsonb))
  FROM (SELECT * FROM scc."VehicleDocumentExpiry" r WHERE r."vehicleId"=v AND r."periodId"=pid AND r."recordedById"=u AND r.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM scc."VehicleDocumentExpiry" n WHERE n."supersedesId"=r.id) ORDER BY "createdAt" DESC,id LIMIT 100) d
  ) q
 $fn$;

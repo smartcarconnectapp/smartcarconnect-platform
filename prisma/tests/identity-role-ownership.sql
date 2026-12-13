@@ -132,3 +132,9 @@ DO $commerce_owner$ DECLARE r record;BEGIN
   EXECUTE format('ALTER FUNCTION %s OWNER TO scc_migration_login',r.signature);
  END LOOP;
 END $commerce_owner$;
+
+ALTER TABLE scc."CommerceComparisonGroup" OWNER TO scc_migration_login;
+ALTER TABLE scc."CommerceComparableOffer" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.commerce_comparison_digest(uuid) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.commerce_comparison_members(uuid,uuid) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.commerce_compare_options(uuid,uuid) OWNER TO scc_migration_login;

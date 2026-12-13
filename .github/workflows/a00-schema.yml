@@ -124,6 +124,10 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/a14-temporary-evidence.sql
+      - name: Qualify A17 exact storage predicate in disposable PostgreSQL (not hosted Storage HTTP)
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash prisma/tests/a17-storage-isolated.sh
       - name: Test A04 canonical expense, scope, money and calendar
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}

@@ -1697,6 +1697,7 @@ model BookingStatusEvent {
 }
 // D15
 model VehicleTransfer {
+  disclosureSnapshot Json?
   id String @id @default(uuid()) @db.Uuid
   vehicleId String @db.Uuid
   periodId String @db.Uuid

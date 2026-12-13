@@ -84,7 +84,7 @@ jobs:
                 INSERT INTO scc."VehicleOwnershipPeriod"(id,"vehicleId","garageId","startedAt","updatedAt") VALUES(p,v,g,now(),now());
                 IF n<=2 THEN INSERT INTO scc."OdometerRecord"(id,"vehicleId","periodId","occurredAt","valueKm",source,"recordedById","updatedAt") VALUES(gen_random_uuid(),v,p,now(),1234,'MANUAL',u,now()); END IF;
               END IF;
-              IF n<=11 THEN INSERT INTO scc."SavedProduct"(id,"userId","originalUrl","updatedAt") VALUES(gen_random_uuid(),u,'https://example.test/private',now()); END IF;
+              IF n<=11 THEN INSERT INTO scc."SavedProduct"(id,"userId","originalUrl","updatedAt") VALUES(gen_random_uuid(),u,'https://shopee.co.th/m24-private-fixture',now()); END IF;
             END LOOP;
           END $seed$;
           ALTER ROLE scc_migration_login LOGIN PASSWORD 'isolated-migration-only';
@@ -112,7 +112,7 @@ jobs:
           DECLARE a uuid:='00000000-0000-4000-8000-000000000001'; sa uuid:='10000000-0000-4000-8000-000000000001'; b uuid:='00000000-0000-4000-8000-000000000002'; sb uuid:='10000000-0000-4000-8000-000000000002'; r jsonb;
           BEGIN
            r:=scc.platform_member_overview(a,sa);
-           IF r->>'status' IS DISTINCT FROM 'ready' OR r->'counts'->>'registered' IS DISTINCT FROM '12' OR r->'counts'->>'withPersonalVehicle' IS DISTINCT FROM '5' OR r->'counts'->'withCareRecord' IS DISTINCT FROM 'null'::jsonb OR r->'counts'->'withSavedProduct' IS DISTINCT FROM 'null'::jsonb OR (SELECT count(*) FROM jsonb_object_keys(r->'counts'))<>9 OR r::text LIKE '%PRIVATE_FIXTURE%' OR r::text LIKE '%example.test%' THEN RAISE EXCEPTION 'aggregate/suppression proof'; END IF;
+           IF r->>'status' IS DISTINCT FROM 'ready' OR r->'counts'->>'registered' IS DISTINCT FROM '12' OR r->'counts'->>'withPersonalVehicle' IS DISTINCT FROM '5' OR r->'counts'->'withCareRecord' IS DISTINCT FROM 'null'::jsonb OR r->'counts'->'withSavedProduct' IS DISTINCT FROM 'null'::jsonb OR (SELECT count(*) FROM jsonb_object_keys(r->'counts'))<>9 OR r::text LIKE '%PRIVATE_FIXTURE%' OR r::text LIKE '%m24-private-fixture%' THEN RAISE EXCEPTION 'aggregate/suppression proof'; END IF;
            IF scc.platform_member_overview(b,sb) IS DISTINCT FROM '{"status":"denied"}'::jsonb OR scc.platform_member_overview(a,sb) IS DISTINCT FROM '{"status":"denied"}'::jsonb THEN RAISE EXCEPTION 'ordinary/foreign denial'; END IF;
           END $proof$;
           RESET ROLE;

@@ -1,5 +1,6 @@
 import {PendingCapturePanel,type CaptureTargetKind} from './pending-capture';
 import {FamilyPanel} from './family';
+import {LifecycleHistory} from './lifecycle-history';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck} from 'lucide-react';
 import {NavigationContext,useNavigationGuard,readWorkLocation,rememberWorkLocation,clearWorkLocation} from './navigation';
@@ -24,6 +25,7 @@ const knownFuel=(v:Vehicle)=>{const engine=v.engine??'';return /(?:ดีเซ�
 const carTitle=(v:Vehicle)=>[v.catalogMake??v.make,v.catalogModel??v.model].filter(Boolean).join(' ')||v.nickname||'รถของฉัน';
 export function GaragePanel({access}:{access:GarageAccess}){
  const [captureReview,setCaptureReview]=useState(false);
+ const [historyOpen,setHistoryOpen]=useState(false);
  const [expenseRevision,setExpenseRevision]=useState(0),[serviceRevision,setServiceRevision]=useState(0),[usageRevision,setUsageRevision]=useState(0);
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[form,setForm]=useState<{id:string;editing:boolean;details:Details}|null>(null),[retry,setRetry]=useState(0),[privateForm,setPrivateForm]=useState<{id:string;registration:string;vin:string}|null>(null);
  const [chosen,setChosen]=useState<string|null>(null),[work,setWork]=useState<Work|null>(null),[archiveOpen,setArchiveOpen]=useState(false);
@@ -113,6 +115,7 @@ export function GaragePanel({access}:{access:GarageAccess}){
      </div>;
     }}
     renderOwnedCard={renderOwnedCard} onAddVehicle={create}/>
+   <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(canLeave())setHistoryOpen(x=>!x);}}>{historyOpen?'ปิดประวัติการครอบครอง':'ประวัติการครอบครองและส่งออก'}</Button>{historyOpen&&<LifecycleHistory key={access.accountId} access={access}/>}
    {snapshot.vehicles.some(v=>v.status==='ARCHIVED')&&<><Button className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>setArchiveOpen(x=>!x)}><Archive size={17}/> รถที่เก็บเข้าคลัง</Button>{archiveOpen&&snapshot.vehicles.filter(v=>v.status==='ARCHIVED').map(v=><article key={v.id} className="rounded-xl border border-border bg-surface p-4"><h3 className="font-semibold">{carTitle(v)}</h3><Button disabled={busy} onClick={()=>void call('restore',v.id)}><RotateCcw size={16}/> นำกลับมาใช้</Button></article>)}</>}
   </>}
   {selected&&!form&&!privateForm&&<div key={selected.id} className="space-y-3">

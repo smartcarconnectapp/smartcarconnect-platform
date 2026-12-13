@@ -787,10 +787,26 @@ BEGIN
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',e.id,'category',e.code,'name',e.name,'amount',e.amount::text,'paidOn',(e."occurredAt" AT TIME ZONE 'Asia/Bangkok')::date,'note',e.note) ORDER BY e."occurredAt" DESC,e.id),'[]'::jsonb) INTO eligible FROM (SELECT ex.*,c.code,c.name FROM scc."Expense" ex JOIN scc."ExpenseCategory" c ON c.id=ex."categoryId" WHERE ex."vehicleId"=p_vehicle AND ex."periodId"=pid AND ex."recordedById"=u AND ex.kind='GENERAL' AND ex.status='ACTIVE' AND ex.currency='THB' AND c.code IN ('VEHICLE_TAX','COMPULSORY_INSURANCE','VOLUNTARY_INSURANCE','INSPECTION') ORDER BY ex."occurredAt" DESC,ex.id LIMIT 100) e;
  RETURN jsonb_build_object('status','ready','vehicleId',p_vehicle,'periodId',pid,'asOf',today,'variantKnown',variant_id IS NOT NULL,'items',items,'documents',doc_rows,'warranties',warranty_rows,'eligible',eligible,'replayed',replayed);
 END $fn$;
-CREATE FUNCTION scc.a17_has_company_owner(p_garage uuid,p_user uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $owner$
- SELECT EXISTS(SELECT 1 FROM scc."FleetOrganization" f JOIN scc."FleetMembership" m ON m."garageId"=f."garageId" JOIN scc."AppUser" a ON a.id=m."userId" WHERE f."garageId"=p_garage AND f.status='ACTIVE' AND m."userId"=p_user AND m.role='OWNER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL AND a.status='ACTIVE' AND a."authSubject" IS NOT NULL)
-$owner$;
-REVOKE ALL ON FUNCTION scc.a17_has_company_owner(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+CREATE FUNCTION scc.a17_vehicle_owner_admission(p_garage uuid,p_user uuid) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $owner$
+DECLARE k text;
+BEGIN
+ SELECT ga.kind::text INTO k FROM scc."Garage" ga WHERE ga.id=p_garage AND ga."createdById"=p_user;
+ IF NOT FOUND THEN RETURN false; END IF;
+ IF k='PERSONAL' THEN
+  PERFORM 1 FROM scc."GarageMembership" m JOIN scc."Garage" ga ON ga.id=m."garageId" AND ga.kind='PERSONAL' AND ga."createdById"=p_user
+  WHERE m."garageId"=p_garage AND m."userId"=p_user AND m.role='OWNER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL FOR SHARE OF m,ga;
+  RETURN FOUND;
+ ELSIF k='ORGANIZATION' THEN
+  -- Fleet is the canonical company authority, including a new fleet that has no generic GarageMembership.
+  PERFORM 1 FROM scc."FleetOrganization" f WHERE f."garageId"=p_garage AND f.status='ACTIVE' FOR SHARE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  PERFORM 1 FROM scc."FleetMembership" m JOIN scc."Garage" ga ON ga.id=m."garageId" AND ga.kind='ORGANIZATION' AND ga."createdById"=p_user
+  WHERE m."garageId"=p_garage AND m."userId"=p_user AND m.role='OWNER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL FOR SHARE OF m,ga;
+  RETURN FOUND;
+ END IF;
+ RETURN false;
+END $owner$;
+REVOKE ALL ON FUNCTION scc.a17_vehicle_owner_admission(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 
 CREATE OR REPLACE FUNCTION scc.a16_provider_link(p_subject uuid,p_session uuid,p jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
@@ -821,11 +837,10 @@ BEGIN
  -- Fleet writers serialize on organization then vehicle; do the same before relationship mutation.
  PERFORM 1 FROM scc."FleetOrganization" f JOIN scc."Vehicle" cv ON cv."garageId"=f."garageId" WHERE cv.id=v FOR UPDATE OF f;
  SELECT ve."garageId",op.id,ga."createdById" INTO g,pid,own FROM scc."Vehicle" ve
- JOIN scc."Garage" ga ON ga.id=ve."garageId" AND (ga.kind='PERSONAL' OR (ga.kind='ORGANIZATION' AND scc.a17_has_company_owner(ga.id,ga."createdById")))
- JOIN scc."GarageMembership" gm ON gm."garageId"=ga.id AND gm."userId"=ga."createdById" AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL
+ JOIN scc."Garage" ga ON ga.id=ve."garageId" AND scc.a17_vehicle_owner_admission(ga.id,ga."createdById")
  JOIN scc."AppUser" a ON a.id=ga."createdById" AND a.status='ACTIVE'
  JOIN scc."VehicleOwnershipPeriod" op ON op."vehicleId"=ve.id AND op."garageId"=ga.id AND op."endedAt" IS NULL
- WHERE ve.id=v AND ve.status='ACTIVE' FOR UPDATE OF ve FOR SHARE OF op,gm,ga,a;
+ WHERE ve.id=v AND ve.status='ACTIVE' FOR UPDATE OF ve FOR SHARE OF op,ga,a;
  IF NOT FOUND THEN RETURN jsonb_build_object('status','denied'); END IF;
  owner_ok:=own=u;
  IF act='list' THEN
@@ -934,7 +949,7 @@ BEGIN
   IF coalesce(p->>'linkId','')!~*pat OR NOT(p ? 'group') OR jsonb_typeof(p->'group') NOT IN ('string','null') OR length(p->>'group')>120 OR p->>'group'~'[[:cntrl:]]' THEN RETURN jsonb_build_object('status','invalid'); END IF;
   lid:=(p->>'linkId')::uuid;
   UPDATE scc."ProviderVehicleLink" l SET "customerGroup"=nullif(btrim(p->>'group'),''),"updatedAt"=clock_timestamp()
-  WHERE l.id=lid AND l."providerId"=pr AND l.status='ACTIVE' AND EXISTS(SELECT 1 FROM scc."Vehicle" v JOIN scc."VehicleOwnershipPeriod" op ON op."vehicleId"=v.id AND op."garageId"=v."garageId" AND op."endedAt" IS NULL WHERE v.id=l."vehicleId" AND op.id=l."periodId" AND v.status='ACTIVE');
+  WHERE l.id=lid AND l."providerId"=pr AND l.status='ACTIVE' AND EXISTS(SELECT 1 FROM scc."Vehicle" v JOIN scc."VehicleOwnershipPeriod" op ON op."vehicleId"=v.id AND op."garageId"=v."garageId" AND op."endedAt" IS NULL JOIN scc."Garage" ga ON ga.id=v."garageId" JOIN scc."AppUser" au ON au.id=ga."createdById" AND au.status='ACTIVE' WHERE v.id=l."vehicleId" AND op.id=l."periodId" AND v.status='ACTIVE' AND scc.a17_vehicle_owner_admission(ga.id,ga."createdById"));
   IF NOT FOUND THEN RETURN jsonb_build_object('status','denied'); END IF;
   RETURN jsonb_build_object('status','ready','id',lid);
  END IF;
@@ -957,9 +972,8 @@ BEGIN
  'odometer',CASE WHEN l.status='ACTIVE' AND 'ODOMETER'=ANY(l."readCategories") THEN (SELECT o."valueKm" FROM scc."OdometerRecord" o WHERE o."vehicleId"=v.id AND o."periodId"=op.id AND o.source<>'CALCULATED' AND o."verificationStatus"<>'REJECTED' AND NOT EXISTS(SELECT 1 FROM scc."OdometerRecord" n WHERE n."correctionOfId"=o.id) ORDER BY o."occurredAt" DESC,o.id LIMIT 1) END) item
  FROM scc."ProviderVehicleLink" l JOIN scc."Vehicle" v ON v.id=l."vehicleId" AND v.status='ACTIVE'
  JOIN scc."VehicleOwnershipPeriod" op ON op.id=l."periodId" AND op."vehicleId"=v.id AND op."garageId"=v."garageId" AND op."endedAt" IS NULL
- JOIN scc."Garage" og ON og.id=v."garageId" AND (og.kind='PERSONAL' OR (og.kind='ORGANIZATION' AND scc.a17_has_company_owner(og.id,og."createdById")))
+ JOIN scc."Garage" og ON og.id=v."garageId" AND scc.a17_vehicle_owner_admission(og.id,og."createdById")
  JOIN scc."AppUser" ou ON ou.id=og."createdById" AND ou.status='ACTIVE'
- JOIN scc."GarageMembership" om ON om."garageId"=og.id AND om."userId"=ou.id AND om.role='OWNER' AND om.status='ACTIVE' AND om."revokedAt" IS NULL
  LEFT JOIN scc."VehicleMake" mk ON mk.id=v."makeId" LEFT JOIN scc."VehicleModel" md ON md.id=v."modelId"
  WHERE l."providerId"=pr AND (cursor_id IS NULL OR l.id>cursor_id) AND (l.status='ACTIVE' OR (l.status='PENDING' AND l."expiresAt">clock_timestamp()))
  AND (state_filter='ALL' OR l.status::text=state_filter)
@@ -969,7 +983,7 @@ BEGIN
   (due_filter IN ('OVERDUE','DUE30') AND EXISTS(SELECT 1 FROM scc."VehicleDocumentExpiry" e WHERE e."vehicleId"=v.id AND e."periodId"=op.id AND e.status='ACTIVE' AND e.type IN ('ROAD_TAX','COMPULSORY_INSURANCE','VOLUNTARY_INSURANCE','INSPECTION') AND (due_type='ALL' OR e.type::text=due_type) AND NOT EXISTS(SELECT 1 FROM scc."VehicleDocumentExpiry" n WHERE n."supersedesId"=e.id AND n.status='ACTIVE') AND (CASE WHEN due_filter='OVERDUE' THEN e."expiresOn"<today ELSE e."expiresOn" BETWEEN today AND today+30 END)))
   OR (due_filter='UNKNOWN' AND EXISTS(SELECT 1 FROM unnest(ARRAY['ROAD_TAX','COMPULSORY_INSURANCE','VOLUNTARY_INSURANCE','INSPECTION']) dt WHERE (due_type='ALL' OR dt=due_type) AND NOT EXISTS(SELECT 1 FROM scc."VehicleDocumentExpiry" e WHERE e."vehicleId"=v.id AND e."periodId"=op.id AND e.status='ACTIVE' AND e.type::text=dt AND e."expiresOn" IS NOT NULL AND NOT EXISTS(SELECT 1 FROM scc."VehicleDocumentExpiry" n WHERE n."supersedesId"=e.id AND n.status='ACTIVE'))))
  )))
- ORDER BY l.id LIMIT 100 FOR SHARE OF l,v,op,og,ou,om
+ ORDER BY l.id LIMIT 100 FOR SHARE OF l,v,op,og,ou
  ) q;
  RETURN jsonb_build_object('status','ready','links',records_out,'next',CASE WHEN jsonb_array_length(records_out)=100 THEN next_id END);
 END $fn$;
@@ -980,15 +994,14 @@ BEGIN
  PERFORM 1 FROM scc."FleetOrganization" f JOIN scc."Vehicle" cv ON cv."garageId"=f."garageId" WHERE cv.id=p_vehicle FOR UPDATE OF f;
  RETURN QUERY SELECT v."garageId",op.id,op."startedAt",sl.id,sp.name
  FROM scc."Vehicle" v JOIN scc."VehicleOwnershipPeriod" op ON op."vehicleId"=v.id AND op."garageId"=v."garageId" AND op."endedAt" IS NULL
- JOIN scc."Garage" og ON og.id=v."garageId" AND (og.kind='PERSONAL' OR (og.kind='ORGANIZATION' AND scc.a17_has_company_owner(og.id,og."createdById")))
- JOIN scc."GarageMembership" om ON om."garageId"=og.id AND om."userId"=og."createdById" AND om.role='OWNER' AND om.status='ACTIVE' AND om."revokedAt" IS NULL
+ JOIN scc."Garage" og ON og.id=v."garageId" AND scc.a17_vehicle_owner_admission(og.id,og."createdById")
  JOIN scc."AppUser" ou ON ou.id=og."createdById" AND ou.status='ACTIVE' AND ou."authSubject" IS NOT NULL
  JOIN scc."ProviderVehicleLink" l ON l.id=p_link AND l."vehicleId"=v.id AND l."periodId"=op.id AND l.status='ACTIVE' AND l."revokedAt" IS NULL AND p_category=ANY(l."writeCategories") AND p_category=ANY(l."readCategories")
  JOIN scc."ServiceProvider" sp ON sp.id=l."providerId" AND sp.status<>'RETIRED' AND sp."verificationStatus"<>'REJECTED'
  JOIN scc."Garage" pg ON pg.id=sp."organizationGarageId" AND pg.kind='ORGANIZATION' AND pg."createdById"=p_user
  JOIN scc."GarageMembership" pm ON pm."garageId"=pg.id AND pm."userId"=p_user AND pm.role='OWNER' AND pm.status='ACTIVE' AND pm."revokedAt" IS NULL
  JOIN LATERAL (SELECT s.id FROM scc."ServiceLocation" s WHERE s."providerId"=sp.id AND s.status<>'RETIRED' ORDER BY s.id LIMIT 1) sl ON true
- WHERE v.id=p_vehicle AND v.status='ACTIVE' FOR UPDATE OF v FOR SHARE OF op,l,om,ou,og,sp,pg,pm;
+ WHERE v.id=p_vehicle AND v.status='ACTIVE' FOR UPDATE OF v FOR SHARE OF op,l,ou,og,sp,pg,pm;
 END $scope$;
 REVOKE ALL ON FUNCTION scc.a16_maintenance_core(uuid,uuid,uuid,jsonb,uuid),scc.a16_write_scope(uuid,uuid,uuid,scc."ProviderReadCategory") FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 

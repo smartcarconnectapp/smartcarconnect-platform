@@ -97,3 +97,20 @@ export async function recognizeOdometer(canvas:HTMLCanvasElement,signal:AbortSig
   if(worker)void worker.terminate().catch(()=>{});
  }
 }
+
+// Thai/English document capture: same-origin versioned assets, no persistent OCR cache.
+export const DOCUMENT_OCR_ENGINE='Tesseract.js 6.0.1 / core 6.1.2 / tha+eng best_int 1.0.0';
+export async function recognizeDocument(canvas:HTMLCanvasElement,signal:AbortSignal,progress:(value:number)=>void):Promise<{text:string;confidence:number|null;elapsedMs:number}>{
+ const started=performance.now(),{createWorker,PSM}=await import('tesseract.js');signal.throwIfAborted();
+ let worker:Awaited<ReturnType<typeof createWorker>>|undefined,stopped=false,timer:number|undefined,abort=()=>{};
+ const boundary=new Promise<never>((_,reject)=>{abort=()=>reject(Error('ยกเลิกการอ่านเอกสาร'));signal.addEventListener('abort',abort,{once:true});timer=window.setTimeout(()=>reject(Error('อ่านเอกสารนานเกินไป กรุณากรอกเอง')),45_000);});
+ try{
+  const path=new URL('/ocr/v1/',location.origin).href;
+  const initialization=createWorker(['tha','eng'],1,{workerPath:path+'worker.min.js',corePath:path+'core',langPath:path+'lang',workerBlobURL:false,cacheMethod:'none',logger:m=>{if(!stopped&&Number.isFinite(m.progress))progress(Math.round(m.progress*100));}});
+  void initialization.then(w=>{if(stopped)void w.terminate().catch(()=>{});else worker=w;},()=>{});
+  const w=await Promise.race([initialization,boundary]);worker=w;signal.throwIfAborted();
+  await Promise.race([w.setParameters({tessedit_pageseg_mode:PSM.AUTO}),boundary]);
+  const {data}=await Promise.race([w.recognize(canvas),boundary]);
+  return {text:data.text.slice(0,12000),confidence:Number.isFinite(data.confidence)&&data.confidence>=0&&data.confidence<=100?data.confidence:null,elapsedMs:Math.round(performance.now()-started)};
+ }finally{stopped=true;window.clearTimeout(timer);signal.removeEventListener('abort',abort);if(worker)void worker.terminate().catch(()=>{});}
+}

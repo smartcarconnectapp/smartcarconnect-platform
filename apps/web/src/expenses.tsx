@@ -1,3 +1,4 @@
+import {DocumentReview} from './document-review';
 import {useEffect,useRef,useState} from 'react';
 import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
@@ -71,6 +72,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
   {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{notice&&<p role="status" className="text-sm text-action-ink">{notice}</p>}
   {!readOnly&&!draft&&<Button className="w-full" disabled={!data||busy} onClick={begin}>+ บันทึกค่าใช้จ่าย</Button>}
   {draft&&<form onSubmit={save} className="space-y-3">
+   {!shared&&!readOnly&&<DocumentReview key={draft.id+':'+access.accountId+':'+vehicleId} fields={['amount']} disabled={busy||!!pending.current} onApply={v=>{if(v.amount)edit('amount',v.amount);}}/>}
    <label className="block">หมวดค่าใช้จ่าย<select className={control} value={draft.category} required disabled={busy||!!pending.current} onChange={e=>edit('category',e.target.value)}>{data?.categories.map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
    <label className="block">ยอดค่าใช้จ่าย (บาท)<input className={control} inputMode="decimal" required value={draft.amount} maxLength={19} disabled={busy||!!pending.current} onChange={e=>edit('amount',e.target.value)}/></label>
    <details><summary className="text-action-ink">รายละเอียดเพิ่มเติม</summary><label className="block mt-3">วันเวลา (ประเทศไทย)<input type="datetime-local" className={control} value={draft.when} disabled={busy||!!pending.current} onChange={e=>edit('when',e.target.value)}/></label><label className="block mt-3">หมายเหตุ<input className={control} value={draft.note} maxLength={240} disabled={busy||!!pending.current} onChange={e=>edit('note',e.target.value)}/></label></details>

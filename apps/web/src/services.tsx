@@ -1,3 +1,4 @@
+import {DocumentReview} from './document-review';
 import {useEffect,useRef,useState} from 'react';
 import {Wrench,Plus} from 'lucide-react';
 import {useNavigationGuard} from './navigation';
@@ -57,6 +58,7 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
   {!readOnly&&!draft&&<Button className="w-full" disabled={!data||busy} onClick={begin}><Plus size={18}/> บันทึกงานซ่อมบำรุง</Button>}
   {draft&&<form className="space-y-3" onSubmit={save}>
    <fieldset disabled={disabled} className="space-y-3">
+    {!shared&&!readOnly&&!draft.noPayment&&!draft.payments.length&&<DocumentReview key={draft.id+':'+access.accountId+':'+vehicleId} fields={['amount']} disabled={disabled} onApply={v=>{if(v.amount)update({amount:v.amount});}}/>}
     <label className="block">งานที่ทำ<input className={control} required maxLength={240} placeholder="เช่น เปลี่ยนน้ำมันเครื่อง" value={draft.work} onChange={e=>update({work:e.target.value})}/></label>
     <label className="block">วันเวลาที่ทำ (ประเทศไทย)<input type="datetime-local" className={control} required value={draft.when} onChange={e=>update({when:e.target.value})}/></label>
     <label className="block">ยอดจ่ายใหม่ (บาท)<input className={control} inputMode="decimal" value={draft.amount} onChange={e=>update({amount:e.target.value})}/></label>

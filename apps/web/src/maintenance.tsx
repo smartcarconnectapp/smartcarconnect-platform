@@ -1,3 +1,4 @@
+import {DocumentReview} from './document-review';
 import {useEffect,useRef,useState} from 'react';
 import {CalendarCheck} from 'lucide-react';
 import {useNavigationGuard} from './navigation';
@@ -59,6 +60,7 @@ export function MaintenancePanel({access,vehicleId,vehicleName,refreshRevision,o
  {draft&&<form className="space-y-3" onSubmit={save}><fieldset disabled={busy||!!pending.current} className="space-y-3">
  <label className="block">ประเภท<select aria-label="ประเภท" className={control} disabled={!!draft.supersedesId} value={draft.type} onChange={e=>update({type:e.target.value,eventDate:'',taxYear:'',outcome:'UNKNOWN',plan:'',provider:'',amount:'',paidOn:'',existingExpenseId:'',insuredAmount:'',deductible:'',coverageNotes:''})}>{Object.entries(types).filter(([k])=>allowed(k)).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
  {draft.supersedesId&&<p className="text-sm">บันทึกการต่ออายุจากรายการที่เลือก ไม่เปลี่ยนข้อมูลเดิม</p>}
+ <DocumentReview key={draft.requestId+':'+access.accountId+':'+vehicleId+':'+draft.type+':'+draft.existingExpenseId} fields={draft.type==='OTHER'||draft.existingExpenseId?['expiresOn','effectiveFrom']:['expiresOn','effectiveFrom','paidOn','amount']} disabled={busy||!!pending.current} onApply={v=>update({...v})}/>
  <label className="block">วันหมดอายุ<input type="date" className={control} value={draft.expiresOn} onChange={e=>update({expiresOn:e.target.value})}/></label>
  <label className="block">วันเริ่มมีผล<input type="date" className={control} value={draft.effectiveFrom} onChange={e=>update({effectiveFrom:e.target.value})}/></label>
  {(draft.type==='ROAD_TAX'||draft.type==='INSPECTION')&&<label className="block">{draft.type==='ROAD_TAX'?'วันที่เสียภาษี':'วันที่ตรวจสภาพ'}<input type="date" className={control} value={draft.eventDate} onChange={e=>update({eventDate:e.target.value})}/></label>}

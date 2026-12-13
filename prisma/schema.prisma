@@ -223,6 +223,8 @@ model AppUser {
   fleetMembershipViaGrantedBy FleetMembership[] @relation("FleetMembership_grantedById")
   fleetDriverAssignmentViaUser FleetDriverAssignment[] @relation("FleetDriverAssignment_userId")
   fleetDriverAssignmentViaAssignedBy FleetDriverAssignment[] @relation("FleetDriverAssignment_assignedById")
+  providerIntakesIssued ProviderVehicleIntake[] @relation("ProviderIntake_creator")
+  providerIntakesInvited ProviderVehicleIntake[] @relation("ProviderIntake_recipient")
   @@schema("scc")
 }
 // D01
@@ -892,6 +894,7 @@ model ServiceProvider {
   serviceLocationViaProvider ServiceLocation[] @relation("ServiceLocation_providerId")
   vehicleLinks ProviderVehicleLink[] @relation("ProviderVehicleLink_providerId")
   catalogReviewViaServiceProvider CatalogReview[] @relation("CatalogReview_serviceProviderId")
+  vehicleIntakes ProviderVehicleIntake[] @relation("ProviderIntake_provider")
   @@schema("scc")
 }
 // D14
@@ -1157,6 +1160,8 @@ model VehicleDocumentExpiry {
   insuranceQuoteRequestViaRenewalExpiry InsuranceQuoteRequest[] @relation("InsuranceQuoteRequest_renewalExpiryId")
   careOpportunityViaExpiry CareOpportunity[] @relation("CareOpportunity_expiryId")
   careOutcomeViaRenewalExpiry CareOutcome[] @relation("CareOutcome_renewalExpiryId")
+  providerLinkId String? @db.Uuid
+  providerLink ProviderVehicleLink? @relation("ProviderLink_expiries", fields: [providerLinkId], references: [id], onDelete: Restrict)
   @@schema("scc")
 }
 // D08
@@ -2975,6 +2980,8 @@ model ProviderVehicleLink {
   status MembershipStatus @default(PENDING)
   readCategories ProviderReadCategory[] @default([BASIC, ODOMETER, SERVICE, FUEL, COMPLIANCE])
   customRead Boolean @default(false)
+  writeCategories ProviderReadCategory[] @default([])
+  customerGroup String?
   ownerApprovedAt DateTime? @db.Timestamptz(3)
   providerAcceptedAt DateTime? @db.Timestamptz(3)
   expiresAt DateTime @db.Timestamptz(3)
@@ -2988,5 +2995,43 @@ model ProviderVehicleLink {
   // Native partial uniqueness fences pending and active links; revoked links retain provenance.
   @@index([providerId, status, vehicleId])
   @@index([vehicleId, periodId, status])
+  intake ProviderVehicleIntake? @relation("ProviderIntake_link")
+  expiryRecords VehicleDocumentExpiry[] @relation("ProviderLink_expiries")
+  @@schema("scc")
+}
+
+enum ProviderIntakeState {
+  DRAFT
+  INVITED
+  CLAIMED
+  CANCELLED
+  @@schema("scc")
+}
+
+// Provisional proposal, not a Vehicle or a legal ownership period.
+model ProviderVehicleIntake {
+  id String @id @default(uuid()) @db.Uuid
+  providerId String @db.Uuid
+  createdById String @db.Uuid
+  recipientId String? @db.Uuid
+  state ProviderIntakeState @default(DRAFT)
+  make String?
+  model String?
+  modelYear Int?
+  customerGroup String?
+  insuranceExpiresOn DateTime? @db.Date
+  compulsoryExpiresOn DateTime? @db.Date
+  taxExpiresOn DateTime? @db.Date
+  expiresAt DateTime? @db.Timestamptz(3)
+  linkId String? @unique @db.Uuid
+  claimedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  provider ServiceProvider @relation("ProviderIntake_provider", fields: [providerId], references: [id], onDelete: Restrict)
+  creator AppUser @relation("ProviderIntake_creator", fields: [createdById], references: [id], onDelete: Restrict)
+  recipient AppUser? @relation("ProviderIntake_recipient", fields: [recipientId], references: [id], onDelete: Restrict)
+  link ProviderVehicleLink? @relation("ProviderIntake_link", fields: [linkId], references: [id], onDelete: Restrict)
+  @@index([providerId, state, id])
+  @@index([recipientId, state, expiresAt])
   @@schema("scc")
 }

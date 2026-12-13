@@ -1,0 +1,87 @@
+
+import {useEffect,useRef,useState} from 'react';
+import type {GarageAccess} from './identity';
+import {Button} from './components/ui/button';
+import {useNavigationGuard} from './navigation';
+const field='w-full min-w-0 rounded-xl border border-border bg-surface px-3 py-3 text-sm';
+const roles:Record<string,string>={OWNER:'เจ้าของบริษัท',FLEET_MANAGER:'ผู้จัดการรถ',FINANCE:'ฝ่ายบัญชี',DRIVER:'พนักงานขับรถ'};
+const states:Record<string,string>={ACTIVE:'ใช้งาน',PENDING:'รอตอบรับ',REVOKED:'ยกเลิกสิทธิ์',EXPIRED:'หมดอายุ'};
+type Workspace={id:string;name:string;role:string;state:string;invitationId?:string;expiresAt?:string};
+type Car={id:string;periodId:string;nickname?:string;make?:string;model?:string};
+type Member={id:string;name?:string;accountCode:string;role:string;state:string};
+type Assignment={id:string;membershipId:string;vehicleId:string;startsAt:string;endsAt?:string;revokedAt?:string};
+type Garage={id:string;name:string};
+type Reply={status:string;workspaces?:Workspace[];eligibleGarages?:Garage[];accountCode?:string;vehicles?:Car[];items?:Member[]|Assignment[];next?:string|null;role?:string};
+const carLabel=(v:Car)=>v.nickname||[v.make,v.model].filter(Boolean).join(' ')||'รถบริษัท';
+const memberLabel=(m:Member)=>m.name||'สมาชิก '+m.accountCode.slice(-8);
+const activeAssignment=(a:Assignment)=>!a.revokedAt&&(!a.endsAt||Date.parse(a.endsAt)>Date.now());
+function useFleet(access:GarageAccess){
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ const locked=useRef(false),alive=useRef(true),abort=useRef<AbortController|null>(null);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;abort.current?.abort();};},[access.token]);
+ useNavigationGuard(busy);
+ async function request(payload:Record<string,unknown>):Promise<Reply|null>{
+  if(locked.current)return null;locked.current=true;setBusy(true);setError('');
+  const ctrl=new AbortController();abort.current=ctrl;
+  try{const r=await fetch('/api/fleet/workspace',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store',signal:ctrl.signal});
+   if(!r.ok)throw Error(r.status===403?'ไม่มีสิทธิ์ในบริษัทนี้':r.status===409?'รายการเปลี่ยนแปลงหรือมีอยู่แล้ว กรุณาตรวจสอบล่าสุด':r.status===400?'ตรวจสอบข้อมูลที่กรอก':'ยังไม่สามารถยืนยันผลได้ กรุณาตรวจสอบล่าสุด');
+   const j=await r.json() as Reply;if(j.status!=='ready')throw Error('ข้อมูลไม่พร้อม');return alive.current&&!ctrl.signal.aborted?j:null;
+  }catch(e){if(alive.current&&!ctrl.signal.aborted)setError(e instanceof Error?e.message:'ไม่สามารถโหลดได้');return null;}finally{locked.current=false;if(alive.current)setBusy(false);}
+ }
+ return {request,busy,error};
+}
+export function FleetWorkspace({access}:{access:GarageAccess}){
+ const {request,busy,error}=useFleet(access);
+ const [workspaces,setWorkspaces]=useState<Workspace[]>([]),[eligible,setEligible]=useState<Garage[]>([]),[account,setAccount]=useState(''),[selected,setSelected]=useState(''),[ready,setReady]=useState(false),[name,setName]=useState(''),[reuse,setReuse]=useState('');
+ const createId=useRef(crypto.randomUUID());
+ async function load(){setReady(false);setWorkspaces([]);setEligible([]);const r=await request({action:'workspaces'});if(!r||!Array.isArray(r.workspaces)){setSelected('');return;}setWorkspaces(r.workspaces);setEligible(r.eligibleGarages??[]);setAccount(r.accountCode??'');setSelected(x=>r.workspaces!.some(w=>w.id===x&&w.state==='ACTIVE')?x:r.workspaces!.filter(w=>w.state==='ACTIVE').length===1?r.workspaces!.find(w=>w.state==='ACTIVE')!.id:'');setReady(true);}
+ useEffect(()=>{void load();},[access.token]);
+ async function create(){const r=await request({action:'register',organizationId:createId.current,name:name.trim(),existingGarageId:reuse||null});if(r){setName('');setReuse('');createId.current=crypto.randomUUID();await load();}}
+ async function respond(w:Workspace,action:'accept'|'decline'){if(action==='decline'&&!window.confirm('ปฏิเสธคำเชิญนี้?'))return;const r=await request({action,organizationId:w.id,invitationId:w.invitationId});if(r)await load();}
+ const current=workspaces.find(w=>w.id===selected&&w.state==='ACTIVE');
+ return <section aria-label="รถบริษัท" className="space-y-4 rounded-2xl border border-border bg-surface p-4">
+  <h2 className="text-lg font-bold">รถบริษัท</h2><p className="text-sm text-muted-foreground">แยกรถบริษัทจากรถส่วนตัว ใช้บัญชีเดิมได้ทุกบทบาท</p>
+  <Button type="button" disabled={busy} onClick={()=>void load()}>ตรวจสอบบริษัทและคำเชิญ</Button>{error&&<p role="alert">{error}</p>}
+  {ready&&<><details><summary className="text-sm">รหัสบัญชีสำหรับรับคำเชิญ</summary><p className="break-all select-all text-xs">{account}</p><p className="text-xs">ต้องตอบรับคำเชิญด้วยตนเองก่อนจึงจะมีสิทธิ์</p></details>
+  {workspaces.filter(w=>w.state==='PENDING').map(w=><article key={w.id} className="space-y-2 rounded-xl bg-accent p-3"><p className="font-medium">คำเชิญจาก {w.name}</p><p className="text-sm">{roles[w.role]??w.role}</p><Button disabled={busy} onClick={()=>void respond(w,'accept')}>ตอบรับคำเชิญบริษัท</Button> <Button disabled={busy} onClick={()=>void respond(w,'decline')}>ปฏิเสธคำเชิญ</Button></article>)}
+  {workspaces.filter(w=>w.state==='ACTIVE').length>0&&<label className="block text-sm">เลือกบริษัท<select className={field} value={selected} disabled={busy} onChange={e=>setSelected(e.target.value)}><option value="">เลือกพื้นที่ทำงาน</option>{workspaces.filter(w=>w.state==='ACTIVE').map(w=><option key={w.id} value={w.id}>{w.name} · {roles[w.role]}</option>)}</select></label>}
+  {current&&<Company key={access.accountId+':'+current.id+':'+current.role+':'+access.token} access={access} workspace={current} onInvalid={()=>{setSelected('');void load();}}/>}
+  <details><summary className="font-medium">สร้างพื้นที่รถบริษัท</summary><form className="space-y-2 py-2" onSubmit={e=>{e.preventDefault();void create();}}>
+   {eligible.length>0&&<label className="block text-sm">ใช้ธุรกิจที่มีอยู่หรือสร้างใหม่<select className={field} value={reuse} onChange={e=>{setReuse(e.target.value);setName(eligible.find(g=>g.id===e.target.value)?.name??'');createId.current=crypto.randomUUID();}}><option value="">สร้างบริษัทใหม่</option>{eligible.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</select></label>}
+   <label className="block text-sm">ชื่อบริษัท<input className={field} value={name} required maxLength={120} onChange={e=>{setName(e.target.value);createId.current=crypto.randomUUID();}}/></label><Button type="submit" disabled={busy||!name.trim()}>สร้างพื้นที่บริษัท</Button>
+  </form></details></>}
+ </section>;
+}
+function Company({access,workspace,onInvalid}:{access:GarageAccess;workspace:Workspace;onInvalid:()=>void}){
+ const {request,busy,error}=useFleet(access);
+ const [cars,setCars]=useState<Car[]>([]),[members,setMembers]=useState<Member[]>([]),[assignments,setAssignments]=useState<Assignment[]>([]),[ready,setReady]=useState(false);
+ const [nextCars,setNextCars]=useState<string|null>(null),[nextMembers,setNextMembers]=useState<string|null>(null),[nextAssignments,setNextAssignments]=useState<string|null>(null);
+ const [tab,setTab]=useState<'cars'|'people'|'assign'>('cars'),[carForm,setCarForm]=useState({make:'',model:'',nickname:''}),[target,setTarget]=useState(''),[role,setRole]=useState('DRIVER'),[driver,setDriver]=useState(''),[car,setCar]=useState('');
+ const vehicleKey=useRef(crypto.randomUUID()),inviteKey=useRef(crypto.randomUUID()),assignmentKey=useRef(crypto.randomUUID());
+ const canManage=workspace.role==='OWNER'||workspace.role==='FLEET_MANAGER';
+ const alive=useRef(true);useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+ async function get(action:string,after?:string){return request({action,organizationId:workspace.id,after:after??null});}
+ async function load(){
+  setReady(false);setCars([]);setMembers([]);setAssignments([]);setNextCars(null);setNextMembers(null);setNextAssignments(null);
+  const v=await get('vehicles');if(!v||!alive.current||!Array.isArray(v.vehicles))return;
+  if(v.role!==workspace.role){onInvalid();return;}setCars(v.vehicles);setNextCars(v.next??null);
+  if(canManage){const m=await get('members');if(!m||!alive.current||!Array.isArray(m.items))return;setMembers(m.items as Member[]);setNextMembers(m.next??null);
+   const a=await get('assignments');if(!a||!alive.current||!Array.isArray(a.items))return;setAssignments(a.items as Assignment[]);setNextAssignments(a.next??null);}
+  setReady(true);
+ }
+ useEffect(()=>{void load();},[access.token,workspace.id]);
+ async function more(action:'vehicles'|'members'|'assignments',after:string){const r=await get(action,after);if(!r)return;if(action==='vehicles'&&Array.isArray(r.vehicles)){setCars(x=>[...x,...r.vehicles!]);setNextCars(r.next??null);}else if(action==='members'&&Array.isArray(r.items)){setMembers(x=>[...x,...r.items as Member[]]);setNextMembers(r.next??null);}else if(action==='assignments'&&Array.isArray(r.items)){setAssignments(x=>[...x,...r.items as Assignment[]]);setNextAssignments(r.next??null);}}
+ async function mutate(payload:Record<string,unknown>,done?:()=>void){const r=await request({organizationId:workspace.id,...payload});if(r){done?.();await load();}}
+ const drivers=members.filter(m=>m.role==='DRIVER'&&m.state==='ACTIVE');
+ return <div aria-label="พื้นที่บริษัท" className="space-y-3 rounded-xl border border-border p-3">
+  <h3 className="break-words text-base font-semibold">{workspace.name}</h3><p className="text-xs">{roles[workspace.role]}</p><Button disabled={busy} onClick={()=>void load()}>โหลดข้อมูลบริษัทล่าสุด</Button>{error&&<p role="alert">{error}</p>}{!ready&&!error&&<p role="status">กำลังตรวจสอบข้อมูลและสิทธิ์</p>}
+  {ready&&<>{canManage&&<nav aria-label="เมนูบริษัท" className="grid grid-cols-3 gap-2">{([['cars','รถ'],['people','สมาชิก'],['assign','มอบหมายรถ']] as const).map(([k,label])=><Button key={k} aria-pressed={tab===k} className={tab===k?'':'bg-surface text-action-ink ring-1 ring-border'} disabled={busy} onClick={()=>setTab(k)}>{label}</Button>)}</nav>}
+  {tab==='cars'&&<div className="space-y-2"><h4 className="font-medium">{workspace.role==='DRIVER'?'รถที่ได้รับมอบหมาย':'รถในบริษัท'}</h4>{!cars.length&&<p className="text-sm">ยังไม่มีรถในรายการ</p>}{cars.map(v=><article key={v.id} className="rounded-xl bg-accent p-3"><p className="break-words font-medium">{carLabel(v)}</p>{v.nickname&&<p className="text-sm">{[v.make,v.model].filter(Boolean).join(' ')}</p>}</article>)}{nextCars&&<Button disabled={busy} onClick={()=>void more('vehicles',nextCars)}>โหลดรถเพิ่มเติม</Button>}
+  {canManage&&<details><summary>เพิ่มรถบริษัท</summary><form className="space-y-2 py-2" onSubmit={e=>{e.preventDefault();void mutate({action:'addVehicle',vehicleId:vehicleKey.current,...carForm},()=>{setCarForm({make:'',model:'',nickname:''});vehicleKey.current=crypto.randomUUID();});}}>{([['make','ยี่ห้อรถบริษัท'],['model','รุ่นรถบริษัท'],['nickname','ชื่อเรียกรถบริษัท']] as const).map(([k,label])=><label className="block text-sm" key={k}>{label}<input className={field} value={carForm[k]} maxLength={120} onChange={e=>{setCarForm(x=>({...x,[k]:e.target.value}));vehicleKey.current=crypto.randomUUID();}}/></label>)}<Button type="submit" disabled={busy||!(carForm.make.trim()||carForm.model.trim())}>บันทึกรถบริษัท</Button></form></details>}</div>}
+  {canManage&&tab==='people'&&<div className="space-y-2"><h4 className="font-medium">สมาชิกบริษัท</h4>{members.map(m=><article key={m.id} className="space-y-2 rounded-xl bg-accent p-3"><p className="break-words font-medium">{memberLabel(m)}</p><p className="text-sm">{roles[m.role]} · {states[m.state]??m.state}</p>{m.role!=='OWNER'&&['ACTIVE','PENDING','EXPIRED'].includes(m.state)&&<Button disabled={busy} onClick={()=>{if(window.confirm('ยกเลิกสิทธิ์สมาชิกและการมอบหมายรถ? ประวัติเดิมจะยังอยู่'))void mutate({action:'revoke',membershipId:m.id});}}>ยกเลิกสิทธิ์สมาชิก</Button>}</article>)}{nextMembers&&<Button disabled={busy} onClick={()=>void more('members',nextMembers)}>โหลดสมาชิกเพิ่มเติม</Button>}
+  <form className="space-y-2" onSubmit={e=>{e.preventDefault();void mutate({action:'invite',recipientCode:target.trim(),invitationId:inviteKey.current,role},()=>{setTarget('');inviteKey.current=crypto.randomUUID();});}}><label className="block text-sm">รหัสบัญชีสมาชิก<input className={field} value={target} maxLength={36} required onChange={e=>{setTarget(e.target.value);inviteKey.current=crypto.randomUUID();}}/></label><label className="block text-sm">บทบาทสมาชิก<select className={field} value={role} onChange={e=>{setRole(e.target.value);inviteKey.current=crypto.randomUUID();}}><option value="DRIVER">พนักงานขับรถ</option>{workspace.role==='OWNER'&&<><option value="FLEET_MANAGER">ผู้จัดการรถ</option><option value="FINANCE">ฝ่ายบัญชี</option></>}</select></label><Button type="submit" disabled={busy||!target.trim()}>ส่งคำเชิญสมาชิก</Button></form></div>}
+  {canManage&&tab==='assign'&&<div className="space-y-2"><h4 className="font-medium">มอบหมายรถให้พนักงาน</h4><form className="space-y-2" onSubmit={e=>{e.preventDefault();void mutate({action:'assign',membershipId:driver,vehicleId:car,assignmentId:assignmentKey.current},()=>{setDriver('');setCar('');assignmentKey.current=crypto.randomUUID();});}}><label className="block text-sm">เลือกพนักงานขับรถ<select className={field} value={driver} onChange={e=>{setDriver(e.target.value);assignmentKey.current=crypto.randomUUID();}}><option value="">เลือกพนักงานที่ตอบรับแล้ว</option>{drivers.map(d=><option key={d.id} value={d.id}>{memberLabel(d)}</option>)}</select></label><label className="block text-sm">เลือกรถบริษัท<select className={field} value={car} onChange={e=>{setCar(e.target.value);assignmentKey.current=crypto.randomUUID();}}><option value="">เลือกรถ</option>{cars.map(v=><option key={v.id} value={v.id}>{carLabel(v)}</option>)}</select></label><Button type="submit" disabled={busy||!driver||!car}>ยืนยันมอบหมายรถ</Button></form>
+  {nextCars&&<Button disabled={busy} onClick={()=>void more('vehicles',nextCars)}>โหลดรถเพิ่มเติม</Button>}{nextMembers&&<Button disabled={busy} onClick={()=>void more('members',nextMembers)}>โหลดสมาชิกเพิ่มเติม</Button>}
+  {assignments.map(a=>{const v=cars.find(x=>x.id===a.vehicleId),m=members.find(x=>x.id===a.membershipId);return <article key={a.id} className="space-y-2 rounded-xl bg-accent p-3"><p className="break-words">{v?carLabel(v):'รถบริษัท '+a.vehicleId.slice(-8)}</p><p className="text-sm">{m?memberLabel(m):'สมาชิก '+a.membershipId.slice(-8)} · {activeAssignment(a)?'ได้รับมอบหมาย':'สิ้นสุดแล้ว'}</p>{activeAssignment(a)&&<Button disabled={busy} onClick={()=>{if(window.confirm('สิ้นสุดการมอบหมายรถนี้?'))void mutate({action:'endAssignment',assignmentId:a.id});}}>ยกเลิกมอบหมายรถ</Button>}</article>;})}{nextAssignments&&<Button disabled={busy} onClick={()=>void more('assignments',nextAssignments)}>โหลดการมอบหมายเพิ่มเติม</Button>}</div>}</>}
+ </div>;
+}

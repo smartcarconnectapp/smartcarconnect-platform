@@ -128,4 +128,30 @@ try{
  assert.equal((await record('/api/services/list',{action:'list'},'003',200,intakeId)).entries.length,2);
  console.log('PASS A16 isolated HTTP/PG pre-claim service, concurrent claim/write retries, scoped read and revocation');
 
+ // A17 real HTTP/PG: role-scoped company workspace and explicit invitation.
+ const org='20000000-0000-4000-8000-000000000171',fleetCar='30000000-0000-4000-8000-000000000171',fleetInvite='40000000-0000-4000-8000-000000000171',assignment='50000000-0000-4000-8000-000000000171';
+ const fleet=(action,body={},actor='004',status=200)=>call('/api/fleet/workspace',{action,organizationId:org,...body},actor,status);
+ await call('/api/fleet/workspace',{action:'workspaces'},null,401);
+ await fleet('register',{name:'A17 isolated company'});
+ await fleet('register',{name:'A17 isolated company'});
+ await fleet('addVehicle',{vehicleId:fleetCar,make:'Fixture',model:'Fleet'});
+ await fleet('vehicles',{},'003',403);
+ const inv=await fleet('invite',{recipientCode:ownerAccount,invitationId:fleetInvite,role:'DRIVER'});
+ const mid=inv.id;
+ assert.ok(mid);
+ await fleet('vehicles',{},'003',403);
+ await fleet('accept',{invitationId:fleetInvite},'004',403);
+ const accepted=await Promise.all(Array.from({length:4},()=>fleet('accept',{invitationId:fleetInvite},'003')));
+ assert.ok(accepted.every(x=>x.status==='ready'));
+ assert.equal((await fleet('vehicles',{},'003')).vehicles.length,0);
+ await fleet('assign',{membershipId:mid,vehicleId:fleetCar,assignmentId:assignment},'003',403);
+ await Promise.all(Array.from({length:4},()=>fleet('assign',{membershipId:mid,vehicleId:fleetCar,assignmentId:assignment})));
+ assert.equal((await fleet('vehicles',{},'003')).vehicles.length,1);
+ await fleet('members',{},'003',403);
+ await record('/api/expenses/list',{action:'list',period:'2025-04',scope:'vehicle'},'003',403,fleetCar);
+ await fleet('revoke',{membershipId:mid});
+ await fleet('vehicles',{},'003',403);
+ assert.equal((await fleet('assignments')).items.filter(x=>x.id===assignment&&x.revokedAt).length,1);
+ console.log('PASS A17 isolated HTTP/PG company enrollment, concurrent invitation/assignment replay, driver scope and revoke');
+
 }finally{await new Promise(resolve=>api.close(resolve));await db.close();}

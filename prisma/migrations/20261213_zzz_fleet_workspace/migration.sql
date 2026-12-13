@@ -7,7 +7,7 @@ CREATE FUNCTION scc.a17_fleet(p_subject uuid,p_session uuid,p jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fleet$
 DECLARE
  u uuid; org uuid; g uuid; vid uuid; pid uuid; target uuid; invite uuid; aid uuid; after_id uuid; mid uuid; role_now scc."FleetRole"; target_role scc."FleetRole"; m scc."FleetMembership"%ROWTYPE; a scc."FleetDriverAssignment"%ROWTYPE;
- act text; n text; mk text; md text; t timestamptz; items jsonb; next_id uuid; chosen uuid; result_id uuid; allowed text[];
+ act text; n text; mk text; md text; t timestamptz; items jsonb; eligible jsonb; next_id uuid; chosen uuid; result_id uuid; allowed text[];
  pat constant text:='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 BEGIN
  IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied'); END IF;
@@ -21,7 +21,8 @@ BEGIN
  IF act='workspaces' THEN
   SELECT coalesce(jsonb_agg(jsonb_build_object('id',f.id,'name',f."displayName",'role',fm.role,'state',fm.status,'invitationId',CASE WHEN fm.status='PENDING' THEN fm."invitationId" END,'expiresAt',fm."invitationExpiresAt") ORDER BY f."displayName",f.id),'[]'::jsonb) INTO items
   FROM scc."FleetMembership" fm JOIN scc."FleetOrganization" f ON f."garageId"=fm."garageId" AND f.status='ACTIVE' WHERE fm."userId"=u AND (fm.status='ACTIVE' OR (fm.status='PENDING' AND fm."invitationExpiresAt">t));
-  RETURN jsonb_build_object('status','ready','accountCode',u,'workspaces',items);
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id',ga.id,'name',ga.name) ORDER BY ga.name,ga.id),'[]'::jsonb) INTO eligible FROM scc."Garage" ga JOIN scc."GarageMembership" gm ON gm."garageId"=ga.id AND gm."userId"=u AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL WHERE ga.kind='ORGANIZATION' AND ga."createdById"=u AND NOT EXISTS(SELECT 1 FROM scc."FleetOrganization" f WHERE f."garageId"=ga.id);
+  RETURN jsonb_build_object('status','ready','accountCode',u,'workspaces',items,'eligibleGarages',eligible);
  END IF;
  IF coalesce(p->>'organizationId','')!~*pat THEN RETURN jsonb_build_object('status','invalid'); END IF;
  org:=(p->>'organizationId')::uuid;
@@ -74,7 +75,7 @@ BEGIN
    after_id:=(p->>'after')::uuid;
    IF act='members' THEN
     SELECT coalesce(jsonb_agg(x.payload ORDER BY x.id),'[]'::jsonb),(array_agg(x.id ORDER BY x.id DESC))[1] INTO items,next_id FROM (
-     SELECT fm.id,jsonb_build_object('id',fm.id,'role',fm.role,'state',CASE WHEN fm.status='PENDING' AND fm."invitationExpiresAt"<=t THEN 'EXPIRED' ELSE fm.status::text END,'accountCode',fm."userId") payload FROM scc."FleetMembership" fm WHERE fm."garageId"=g AND (role_now='OWNER' OR fm.role='DRIVER') AND (after_id IS NULL OR fm.id>after_id) ORDER BY fm.id LIMIT 100) x;
+     SELECT fm.id,jsonb_build_object('id',fm.id,'role',fm.role,'state',CASE WHEN fm.status='PENDING' AND fm."invitationExpiresAt"<=t THEN 'EXPIRED' ELSE fm.status::text END,'accountCode',fm."userId",'name',au."displayName") payload FROM scc."FleetMembership" fm JOIN scc."AppUser" au ON au.id=fm."userId" WHERE fm."garageId"=g AND (role_now='OWNER' OR fm.role='DRIVER') AND (after_id IS NULL OR fm.id>after_id) ORDER BY fm.id LIMIT 100) x;
    ELSE
     SELECT coalesce(jsonb_agg(x.payload ORDER BY x.id),'[]'::jsonb),(array_agg(x.id ORDER BY x.id DESC))[1] INTO items,next_id FROM (
      SELECT d.id,jsonb_build_object('id',d.id,'membershipId',d."membershipId",'vehicleId',d."vehicleId",'startsAt',d."startsAt",'endsAt',d."endsAt",'revokedAt',d."revokedAt") payload FROM scc."FleetDriverAssignment" d WHERE d."garageId"=g AND (after_id IS NULL OR d.id>after_id) ORDER BY d.id LIMIT 100) x;

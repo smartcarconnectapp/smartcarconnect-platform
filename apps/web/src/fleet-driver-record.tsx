@@ -1,0 +1,62 @@
+
+import {useEffect,useRef,useState} from 'react';
+import type {GarageAccess} from './identity';
+import {Button} from './components/ui/button';
+import {useNavigationGuard} from './navigation';
+const field='w-full rounded-xl border border-border bg-surface px-3 py-3 text-sm';
+const kinds=[['odometer','เลขไมล์'],['fuel','เติมน้ำมัน'],['charging','ชาร์จไฟ'],['expense','ค่าใช้จ่าย']] as const;
+type Kind=typeof kinds[number][0];
+const categories=[['TOLL','ค่าทางด่วน'],['PARKING','ค่าจอดรถ'],['CAR_WASH','ล้างรถ'],['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','อะไหล่'],['LABOR','ค่าแรง'],['ACCESSORIES','อุปกรณ์'],['OTHER','อื่น ๆ']] as const;
+type Pending={path:string;details:Record<string,unknown>};
+function bangkokMonth(at:Date){const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).formatToParts(at);return p.find(x=>x.type==='year')?.value+'-'+p.find(x=>x.type==='month')?.value;}
+export function FleetDriverRecord({access,vehicleId,periodId,onClose}:{access:GarageAccess;vehicleId:string;periodId:string;onClose:()=>void}){
+ const [kind,setKind]=useState<Kind>('odometer'),[km,setKm]=useState(''),[amount,setAmount]=useState(''),[quantity,setQuantity]=useState(''),[fuel,setFuel]=useState(''),[category,setCategory]=useState('TOLL'),[note,setNote]=useState('');
+ const [busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const pending=useRef<Pending|null>(null),lock=useRef(false),alive=useRef(true),abort=useRef<AbortController|null>(null);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;abort.current?.abort();};},[]);
+ useNavigationGuard(busy||uncertain||!!(km||amount||quantity||note));
+ async function save(e:React.FormEvent){e.preventDefault();if(lock.current)return;
+  if(!navigator.onLine){setError('กรุณาเชื่อมต่ออินเทอร์เน็ตก่อนบันทึก');return;}
+  if(!pending.current){
+   const at=new Date(),details:Record<string,unknown>={action:kind==='expense'?'record':kind,requestId:crypto.randomUUID(),occurredAt:at.toISOString()};
+   if(kind==='expense')Object.assign(details,{scope:'vehicle',period:bangkokMonth(at),amount:amount.trim(),category,note:note.trim()||null});
+   else{
+    if(km.trim())details.odometerKm=km.trim();
+    if(kind==='odometer'&&!km.trim()){setError('ระบุเลขไมล์');return;}
+    if(kind==='fuel'||kind==='charging'){
+     Object.assign(details,{amount:amount.trim(),quantity:quantity.trim()||null,note:note.trim()||null});
+     if(kind==='fuel')details.fuelType=fuel||null;
+    }
+   }
+   pending.current={path:kind==='expense'?'/api/expenses/record':'/api/usage/record',details};
+  }
+  const p=pending.current;lock.current=true;setBusy(true);setError('');setNotice('');
+  const ctrl=new AbortController();abort.current=ctrl;
+  try{
+   const r=await fetch(p.path,{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:p.details}),cache:'no-store',signal:ctrl.signal});
+   if(!r.ok){
+    if([400,401,403].includes(r.status)){pending.current=null;setUncertain(false);throw Error(r.status===403?'สิทธิ์รถหรือการมอบหมายสิ้นสุดแล้ว กรุณาตรวจสอบล่าสุด':r.status===401?'กรุณาตรวจสอบการเข้าสู่ระบบ':'ข้อมูลไม่ถูกต้องหรืออยู่นอกช่วงการมอบหมาย');}
+    throw Error('ยังไม่สามารถยืนยันผลบันทึกได้ ใช้ปุ่มตรวจสอบและส่งรายการเดิม');
+   }
+   const j=await r.json();if(j.status!=='ready'||j.vehicleId!==vehicleId||j.periodId!==periodId)throw Error('ยังไม่สามารถยืนยันผลบันทึกได้ ใช้ปุ่มตรวจสอบและส่งรายการเดิม');
+   if(!alive.current)return;pending.current=null;setUncertain(false);setKm('');setAmount('');setQuantity('');setNote('');setNotice('บันทึกข้อมูลรถบริษัทสำเร็จ');
+  }catch(e){if(alive.current){setUncertain(!!pending.current);setError(e instanceof Error?e.message:'ยังไม่สามารถยืนยันผลบันทึกได้');}}
+  finally{lock.current=false;if(alive.current)setBusy(false);}
+ }
+ const frozen=busy||uncertain;
+ return <section aria-label="บันทึกข้อมูลรถบริษัท" className="space-y-3 rounded-xl border border-border bg-surface p-3">
+  <h4 className="font-semibold">บันทึกข้อมูลรถบริษัท</h4><p className="text-xs text-muted-foreground">บันทึกในเวลาปัจจุบันโดยใช้สิทธิ์รถที่ได้รับมอบหมาย ไม่ต้องบันทึกค่าใช้จ่ายน้ำมันซ้ำ</p>
+  <form className="space-y-3" onSubmit={save}>
+   <label className="block text-sm">ประเภทข้อมูล<select className={field} value={kind} disabled={frozen} onChange={e=>{setKind(e.target.value as Kind);setKm('');setAmount('');setQuantity('');setNote('');setError('');setNotice('');}}>{kinds.map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label>
+   {kind!=='expense'&&<label className="block text-sm">เลขไมล์{kind!=='odometer'?' (ไม่บังคับ)':''}<input className={field} inputMode="numeric" pattern="[0-9]{1,9}" required={kind==='odometer'} value={km} disabled={frozen} onChange={e=>setKm(e.target.value)}/></label>}
+   {kind!=='odometer'&&<label className="block text-sm">จำนวนเงิน (บาท)<input className={field} inputMode="decimal" pattern="[0-9]{1,10}([.][0-9]{1,2})?" required value={amount} disabled={frozen} onChange={e=>setAmount(e.target.value)}/></label>}
+   {(kind==='fuel'||kind==='charging')&&<label className="block text-sm">{kind==='fuel'?'ลิตร':'kWh'} (ไม่บังคับ)<input className={field} inputMode="decimal" pattern="[0-9]{1,8}([.][0-9]{1,4})?" value={quantity} disabled={frozen} onChange={e=>setQuantity(e.target.value)}/></label>}
+   {kind==='fuel'&&<label className="block text-sm">ชนิดน้ำมัน (ไม่บังคับ)<select className={field} value={fuel} disabled={frozen} onChange={e=>setFuel(e.target.value)}><option value="">ไม่ระบุ</option><option value="DIESEL">ดีเซล</option><option value="GASOLINE">เบนซิน</option><option value="GASOHOL">แก๊สโซฮอล์</option><option value="LPG">LPG</option></select></label>}
+   {kind==='expense'&&<label className="block text-sm">หมวดค่าใช้จ่าย<select className={field} value={category} disabled={frozen} onChange={e=>setCategory(e.target.value)}>{categories.map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label>}
+   {kind!=='odometer'&&<label className="block text-sm">หมายเหตุ (ไม่บังคับ)<input className={field} maxLength={240} value={note} disabled={frozen} onChange={e=>setNote(e.target.value)}/></label>}
+   {error&&<p role="alert" className="text-sm">{error}</p>}{notice&&<p role="status" className="text-sm">{notice}</p>}
+   <Button className="w-full" type="submit" disabled={busy}>{uncertain?'ตรวจสอบและส่งรายการเดิม':'บันทึกข้อมูล'}</Button>
+   <Button type="button" disabled={frozen} className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(!(km||amount||quantity||note)||window.confirm('ออกจากแบบฟอร์มโดยไม่บันทึกข้อมูล?'))onClose();}}>กลับรายการรถบริษัท</Button>
+  </form>
+ </section>;
+}

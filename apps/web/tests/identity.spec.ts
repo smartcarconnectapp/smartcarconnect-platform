@@ -451,6 +451,15 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await expect(box.getByRole('button',{name:'สมาชิก',exact:true})).toHaveCount(0);
  await expect(box.getByText('เพิ่มรถบริษัท',{exact:true})).toHaveCount(0);
  expect(mutations[4]).toMatchObject({action:'accept',organizationId:org,invitationId:mid});
+ const records:Record<string,unknown>[]=[];
+ await page.route('**/api/usage/record',async r=>{const p=r.request().postDataJSON();records.push(p);await r.fulfill({json:{status:'ready',vehicleId:car,periodId:'period-fixture'}});});
+ await box.getByRole('button',{name:'บันทึกการใช้งานรถ'}).click();
+ const entry=box.getByRole('region',{name:'บันทึกข้อมูลรถบริษัท'});
+ await entry.getByLabel('เลขไมล์',{exact:true}).fill('1234');
+ await entry.getByRole('button',{name:'บันทึกข้อมูล',exact:true}).click();
+ await expect(entry.getByText('บันทึกข้อมูลรถบริษัทสำเร็จ')).toBeVisible();
+ expect(records[0]).toMatchObject({vehicleId:car,details:{action:'odometer',odometerKm:'1234'}});
+
  await page.setViewportSize({width:360,height:780});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });

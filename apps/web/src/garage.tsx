@@ -1,5 +1,7 @@
 import {PendingCapturePanel,type CaptureTargetKind} from './pending-capture';
 import {FamilyPanel} from './family';
+import {VehicleConnections,PartnerWorkspace} from './partner-ecosystem';
+import {OwnerIntakeInbox} from './partner-intake';
 import {LifecycleHistory} from './lifecycle-history';
 import {VehicleTransferPanel,ReceivedVehicleHistory} from './vehicle-transfer';
 import {useContext,useEffect,useRef,useState} from 'react';
@@ -20,13 +22,13 @@ type Snapshot={status:'ready';garageId:string|null;selectedVehicleId:string|null
 const empty:Details={nickname:'',make:'',model:'',variant:'',engine:'',transmission:'',drivetrain:'',makeId:'',modelId:'',variantId:'',vehicleType:'',modelYear:''};
 const types=[['','ยังไม่ระบุ'],['CAR','รถยนต์'],['PICKUP','รถกระบะ'],['MOTORCYCLE','จักรยานยนต์'],['HYBRID','Hybrid'],['EV','EV'],['OTHER','อื่น ๆ']];
 const noCatalog:Catalog={makes:[],models:[],variants:[]};
-const workMenu=[{id:'odometer',label:'เลขไมล์',Icon:Gauge},{id:'energy',label:'เติมน้ำมัน / ชาร์จไฟ',Icon:Fuel},{id:'expense',label:'ค่าใช้จ่าย',Icon:Wallet},{id:'service',label:'ซ่อมบำรุง',Icon:Wrench},{id:'plan',label:'แผนดูแลรถ',Icon:CalendarCheck},{id:'tax',label:'ภาษีและ พ.ร.บ.',Icon:FileCheck},{id:'insurance',label:'ประกันภัย',Icon:ShieldCheck},{id:'details',label:'ข้อมูลรถ',Icon:CarFront},{id:'products',label:'สินค้าและอะไหล่',Icon:Wrench},{id:'received',label:'ประวัติที่ได้รับ',Icon:FileCheck}] as const;
+const workMenu=[{id:'odometer',label:'เลขไมล์',Icon:Gauge},{id:'energy',label:'เติมน้ำมัน / ชาร์จไฟ',Icon:Fuel},{id:'expense',label:'ค่าใช้จ่าย',Icon:Wallet},{id:'service',label:'ซ่อมบำรุง',Icon:Wrench},{id:'plan',label:'แผนดูแลรถ',Icon:CalendarCheck},{id:'tax',label:'ภาษีและ พ.ร.บ.',Icon:FileCheck},{id:'insurance',label:'ประกันภัย',Icon:ShieldCheck},{id:'details',label:'ข้อมูลรถ',Icon:CarFront},{id:'products',label:'สินค้าและอะไหล่',Icon:Wrench},{id:'received',label:'ประวัติที่ได้รับ',Icon:FileCheck},{id:'connections',label:'ผู้ที่เชื่อมโยงกับรถ',Icon:ShieldCheck}] as const;
 type Work=typeof workMenu[number]['id'];
 const knownFuel=(v:Vehicle)=>{const engine=v.engine??'';return /(?:ดีเซล|\bdiesel\b)/i.test(engine)?'ดีเซล':/(?:เบนซิน|\bgasoline\b|\bpetrol\b)/i.test(engine)?'เบนซิน':null;};
 const carTitle=(v:Vehicle)=>[v.catalogMake??v.make,v.catalogModel??v.model].filter(Boolean).join(' ')||v.nickname||'รถของฉัน';
 export function GaragePanel({access}:{access:GarageAccess}){
  const [captureReview,setCaptureReview]=useState(false);
- const [historyOpen,setHistoryOpen]=useState(false),[transferOpen,setTransferOpen]=useState(false);
+ const [historyOpen,setHistoryOpen]=useState(false),[transferOpen,setTransferOpen]=useState(false),[partnerOpen,setPartnerOpen]=useState(false),[intakeOpen,setIntakeOpen]=useState(false);
  const [expenseRevision,setExpenseRevision]=useState(0),[serviceRevision,setServiceRevision]=useState(0),[usageRevision,setUsageRevision]=useState(0);
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[form,setForm]=useState<{id:string;editing:boolean;details:Details}|null>(null),[retry,setRetry]=useState(0),[privateForm,setPrivateForm]=useState<{id:string;registration:string;vin:string}|null>(null);
  const [chosen,setChosen]=useState<string|null>(null),[work,setWork]=useState<Work|null>(null),[archiveOpen,setArchiveOpen]=useState(false);
@@ -118,6 +120,8 @@ export function GaragePanel({access}:{access:GarageAccess}){
     renderOwnedCard={renderOwnedCard} onAddVehicle={create}/>
    <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(canLeave())setHistoryOpen(x=>!x);}}>{historyOpen?'ปิดประวัติการครอบครอง':'ประวัติการครอบครอง'}</Button>{historyOpen&&<LifecycleHistory key={access.accountId} access={access}/>}
    <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(canLeave())setTransferOpen(x=>!x);}}>{transferOpen?'ปิดการส่งต่อรถ':'ส่งต่อรถ / รับรถ'}</Button>{transferOpen&&<VehicleTransferPanel key={access.accountId} access={access} owned={snapshot.vehicles.filter(v=>v.status==='ACTIVE').map(v=>({id:v.id,periodId:v.periodId,title:carTitle(v)}))} onTransferred={()=>{clearWorkLocation();setChosen(null);setWork(null);setRetry(n=>n+1);}}/>}
+   <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(canLeave())setPartnerOpen(x=>!x);}}>{partnerOpen?'ปิดสถานบริการ':'สถานบริการและผู้ดูแลรถ'}</Button>{partnerOpen&&<PartnerWorkspace key={access.accountId} access={access}/>}
+   <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(canLeave())setIntakeOpen(x=>!x);}}>{intakeOpen?'ปิดคำเชิญรับข้อมูล':'รับข้อมูลรถจากสถานบริการ'}</Button>{intakeOpen&&<OwnerIntakeInbox key={access.accountId} access={access} owned={snapshot.vehicles.filter(v=>v.status==='ACTIVE').map(v=>({id:v.id,title:carTitle(v)}))} onClaimed={()=>{clearWorkLocation();setChosen(null);setWork(null);setRetry(n=>n+1);}}/>}
    {snapshot.vehicles.some(v=>v.status==='ARCHIVED')&&<><Button className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>setArchiveOpen(x=>!x)}><Archive size={17}/> รถที่เก็บเข้าคลัง</Button>{archiveOpen&&snapshot.vehicles.filter(v=>v.status==='ARCHIVED').map(v=><article key={v.id} className="rounded-xl border border-border bg-surface p-4"><h3 className="font-semibold">{carTitle(v)}</h3><Button disabled={busy} onClick={()=>void call('restore',v.id)}><RotateCcw size={16}/> นำกลับมาใช้</Button></article>)}</>}
   </>}
   {selected&&!form&&!privateForm&&<div key={selected.id} className="space-y-3">
@@ -135,6 +139,7 @@ export function GaragePanel({access}:{access:GarageAccess}){
    {work==='expense'&&<ExpensePanel onSaved={()=>setServiceRevision(n=>n+1)} refreshRevision={expenseRevision} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='service'&&<ServicePanel refreshRevision={serviceRevision} onSaved={()=>{setExpenseRevision(n=>n+1);setUsageRevision(n=>n+1);}} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {(work==='plan'||work==='tax'||work==='insurance')&&<MaintenancePanel key={work} mode={work} refreshRevision={usageRevision+expenseRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
+   {work==='connections'&&<VehicleConnections key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id}/>}
    {work==='received'&&<ReceivedVehicleHistory key={selected.id+':'+selected.periodId} access={access} vehicleId={selected.id}/>}
    {work==='products'&&<CuratedOffers key={selected.id} access={access} vehicleId={selected.id}/>}
    {work==='details'&&<section aria-label="ข้อมูลรถ" className="rounded-2xl border border-border bg-surface p-4 space-y-3"><h2 className="text-lg font-semibold">ข้อมูลรถ</h2><p className="text-sm">{[selected.nickname,selected.catalogMake??selected.make,selected.catalogModel??selected.model,selected.modelYear,selected.catalogVariant??selected.variant,selected.engine,selected.transmission,selected.drivetrain].filter(Boolean).join(' · ')}</p><Button className="w-full" disabled={busy} onClick={()=>edit(selected)}><Pencil size={17}/> แก้ไข</Button><Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy||!snapshot?.privateAvailable} onClick={()=>void privateCall('read',selected.id)}>ข้อมูลส่วนตัว</Button>{!snapshot?.privateAvailable&&<p className="text-xs text-muted-foreground">ทะเบียนรถและ VIN ยังไม่เปิดจนกว่าระบบเข้ารหัสจะพร้อม</p>}<Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>{if(window.confirm('เก็บรถเข้าคลังโดยไม่ลบประวัติ?'))void call('archive',selected.id).then(ok=>{if(ok){clearWorkLocation();setChosen(null);setWork(null);}});}}><Archive size={16}/> เก็บเข้าคลัง</Button></section>}

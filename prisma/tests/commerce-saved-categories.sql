@@ -1,5 +1,3 @@
--- Staged native acceptance for Commerce #55; execute with existing isolated schema suite
--- only after the category migration is integrated in the coordinated order.
 BEGIN;
 INSERT INTO auth.users(id) VALUES('00000000-0000-4000-8000-000000000151'),('00000000-0000-4000-8000-000000000152');
 INSERT INTO auth.sessions(id,user_id) VALUES('10000000-0000-4000-8000-000000000151','00000000-0000-4000-8000-000000000151'),('10000000-0000-4000-8000-000000000152','00000000-0000-4000-8000-000000000152');
@@ -21,9 +19,9 @@ BEGIN
  IF scc.a11_saved_products(u,s,p||'{"requestId":"c5500000-0000-4000-8000-000000000006","iconKey":"invalid"}')->>'status' IS DISTINCT FROM 'invalid' THEN RAISE EXCEPTION 'invalid icon';END IF;
  IF scc.a11_saved_products(v,t,p)->>'status' IS DISTINCT FROM 'conflict' OR scc.a11_saved_products(u,t,p)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'foreign create';END IF;
  IF jsonb_array_length(scc.a11_saved_products(v,t,'{"action":"list"}')->'categories')<>0 THEN RAISE EXCEPTION 'private list';END IF;
- r:=scc.a11_saved_products(u,s,jsonb_build_object('action','save','requestId',bid,'url',url,'scope','PERSONAL'));
- IF r->>'status' IS DISTINCT FROM 'ready' OR r->'items'->0->>'categoryId' IS NOT NULL THEN RAISE EXCEPTION 'uncategorized save';END IF;
- q:=jsonb_build_object('action','edit','id',bid,'expectedRevision',1,'title','Fixture','category','Oil','scope','PERSONAL');
+ r:=scc.a11_saved_products(u,s,jsonb_build_object('action','save','requestId',bid,'url',url,'scope','UNCLASSIFIED'));
+ IF r->>'status' IS DISTINCT FROM 'ready' OR r->'items'->0->>'categoryId' IS NOT NULL OR r->'items'->0->>'scope' IS DISTINCT FROM 'UNCLASSIFIED' THEN RAISE EXCEPTION 'uncategorized save';END IF;
+ q:=jsonb_build_object('action','edit','id',bid,'expectedRevision',1,'title','Fixture','category','Oil','scope','UNCLASSIFIED');
  r:=scc.a11_saved_products(u,s,q);
  IF r->>'status' IS DISTINCT FROM 'ready' OR r->'items'->0->>'categoryId' IS DISTINCT FROM cid THEN RAISE EXCEPTION 'attach';END IF;
  r:=scc.a11_saved_products(u,s,jsonb_build_object('action','click','id',bid,'requestId','c5500000-0000-4000-8000-000000000003'));

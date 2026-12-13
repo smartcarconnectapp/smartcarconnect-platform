@@ -88,4 +88,44 @@ try{
  assert.equal((await history({periodId:next.periodId,includeExpenses:true},'003')).rows.length,0);
  console.log('PASS A15 isolated HTTP/PG transfer cancel, concurrent acceptance replay, exact period scope and in-car disclosure');
 
+ // A16: actual HTTP + native private functions, verified session fixtures only.
+ const providerId='20000000-0000-4000-8000-000000000161',intakeId='30000000-0000-4000-8000-000000000161',proposalId='40000000-0000-4000-8000-000000000161';
+ const partner=(path,body,actor='004',status=200)=>call('/api/partners/'+path,body,actor,status);
+ await partner('intake',{action:'inbox'},null,401);
+ await partner('workspace',{action:'register',providerId,name:'A16 isolated provider'},'004');
+ const ownerAccount=(await db.establishIdentity(identities['003'].subject,identities['003'].sessionId)).accountId;
+ await partner('intake',{action:'draft',providerId,intakeId,make:'Fixture',model:'A16',customerGroup:'Isolated'},'004');
+ const proposal={action:'addService',intakeId,proposalId,performedAt:'2025-03-01T00:00:00Z',workType:'Pre-claim oil service',part:'Oil filter',task:'ENGINE_OIL'};
+ await partner('intake',proposal,'003',403);
+ await partner('intake',proposal,'004');
+ await partner('intake',proposal,'004');
+ assert.equal((await partner('intake',{action:'list',providerId,query:'isolated'},'004')).intakes[0].serviceProposals.length,1);
+ assert.equal((await partner('intake',{action:'inbox'},'003')).intakes.length,0);
+ await partner('intake',{action:'invite',intakeId,recipientCode:ownerAccount},'004');
+ await partner('intake',proposal,'004',409);
+ const inbox=(await partner('intake',{action:'inbox'},'003')).intakes.find(x=>x.id===intakeId);
+ assert.equal(inbox.serviceProposals.length,1);
+ const claim={action:'claim',intakeId,newVehicle:true,vehicleId:null,importDates:false,importServices:true,categories:['BASIC','SERVICE']};
+ await partner('intake',claim,'004',403);
+ const claims=await Promise.all(Array.from({length:4},()=>partner('intake',claim,'003')));
+ assert.ok(claims.every(x=>x.state==='CLAIMED'&&x.vehicleId===intakeId));
+ const services=await record('/api/services/list',{action:'list'},'003',200,intakeId);
+ assert.equal(services.entries.filter(x=>x.workType===proposal.workType).length,1);
+ await record('/api/services/list',{action:'list'},'004',403,intakeId);
+ const portfolio=await partner('workspace',{action:'portfolio',providerId,query:'A16'},'004');
+ assert.equal(portfolio.links.length,1);
+ const link=portfolio.links[0];assert.equal(link.serviceHistory.length,1);
+ assert.equal(link.compliance,null);
+ await partner('workspace',{action:'portfolio',providerId},'003',403);
+ await partner('links',{action:'writePolicy',linkId:link.id,categories:['SERVICE']},'003');
+ const fact={action:'service',linkId:link.id,details:{action:'record',requestId:'50000000-0000-4000-8000-000000000161',performedAt:'2025-03-02T00:00:00Z',workType:'Second service',lines:[],tasks:[]}};
+ const written=await Promise.all(Array.from({length:4},()=>partner('write',fact,'004')));
+ assert.ok(written.every(x=>x.status==='ready'));
+ assert.equal((await record('/api/services/list',{action:'list'},'003',200,intakeId)).entries.filter(x=>x.workType==='Second service').length,1);
+ await partner('links',{action:'revoke',linkId:link.id},'003');
+ await partner('write',fact,'004',403);
+ assert.equal((await partner('workspace',{action:'portfolio',providerId},'004')).links.length,0);
+ assert.equal((await record('/api/services/list',{action:'list'},'003',200,intakeId)).entries.length,2);
+ console.log('PASS A16 isolated HTTP/PG pre-claim service, concurrent claim/write retries, scoped read and revocation');
+
 }finally{await new Promise(resolve=>api.close(resolve));await db.close();}

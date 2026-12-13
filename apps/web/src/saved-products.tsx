@@ -5,7 +5,7 @@ import {copiedProductUrl} from './clipboard-product';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
 import {NavigationContext,useNavigationGuard} from './navigation';
-type Scope='VEHICLE'|'PERSONAL';
+type Scope='VEHICLE'|'PERSONAL'|'UNCLASSIFIED';
 const categoryIcons={package:Package,car:Car,house:House,wrench:Wrench,pet:PawPrint,shopping:ShoppingBag,shirt:Shirt,food:Utensils,monitor:Monitor};
 type IconKey=keyof typeof categoryIcons;
 const iconLabels:Record<IconKey,string>={package:'ทั่วไป',car:'รถยนต์',house:'บ้าน',wrench:'เครื่องมือ',pet:'สัตว์เลี้ยง',shopping:'ช้อปปิ้ง',shirt:'เสื้อผ้า',food:'อาหาร',monitor:'อิเล็กทรอนิกส์'};
@@ -133,7 +133,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   if(lock.current||pending||edit||naming||categoryDraft)return Promise.resolve(false);
   if(copiedProductUrl(original)!==original){setMessage('ตรวจสอบลิงก์ Shopee หรือ Lazada ที่ต้องการบันทึก');return Promise.resolve(false);}
   const existing=items.find(i=>i.url===original);
-  return call({action:'save',requestId:crypto.randomUUID(),url:original,scope:existing?.scope??'PERSONAL'});
+  return call({action:'save',requestId:crypto.randomUUID(),url:original,scope:existing?.scope??(persistentCategories!==null?'UNCLASSIFIED':'PERSONAL')});
  }
  function cancelCapture(){if(blocked||lock.current)return;setUrl('');setManual(false);setMessage('');onShareConsumed?.();}
  function iconFor(item:Item){const c=persistentCategories?.find(c=>c.id===item.categoryId);if(c)return categoryIcons[c.iconKey];const key=categoryKey(item.category);if(/รถ|น้ำมันเครื่อง|อะไหล่/.test(key))return Car;if(/บ้าน|สวน/.test(key))return House;if(/ช่าง|เครื่องมือ/.test(key))return Wrench;if(/สัตว์|แมว|สุนัข/.test(key))return PawPrint;if(/เสื้อ|แฟชั่น/.test(key))return Shirt;if(/อาหาร|เครื่องดื่ม/.test(key))return Utensils;if(/อิเล็กทรอนิกส์|คอมพิวเตอร์/.test(key))return Monitor;if(key)return ShoppingBag;return Package;}

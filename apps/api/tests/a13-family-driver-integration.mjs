@@ -132,8 +132,7 @@ try{
  const org='20000000-0000-4000-8000-000000000171',fleetCar='30000000-0000-4000-8000-000000000171',fleetInvite='40000000-0000-4000-8000-000000000171',assignment='50000000-0000-4000-8000-000000000171';
  const fleet=(action,body={},actor='004',status=200)=>call('/api/fleet/workspace',{action,organizationId:org,...body},actor,status);
  await call('/api/fleet/workspace',{action:'workspaces'},null,401);
- await fleet('register',{name:'A17 isolated company'});
- await fleet('register',{name:'A17 isolated company'});
+ await Promise.all(Array.from({length:4},()=>fleet('register',{name:'A17 isolated company'})));
  await fleet('addVehicle',{vehicleId:fleetCar,make:'Fixture',model:'Fleet'});
  await fleet('vehicles',{},'003',403);
  const inv=await fleet('invite',{recipientCode:ownerAccount,invitationId:fleetInvite,role:'DRIVER'});
@@ -149,6 +148,13 @@ try{
  assert.equal((await fleet('vehicles',{},'003')).vehicles.length,1);
  await fleet('members',{},'003',403);
  await record('/api/expenses/list',{action:'list',period:'2025-04',scope:'vehicle'},'003',403,fleetCar);
+ await fleet('endAssignment',{assignmentId:assignment});
+ assert.equal((await fleet('vehicles',{},'003')).vehicles.length,0);
+ const nextAssignment='50000000-0000-4000-8000-000000000172';
+ await fleet('assign',{membershipId:mid,vehicleId:fleetCar,assignmentId:nextAssignment,endsAt:'2020-01-01T00:00:00Z'},'004',400);
+ const end=new Date(Date.now()+3600000).toISOString();
+ await fleet('assign',{membershipId:mid,vehicleId:fleetCar,assignmentId:nextAssignment,endsAt:end});
+ await fleet('assign',{membershipId:mid,vehicleId:fleetCar,assignmentId:nextAssignment,endsAt:end});
  await fleet('revoke',{membershipId:mid});
  await fleet('vehicles',{},'003',403);
  assert.equal((await fleet('assignments')).items.filter(x=>x.id===assignment&&x.revokedAt).length,1);

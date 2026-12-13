@@ -7,7 +7,7 @@ CREATE FUNCTION scc.a17_fleet(p_subject uuid,p_session uuid,p jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fleet$
 DECLARE
  u uuid; org uuid; g uuid; vid uuid; pid uuid; target uuid; invite uuid; aid uuid; after_id uuid; mid uuid; role_now scc."FleetRole"; target_role scc."FleetRole"; m scc."FleetMembership"%ROWTYPE; a scc."FleetDriverAssignment"%ROWTYPE;
- act text; n text; mk text; md text; t timestamptz; items jsonb; eligible jsonb; next_id uuid; chosen uuid; result_id uuid; allowed text[];
+ act text; n text; mk text; md text; t timestamptz; assignment_end timestamptz; items jsonb; eligible jsonb; next_id uuid; chosen uuid; result_id uuid; allowed text[];
  pat constant text:='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 BEGIN
  IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied'); END IF;
@@ -15,7 +15,7 @@ BEGIN
  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied'); END IF;
  IF p IS NULL OR jsonb_typeof(p)<>'object' THEN RETURN jsonb_build_object('status','invalid'); END IF;
  act:=p->>'action'; t:=date_trunc('milliseconds',clock_timestamp());
- allowed:=CASE act WHEN 'workspaces' THEN ARRAY['action'] WHEN 'register' THEN ARRAY['action','organizationId','name','existingGarageId'] WHEN 'invite' THEN ARRAY['action','organizationId','recipientCode','invitationId','role'] WHEN 'accept' THEN ARRAY['action','organizationId','invitationId'] WHEN 'decline' THEN ARRAY['action','organizationId','invitationId'] WHEN 'revoke' THEN ARRAY['action','organizationId','membershipId'] WHEN 'addVehicle' THEN ARRAY['action','organizationId','vehicleId','make','model','nickname'] WHEN 'assign' THEN ARRAY['action','organizationId','membershipId','vehicleId','assignmentId'] WHEN 'endAssignment' THEN ARRAY['action','organizationId','assignmentId'] WHEN 'vehicles' THEN ARRAY['action','organizationId','after'] WHEN 'members' THEN ARRAY['action','organizationId','after'] WHEN 'assignments' THEN ARRAY['action','organizationId','after'] END;
+ allowed:=CASE act WHEN 'workspaces' THEN ARRAY['action'] WHEN 'register' THEN ARRAY['action','organizationId','name','existingGarageId'] WHEN 'invite' THEN ARRAY['action','organizationId','recipientCode','invitationId','role'] WHEN 'accept' THEN ARRAY['action','organizationId','invitationId'] WHEN 'decline' THEN ARRAY['action','organizationId','invitationId'] WHEN 'revoke' THEN ARRAY['action','organizationId','membershipId'] WHEN 'addVehicle' THEN ARRAY['action','organizationId','vehicleId','make','model','nickname'] WHEN 'assign' THEN ARRAY['action','organizationId','membershipId','vehicleId','assignmentId','endsAt'] WHEN 'endAssignment' THEN ARRAY['action','organizationId','assignmentId'] WHEN 'vehicles' THEN ARRAY['action','organizationId','after'] WHEN 'members' THEN ARRAY['action','organizationId','after'] WHEN 'assignments' THEN ARRAY['action','organizationId','after'] END;
  IF allowed IS NULL OR EXISTS(SELECT 1 FROM jsonb_object_keys(p) k WHERE k<>ALL(allowed)) THEN RETURN jsonb_build_object('status','invalid'); END IF;
  IF EXISTS(SELECT 1 FROM jsonb_each(p) j WHERE j.key IN ('organizationId','existingGarageId','recipientCode','invitationId','membershipId','vehicleId','assignmentId','after') AND j.value<>'null'::jsonb AND (jsonb_typeof(j.value)<>'string' OR (j.value#>>'{}')!~*pat)) THEN RETURN jsonb_build_object('status','invalid'); END IF;
  IF act='workspaces' THEN
@@ -42,7 +42,10 @@ BEGIN
    END IF;
    INSERT INTO scc."FleetOrganization"(id,"garageId","displayName",status,"updatedAt") VALUES(org,g,n,'ACTIVE',t);
    INSERT INTO scc."FleetMembership"(id,"garageId","userId",role,"joinedAt","grantedById","updatedAt") VALUES(gen_random_uuid(),g,u,'OWNER',t,u,t);
-  EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict'); END;
+  EXCEPTION WHEN unique_violation THEN
+   IF EXISTS(SELECT 1 FROM scc."FleetOrganization" f JOIN scc."FleetMembership" fm ON fm."garageId"=f."garageId" AND fm."userId"=u AND fm.role='OWNER' AND fm.status='ACTIVE' AND fm."revokedAt" IS NULL WHERE f.id=org AND f."displayName"=n AND f.status='ACTIVE' AND f."garageId"=coalesce(chosen,org)) THEN RETURN jsonb_build_object('status','ready','organizationId',org); END IF;
+   RETURN jsonb_build_object('status','conflict');
+  END;
   INSERT INTO scc."AuditEvent"(id,"actorId",action,"entityType","entityRef","occurredAt","updatedAt") VALUES(gen_random_uuid(),u,'A17_REGISTER','FleetOrganization',org::text,t,t);
   RETURN jsonb_build_object('status','ready','organizationId',org);
  END IF;
@@ -88,7 +91,7 @@ BEGIN
    IF target IS NULL OR invite IS NULL OR target=u OR NOT EXISTS(SELECT 1 FROM scc."AppUser" WHERE id=target AND status='ACTIVE' AND "authSubject" IS NOT NULL) THEN RETURN jsonb_build_object('status','denied'); END IF;
    SELECT * INTO m FROM scc."FleetMembership" WHERE "garageId"=g AND "userId"=target FOR UPDATE;
    IF FOUND THEN
-    IF m."invitationId"=invite AND m.role=target_role AND m."grantedById"=u AND m.status IN ('PENDING','ACTIVE') THEN RETURN jsonb_build_object('status','ready','membershipId',m.id); END IF;
+    IF m."invitationId"=invite AND m.role=target_role AND m."grantedById"=u AND (m.status='ACTIVE' OR (m.status='PENDING' AND m."invitationExpiresAt">t)) THEN RETURN jsonb_build_object('status','ready','membershipId',m.id); END IF;
     IF m.role='OWNER' OR (role_now='FLEET_MANAGER' AND m.role<>'DRIVER') OR m.status='ACTIVE' OR (m.status='PENDING' AND m."invitationExpiresAt">t) OR m."invitationId"=invite THEN RETURN jsonb_build_object('status','conflict'); END IF;
     UPDATE scc."FleetMembership" SET role=target_role,status='PENDING',"joinedAt"=t,"revokedAt"=NULL,"grantedById"=u,"invitationId"=invite,"invitationExpiresAt"=t+interval '48 hours',"updatedAt"=t WHERE id=m.id;
     result_id:=m.id;
@@ -118,17 +121,22 @@ BEGIN
   ELSIF act='assign' THEN
    mid:=(p->>'membershipId')::uuid;vid:=(p->>'vehicleId')::uuid;aid:=(p->>'assignmentId')::uuid;
    IF mid IS NULL OR vid IS NULL OR aid IS NULL THEN RETURN jsonb_build_object('status','invalid');END IF;
+   IF p ? 'endsAt' AND p->'endsAt'<>'null'::jsonb THEN
+    IF jsonb_typeof(p->'endsAt') IS DISTINCT FROM 'string' OR coalesce(p->>'endsAt','')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$' THEN RETURN jsonb_build_object('status','invalid'); END IF;
+    BEGIN assignment_end:=(p->>'endsAt')::timestamptz; EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow THEN RETURN jsonb_build_object('status','invalid'); END;
+   END IF;
    SELECT fm."userId" INTO target FROM scc."FleetMembership" fm JOIN scc."AppUser" au ON au.id=fm."userId" AND au.status='ACTIVE' WHERE fm.id=mid AND fm."garageId"=g AND fm.role='DRIVER' AND fm.status='ACTIVE' AND fm."revokedAt" IS NULL FOR SHARE OF fm;
    IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
    SELECT op.id INTO pid FROM scc."Vehicle" v JOIN scc."VehicleOwnershipPeriod" op ON op."vehicleId"=v.id AND op."garageId"=g AND op."endedAt" IS NULL WHERE v.id=vid AND v."garageId"=g AND v.status='ACTIVE' FOR UPDATE OF v;
    IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
    SELECT * INTO a FROM scc."FleetDriverAssignment" WHERE id=aid;
    IF FOUND THEN
-    IF a."membershipId"=mid AND a."vehicleId"=vid AND a."periodId"=pid AND a."assignedById"=u AND a."revokedAt" IS NULL AND a."endsAt" IS NULL THEN RETURN jsonb_build_object('status','ready','assignmentId',aid);END IF;
+    IF a."membershipId"=mid AND a."vehicleId"=vid AND a."periodId"=pid AND a."assignedById"=u AND a."revokedAt" IS NULL AND a."endsAt" IS NOT DISTINCT FROM assignment_end AND (a."endsAt" IS NULL OR a."endsAt">t) THEN RETURN jsonb_build_object('status','ready','assignmentId',aid);END IF;
     RETURN jsonb_build_object('status','conflict');
    END IF;
+   IF assignment_end IS NOT NULL AND assignment_end<=t THEN RETURN jsonb_build_object('status','invalid'); END IF;
    IF EXISTS(SELECT 1 FROM scc."FleetDriverAssignment" WHERE "membershipId"=mid AND "vehicleId"=vid AND "periodId"=pid AND "revokedAt" IS NULL AND ("endsAt" IS NULL OR "endsAt">t)) THEN RETURN jsonb_build_object('status','conflict');END IF;
-   INSERT INTO scc."FleetDriverAssignment"(id,"membershipId","garageId","userId","vehicleId","periodId","assignedById","startsAt","updatedAt") VALUES(aid,mid,g,target,vid,pid,u,t,t);
+   INSERT INTO scc."FleetDriverAssignment"(id,"membershipId","garageId","userId","vehicleId","periodId","assignedById","startsAt","endsAt","updatedAt") VALUES(aid,mid,g,target,vid,pid,u,t,assignment_end,t);
    result_id:=aid;
   ELSIF act='endAssignment' THEN
    aid:=(p->>'assignmentId')::uuid;

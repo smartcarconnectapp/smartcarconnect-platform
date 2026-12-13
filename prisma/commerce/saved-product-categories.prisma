@@ -1,0 +1,19 @@
+// Commerce #55 — staged additive schema fragment; not yet part of canonical schema.prisma.
+// Integrate after A16 M25 exact-main. AppUser adds savedProductCategories SavedProductCategory[].
+// SavedProduct adds categoryId String? @db.Uuid, categoryRef SavedProductCategory? @relation(fields: [categoryId,userId], references: [id,userId], onDelete: NoAction, onUpdate: Cascade), @@index([userId,categoryId]).
+// Existing SavedProduct.category retained as canonical-name compatibility projection.
+model SavedProductCategory {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  name String
+  normalizedName String
+  iconKey String @default("package")
+  revision Int @default(1)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  products SavedProduct[]
+  @@unique([userId, normalizedName])
+  @@unique([id, userId])
+  @@schema("scc")
+}

@@ -61,20 +61,33 @@ REVOKE ALL ON FUNCTION scc.a15_transfer_snapshot(uuid,uuid,jsonb) FROM PUBLIC,an
 CREATE FUNCTION scc.a15_transfer(p_subject uuid,p_session uuid,p jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
 DECLARE u uuid; act text; v uuid; pid uuid; g uuid; owner_id uuid; target uuid; tid uuid; dest uuid; new_pid uuid; t scc."VehicleTransfer"%ROWTYPE; snap jsonb; ids jsonb; now_at timestamptz; result jsonb;
- pat constant text:='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12};
+ pat constant text:='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 BEGIN
  IF scc_auth_private.is_live_session(p_subject,p_session) IS DISTINCT FROM true THEN RETURN jsonb_build_object('status','denied'); END IF;
  SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE' FOR UPDATE;
  IF NOT FOUND OR scc_auth_private.is_live_session(p_subject,p_session) IS DISTINCT FROM true THEN RETURN jsonb_build_object('status','denied'); END IF;
  IF p IS NULL OR jsonb_typeof(p)<>'object' THEN RETURN jsonb_build_object('status','invalid'); END IF;
  act:=p->>'action';
- IF act IS NULL OR act NOT IN ('list','preview','offer','accept','cancel') OR EXISTS(SELECT 1 FROM jsonb_each(p) j WHERE j.key<>ALL(CASE act WHEN 'list' THEN ARRAY['action'] WHEN 'preview' THEN ARRAY['action','vehicleId','recipientCode','selection'] WHEN 'offer' THEN ARRAY['action','vehicleId','recipientCode','selection','transferId','digest'] WHEN 'accept' THEN ARRAY['action','transferId','digest'] ELSE ARRAY['action','transferId'] END)) THEN RETURN jsonb_build_object('status','invalid'); END IF;
+ IF act IS NULL OR act NOT IN ('list','received','preview','offer','accept','cancel') OR EXISTS(SELECT 1 FROM jsonb_each(p) j WHERE j.key<>ALL(CASE act WHEN 'list' THEN ARRAY['action'] WHEN 'received' THEN ARRAY['action','vehicleId'] WHEN 'preview' THEN ARRAY['action','vehicleId','recipientCode','selection'] WHEN 'offer' THEN ARRAY['action','vehicleId','recipientCode','selection','transferId','digest'] WHEN 'accept' THEN ARRAY['action','transferId','digest'] ELSE ARRAY['action','transferId'] END)) THEN RETURN jsonb_build_object('status','invalid'); END IF;
  now_at:=clock_timestamp();
  IF act='list' THEN
   SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'direction',CASE WHEN x."fromOwnerId"=u THEN 'outgoing' ELSE 'incoming' END,'state',CASE WHEN x.state='PENDING' AND x."expiresAt"<=now_at THEN 'EXPIRED' ELSE x.state::text END,'expiresAt',x."expiresAt",'snapshot',CASE WHEN x."fromOwnerId"=u OR x.state='COMPLETED' OR (x.state='PENDING' AND x."expiresAt">now_at) THEN x."disclosureSnapshot" ELSE NULL END,'digest',encode(sha256(convert_to(x."disclosureSnapshot"::text,'UTF8')),'hex')) ORDER BY x."createdAt" DESC,x.id),'[]'::jsonb) INTO result
   FROM (SELECT * FROM scc."VehicleTransfer" WHERE ("fromOwnerId"=u OR "targetAccountId"=u) AND "disclosureSnapshot" IS NOT NULL ORDER BY "createdAt" DESC,id LIMIT 201) x;
   IF jsonb_array_length(result)>200 THEN RETURN jsonb_build_object('status','limit'); END IF;
   RETURN jsonb_build_object('status','ready','transfers',result);
+ END IF;
+ IF act='received' THEN
+  IF coalesce(p->>'vehicleId','')!~*pat THEN RETURN jsonb_build_object('status','invalid'); END IF;
+  v:=(p->>'vehicleId')::uuid;
+  PERFORM 1 FROM scc."Vehicle" ve JOIN scc."Garage" ga ON ga.id=ve."garageId" AND ga.kind='PERSONAL' AND ga."createdById"=u
+  JOIN scc."GarageMembership" gm ON gm."garageId"=ga.id AND gm."userId"=u AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL
+  JOIN scc."VehicleOwnershipPeriod" op ON op."vehicleId"=ve.id AND op."garageId"=ga.id AND op."endedAt" IS NULL
+  WHERE ve.id=v AND ve.status='ACTIVE' FOR SHARE OF ve,gm,op;
+  IF NOT FOUND OR scc_auth_private.is_live_session(p_subject,p_session) IS DISTINCT FROM true THEN RETURN jsonb_build_object('status','denied'); END IF;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'acceptedAt',x."approvedAt",'snapshot',x."disclosureSnapshot") ORDER BY x."approvedAt" DESC,x.id),'[]'::jsonb) INTO result
+  FROM (SELECT * FROM scc."VehicleTransfer" WHERE "vehicleId"=v AND "targetAccountId"=u AND state='COMPLETED' AND "disclosureSnapshot" IS NOT NULL ORDER BY "approvedAt" DESC,id LIMIT 201) x;
+  IF jsonb_array_length(result)>200 THEN RETURN jsonb_build_object('status','limit'); END IF;
+  RETURN jsonb_build_object('status','ready','vehicleId',v,'received',result);
  END IF;
  IF act IN ('preview','offer') THEN
   IF coalesce(p->>'vehicleId','')!~*pat OR coalesce(p->>'recipientCode','')!~*pat THEN RETURN jsonb_build_object('status','invalid'); END IF;
@@ -84,7 +97,7 @@ BEGIN
   IF EXISTS(SELECT 1 FROM jsonb_array_elements(ids) f WHERE (SELECT count(*) FROM jsonb_object_keys(f))<>2 OR coalesce(f->>'kind','') NOT IN ('odometer','service') OR coalesce(f->>'id','')!~pat) OR (SELECT count(DISTINCT f) FROM jsonb_array_elements(ids) f)<>jsonb_array_length(ids) THEN RETURN jsonb_build_object('status','invalid'); END IF;
   IF target=u OR NOT EXISTS(SELECT 1 FROM scc."AppUser" WHERE id=target AND status='ACTIVE' AND "authSubject" IS NOT NULL) THEN RETURN jsonb_build_object('status','denied'); END IF;
   IF act='offer' THEN
-   IF coalesce(p->>'transferId','')!~*pat OR coalesce(p->>'digest','')!~'^[0-9a-f]{64} THEN RETURN jsonb_build_object('status','invalid'); END IF;
+   IF coalesce(p->>'transferId','')!~*pat OR coalesce(p->>'digest','')!~'^[0-9a-f]{64}$' THEN RETURN jsonb_build_object('status','invalid'); END IF;
    tid:=(p->>'transferId')::uuid;
   END IF;
  ELSE

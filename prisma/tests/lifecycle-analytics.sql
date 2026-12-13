@@ -53,7 +53,7 @@ BEGIN
  IF oldp IS NULL THEN RAISE EXCEPTION 'old period'; END IF;
  IF scc.personal_garage(a,sa,'create',w,'{"nickname":"Pending fixture"}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'garage 2'; END IF;
  IF scc.personal_usage(a,sa,v,jsonb_build_object('action','odometer','requestId',o,'occurredAt','2025-01-01T00:00:00Z','odometerKm','1234'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'odo'; END IF;
- IF scc.personal_expenses(a,sa,v,jsonb_build_object('action','record','period','2025','scope','vehicle','requestId',e,'occurredAt','2025-04-01T00:00:00Z','amount','150.25','category','CAR_WASH'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'expense'; END IF;
+ IF scc.personal_expenses(a,sa,v,jsonb_build_object('action','record','period','2025-04','scope','vehicle','requestId',e,'occurredAt','2025-04-01T00:00:00Z','amount','150.25','category','CAR_WASH'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'expense'; END IF;
  IF scc.a15_personal_history(b,sb,oldp,true)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'foreign export'; END IF;
  r:=scc.a15_personal_history(a,sa,oldp,false);
  IF jsonb_array_length(r->'rows')<>1 OR r->'rows'->0->>'kind'<>'odometer' THEN RAISE EXCEPTION 'default expense isolation %',r; END IF;
@@ -84,6 +84,9 @@ BEGIN
  r:=scc.personal_usage(b,sb,v,'{"action":"list"}');newp:=(r->>'periodId')::uuid;
  IF r->>'status' IS DISTINCT FROM 'ready' OR newp IS NULL OR newp=oldp OR jsonb_array_length(r->'odometer')<>0 THEN RAISE EXCEPTION 'new period %',r; END IF;
  IF scc.a15_personal_history(b,sb,oldp,true)->>'status' IS DISTINCT FROM 'denied' OR jsonb_array_length(scc.a15_personal_history(a,sa,oldp,true)->'rows')<>2 THEN RAISE EXCEPTION 'historical privacy'; END IF;
+ IF scc.a15_transfer(a,sa,jsonb_build_object('action','received','vehicleId',v))->>'status' IS DISTINCT FROM 'denied' OR scc.a15_transfer(c,sc,jsonb_build_object('action','received','vehicleId',v))->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'received history foreign access'; END IF;
+ r:=scc.a15_transfer(b,sb,jsonb_build_object('action','received','vehicleId',v));
+ IF r->>'status' IS DISTINCT FROM 'ready' OR jsonb_array_length(r->'received')<>1 OR r->'received'->0->'snapshot'->'facts'->0->>'km' IS DISTINCT FROM '1234' THEN RAISE EXCEPTION 'in-car received history %',r; END IF;
  r:=scc.a15_transfer(b,sb,'{"action":"list"}');
  IF jsonb_array_length(r->'transfers')<>1 OR r->'transfers'->0->'snapshot'->'facts'->0->>'km'<>'1234' THEN RAISE EXCEPTION 'retained disclosure'; END IF;
 END $a15$;

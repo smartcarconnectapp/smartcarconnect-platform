@@ -41,12 +41,32 @@ export function VehicleTransferPanel({access,owned,onTransferred}:{access:Garage
  {offers.map(o=><article key={o.id} className="rounded-xl border border-border p-3 space-y-2"><b>{o.direction==='incoming'?'รับรถ':'ส่งต่อรถ'} · {({PENDING:'รอยืนยัน',COMPLETED:'สำเร็จ',CANCELLED:'ยกเลิก',EXPIRED:'หมดอายุ'} as Record<string,string>)[o.state]??o.state}</b>{o.snapshot&&<Disclosure data={o.snapshot}/>}<p className="text-xs">หมดอายุ {date(o.expiresAt)}</p>
  {o.state==='PENDING'&&o.direction==='incoming'&&<Button disabled={busy||!!uncertain} onClick={()=>{if(window.confirm('ยืนยันรับรถและเฉพาะประวัติที่แสดง?'))void mutate({action:'accept',transferId:o.id,digest:o.digest});}}>ยืนยันรับรถ</Button>}
  {o.state==='PENDING'&&o.direction==='outgoing'&&<Button disabled={busy||!!uncertain} onClick={()=>{if(window.confirm('ยกเลิกคำขอส่งต่อรถ?'))void mutate({action:'cancel',transferId:o.id});}}>ยกเลิกคำขอ</Button>}</article>)}
- {owned.length>0&&<div className="space-y-3"><h3 className="font-semibold">ส่งต่อรถของฉัน</h3><p className="text-sm">ไม่ส่งต่อค่าใช้จ่าย รูปหลักฐาน ข้อมูลบัญชี หรือสิทธิ์ครอบครัวเดิม</p>
+ {owned.length>0&&<div className="space-y-3"><h3 className="font-semibold">ส่งต่อรถของฉัน</h3><p className="text-sm">ส่งต่อผ่าน SmartCarConnect เท่านั้น ผู้รับจะเห็นประวัติที่คุณเลือกภายในรถที่รับมา ไม่ส่งต่อค่าใช้จ่าย รูปหลักฐาน ข้อมูลบัญชี หรือสิทธิ์ครอบครัวเดิม</p>
  <select aria-label="รถที่จะส่งต่อ" className="w-full rounded-xl border border-border bg-surface p-3" value={vehicle} disabled={busy||!!uncertain} onChange={e=>{setVehicle(e.target.value);reset();}}><option value="">เลือกรถ</option>{owned.map(v=><option key={v.id} value={v.id}>{v.title}</option>)}</select>
  <label className="block text-sm">รหัสบัญชีผู้รับ<input className="w-full rounded-xl border border-border bg-surface p-3" value={recipient} maxLength={36} disabled={busy||!!uncertain} onChange={e=>{setRecipient(e.target.value);setPreview(null);}}/></label>
  <Button disabled={busy||!!uncertain||!vehicle} onClick={()=>{const v=owned.find(x=>x.id===vehicle);if(v){reset();void run('history',{periodId:v.periodId,includeExpenses:false});}}}>เลือกประวัติที่จะส่งต่อ</Button>
  {loaded&&<><p className="text-sm">เลือกได้ไม่เกิน 100 รายการ หรือไม่เลือกประวัติเลย</p>{facts.map(f=><label key={f.kind+':'+f.id} className="flex gap-2 items-center border border-border rounded-xl p-2"><input type="checkbox" checked={selected.some(x=>x.id===f.id&&x.kind===f.kind)} disabled={busy||!!uncertain} onChange={e=>{setPreview(null);setSelected(s=>e.target.checked?(s.length<100?[...s,f]:s):s.filter(x=>x.id!==f.id||x.kind!==f.kind));}}/><span className="text-sm">{date(f.when)} · {factLabel(f)}</span></label>)}<Button disabled={busy||!!uncertain||!recipient.trim()} onClick={()=>void run('transfer',{action:'preview',vehicleId:vehicle,recipientCode:recipient.trim(),selection:selection()})}>ตรวจสอบข้อมูลที่จะส่งต่อ</Button></>}
  {preview&&<><Disclosure data={preview.snapshot}/><p className="text-sm">รหัสผู้รับ {recipient.trim()} · คำขอมีอายุ 48 ชั่วโมง</p><Button disabled={busy||!!uncertain} onClick={()=>{if(window.confirm('อนุญาตให้บัญชีผู้รับเห็นข้อมูลที่แสดง และส่งต่อรถเมื่อผู้รับยืนยัน?'))void mutate({action:'offer',vehicleId:vehicle,recipientCode:recipient.trim(),selection:selection(),transferId:crypto.randomUUID(),digest:preview.digest});}}>ส่งคำขอ</Button></>}
  </div>}
+ </section>;
+}
+
+type Received={id:string;acceptedAt:string;snapshot:Snapshot};
+export function ReceivedVehicleHistory({access,vehicleId}:{access:GarageAccess;vehicleId:string}){
+ const [records,setRecords]=useState<Received[]|null>(null),[error,setError]=useState(''),[refresh,setRefresh]=useState(0);
+ useEffect(()=>{const ctrl=new AbortController();setRecords(null);setError('');
+  void(async()=>{try{
+   const r=await fetch('/api/lifecycle/transfer',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({action:'received',vehicleId}),cache:'no-store',signal:ctrl.signal});
+   if(!r.ok)throw Error(r.status===403?'ไม่มีสิทธิ์เข้าถึงประวัติรถนี้':'ยังโหลดประวัติที่ได้รับไม่สำเร็จ');
+   const j=await r.json();if(j.status!=='ready'||j.vehicleId!==vehicleId||!Array.isArray(j.received))throw Error('ข้อมูลไม่ตรงกับรถที่เลือก');
+   if(!ctrl.signal.aborted)setRecords(j.received);
+  }catch(e){if(!ctrl.signal.aborted)setError(e instanceof Error?e.message:'ยังโหลดประวัติไม่สำเร็จ');}})();
+  return()=>ctrl.abort();
+ },[access.token,vehicleId,refresh]);
+ return <section aria-label="ประวัติที่ได้รับจากเจ้าของเดิม" className="space-y-3 rounded-2xl border border-border bg-surface p-4">
+  <h2 className="font-semibold text-lg">ประวัติที่ได้รับจากเจ้าของเดิม</h2><p className="text-sm text-muted-foreground">เฉพาะประวัติที่เจ้าของเดิมอนุญาตให้ส่งต่อ แยกจากรายการที่คุณบันทึกเอง</p>
+  {error&&<p role="alert">{error}</p>}{!records&&!error&&<p role="status">กำลังโหลดประวัติ</p>}{records?.length===0&&<p>ยังไม่มีประวัติที่ได้รับจากเจ้าของเดิม</p>}
+  {records?.map(r=><article key={r.id} className="space-y-2"><p className="text-sm">รับรถเมื่อ {date(r.acceptedAt)}</p><Disclosure data={r.snapshot}/></article>)}
+  <Button type="button" className="w-full" onClick={()=>setRefresh(n=>n+1)}>อัปเดตประวัติ</Button>
  </section>;
 }

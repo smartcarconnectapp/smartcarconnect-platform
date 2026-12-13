@@ -1100,6 +1100,7 @@ model Attachment {
   evidenceReviewedAt DateTime? @db.Timestamptz(3)
   evidenceReviewedKm Int?
   evidenceClearedAt DateTime? @db.Timestamptz(3)
+  captureVerifiedFact Json?
   odometerRecord OdometerRecord? @relation("Attachment_odometerEvidence", fields: [odometerRecordId, vehicleId, periodId], references: [id, vehicleId, periodId], onDelete: Restrict, onUpdate: Restrict, map: "Attachment_odometer_evidence_fkey")
   evidenceReviewer AppUser? @relation("Attachment_evidenceReviewerId", fields: [evidenceReviewerId], references: [id], onDelete: Restrict, map: "Attachment_evidenceReviewerId_fkey")
   // Native partial unique index: one open or confirmed evidence per reading.

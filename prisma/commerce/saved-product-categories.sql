@@ -39,6 +39,9 @@ BEGIN
  k:=lower(normalize(label,NFC));
  SELECT * INTO c FROM scc."SavedProductCategory" WHERE "userId"=NEW."userId" AND "normalizedName"=k;
  IF NOT FOUND THEN
+  IF (SELECT count(*) FROM scc."SavedProductCategory" WHERE "userId"=NEW."userId")>=200 THEN
+   RAISE EXCEPTION 'category limit' USING ERRCODE='23514';
+  END IF;
   INSERT INTO scc."SavedProductCategory"(id,"userId",name,"normalizedName","updatedAt")
   VALUES(gen_random_uuid(),NEW."userId",label,k,statement_timestamp())
   ON CONFLICT ("userId","normalizedName") DO NOTHING;
@@ -107,6 +110,15 @@ BEGIN
   END IF;
   r:=scc.commerce_saved_products_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
  ELSE
+  -- Canonical spelling makes case/Unicode-equivalent edit retries agree with M16's exact replay test.
+  IF act='edit' AND jsonb_typeof(p_payload->'category')='string' THEN
+   label:=nullif(btrim(p_payload->>'category'),'');
+   IF label IS NOT NULL AND length(label)<=60 THEN
+    SELECT * INTO c FROM scc."SavedProductCategory" WHERE "userId"=u AND "normalizedName"=lower(normalize(label,NFC));
+    IF FOUND THEN p_payload:=jsonb_set(p_payload,'{category}',to_jsonb(c.name));
+    ELSIF (SELECT count(*) FROM scc."SavedProductCategory" WHERE "userId"=u)>=200 THEN RETURN jsonb_build_object('status','limit');END IF;
+   END IF;
+  END IF;
   r:=scc.commerce_saved_products_m18(p_subject,p_session,p_payload);
  END IF;
  IF r->>'status' IS DISTINCT FROM 'ready' THEN RETURN r;END IF;

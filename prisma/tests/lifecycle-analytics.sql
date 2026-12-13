@@ -62,6 +62,13 @@ BEGIN
  IF scc.a13_family(a,sa,jsonb_build_object('action','invite','vehicleId',v,'recipientCode',third,'role','EDITOR','inviteId',invite))->>'status' IS DISTINCT FROM 'ready' OR scc.a13_family(c,sc,jsonb_build_object('action','accept','inviteId',invite))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'family fixture'; END IF;
  p:=jsonb_build_object('action','preview','vehicleId',v,'recipientCode',target,'selection',jsonb_build_array(jsonb_build_object('kind','odometer','id',o)));
  IF scc.a15_transfer(c,sc,p)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'shared actor transfer'; END IF;
+ -- An unfinished image must not be stranded in a former-owner period.
+ r:=scc.a14_pending_capture(a,sa,w,jsonb_build_object('action','reserve','attachmentId','50000000-0000-4000-8000-000000000251','sizeBytes','1024','checksum',repeat('a',64)));
+ IF r->'capture'->>'state' IS DISTINCT FROM 'RESERVED' THEN RAISE EXCEPTION 'pending evidence fixture %',r; END IF;
+ r:=scc.a15_transfer(a,sa,jsonb_build_object('action','preview','vehicleId',w,'recipientCode',target,'selection','[]'::jsonb));
+ IF r->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'pending preview'; END IF;
+ r:=scc.a15_transfer(a,sa,jsonb_build_object('action','offer','vehicleId',w,'recipientCode',target,'selection','[]'::jsonb,'transferId','40000000-0000-4000-8000-000000000253','digest',r->>'digest'));
+ IF r->>'reason' IS DISTINCT FROM 'pending_evidence' THEN RAISE EXCEPTION 'pending evidence transfer allowed %',r; END IF;
  IF scc.a15_transfer(a,sa,p||jsonb_build_object('selection',jsonb_build_array(jsonb_build_object('kind','expense','id',e))))->>'status' IS DISTINCT FROM 'invalid' THEN RAISE EXCEPTION 'expense disclosure'; END IF;
  r:=scc.a15_transfer(a,sa,p);d:=r->>'digest';
  IF r->>'status' IS DISTINCT FROM 'ready' OR d IS NULL THEN RAISE EXCEPTION 'preview %',r; END IF;

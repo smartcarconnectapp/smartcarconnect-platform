@@ -56,6 +56,7 @@ BEGIN
   IF NOT FOUND THEN RETURN jsonb_build_object('status','ready','evidence',NULL); END IF;
  ELSE
   SELECT * INTO a FROM scc."Attachment" WHERE id=aid AND "odometerRecordId"=oid AND "ownerUserId"=u AND "vehicleId"=p_vehicle AND "periodId"=pid AND "retentionClass"='ODOMETER_VERIFICATION_TEMP' FOR UPDATE;
+  IF act IN ('reserve','markReady','confirm') AND a.id IS NOT NULL AND ((a."evidenceState"='RESERVED' AND a."createdAt"<=now_at-interval '24 hours') OR (a."evidenceState"='READY' AND a."updatedAt"<=now_at-interval '7 days')) THEN RETURN jsonb_build_object('status','conflict'); END IF;
   IF act='reserve' THEN
    IF coalesce(p_payload->>'sizeBytes','')!~'^[0-9]{1,6}$' OR coalesce(p_payload->>'checksum','')!~'^[0-9a-f]{64}$' THEN RETURN jsonb_build_object('status','invalid'); END IF;
    sz:=(p_payload->>'sizeBytes')::bigint;digest:=p_payload->>'checksum';

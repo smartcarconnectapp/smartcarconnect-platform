@@ -12,7 +12,7 @@ const now=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',year:'num
 const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+b.padEnd(2,'0');};
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
 const csvText=(value:string)=>'"'+(/^[\s\uFEFF]*[=+\-@]/.test(value)||/^[\t\r\n]/.test(value)?"'"+value:value).replace(/"/g,'""')+'"';
-export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,shared=false,readOnly=false}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved?:(id?:string)=>void;shared?:boolean;readOnly?:boolean}){
+export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,shared=false,readOnly=false,captureEntry=false}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved?:(id?:string)=>void;shared?:boolean;readOnly?:boolean;captureEntry?:boolean}){
  const [month,setMonth]=useState(now().slice(0,7)),[yearMode,setYearMode]=useState(false),[scope,setScope]=useState<'vehicle'|'all'>('vehicle'),[data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  useNavigationGuard(!!draft);
  const seenRevision=useRef(refreshRevision);
@@ -56,6 +56,8 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  useEffect(()=>{if(seenRevision.current!==refreshRevision&&!draft&&!busy){seenRevision.current=refreshRevision;void call({action:'list',period,scope});}},[refreshRevision,draft,busy,period,scope]);
  function begin(){if(!data||busy||readOnly)return;setDraft({id:crypto.randomUUID(),category:data.categories.find(c=>c.code==='OTHER')?.code??'',amount:'',when:now(),note:''});setNotice('');setError('');}
+ const captureStarted=useRef(false);
+ useEffect(()=>{if(captureEntry&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin();}},[captureEntry,data,busy,draft]);
  function edit(k:keyof Draft,v:string){if(!pending.current)setDraft(d=>d?{...d,[k]:v}:d);}
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current||readOnly||!navigator.onLine){setError('กรุณาเชื่อมต่อก่อนบันทึก');return;}
   if(!pending.current){const when=new Date(draft.when+':00+07:00');if(!Number.isFinite(when.valueOf())){setError('ตรวจสอบวันเวลา');return;}
@@ -79,7 +81,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    <Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} type="button" onClick={()=>{if(pending.current&&!window.confirm('ยังไม่ยืนยันผลรายการนี้ กรุณาตรวจประวัติก่อนสร้างรายการใหม่ ต้องการออกหรือไม่'))return;pending.current=null;setDraft(null);}}>ยกเลิก</Button>
   </form>}
   <div className="grid grid-cols-2 gap-2">
-   <label className="text-sm">ขอบเขต<select className={control} value={scope} disabled={busy||!!draft} onChange={e=>setScope(e.target.value==='all'?'all':'vehicle')}><option value="vehicle">รถที่เลือก</option>{!shared&&<option value="all">รถทุกคันของฉัน</option>}</select></label>
+   <label className="text-sm">ขอบเขต<select className={control} value={scope} disabled={busy||!!draft} onChange={e=>setScope(e.target.value==='all'?'all':'vehicle')}><option value="vehicle">รถที่เลือก</option>{!shared&&!captureEntry&&<option value="all">รถทุกคันของฉัน</option>}</select></label>
    <label className="text-sm">ช่วงเวลา<select className={control} value={yearMode?'year':'month'} disabled={busy||!!draft} onChange={e=>setYearMode(e.target.value==='year')}><option value="month">รายเดือน</option><option value="year">รายปี</option></select></label>
   </div>
   <label className="block text-sm">{yearMode?'ปี (ค.ศ.)':'เดือน'}<input className={control} type={yearMode?'number':'month'} min={yearMode?'1900':'1900-01'} max={yearMode?'2199':'2199-12'} value={yearMode?month.slice(0,4):month} disabled={busy||!!draft} onChange={e=>{const v=e.target.value;if(yearMode?/^\d{4}$/.test(v):/^\d{4}-\d{2}$/.test(v))setMonth(yearMode?v+month.slice(4):v);}}/></label>

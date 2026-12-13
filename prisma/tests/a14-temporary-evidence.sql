@@ -61,10 +61,54 @@ BEGIN
  IF (SELECT count(*) FROM scc."Expense" WHERE "vehicleId"='20000000-0000-4000-8000-000000000241')<>0 THEN RAISE EXCEPTION 'unrelated expense'; END IF;
  IF has_function_privilege('anon','scc.a14_odometer_evidence(uuid,uuid,uuid,jsonb)','EXECUTE') OR has_function_privilege('authenticated','scc.a14_odometer_evidence(uuid,uuid,uuid,jsonb)','EXECUTE') OR has_function_privilege('service_role','scc.a14_odometer_evidence(uuid,uuid,uuid,jsonb)','EXECUTE') THEN RAISE EXCEPTION 'broad execute grant'; END IF;
 END $test$;
+
+-- Capture before a canonical record exists; exact target is selected only at review.
+SET LOCAL ROLE scc_app_login;
+DO $capture$
+DECLARE a uuid:='00000000-0000-4000-8000-000000000241'; b uuid:='00000000-0000-4000-8000-000000000242'; sa uuid:='10000000-0000-4000-8000-000000000241'; sb uuid:='10000000-0000-4000-8000-000000000242'; v uuid:='20000000-0000-4000-8000-000000000241'; w uuid:='20000000-0000-4000-8000-000000000242'; id uuid:='40000000-0000-4000-8000-000000000243'; exp uuid:='50000000-0000-4000-8000-000000000243'; p jsonb; r jsonb; fact jsonb;
+BEGIN
+ p:=jsonb_build_object('attachmentId',id::text);
+ IF scc.a14_pending_capture(b,sb,v,p||jsonb_build_object('action','reserve','sizeBytes','1000','checksum',repeat('c',64)))->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'foreign capture'; END IF;
+ r:=scc.a14_pending_capture(a,sa,v,p||jsonb_build_object('action','reserve','sizeBytes','1000','checksum',repeat('c',64)));
+ IF r->'capture'->>'state' IS DISTINCT FROM 'RESERVED' THEN RAISE EXCEPTION 'capture first %',r; END IF;
+ IF scc.a14_pending_capture(a,sa,w,p||'{"action":"get"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'foreign vehicle capture'; END IF;
+ PERFORM set_config('scc_test.object_state','ABSENT',true);
+ IF scc.a14_pending_capture(a,sa,v,p||'{"action":"markReady"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'missing object accepted'; END IF;
+ PERFORM set_config('scc_test.object_state','PRESENT',true);
+ IF scc.a14_pending_capture(a,sa,v,p||'{"action":"markReady"}')->'capture'->>'state' IS DISTINCT FROM 'READY' THEN RAISE EXCEPTION 'capture ready'; END IF;
+ IF scc.personal_expenses(a,sa,v,jsonb_build_object('action','record','period','2025','scope','vehicle','requestId',exp,'occurredAt','2025-04-01T00:00:00Z','amount','150.25','category','CAR_WASH'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'canonical expense'; END IF;
+ SELECT x INTO fact FROM jsonb_array_elements(scc.a14_pending_capture(a,sa,v,'{"action":"targets"}')->'targets') x WHERE x->>'id'=exp::text AND x->>'kind'='expense';
+ IF fact IS NULL THEN RAISE EXCEPTION 'canonical target absent'; END IF;
+ IF scc.a14_pending_capture(a,sa,v,p||jsonb_build_object('action','confirm','fact',(fact||'{"value":"999"}')::text))->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'incorrect snapshot accepted'; END IF;
+ r:=scc.a14_pending_capture(a,sa,v,p||jsonb_build_object('action','confirm','fact',fact::text));
+ IF r->'capture'->>'state' IS DISTINCT FROM 'CONFIRMED_PENDING_DELETE' THEN RAISE EXCEPTION 'confirmation %',r; END IF;
+ IF scc.a14_pending_capture(a,sa,v,p||jsonb_build_object('action','confirm','fact',fact::text))->'capture'->>'reviewedAt' IS DISTINCT FROM r->'capture'->>'reviewedAt' THEN RAISE EXCEPTION 'capture replay'; END IF;
+ IF scc.a14_pending_capture(a,sa,v,p||'{"action":"markCleared"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'present object cleared'; END IF;
+ PERFORM set_config('scc_test.object_state','ABSENT',true);
+ IF scc.a14_pending_capture(a,sa,v,p||'{"action":"markCleared"}')->'capture'->>'state' IS DISTINCT FROM 'CONFIRMED_CLEARED' THEN RAISE EXCEPTION 'verified absence fixture'; END IF;
+ -- Qualify the other typed targets without an extra ledger write in the capture function.
+ IF scc.personal_services(a,sa,v,'{"action":"record","requestId":"50000000-0000-4000-8000-000000000244","performedAt":"2025-04-01T00:00:00Z","workType":"fixture service","noPayment":"true","lines":[],"payments":[],"warranties":[],"tasks":[]}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'service fixture'; END IF;
+ IF scc.personal_maintenance(a,sa,v,'{"action":"record","requestId":"50000000-0000-4000-8000-000000000245","type":"ROAD_TAX","expiresOn":"2026-12-31"}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'compliance fixture'; END IF;
+ FOR fact IN SELECT x FROM jsonb_array_elements(scc.a14_pending_capture(a,sa,v,'{"action":"targets"}')->'targets') x WHERE x->>'id' IN ('30000000-0000-4000-8000-000000000242','50000000-0000-4000-8000-000000000244','50000000-0000-4000-8000-000000000245') LOOP
+  p:=jsonb_build_object('attachmentId',gen_random_uuid()::text);
+  IF scc.a14_pending_capture(a,sa,v,p||jsonb_build_object('action','reserve','sizeBytes','1000','checksum',repeat('d',64)))->'capture'->>'state' IS DISTINCT FROM 'RESERVED' THEN RAISE EXCEPTION 'typed reserve'; END IF;
+  PERFORM set_config('scc_test.object_state','PRESENT',true);
+  IF scc.a14_pending_capture(a,sa,v,p||'{"action":"markReady"}')->'capture'->>'state' IS DISTINCT FROM 'READY' OR scc.a14_pending_capture(a,sa,v,p||jsonb_build_object('action','confirm','fact',fact::text))->'capture'->>'state' IS DISTINCT FROM 'CONFIRMED_PENDING_DELETE' THEN RAISE EXCEPTION 'typed completion %',fact->>'kind'; END IF;
+  PERFORM set_config('scc_test.object_state','ABSENT',true);
+  IF scc.a14_pending_capture(a,sa,v,p||'{"action":"markCleared"}')->'capture'->>'state' IS DISTINCT FROM 'CONFIRMED_CLEARED' THEN RAISE EXCEPTION 'typed cleanup'; END IF;
+ END LOOP;
+END $capture$;
+RESET ROLE;
+DO $capture$ BEGIN
+ IF (SELECT count(*) FROM scc."Expense" WHERE "vehicleId"='20000000-0000-4000-8000-000000000241')<>1 OR (SELECT count(*) FROM scc."ExpenseAttachment" WHERE "attachmentId"='40000000-0000-4000-8000-000000000243' AND "expenseId"='50000000-0000-4000-8000-000000000243')<>1 THEN RAISE EXCEPTION 'capture altered canonical ledger or duplicated link'; END IF;
+ IF (SELECT count(*) FROM scc."Attachment" WHERE "vehicleId"='20000000-0000-4000-8000-000000000241' AND "retentionClass"='CAPTURE_VERIFICATION_TEMP' AND "evidenceState"='CONFIRMED_CLEARED')<>4 OR (SELECT count(*) FROM scc."ServiceAttachment" WHERE "serviceRecordId"='50000000-0000-4000-8000-000000000244')<>1 OR (SELECT count(*) FROM scc."VehicleComplianceAttachment" WHERE "expiryId"='50000000-0000-4000-8000-000000000245')<>1 THEN RAISE EXCEPTION 'typed capture associations'; END IF;
+ IF has_function_privilege('authenticated','scc.a14_pending_capture(uuid,uuid,uuid,jsonb)','EXECUTE') OR has_function_privilege('scc_app_login','scc.a14_capture_targets(uuid,uuid,uuid)','EXECUTE') THEN RAISE EXCEPTION 'capture ACL'; END IF;
+END $capture$;
 DELETE FROM auth.sessions WHERE id='10000000-0000-4000-8000-000000000241';
 SET LOCAL ROLE scc_app_login;
 DO $test$ BEGIN
  IF scc.a14_odometer_evidence('00000000-0000-4000-8000-000000000241','10000000-0000-4000-8000-000000000241','20000000-0000-4000-8000-000000000241','{"action":"list","recordId":"30000000-0000-4000-8000-000000000241"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'revoked session'; END IF;
+ IF scc.a14_pending_capture('00000000-0000-4000-8000-000000000241','10000000-0000-4000-8000-000000000241','20000000-0000-4000-8000-000000000241','{"action":"list"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'revoked capture'; END IF;
 END $test$;
 RESET ROLE;
 ROLLBACK;

@@ -1,3 +1,4 @@
+import {createCaptureService} from './pending-capture.js';
 import {createDatabase} from './database.js';
 import {createIdentity} from './identity.js';
 import {createApi} from './server.js';
@@ -5,6 +6,6 @@ import {createEvidenceService,createSupabaseEvidenceStore} from './temporary-evi
 const db=createDatabase(process.env);
 const revision=process.env.RENDER_GIT_COMMIT??process.env.SCC_REVISION??'local';
 const store=createSupabaseEvidenceStore(process.env);
-const server=createApi(db,revision,createIdentity(process.env),store?createEvidenceService(db.temporaryEvidence,store):undefined);
+const server=createApi(db,revision,createIdentity(process.env),store?createEvidenceService(db.temporaryEvidence,store):undefined,store&&process.env.SCC_A14_CAPTURE_ENABLED==='true'?createCaptureService(db.pendingCapture,store):undefined);
 server.listen(Number(process.env.PORT??3001),'0.0.0.0',()=>console.log('SmartCarConnect API listening'));
 for(const signal of ['SIGTERM','SIGINT'] as const)process.once(signal,()=>server.close(()=>void db.close()));

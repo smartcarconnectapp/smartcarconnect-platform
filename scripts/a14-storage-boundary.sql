@@ -52,7 +52,7 @@ BEGIN
  END IF;
  SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=subject AND status='ACTIVE';
  IF NOT FOUND THEN RETURN false; END IF;
- SELECT id INTO target FROM scc."Attachment" WHERE "storageObjectKey"=p_key AND "ownerUserId"=u AND "retentionClass"='ODOMETER_VERIFICATION_TEMP';
+ SELECT id INTO target FROM scc."Attachment" WHERE "storageObjectKey"=p_key AND "ownerUserId"=u AND "retentionClass" IN ('ODOMETER_VERIFICATION_TEMP','CAPTURE_VERIFICATION_TEMP');
  IF NOT FOUND THEN RETURN false; END IF;
  -- Storage insert must serialize with reservation/cleanup changes. No update/upsert policy.
  IF p_op='upload' THEN SELECT * INTO a FROM scc."Attachment" WHERE id=target FOR SHARE;
@@ -62,13 +62,13 @@ BEGIN
  FROM scc."Vehicle" ve JOIN scc."Garage" ga ON ga.id=ve."garageId"
  JOIN scc."GarageMembership" gm ON gm."garageId"=ga.id
  JOIN scc."VehicleOwnershipPeriod" op ON op."vehicleId"=ve.id AND op."garageId"=ga.id AND op.id=a."periodId" AND op."endedAt" IS NULL
- JOIN scc."OdometerRecord" o ON o.id=a."odometerRecordId" AND o."vehicleId"=ve.id AND o."periodId"=op.id AND o."recordedById"=u
- WHERE ve.id=a."vehicleId" AND ga.kind='PERSONAL' AND ga."createdById"=u AND gm."userId"=u AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL AND o.source='MANUAL';
+ WHERE ve.id=a."vehicleId" AND ga.kind='PERSONAL' AND ga."createdById"=u AND gm."userId"=u AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL
+ AND (a."retentionClass"='CAPTURE_VERIFICATION_TEMP' OR EXISTS(SELECT 1 FROM scc."OdometerRecord" o WHERE o.id=a."odometerRecordId" AND o."vehicleId"=ve.id AND o."periodId"=op.id AND o."recordedById"=u AND o.source='MANUAL'));
  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(subject,session_id),false) THEN RETURN false; END IF;
  state:=a."evidenceState";
  -- Only abandoned reservations expire. READY evidence remains private until explicit review/removal.
  -- Pending deletions remain durable until verified.
- IF p_op<>'delete' AND (state='RESERVED' AND a."createdAt"<=statement_timestamp()-interval '24 hours') THEN RETURN false; END IF;
+ IF a."retentionClass"='ODOMETER_VERIFICATION_TEMP' AND p_op<>'delete' AND (state='RESERVED' AND a."createdAt"<=statement_timestamp()-interval '24 hours') THEN RETURN false; END IF;
  IF p_op='upload' THEN RETURN state='RESERVED' AND vehicle_status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM scc."OdometerRecord" WHERE "correctionOfId"=a."odometerRecordId"); END IF;
  IF p_op='delete' THEN RETURN state IN ('CONFIRMED_PENDING_DELETE','REMOVAL_PENDING_DELETE') AND vehicle_status IN ('ACTIVE','ARCHIVED'); END IF;
  -- SELECT is needed for actual deletion; block normal reads once pending cleanup.
@@ -81,7 +81,7 @@ CREATE POLICY scc_a14_upload ON storage.objects FOR INSERT TO authenticated WITH
  bucket_id='scc-temp-evidence' AND storage.allow_any_operation(ARRAY['storage.object.upload','object.upload']) AND scc_evidence_access.allowed(name,'upload'));
 CREATE POLICY scc_a14_read ON storage.objects FOR SELECT TO authenticated USING (
  bucket_id='scc-temp-evidence' AND (
- (storage.allow_any_operation(ARRAY['storage.object.get_authenticated','object.get_authenticated']) AND scc_evidence_access.allowed(name,'read'))
+ (storage.allow_any_operation(ARRAY['storage.object.get_authenticated','object.get_authenticated','storage.object.get_authenticated_info','object.get_authenticated_info']) AND scc_evidence_access.allowed(name,'read'))
  OR (storage.allow_any_operation(ARRAY['storage.object.delete_many','object.delete_many']) AND scc_evidence_access.allowed(name,'delete'))));
 CREATE POLICY scc_a14_delete ON storage.objects FOR DELETE TO authenticated USING (
  bucket_id='scc-temp-evidence' AND storage.allow_any_operation(ARRAY['storage.object.delete_many','object.delete_many']) AND scc_evidence_access.allowed(name,'delete'));

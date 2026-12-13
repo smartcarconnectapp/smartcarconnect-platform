@@ -1,3 +1,4 @@
+import {PendingCapturePanel} from './pending-capture';
 import {FamilyPanel} from './family';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck} from 'lucide-react';
@@ -114,6 +115,7 @@ export function GaragePanel({access}:{access:GarageAccess}){
    {snapshot.vehicles.some(v=>v.status==='ARCHIVED')&&<><Button className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>setArchiveOpen(x=>!x)}><Archive size={17}/> รถที่เก็บเข้าคลัง</Button>{archiveOpen&&snapshot.vehicles.filter(v=>v.status==='ARCHIVED').map(v=><article key={v.id} className="rounded-xl border border-border bg-surface p-4"><h3 className="font-semibold">{carTitle(v)}</h3><Button disabled={busy} onClick={()=>void call('restore',v.id)}><RotateCcw size={16}/> นำกลับมาใช้</Button></article>)}</>}
   </>}
   {selected&&!form&&!privateForm&&<div key={selected.id} className="space-y-3">
+   <PendingCapturePanel key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} onWork={w=>{if(canLeave()){remember(selected,w);setWork(w);}}}/>
    {!work&&<nav aria-label="เมนูงานรถ" className="grid grid-cols-3 gap-2">{workMenu.map(({id,label,Icon})=><button key={id} type="button" onClick={()=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}} className="flex min-h-28 min-w-0 flex-col items-center justify-center gap-2 rounded-2xl border border-border bg-surface px-2 py-3 text-center focus-visible:outline-2 focus-visible:outline-offset-2"><span className="grid size-11 place-items-center rounded-xl bg-accent text-action-ink"><Icon size={24}/></span><span className="text-sm font-medium leading-snug">{label}</span></button>)}</nav>}
    {(work==='odometer'||work==='energy')&&<UsagePanel key={work} mode={work} refreshRevision={usageRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='expense'&&<ExpensePanel onSaved={()=>setServiceRevision(n=>n+1)} refreshRevision={expenseRevision} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}

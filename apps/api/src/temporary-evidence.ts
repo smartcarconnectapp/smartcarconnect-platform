@@ -11,7 +11,7 @@ export type EvidenceResponse={status:'ready';evidence:PublicRow|null;image?:stri
 export type EvidenceStore={put:(key:string,bytes:Buffer,bearer:string)=>Promise<boolean>;read:(key:string,bearer:string)=>Promise<Buffer|null>;remove:(key:string,bearer:string)=>Promise<boolean>};
 export type EvidenceService=(subject:string,session:string,vehicle:string,payload:unknown,bearer:string)=>Promise<EvidenceResponse>;
 const digest=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
-function isJpeg(b:Buffer){
+export function isJpeg(b:Buffer){
  if(b.length<16||b.length>EVIDENCE_MAX_BYTES||b[0]!==255||b[1]!==216||b.at(-2)!==255||b.at(-1)!==217)return false;
  let i=2,dimensions=false;
  while(i+4<b.length){
@@ -24,7 +24,7 @@ function isJpeg(b:Buffer){
  }
  return false;
 }
-function parsedImage(v:unknown):Buffer|null{
+export function parsedImage(v:unknown):Buffer|null{
  if(typeof v!=='string'||v.length>699052||v.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(v))return null;
  const b=Buffer.from(v,'base64');return b.toString('base64')===v&&isJpeg(b)?b:null;
 }

@@ -1,3 +1,4 @@
+import type {CaptureService} from './pending-capture.js';
 import {createServer} from 'node:http';
 import type {Identity} from './identity.js';
 import type {EvidenceService} from './temporary-evidence.js';
@@ -18,7 +19,7 @@ async function readCuratedBody(req:import('node:http').IncomingMessage):Promise<
  const chunks:Buffer[]=[];let size=0;for await(const chunk of req){const b=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);size+=b.length;if(size>16384)return null;chunks.push(b);}
  const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));return data&&typeof data==='object'&&!Array.isArray(data)?data:null;}catch{return null;}
 }
-export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;familyGarage?:(subject:string,session:string,payload:unknown)=>Promise<FamilyResult>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;personalUsage?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<UsageResult>;personalExpenses?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ExpenseResult>;personalServices?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ServiceResult>;personalMaintenance?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<MaintenanceResult>;backoffice?:(subject:string,session:string,payload:unknown)=>Promise<BackofficeResult>;affiliateAdmin?:(subject:string,session:string,payload:unknown)=>Promise<AffiliateResult>;catalogOffers?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;savedProducts?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;curatedProducts?:(subject:string,session:string,payload:unknown)=>Promise<CuratedResult>;productMatches?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ProductMatchResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity,evidence?:EvidenceService) {
+export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;familyGarage?:(subject:string,session:string,payload:unknown)=>Promise<FamilyResult>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;personalUsage?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<UsageResult>;personalExpenses?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ExpenseResult>;personalServices?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ServiceResult>;personalMaintenance?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<MaintenanceResult>;backoffice?:(subject:string,session:string,payload:unknown)=>Promise<BackofficeResult>;affiliateAdmin?:(subject:string,session:string,payload:unknown)=>Promise<AffiliateResult>;catalogOffers?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;savedProducts?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;curatedProducts?:(subject:string,session:string,payload:unknown)=>Promise<CuratedResult>;productMatches?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ProductMatchResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity,evidence?:EvidenceService,capture?:CaptureService) {
  return createServer(async(req,res)=>{
   res.setHeader('Content-Type','application/json; charset=utf-8');
   res.setHeader('Cache-Control','no-store');
@@ -29,7 +30,7 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
   const garageAction:GarageAction|undefined=path==='/api/garage'? 'list':path==='/api/garage/vehicles/create'?'create':path==='/api/garage/vehicles/edit'?'edit':path==='/api/garage/vehicles/select'?'select':path==='/api/garage/vehicles/archive'?'archive':path==='/api/garage/vehicles/restore'?'restore':undefined;
   const identifierAction=path==='/api/garage/identifiers/read'?'read':path==='/api/garage/identifiers/write'?'write':undefined;
   const usageAction=path==='/api/usage/list'||path==='/api/usage/record';
-  const evidenceAction=path==='/api/evidence/odometer';
+  const evidenceAction=path==='/api/evidence/odometer'||path==='/api/evidence/capture';
   const expenseAction=path==='/api/expenses/list'||path==='/api/expenses/record';
   const serviceAction=path==='/api/services/list'||path==='/api/services/record';
   const maintenanceAction=path==='/api/maintenance/list'||path==='/api/maintenance/record';
@@ -181,10 +182,11 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
     const verified=await identity?.verify(req.headers.authorization);
     if(!verified||verified.kind==='unavailable')return send(503,{error:'identity_unavailable'});
     if(verified.kind!=='verified')return send(401,{error:'identity_required'});
-    if(!evidence)return send(503,{error:'evidence_unavailable'});
+    const handler=path==='/api/evidence/capture'?capture:evidence;
+    if(!handler)return send(503,{error:'evidence_unavailable'});
     const body=await readGarageBody(req,710000);
     if(!body)return send(400,{error:'invalid_evidence'});
-    const result=await evidence(verified.subject,verified.sessionId,body.vehicleId,body.details,req.headers.authorization??'');
+    const result=await handler(verified.subject,verified.sessionId,body.vehicleId,body.details,req.headers.authorization??'');
     return send(result.status==='ready'?200:result.status==='denied'?403:result.status==='invalid'?400:result.status==='conflict'?409:result.status==='limit'?429:503,result);
   }
   if(usageAction){

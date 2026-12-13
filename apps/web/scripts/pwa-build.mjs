@@ -9,7 +9,7 @@ function chunk(t,b){const name=Buffer.from(t),n=Buffer.alloc(4),c=Buffer.alloc(4
 function icon(size,file){const h=Buffer.alloc(13);h.writeUInt32BE(size);h.writeUInt32BE(size,4);h[8]=8;h[9]=2;const rows=Buffer.alloc(size*(size*3+1));for(let y=0;y<size;y++)for(let x=0;x<size;x++){const a=x/size,b=y/size;const roof=b>.30&&b<.44&&a>.31+(0.44-b)*.3&&a<.69-(0.44-b)*.3;const body=a>.24&&a<.76&&b>=.44&&b<.65;const wheel=((a>.28&&a<.36)||(a>.64&&a<.72))&&b>=.65&&b<.72;const window=a>.35&&a<.65&&b>.35&&b<.43;const fg=(roof||body||wheel)&&!window;const i=y*(size*3+1)+1+x*3;rows[i]=fg?15:25;rows[i+1]=fg?23:195;rows[i+2]=fg?42:154;}writeFileSync(join(dir,'icons',file),Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',deflateSync(rows)),chunk('IEND',Buffer.alloc(0))]));}
 icon(192,'icon-192.png');icon(512,'icon-512.png');icon(512,'maskable-512.png');
 function walk(path,prefix=''){return readdirSync(path,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(join(path,e.name),prefix+e.name+'/'):[prefix+e.name]);}
-// OCR worker/core/model files are immutable build assets loaded only on explicit capture.
+// Only current build shell assets are cached; private captures use authenticated no-store API.
 const files=walk(dir).filter(p=>p!=='sw.js'&&!p.startsWith('ocr/')).sort();const hash=createHash('sha256');hash.update('scc-shell-v3-share');for(const p of files){hash.update(p);hash.update(readFileSync(join(dir,p)));}const cache='scc-shell-'+hash.digest('hex').slice(0,16);
 const urls=files.map(p=>'/'+p);
 writeFileSync(join(dir,'sw.js'),`const CACHE=${JSON.stringify(cache)}, ASSETS=${JSON.stringify(urls)};

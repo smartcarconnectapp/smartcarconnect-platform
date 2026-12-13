@@ -200,6 +200,7 @@ model AppUser {
   expenseViaRecordedBy Expense[] @relation("Expense_recordedById")
   serviceRecordViaRecordedBy ServiceRecord[] @relation("ServiceRecord_recordedById")
   attachmentViaOwnerUser Attachment[] @relation("Attachment_ownerUserId")
+  temporaryEvidenceReviewed Attachment[] @relation("Attachment_evidenceReviewerId")
   notificationPreferenceViaUser NotificationPreference[] @relation("NotificationPreference_userId")
   reminderViaRecipient Reminder[] @relation("Reminder_recipientId")
   extractionResultViaReviewedBy ExtractionResult[] @relation("ExtractionResult_reviewedById")
@@ -533,6 +534,7 @@ model OdometerRecord {
   serviceRecordViaOdometerRecord ServiceRecord[] @relation("ServiceRecord_odometerRecordId")
   vehicleMaintenanceScheduleViaLastOdometerRecord VehicleMaintenanceSchedule[] @relation("VehicleMaintenanceSchedule_lastOdometerRecordId")
   transferOdometerDisclosureViaOdometerRecord TransferOdometerDisclosure[] @relation("TransferOdometerDisclosure_odometerRecordId")
+  temporaryEvidence Attachment[] @relation("Attachment_odometerEvidence")
   // Native SQL unique constraint: vehicleId + non-null idempotencyKey
   @@unique([id, vehicleId, periodId])
   @@index([vehicleId, periodId, occurredAt])
@@ -1091,6 +1093,16 @@ model Attachment {
   checksum String?
   status RecordStatus @default(ACTIVE)
   retentionClass String
+  // A14 temporary verification-only evidence; native state and scope constraints.
+  odometerRecordId String? @db.Uuid
+  evidenceState String?
+  evidenceReviewerId String? @db.Uuid
+  evidenceReviewedAt DateTime? @db.Timestamptz(3)
+  evidenceReviewedKm Int?
+  evidenceClearedAt DateTime? @db.Timestamptz(3)
+  odometerRecord OdometerRecord? @relation("Attachment_odometerEvidence", fields: [odometerRecordId, vehicleId, periodId], references: [id, vehicleId, periodId], onDelete: Restrict, onUpdate: Restrict, map: "Attachment_odometer_evidence_fkey")
+  evidenceReviewer AppUser? @relation("Attachment_evidenceReviewerId", fields: [evidenceReviewerId], references: [id], onDelete: Restrict, map: "Attachment_evidenceReviewerId_fkey")
+  // Native partial unique index: one open or confirmed evidence per reading.
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   ownerUser AppUser @relation("Attachment_ownerUserId", fields: [ownerUserId], references: [id], onDelete: Restrict)

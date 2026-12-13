@@ -138,3 +138,6 @@ ALTER TABLE scc."CommerceComparableOffer" OWNER TO scc_migration_login;
 ALTER FUNCTION scc.commerce_comparison_digest(uuid) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.commerce_comparison_members(uuid,uuid) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.commerce_compare_options(uuid,uuid,uuid,uuid) OWNER TO scc_migration_login;
+
+ALTER FUNCTION scc.commerce_central_admin_m18(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.commerce_offer_evidence(uuid,uuid) OWNER TO scc_migration_login;

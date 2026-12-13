@@ -2995,7 +2995,7 @@ model ProviderVehicleLink {
   // Native partial uniqueness fences pending and active links; revoked links retain provenance.
   @@index([providerId, status, vehicleId])
   @@index([vehicleId, periodId, status])
-  intake ProviderVehicleIntake? @relation("ProviderIntake_link")
+  intakes ProviderVehicleIntake[] @relation("ProviderIntake_link")
   expiryRecords VehicleDocumentExpiry[] @relation("ProviderLink_expiries")
   @@schema("scc")
 }
@@ -3019,11 +3019,12 @@ model ProviderVehicleIntake {
   model String?
   modelYear Int?
   customerGroup String?
+  serviceProposals Json @default("[]") @db.JsonB // bounded provisional input, never canonical history or ACL
   insuranceExpiresOn DateTime? @db.Date
   compulsoryExpiresOn DateTime? @db.Date
   taxExpiresOn DateTime? @db.Date
   expiresAt DateTime? @db.Timestamptz(3)
-  linkId String? @unique @db.Uuid
+  linkId String? @db.Uuid
   claimedAt DateTime? @db.Timestamptz(3)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
@@ -3033,5 +3034,6 @@ model ProviderVehicleIntake {
   link ProviderVehicleLink? @relation("ProviderIntake_link", fields: [linkId], references: [id], onDelete: Restrict)
   @@index([providerId, state, id])
   @@index([recipientId, state, expiresAt])
+  @@index([linkId])
   @@schema("scc")
 }

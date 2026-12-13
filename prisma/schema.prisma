@@ -501,6 +501,7 @@ model VehicleOwnershipPeriod {
   vehicleComplianceAttachmentViaPeriod VehicleComplianceAttachment[] @relation("VehicleComplianceAttachment_periodId")
   familyShares VehicleMembership[] @relation("VehicleMembership_sharePeriod")
   providerLinks ProviderVehicleLink[] @relation("ProviderVehicleLink_periodId")
+  savedProducts SavedProduct[]
   @@unique([id, vehicleId])
   @@index([vehicleId, startedAt])
   @@index([garageId, startedAt])
@@ -2944,6 +2945,7 @@ model SavedProduct {
   title String?
   category String?
   categoryId String? @db.Uuid
+  vehiclePeriodId String? @db.Uuid
   scope String @default("VEHICLE")
   revision Int @default(1)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
@@ -2951,6 +2953,7 @@ model SavedProduct {
   user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
   events SavedProductEvent[]
   categoryRef SavedProductCategory? @relation(fields: [categoryId, userId], references: [id, userId], onDelete: NoAction, onUpdate: Cascade)
+  vehiclePeriod VehicleOwnershipPeriod? @relation(fields: [vehiclePeriodId], references: [id], onDelete: SetNull, onUpdate: Cascade)
   @@index([userId, categoryId])
   @@index([userId, scope, createdAt])
   @@schema("scc")

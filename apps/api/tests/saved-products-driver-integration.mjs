@@ -37,7 +37,15 @@ try{
  response=await post(saved,{action:'categoryEdit',id:categoryId,expectedRevision:1,name:'HTTP renamed',iconKey:'car'});assert.equal(response.status,200);assert.equal((await response.json()).items.find(i=>i.id===neutralId).category,'HTTP renamed');
  response=await post(saved,{action:'categoryRemove',id:categoryId,expectedRevision:2});assert.equal(response.status,200);const detached=(await response.json()).items.find(i=>i.id===neutralId);assert.equal(detached.categoryId,null);assert.equal(detached.url,'https://shopee.co.th/product/321/655');
  response=await post(saved,{action:'save',requestId:'c5500000-0000-4000-8000-000000000073',url:p.url,scope:'UNCLASSIFIED'});assert.equal(response.status,200);assert.equal((await response.json()).items.filter(i=>i.url===p.url).length,1);
- response=await post(saved,{action:'remove',id:neutralId,expectedRevision:detached.revision});assert.equal(response.status,200);
+ const owned=(await (await post(saved,{action:'list'})).json()).ownedVehicles;assert.ok(owned.length>0);
+ const foreign=(await (await post(saved,{action:'list'},'other')).json()).ownedVehicles;assert.ok(!foreign.some(v=>v.periodId===owned[0].periodId));
+ const association={action:'vehicleAssociation',id:neutralId,expectedRevision:detached.revision,periodId:owned[0].periodId};
+ assert.equal((await post(saved,association,'other')).status,403);
+ assert.equal((await post(saved,{...association,periodId:'00000000-0000-4000-8000-000000000099'})).status,403);
+ response=await post(saved,association);assert.equal(response.status,200);let linked=(await response.json()).items.find(i=>i.id===neutralId);assert.equal(linked.vehiclePeriodId,owned[0].periodId);
+ response=await post(saved,association);assert.equal(response.status,200);assert.equal((await response.json()).items.find(i=>i.id===neutralId).revision,linked.revision);
+ response=await post(saved,{...association,expectedRevision:linked.revision,periodId:null});assert.equal(response.status,200);const unlinked=(await response.json()).items.find(i=>i.id===neutralId);assert.equal(unlinked.vehiclePeriodId,null);
+ response=await post(saved,{action:'remove',id:neutralId,expectedRevision:unlinked.revision});assert.equal(response.status,200);
  console.log('Commerce actual HTTP/PostgreSQL category lifecycle, neutral scope, legacy deduplication and isolation PASS');
  const removed=await post(saved,{action:'remove',id,expectedRevision:1});assert.equal(removed.status,200);assert.equal((await removed.json()).items.some(i=>i.id===id),false);
  console.log('A10 real HTTP/PostgreSQL saved product, retry, isolation, export, remove and pull boundary PASS');

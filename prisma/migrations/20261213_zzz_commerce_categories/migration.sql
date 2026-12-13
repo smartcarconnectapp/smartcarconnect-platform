@@ -90,7 +90,8 @@ CREATE TABLE scc."SavedProductCategory" (
 );
 ALTER TABLE scc."SavedProductCategory" ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON scc."SavedProductCategory" FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
-ALTER TABLE scc."SavedProduct" ADD COLUMN "categoryId" uuid,
+ALTER TABLE scc."SavedProduct" ADD COLUMN "vehiclePeriodId" uuid REFERENCES scc."VehicleOwnershipPeriod"(id) ON DELETE SET NULL ON UPDATE CASCADE,
+ ADD COLUMN "categoryId" uuid,
  ADD CONSTRAINT "SavedProduct_categoryId_userId_fkey" FOREIGN KEY("categoryId","userId")
  REFERENCES scc."SavedProductCategory"(id,"userId") ON DELETE NO ACTION ON UPDATE CASCADE;
 CREATE INDEX "SavedProduct_userId_categoryId_idx" ON scc."SavedProduct"("userId","categoryId");
@@ -137,7 +138,7 @@ REVOKE ALL ON FUNCTION scc.commerce_saved_products_m18(uuid,uuid,jsonb) FROM PUB
 CREATE FUNCTION scc.a11_saved_products(p_subject uuid,p_session uuid,p_payload jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE u uuid; act text; target uuid; rid uuid; expected int; label text; icon text; k text;
- c scc."SavedProductCategory"%ROWTYPE; r jsonb; categories jsonb; enriched jsonb;
+ c scc."SavedProductCategory"%ROWTYPE; r jsonb; categories jsonb; enriched jsonb; vehicles jsonb; chosen_period uuid; bookmark scc."SavedProduct"%ROWTYPE;
  now_at timestamptz:=date_trunc('milliseconds',statement_timestamp());
 BEGIN
  IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
@@ -145,7 +146,30 @@ BEGIN
  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
  IF p_payload IS NULL OR jsonb_typeof(p_payload)<>'object' OR jsonb_typeof(p_payload->'action') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status','invalid');END IF;
  act:=p_payload->>'action';
- IF act IN ('categoryCreate','categoryEdit','categoryRemove') THEN
+ IF act='vehicleAssociation' THEN
+  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) key WHERE key NOT IN ('action','id','expectedRevision','periodId'))
+   OR jsonb_typeof(p_payload->'id') IS DISTINCT FROM 'string' OR (p_payload->>'id') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+   OR jsonb_typeof(p_payload->'expectedRevision') IS DISTINCT FROM 'number' OR (p_payload->>'expectedRevision') !~ '^[1-9][0-9]{0,8}$'
+   OR NOT (p_payload?'periodId') THEN RETURN jsonb_build_object('status','invalid');END IF;
+  IF p_payload->'periodId'<>'null'::jsonb THEN
+   IF jsonb_typeof(p_payload->'periodId') IS DISTINCT FROM 'string' OR (p_payload->>'periodId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
+   chosen_period:=(p_payload->>'periodId')::uuid;
+  END IF;
+  target:=(p_payload->>'id')::uuid;expected:=(p_payload->>'expectedRevision')::int;
+  SELECT * INTO bookmark FROM scc."SavedProduct" WHERE id=target AND "userId"=u FOR UPDATE;
+  IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
+  IF chosen_period IS NOT NULL THEN
+   PERFORM 1 FROM scc."VehicleOwnershipPeriod" op JOIN scc."Vehicle" v ON v.id=op."vehicleId" AND v."garageId"=op."garageId" AND v.status='ACTIVE'
+   JOIN scc."Garage" g ON g.id=op."garageId" AND g.kind='PERSONAL' AND g."createdById"=u
+   JOIN scc."GarageMembership" gm ON gm."garageId"=g.id AND gm."userId"=u AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL
+   WHERE op.id=chosen_period AND op."endedAt" IS NULL FOR SHARE OF op,v,g,gm;
+   IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
+  END IF;
+  IF bookmark.revision=expected THEN
+   UPDATE scc."SavedProduct" SET "vehiclePeriodId"=chosen_period,revision=revision+1,"updatedAt"=now_at WHERE id=target AND "userId"=u;
+  ELSIF NOT (bookmark.revision=expected+1 AND bookmark."vehiclePeriodId" IS NOT DISTINCT FROM chosen_period) THEN RETURN jsonb_build_object('status','conflict');END IF;
+  r:=scc.commerce_saved_products_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
+ ELSIF act IN ('categoryCreate','categoryEdit','categoryRemove') THEN
   IF act='categoryCreate' THEN
    IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) key WHERE key NOT IN ('action','requestId','name','iconKey'))
    OR jsonb_typeof(p_payload->'requestId') IS DISTINCT FROM 'string' OR (p_payload->>'requestId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
@@ -202,10 +226,14 @@ BEGIN
  IF r->>'status' IS DISTINCT FROM 'ready' THEN RETURN r;END IF;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'iconKey',"iconKey",'revision',revision) ORDER BY name,id),'[]'::jsonb)
  INTO categories FROM scc."SavedProductCategory" WHERE "userId"=u;
- SELECT coalesce(jsonb_agg(x.item||jsonb_build_object('categoryId',p."categoryId") ORDER BY x.ord),'[]'::jsonb)
+ SELECT coalesce(jsonb_agg(jsonb_build_object('periodId',op.id,'title',coalesce(nullif(btrim(concat_ws(' ',v."enteredMake",v."enteredModel")),''),nullif(btrim(v.nickname),''),'รถของฉัน')) ORDER BY v."createdAt",v.id),'[]'::jsonb) INTO vehicles
+ FROM scc."VehicleOwnershipPeriod" op JOIN scc."Vehicle" v ON v.id=op."vehicleId" AND v."garageId"=op."garageId" AND v.status='ACTIVE'
+ JOIN scc."Garage" g ON g.id=op."garageId" AND g.kind='PERSONAL' AND g."createdById"=u
+ JOIN scc."GarageMembership" gm ON gm."garageId"=g.id AND gm."userId"=u AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL WHERE op."endedAt" IS NULL;
+ SELECT coalesce(jsonb_agg(x.item||jsonb_build_object('categoryId',p."categoryId",'vehiclePeriodId',CASE WHEN act='export' OR EXISTS(SELECT 1 FROM jsonb_array_elements(vehicles) a WHERE a->>'periodId'=p."vehiclePeriodId"::text) THEN p."vehiclePeriodId" ELSE NULL END) ORDER BY x.ord),'[]'::jsonb)
  INTO enriched FROM jsonb_array_elements(r->'items') WITH ORDINALITY x(item,ord)
  JOIN scc."SavedProduct" p ON p.id=(x.item->>'id')::uuid AND p."userId"=u;
- RETURN jsonb_set(r,'{items}',enriched)||jsonb_build_object('categories',categories);
+ RETURN jsonb_set(r,'{items}',enriched)||jsonb_build_object('categories',categories,'ownedVehicles',vehicles);
 EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
 END $$;
 REVOKE ALL ON FUNCTION scc.a11_saved_products(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;

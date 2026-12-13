@@ -81,7 +81,7 @@ CREATE POLICY scc_a14_upload ON storage.objects FOR INSERT TO authenticated WITH
  bucket_id='scc-temp-evidence' AND storage.allow_any_operation(ARRAY['storage.object.upload','object.upload']) AND scc_evidence_access.allowed(name,'upload'));
 CREATE POLICY scc_a14_read ON storage.objects FOR SELECT TO authenticated USING (
  bucket_id='scc-temp-evidence' AND (
- (storage.allow_any_operation(ARRAY['storage.object.get_authenticated','object.get_authenticated']) AND scc_evidence_access.allowed(name,'read'))
+ (storage.allow_any_operation(ARRAY['storage.object.get_authenticated','object.get_authenticated','storage.object.get_authenticated_info','object.get_authenticated_info']) AND scc_evidence_access.allowed(name,'read'))
  OR (storage.allow_any_operation(ARRAY['storage.object.delete_many','object.delete_many']) AND scc_evidence_access.allowed(name,'delete'))));
 CREATE POLICY scc_a14_delete ON storage.objects FOR DELETE TO authenticated USING (
  bucket_id='scc-temp-evidence' AND storage.allow_any_operation(ARRAY['storage.object.delete_many','object.delete_many']) AND scc_evidence_access.allowed(name,'delete'));

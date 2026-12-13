@@ -47,21 +47,21 @@ export function InstallApp({visible}:{visible:boolean}){
   try{
    await event.prompt();
    const choice=await event.userChoice;
-   if(choice.outcome==='dismissed'){setNotice('ยังไม่ได้ติดตั้ง คุณสามารถลองใหม่ผ่านเมนูของเบราว์เซอร์ได้');setExpanded(true);}
-   else {setNotice('ยืนยันการติดตั้งในเบราว์เซอร์แล้ว ตรวจดูไอคอน SmartCarConnect บนอุปกรณ์');}
-  }catch{setNotice('เบราว์เซอร์ยังไม่สามารถเปิดหน้าต่างติดตั้งได้ ลองทำตามวิธีด้านล่าง');setExpanded(true);}
+   if(choice.outcome==='dismissed'){setNotice('ยังไม่ได้สร้างไอคอน คุณสามารถลองใหม่ผ่านเมนูของเบราว์เซอร์ได้');setExpanded(true);}
+   else {setNotice('ยืนยันในเบราว์เซอร์แล้ว ตรวจดูไอคอน SmartCarConnect บนหน้าจอ');}
+  }catch{setNotice('เบราว์เซอร์ยังไม่สามารถเปิดหน้าต่างยืนยันได้ ลองทำตามวิธีด้านล่าง');setExpanded(true);}
   finally{locked.current=false;setBusy(false);}
  }
  if(!visible||installed)return null;
  const cleanUrl=window.location.origin+'/';
- return <section aria-label="ติดตั้ง SmartCarConnect" className="rounded-2xl border border-border bg-surface p-3">
-  <Button type="button" className="w-full border border-border bg-surface text-action-ink" onClick={()=>void install()} disabled={busy} aria-expanded={expanded} aria-controls="scc-install-guide"><Download size={18}/>ติดตั้งแอป SmartCarConnect</Button>
-  <p className="mt-2 text-xs text-muted-foreground">เพิ่มไอคอนบนหน้าจอ เปิดใช้ครั้งต่อไปได้โดยไม่ต้องหาลิงก์</p>
+ return <section aria-label="สร้างไอคอน SmartCarConnect" className="rounded-2xl border border-border bg-surface p-3">
+  <Button type="button" className="w-full border border-border bg-surface text-action-ink" onClick={()=>void install()} disabled={busy} aria-expanded={expanded} aria-controls="scc-install-guide"><Download size={18}/>สร้างไอคอนที่หน้าจอ</Button>
+  <p className="mt-2 text-xs text-muted-foreground">เปิด SmartCarConnect จากไอคอนได้เลย ไม่ต้องหาลิงก์หรือดาวน์โหลดจาก App Store หรือ Play Store</p>
   {notice&&<p role="status" className="mt-2 text-sm">{notice}</p>}
   {expanded&&<div id="scc-install-guide" className="mt-3 space-y-3 border-t border-border pt-3 text-sm">
-   {embedded&&<div className="space-y-2"><p className="font-semibold">เปิดจากเบราว์เซอร์ก่อน</p><p>ใน LINE แตะเมนูของหน้าเว็บ แล้วเลือกเปิดใน{ios?' Safari':'เบราว์เซอร์ภายนอก'} หากไม่มีเมนูนี้ ให้คัดลอกที่อยู่ด้านล่างไปเปิดเอง</p><input aria-label="ลิงก์หน้าหลักสำหรับติดตั้ง" readOnly value={cleanUrl} onFocus={e=>e.currentTarget.select()} className="w-full rounded-lg border border-border bg-background p-2 text-xs"/></div>}
-   {ios?<><p className="flex items-center gap-2 font-semibold"><Share2 size={18}/>วิธีเพิ่มไอคอนบน iPhone / iPad</p><ol className="list-decimal space-y-2 pl-5"><li>เปิด SmartCarConnect ใน Safari</li><li>แตะปุ่มแชร์ (หรือเมนูหน้าเว็บแล้วเลือกแชร์)</li><li>เลือก เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)</li><li>เปิดเป็นเว็บแอป หากมีตัวเลือกนี้ แล้วแตะ เพิ่ม</li><li>เปิดไอคอน SmartCarConnect บนหน้าจอโฮม</li></ol></>:<><p className="font-semibold">ติดตั้งผ่านเมนูเบราว์เซอร์</p><p>เปิดเมนูเบราว์เซอร์ แล้วเลือก ติดตั้งแอป หรือ เพิ่มไปยังหน้าจอหลัก หากมีตัวเลือกนี้</p></>}
-   <p className="text-xs text-muted-foreground">หากแอปขอให้เข้าสู่ระบบครั้งแรกหลังติดตั้ง ให้ใช้บัญชีเดิม ไม่ต้องสมัครบัญชีใหม่</p>
+   {embedded&&<div className="space-y-2"><p className="font-semibold">เปิดจากเบราว์เซอร์ก่อน</p><p>ใน LINE แตะเมนูของหน้าเว็บ แล้วเลือกเปิดใน{ios?' Safari หรือ Chrome':'เบราว์เซอร์ภายนอก'} หากไม่มีเมนูนี้ ให้คัดลอกที่อยู่ด้านล่างไปเปิดเอง</p><input aria-label="ลิงก์หน้าหลักสำหรับสร้างไอคอน" readOnly value={cleanUrl} onFocus={e=>e.currentTarget.select()} className="w-full rounded-lg border border-border bg-background p-2 text-xs"/></div>}
+   {ios?<><p className="flex items-center gap-2 font-semibold"><Share2 size={18}/>วิธีเพิ่มไอคอนบน iPhone / iPad</p><p>สร้างไอคอนจากเมนูของเบราว์เซอร์ โดยทำตามขั้นตอนนี้</p><ol className="list-decimal space-y-2 pl-5"><li>เปิด SmartCarConnect ใน Safari หรือ Chrome</li><li>แตะปุ่มแชร์ (หรือเมนูหน้าเว็บแล้วเลือกแชร์)</li><li>เลือก เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)</li><li>เปิดเป็นเว็บแอป หากมีตัวเลือกนี้ แล้วแตะ เพิ่ม</li><li>เปิดไอคอน SmartCarConnect บนหน้าจอโฮม</li></ol></>:<><p className="font-semibold">สร้างไอคอนผ่านเมนูเบราว์เซอร์</p><p>เปิดเมนูเบราว์เซอร์ แล้วเลือก เพิ่มไปยังหน้าจอหลัก หรือเมนูสำหรับเพิ่มเว็บแอป หากมีตัวเลือกนี้ จากนั้นกดยืนยัน</p></>}
+   <p className="text-xs text-muted-foreground">หากระบบขอให้เข้าสู่ระบบครั้งแรกเมื่อเปิดจากไอคอน ให้ใช้บัญชีเดิม ไม่ต้องสมัครบัญชีใหม่</p>
    <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>setExpanded(false)}>ปิดคำแนะนำ</Button>
   </div>}
  </section>;

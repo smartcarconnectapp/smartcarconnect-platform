@@ -104,6 +104,40 @@ try{
  assert.equal((await click('personal','other')).reorder.effectiveUrl,urls.other);
  assert.ok(!(await list()).tasks.some(t=>t.taskKey===task.taskKey));
  await assert.rejects(q(`INSERT INTO scc."AffiliateLink"(id,"accountId","marketplaceId","offerId","shortUrl","opaqueTrackingCode",status,"channelRef","linkPolicyVersion","linkEvidenceId","linkExpiresAt","updatedAt") SELECT gen_random_uuid(),"accountId","marketplaceId","offerId",$2,gen_random_uuid()::text,'DRAFT',"channelRef","linkPolicyVersion","linkEvidenceId","linkExpiresAt",now() FROM scc."AffiliateLink" WHERE id=$1`,[row.id,replacement]),e=>e.code==='23505');
+ // Synthetic reviewed comparison group, separate exact listing and product; no real provider effect.
+ const group=randomUUID(),altOffer=randomUUID(),altProduct=randomUUID(),altEvidence=randomUUID(),altLinkEvidence=randomUUID(),altLink=randomUUID();
+ const altItem='987654399',altUrl='https://shopee.co.th/product/'+seller+'/'+altItem,altShort='https://s.shopee.co.th/fixture_comparison';
+ await q(`INSERT INTO scc."Product"(id,title,"updatedAt") VALUES($1,'Synthetic alternative supply',now())`,[altProduct]);
+ await q(`INSERT INTO scc."Offer"(id,"marketplaceId","sellerId","productId","externalItemId","externalVariantKey",currency,url,availability,"observedAt","updatedAt")
+ SELECT $1,"marketplaceId","sellerId",$2,$3,$4,'THB',$5,'AVAILABLE',now(),now() FROM scc."Offer" WHERE id=$6`,[altOffer,altProduct,altItem,variant,altUrl,row.offerId]);
+ await q(`INSERT INTO scc."EvidenceSource"(id,title,reference,"observedAt","reviewStatus","updatedAt") VALUES($1,'Synthetic alternative reviewed listing',$2,now(),'VERIFIED',now()),($3,'Synthetic alternate link',$4,now(),'VERIFIED',now())`,[altEvidence,altUrl,altLinkEvidence,altShort]);
+ await q(`INSERT INTO scc."CatalogReview"(id,"offerId","evidenceId","reviewerId",state,"targetDigest",reason,"decidedAt","updatedAt")
+ SELECT gen_random_uuid(),o.id,$2,$3,'APPROVED',scc.a10_offer_digest(o."productId",0,o."sellerId",o."externalItemId",o."externalVariantKey",o.url,o."observedAt"),'Synthetic exact offer review',now(),now() FROM scc."Offer" o WHERE o.id=$1`,[altOffer,altEvidence,op]);
+ await q(`INSERT INTO scc."AffiliateLink"(id,"accountId","marketplaceId","offerId","shortUrl","opaqueTrackingCode",status,"channelRef","linkPolicyVersion","linkEvidenceId","linkExpiresAt","updatedAt") VALUES($1,$2,$3,$4,$5,gen_random_uuid()::text,'ACTIVE','fixture-channel','fixture-v1',$6,now()+interval '1 day',now())`,[altLink,aid,mid,altOffer,altShort,altLinkEvidence]);
+ await q(`INSERT INTO scc."CommerceComparisonGroup"(id,name,"comparisonBasis",active,"updatedAt") VALUES($1,'Synthetic household supplies','Same fixture size and material',true,now())`,[group]);
+ for(const [offer,brand,evidence] of [[row.offerId,'Fixture A',eid],[altOffer,'Fixture B',altEvidence]]){
+  const member=randomUUID();
+  await q(`INSERT INTO scc."CommerceComparableOffer"(id,"groupId","offerId","evidenceId","reviewerId",brand,specification,"targetDigest","reviewedAt","expiresAt",active,"updatedAt") VALUES($1,$2,$3,$4,$5,$6,'Synthetic size and material',repeat('0',64),now(),now()+interval '1 day',true,now())`,[member,group,offer,evidence,op,brand]);
+  await q(`UPDATE scc."CommerceComparableOffer" SET "targetDigest"=scc.commerce_comparison_digest(id) WHERE id=$1`,[member]);
+ }
+ const comparison=await post(saved,{action:'compare',id:ids.vehicle},'vehicle');
+ assert.equal(comparison.items.find(i=>i.id===ids.vehicle).compareAvailable,true);
+ assert.equal(comparison.comparison.alternatives.length,1);assert.equal(comparison.comparison.alternatives[0].offerId,altOffer);
+ assert.ok(!JSON.stringify(comparison.comparison).includes(altShort));
+ assert.equal((await post(saved,{action:'compare',id:ids.unknown},'personal')).comparison,null);
+ await post(saved,{action:'compare',id:ids.vehicle},'personal',403);
+ const select={action:'compareOpen',id:ids.vehicle,offerId:altOffer};
+ assert.equal((await post(saved,select,'vehicle')).comparison.destination,altShort);
+ await post(saved,{...select,offerId:row.offerId},'vehicle',409);
+ await q(`UPDATE scc."CommerceComparableOffer" SET specification='Changed without review' WHERE "offerId"=$1`,[altOffer]);
+ await post(saved,select,'vehicle',409);
+ await q(`UPDATE scc."CommerceComparableOffer" SET specification='Synthetic size and material' WHERE "offerId"=$1`,[altOffer]);
+ assert.equal((await post(saved,select,'vehicle')).comparison.destination,altShort);
+ await q(`UPDATE scc."AffiliateLink" SET status='RETIRED' WHERE id=$1`,[altLink]);
+ await post(saved,select,'vehicle',409);
+ assert.equal((await post(saved,{action:'compare',id:ids.vehicle},'vehicle')).comparison,null);
+ assert.equal((await click('vehicle','vehicle')).reorder.effectiveUrl,central);
+ console.log('Commerce actual HTTP/PostgreSQL reviewed comparison, explicit selection, changed evidence/retirement and privacy PASS (synthetic only)');
  // Fixture atomic rotation, same saved items, fresh click destination.
  const client=await admin.connect();
  try{await client.query('BEGIN');

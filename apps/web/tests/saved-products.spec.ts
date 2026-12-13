@@ -87,12 +87,15 @@ test('A11 deliberate reorder resolves latest central destination with visible or
 
  const item={id:'a1100000-0000-4000-8000-000000000111',url:'https://shopee.co.th/product/123/456',title:'Synthetic recurring product',category:null,scope:'VEHICLE',revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:0,lastPurchase:null,affiliateAvailable:false};
  const central='https://s.shopee.co.th/fixture_reorder';
+ const alternate='https://s.shopee.co.th/fixture_comparison';
  let eligible=true;let requests:any[]=[];
  await context.route('https://shopee.co.th/**',r=>r.fulfill({body:'original fixture'}));
  await context.route('https://s.shopee.co.th/**',r=>r.fulfill({body:'affiliate fixture'}));
  await page.route('**/api/saved-products',async r=>{
   const p=r.request().postDataJSON();requests.push(p);
-  const result:any={status:'ready',items:[item]};
+  const result:any={status:'ready',items:[{...item,compareAvailable:eligible}]};
+  if(p.action==='compare')result.comparison=eligible?{group:'ของใช้',basis:'Synthetic reviewed size',original:{title:item.title,brand:'Fixture A',specification:'Same size'},alternatives:[{offerId:'fixture-alt',title:'Synthetic alternative',brand:'Fixture B',specification:'Same size'}]}:null;
+  if(p.action==='compareOpen')result.comparison={destination:alternate,disclosure:'fixture disclosure'};
   if(p.action==='click'){item.clickCount++;result.reorder={originalUrl:item.url,effectiveUrl:eligible&&!p.preferOriginal?central:item.url,source:eligible&&!p.preferOriginal?'AFFILIATE':'ORIGINAL',disclosure:eligible&&!p.preferOriginal?'fixture disclosure':null};}
   await r.fulfill({json:result});
  });
@@ -104,6 +107,12 @@ test('A11 deliberate reorder resolves latest central destination with visible or
  const open=async(link:any,expected:string)=>{
   const event=context.waitForEvent('page');await link.click();const popup=await event;await popup.waitForURL(expected);await popup.close();
  };
+ await page.getByRole('button',{name:'เปรียบเทียบ Synthetic recurring product'}).click();
+ const comparePanel=page.getByRole('region',{name:'เปรียบเทียบสินค้า'});
+ await expect(comparePanel.getByText('Synthetic alternative',{exact:true})).toBeVisible();
+ expect(requests.filter(p=>p.action==='click')).toHaveLength(0);
+ const alternativePopup=context.waitForEvent('page');await comparePanel.getByRole('button',{name:'เลือกสินค้านี้'}).click();const alt=await alternativePopup;await alt.waitForURL(alternate);await alt.close();
+ await comparePanel.getByRole('button',{name:'ปิด',exact:true}).click();
  await open(reorder,central);
  expect(requests.filter(p=>p.action==='click').at(-1).preferOriginal).toBe(false);
  await page.getByRole('button',{name:'แก้ไข Synthetic recurring product'}).click();
@@ -112,6 +121,7 @@ test('A11 deliberate reorder resolves latest central destination with visible or
  await page.getByRole('button',{name:'ยกเลิก',exact:true}).click();
  expect(requests.filter(p=>p.action==='click').at(-1).preferOriginal).toBe(true);
  eligible=false;await open(reorder,item.url);
+ await expect(page.getByRole('button',{name:'เปรียบเทียบ Synthetic recurring product'})).toHaveCount(0);
  // A blocked popup is a transport condition, not a change of Affiliate eligibility.
  eligible=true;
  await page.evaluate(()=>{window.open=()=>null;});

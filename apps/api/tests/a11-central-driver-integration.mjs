@@ -114,12 +114,33 @@ try{
  await q(`INSERT INTO scc."CatalogReview"(id,"offerId","evidenceId","reviewerId",state,"targetDigest",reason,"decidedAt","updatedAt")
  SELECT gen_random_uuid(),o.id,$2,$3,'APPROVED',scc.a10_offer_digest(o."productId",0,o."sellerId",o."externalItemId",o."externalVariantKey",o.url,o."observedAt"),'Synthetic exact offer review',now(),now() FROM scc."Offer" o WHERE o.id=$1`,[altOffer,altEvidence,op]);
  await q(`INSERT INTO scc."AffiliateLink"(id,"accountId","marketplaceId","offerId","shortUrl","opaqueTrackingCode",status,"channelRef","linkPolicyVersion","linkEvidenceId","linkExpiresAt","updatedAt") VALUES($1,$2,$3,$4,$5,gen_random_uuid()::text,'ACTIVE','fixture-channel','fixture-v1',$6,now()+interval '1 day',now())`,[altLink,aid,mid,altOffer,altShort,altLinkEvidence]);
- await q(`INSERT INTO scc."CommerceComparisonGroup"(id,name,"comparisonBasis",active,"updatedAt") VALUES($1,'Synthetic household supplies','Same fixture size and material',true,now())`,[group]);
- for(const [offer,brand,evidence] of [[row.offerId,'Fixture A',eid],[altOffer,'Fixture B',altEvidence]]){
+ // Owner operations through the existing HTTP boundary, not a direct group/member write.
+ const createGroup={action:'comparisonGroupCreate',requestId:group,name:'Synthetic household supplies',basis:'Same fixture size and material',variantId:null};
+ await post(aff,createGroup,'personal',403);
+ let workbench=await post(aff,createGroup);
+ assert.equal(workbench.comparisonGroups.find(g=>g.id===group).active,true);
+ assert.equal((await post(aff,createGroup)).comparisonGroups.filter(g=>g.id===group).length,1);
+ await post(aff,{...createGroup,basis:'Changed replay'},'owner',409);
+ assert.deepEqual(workbench.demandOpportunities,[],'below cohort threshold');
+ const originalEvidence=workbench.comparisonEvidence.find(e=>e.offerId===row.offerId).evidenceId;
+ for(const [offer,brand,evidence] of [[row.offerId,'Fixture A',originalEvidence],[altOffer,'Fixture B',altEvidence]]){
   const member=randomUUID();
-  await q(`INSERT INTO scc."CommerceComparableOffer"(id,"groupId","offerId","evidenceId","reviewerId",brand,specification,"targetDigest","reviewedAt","expiresAt",active,"updatedAt") VALUES($1,$2,$3,$4,$5,$6,'Synthetic size and material',repeat('0',64),now(),now()+interval '1 day',true,now())`,[member,group,offer,evidence,op,brand]);
-  await q(`UPDATE scc."CommerceComparableOffer" SET "targetDigest"=scc.commerce_comparison_digest(id) WHERE id=$1`,[member]);
+  const draft={action:'comparisonMemberDraft',requestId:member,groupId:group,offerId:offer,evidenceId:evidence,brand,specification:'Synthetic size and material'};
+  await post(aff,{...draft,evidenceId:eid},'owner',409);
+  workbench=await post(aff,draft);
+  const m=workbench.comparisonMembers.find(m=>m.id===member);assert.equal(m.active,false);
+  const review={action:'comparisonMemberReview',requestId:randomUUID(),memberId:member,expectedDigest:m.digest,confirmed:true};
+  await post(aff,review,'personal',403);
+  await post(aff,{...review,expectedDigest:'0'.repeat(64)},'owner',409);
+  workbench=await post(aff,review);
+  assert.equal(workbench.comparisonMembers.find(m=>m.id===member).active,true);
  }
+ const altMember=workbench.comparisonMembers.find(m=>m.offerId===altOffer);
+ const edit={action:'comparisonMemberEdit',requestId:randomUUID(),memberId:altMember.id,expectedDigest:altMember.digest,groupId:group,offerId:altOffer,evidenceId:altEvidence,brand:'Fixture B',specification:'Synthetic size and material'};
+ workbench=await post(aff,edit);const edited=workbench.comparisonMembers.find(m=>m.id===altMember.id);assert.equal(edited.active,false);
+ workbench=await post(aff,{action:'comparisonMemberReview',requestId:randomUUID(),memberId:edited.id,expectedDigest:edited.digest,confirmed:true});
+ assert.equal(workbench.comparisonMembers.find(m=>m.id===edited.id).active,true);
+ console.log('Commerce owner comparison draft/review/edit, replay, foreign denial and low-cohort suppression PASS');
  const comparison=await post(saved,{action:'compare',id:ids.vehicle},'vehicle');
  assert.equal(comparison.items.find(i=>i.id===ids.vehicle).compareAvailable,true);
  assert.equal(comparison.comparison.alternatives.length,1);assert.equal(comparison.comparison.alternatives[0].offerId,altOffer);

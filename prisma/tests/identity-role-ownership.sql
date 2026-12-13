@@ -129,3 +129,5 @@ ALTER TABLE scc."FleetOrganization" OWNER TO scc_migration_login;
 ALTER TABLE scc."FleetMembership" OWNER TO scc_migration_login;
 ALTER TABLE scc."FleetDriverAssignment" OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a17_fleet(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+
+ALTER FUNCTION scc.a17_record_scope(uuid,uuid) OWNER TO scc_migration_login;

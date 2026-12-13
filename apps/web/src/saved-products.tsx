@@ -102,26 +102,38 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   finally{clipboardLock.current=false;setReading(false);}
  }
 
- // Keep the href original for copy/context menus; normal clicks resolve latest server state.
+ // Resolve the current server policy on every ordinary reorder, including a blocked popup.
+ function navigateResolved(payload:Payload,item:Item){
+  const popup=window.open('about:blank','_blank');
+  if(popup)popup.opener=null;
+  const account=access.accountId;
+  void call(payload,result=>{
+   if(latest.current.accountId!==account||popup?.closed)return;
+   const r=result as {originalUrl?:unknown;effectiveUrl?:unknown;source?:unknown;disclosure?:unknown}|undefined;
+   if(r?.originalUrl!==item.url){if(popup&&!popup.closed)popup.close();setMessage('ไม่สามารถยืนยันปลายทางซื้อซ้ำ กรุณาลองอีกครั้ง');return;}
+   let destination:string|undefined;
+   if(r.source==='ORIGINAL'&&r.effectiveUrl===item.url)destination=item.url;
+   if(!payload.preferOriginal&&r.source==='AFFILIATE'&&typeof r.effectiveUrl==='string'
+    &&/^https:\/\/(s\.shopee\.co\.th|th\.shp\.ee)\/[A-Za-z0-9_-]{1,200}$/.test(r.effectiveUrl)&&typeof r.disclosure==='string'&&r.disclosure.trim())destination=r.effectiveUrl;
+   if(!destination){if(popup&&!popup.closed)popup.close();setMessage('ไม่สามารถยืนยันปลายทางซื้อซ้ำ กรุณาลองอีกครั้ง');return;}
+   const doc=popup?.document??document;
+   const a=doc.createElement('a');a.href=destination;a.rel='noopener noreferrer';a.referrerPolicy='no-referrer';a.target='_self';doc.body.append(a);a.click();a.remove();
+  }).then(ok=>{if(!ok&&popup&&!popup.closed)popup.close();});
+ }
  function reorder(e:MouseEvent<HTMLAnchorElement>,item:Item,preferOriginal=false){
   if(busy||reading||pending||lock.current){e.preventDefault();return;}
-  const payload={action:'click',id:item.id,requestId:crypto.randomUUID(),preferOriginal};
-  if(preferOriginal||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey){void call({...payload,preferOriginal:true});return;}
-  const popup=window.open('about:blank','_blank');
-  if(!popup){void call({...payload,preferOriginal:true});return;}
+  // Deliberate secondary original choice and browser-native modified navigation remain original.
+  if(preferOriginal||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey){
+   void call({action:'click',id:item.id,requestId:crypto.randomUUID(),preferOriginal:true});return;
+  }
   e.preventDefault();
-  popup.opener=null;
-  const currentAccount=access.accountId;
-  void call(payload,result=>{
-   if(popup.closed||latest.current.accountId!==currentAccount)return;
-   const r=result as {originalUrl?:unknown;effectiveUrl?:unknown;source?:unknown;disclosure?:unknown}|undefined;
-   let destination=item.url;
-   if(r?.originalUrl===item.url&&r.source==='AFFILIATE'&&typeof r.effectiveUrl==='string'
-    &&/^https:\/\/(s\.shopee\.co\.th|th\.shp\.ee)\/[A-Za-z0-9_-]{1,200}$/.test(r.effectiveUrl)&&typeof r.disclosure==='string'&&r.disclosure.trim())destination=r.effectiveUrl;
-   const a=popup.document.createElement('a');a.href=destination;a.rel='noopener noreferrer';a.target='_self';popup.document.body.append(a);a.click();
-  }).then(ok=>{if(!ok&&!popup.closed)popup.close();});
+  navigateResolved({action:'click',id:item.id,requestId:crypto.randomUUID(),preferOriginal:false},item);
  }
-
+ function retryPending(payload:Payload){
+  const item=payload.action==='click'?items.find(i=>i.id===payload.id):undefined;
+  if(item&&!payload.preferOriginal){navigateResolved(payload,item);return;}
+  void call(payload);
+ }
  const groups=new Map<string,string>();
  for(const c of persistentCategories??[])groups.set(categoryKey(c.name),c.name);
  for(const i of items){const key=categoryKey(i.category);if(key&&!groups.has(key))groups.set(key,i.category!.trim());}
@@ -148,7 +160,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    <div className="flex gap-2"><Button disabled={blocked||!!edit||!!naming||!!categoryDraft||!url.trim()}>บันทึกสินค้า</Button><Button type="button" className="bg-surface text-action-ink ring-1 ring-border" disabled={blocked} onClick={cancelCapture}>ยกเลิก</Button></div>
   </form>}
   {message&&<p role="status" className="rounded-xl bg-accent p-3 text-sm">{message}</p>}
-  {pending&&<div className="space-y-2"><Button disabled={busy} onClick={()=>void call(pending)}>ลองคำขอเดิม</Button><Button disabled={busy} onClick={()=>void call({action:'list'})}>ตรวจรายการล่าสุด</Button></div>}
+  {pending&&<div className="space-y-2"><Button disabled={busy} onClick={()=>retryPending(pending)}>ลองคำขอเดิม</Button><Button disabled={busy} onClick={()=>void call({action:'list'})}>ตรวจรายการล่าสุด</Button></div>}
   {naming&&<form aria-label="ตั้งชื่อหลังบันทึกสินค้า" className="space-y-2 rounded-xl border border-border bg-surface p-3" onSubmit={e=>{e.preventDefault();if(naming.title?.trim())void call({action:'edit',id:naming.id,expectedRevision:naming.revision,title:naming.title.trim(),category:naming.category??'',scope:naming.scope});}}>
    <p className="text-sm font-semibold">บันทึกลิงก์แล้ว กรุณาตั้งชื่อสินค้า</p>
    <label className="block text-sm">ชื่อสินค้า<input autoFocus required className={control} maxLength={160} value={naming.title??''} disabled={blocked} onChange={e=>setNaming({...naming,title:e.target.value})}/></label>

@@ -112,6 +112,11 @@ test('A11 deliberate reorder resolves latest central destination with visible or
  await page.getByRole('button',{name:'ยกเลิก',exact:true}).click();
  expect(requests.filter(p=>p.action==='click').at(-1).preferOriginal).toBe(true);
  eligible=false;await open(reorder,item.url);
+ // A blocked popup is a transport condition, not a change of Affiliate eligibility.
+ eligible=true;
+ await page.evaluate(()=>{window.open=()=>null;});
+ await reorder.click();await page.waitForURL(central);
+ expect(requests.filter(p=>p.action==='click').at(-1).preferOriginal).toBe(false);
  await expect(page.getByText(/ยืนยันซื้อ 0 ครั้ง/)).toHaveCount(0);
 });
 

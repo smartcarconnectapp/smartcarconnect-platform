@@ -105,3 +105,20 @@ ALTER FUNCTION scc.a13_archive_revoke() OWNER TO scc_migration_login;
 -- A14: mirror the restricted private attachment/function owner.
 ALTER TABLE scc."Attachment" OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a14_odometer_evidence(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;
+
+-- A16: qualify the same restricted owner on canonical cores and the new relationship boundary.
+ALTER TYPE scc."ProviderReadCategory" OWNER TO scc_migration_login;
+ALTER TYPE scc."ProviderIntakeState" OWNER TO scc_migration_login;
+ALTER TABLE scc."ServiceProvider" OWNER TO scc_migration_login;
+ALTER TABLE scc."ServiceLocation" OWNER TO scc_migration_login;
+ALTER TABLE scc."ProviderVehicleLink" OWNER TO scc_migration_login;
+ALTER TABLE scc."ProviderVehicleIntake" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a16_provider_link(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a16_partner_workspace(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a16_revoke_ended_period() OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a16_revoke_archived_vehicle() OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a16_write_scope(uuid,uuid,uuid,scc."ProviderReadCategory") OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a16_services_core(uuid,uuid,uuid,jsonb,uuid) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a16_maintenance_core(uuid,uuid,uuid,jsonb,uuid) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a16_partner_write(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a16_intake(uuid,uuid,jsonb) OWNER TO scc_migration_login;

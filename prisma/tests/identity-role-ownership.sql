@@ -132,3 +132,4 @@ ALTER FUNCTION scc.a17_fleet(uuid,uuid,jsonb) OWNER TO scc_migration_login;
 
 ALTER FUNCTION scc.a17_record_scope(uuid,uuid) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a17_has_company_owner(uuid,uuid) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a17_capture_targets(uuid,uuid,uuid,uuid) OWNER TO scc_migration_login;

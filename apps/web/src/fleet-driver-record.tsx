@@ -9,8 +9,8 @@ type Kind=typeof kinds[number][0];
 const categories=[['TOLL','ค่าทางด่วน'],['PARKING','ค่าจอดรถ'],['CAR_WASH','ล้างรถ'],['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','อะไหล่'],['LABOR','ค่าแรง'],['ACCESSORIES','อุปกรณ์'],['OTHER','อื่น ๆ']] as const;
 type Pending={path:string;details:Record<string,unknown>};
 function bangkokMonth(at:Date){const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).formatToParts(at);return p.find(x=>x.type==='year')?.value+'-'+p.find(x=>x.type==='month')?.value;}
-export function FleetDriverRecord({access,vehicleId,periodId,onClose,role='DRIVER'}:{access:GarageAccess;vehicleId:string;periodId:string;onClose:()=>void;role?:string}){
- const [kind,setKind]=useState<Kind>('odometer'),[km,setKm]=useState(''),[amount,setAmount]=useState(''),[quantity,setQuantity]=useState(''),[fuel,setFuel]=useState(''),[category,setCategory]=useState('TOLL'),[note,setNote]=useState(''),[work,setWork]=useState(''),[when,setWhen]=useState('');
+export function FleetDriverRecord({access,vehicleId,periodId,onClose,role='DRIVER',captureWork,onSaved}:{access:GarageAccess;vehicleId:string;periodId:string;onClose?:()=>void;role?:string;captureWork?:'odometer'|'energy'|'expense'|'service';onSaved?:(kind:'odometer'|'expense'|'service',id:string)=>void}){
+ const [kind,setKind]=useState<Kind>(captureWork==='energy'?'fuel':captureWork??'odometer'),[km,setKm]=useState(''),[amount,setAmount]=useState(''),[quantity,setQuantity]=useState(''),[fuel,setFuel]=useState(''),[category,setCategory]=useState('TOLL'),[note,setNote]=useState(''),[work,setWork]=useState(''),[when,setWhen]=useState('');
  const [busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const pending=useRef<Pending|null>(null),lock=useRef(false),alive=useRef(true),abort=useRef<AbortController|null>(null);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;abort.current?.abort();};},[]);
@@ -45,7 +45,7 @@ export function FleetDriverRecord({access,vehicleId,periodId,onClose,role='DRIVE
     throw Error('ยังไม่สามารถยืนยันผลบันทึกได้ ใช้ปุ่มตรวจสอบและส่งรายการเดิม');
    }
    const j=await r.json();if(j.status!=='ready'||j.vehicleId!==vehicleId||j.periodId!==periodId)throw Error('ยังไม่สามารถยืนยันผลบันทึกได้ ใช้ปุ่มตรวจสอบและส่งรายการเดิม');
-   if(!alive.current)return;pending.current=null;setUncertain(false);setKm('');setAmount('');setQuantity('');setNote('');setWork('');setWhen('');setNotice('บันทึกข้อมูลรถบริษัทสำเร็จ');
+   if(!alive.current)return;const savedKind=kind==='odometer'?'odometer':kind==='service'?'service':'expense';const savedId=String(p.details.requestId);pending.current=null;setUncertain(false);setKm('');setAmount('');setQuantity('');setNote('');setWork('');setWhen('');setNotice('บันทึกข้อมูลรถบริษัทสำเร็จ');onSaved?.(savedKind,savedId);
   }catch(e){if(alive.current){setUncertain(!!pending.current);setError(e instanceof Error?e.message:'ยังไม่สามารถยืนยันผลบันทึกได้');}}
   finally{lock.current=false;if(alive.current)setBusy(false);}
  }
@@ -53,7 +53,7 @@ export function FleetDriverRecord({access,vehicleId,periodId,onClose,role='DRIVE
  return <section aria-label="บันทึกข้อมูลรถบริษัท" className="space-y-3 rounded-xl border border-border bg-surface p-3">
   <h4 className="font-semibold">บันทึกข้อมูลรถบริษัท</h4><p className="text-xs text-muted-foreground">{role==='DRIVER'?'บันทึกเฉพาะรถที่ได้รับมอบหมาย เลือกวันย้อนหลังได้ภายในช่วงที่ได้รับมอบหมาย':'บันทึกข้อมูลรถของบริษัทตามสิทธิ์ที่ได้รับ'} ไม่ต้องบันทึกค่าใช้จ่ายน้ำมันหรือซ่อมซ้ำ</p>
   <form className="space-y-3" onSubmit={save}>
-   <label className="block text-sm">ประเภทข้อมูล<select className={field} value={kind} disabled={frozen} onChange={e=>{setKind(e.target.value as Kind);setKm('');setAmount('');setQuantity('');setNote('');setWork('');setWhen('');setError('');setNotice('');}}>{kinds.filter(([k])=>!manager||k==='odometer'||k==='service').map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label>
+   <label className="block text-sm">ประเภทข้อมูล<select className={field} value={kind} disabled={frozen} onChange={e=>{setKind(e.target.value as Kind);setKm('');setAmount('');setQuantity('');setNote('');setWork('');setWhen('');setError('');setNotice('');}}>{kinds.filter(([k])=>(!manager||k==='odometer'||k==='service')&&(!captureWork||(captureWork==='energy'?k==='fuel'||k==='charging':k===captureWork))).map(([k,n])=><option key={k} value={k}>{n}</option>)}</select></label>
    <label className="block text-sm">วันเวลา (ไม่บังคับ · เวลาไทย)<input className={field} type="datetime-local" value={when} disabled={frozen} onChange={e=>setWhen(e.target.value)}/></label>
    {kind==='service'&&<label className="block text-sm">งานซ่อมบำรุง<input className={field} value={work} maxLength={240} required disabled={frozen} onChange={e=>setWork(e.target.value)}/></label>}
    {kind!=='expense'&&<label className="block text-sm">เลขไมล์{kind!=='odometer'?' (ไม่บังคับ)':''}<input className={field} inputMode="numeric" pattern="[0-9]{1,9}" required={kind==='odometer'} value={km} disabled={frozen} onChange={e=>setKm(e.target.value)}/></label>}
@@ -65,7 +65,7 @@ export function FleetDriverRecord({access,vehicleId,periodId,onClose,role='DRIVE
    {kind!=='odometer'&&<label className="block text-sm">หมายเหตุ (ไม่บังคับ)<input className={field} maxLength={240} value={note} disabled={frozen} onChange={e=>setNote(e.target.value)}/></label>}
    {error&&<p role="alert" className="text-sm">{error}</p>}{notice&&<p role="status" className="text-sm">{notice}</p>}
    <Button className="w-full" type="submit" disabled={busy}>{uncertain?'ตรวจสอบและส่งรายการเดิม':'บันทึกข้อมูล'}</Button>
-   <Button type="button" disabled={frozen} className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(!(km||amount||quantity||note||work||when)||window.confirm('ออกจากแบบฟอร์มโดยไม่บันทึกข้อมูล?'))onClose();}}>กลับรายการรถบริษัท</Button>
+   {onClose&&<Button type="button" disabled={frozen} className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(!(km||amount||quantity||note||work||when)||window.confirm('ออกจากแบบฟอร์มโดยไม่บันทึกข้อมูล?'))onClose();}}>กลับรายการรถบริษัท</Button>}
   </form>
  </section>;
 }

@@ -1,10 +1,14 @@
 
 BEGIN;
+-- Isolated metadata fixture, not hosted storage proof.
+CREATE FUNCTION scc_auth_private.a14_object_state(text) RETURNS text LANGUAGE sql STABLE SET search_path=pg_catalog AS $$ SELECT current_setting('scc_test.object_state',true) $$;
+REVOKE ALL ON FUNCTION scc_auth_private.a14_object_state(text) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+GRANT EXECUTE ON FUNCTION scc_auth_private.a14_object_state(text) TO scc_migration_login;
 INSERT INTO auth.users(id) VALUES('00000000-0000-4000-8000-000000000371'),('00000000-0000-4000-8000-000000000372'),('00000000-0000-4000-8000-000000000373');
 INSERT INTO auth.sessions(id,user_id) VALUES('10000000-0000-4000-8000-000000000371','00000000-0000-4000-8000-000000000371'),('10000000-0000-4000-8000-000000000372','00000000-0000-4000-8000-000000000372'),('10000000-0000-4000-8000-000000000373','00000000-0000-4000-8000-000000000373');
 SET LOCAL ROLE scc_app_login;
 DO $test$
-DECLARE a uuid:='00000000-0000-4000-8000-000000000371'; b uuid:='00000000-0000-4000-8000-000000000372'; z uuid:='00000000-0000-4000-8000-000000000373'; sa uuid:='10000000-0000-4000-8000-000000000371'; sb uuid:='10000000-0000-4000-8000-000000000372'; sz uuid:='10000000-0000-4000-8000-000000000373'; o uuid:='20000000-0000-4000-8000-000000000371'; v uuid:='30000000-0000-4000-8000-000000000371'; i uuid:='40000000-0000-4000-8000-000000000371'; ass uuid:='50000000-0000-4000-8000-000000000371'; code uuid; mid uuid; r jsonb; q jsonb; base jsonb;
+DECLARE a uuid:='00000000-0000-4000-8000-000000000371'; b uuid:='00000000-0000-4000-8000-000000000372'; z uuid:='00000000-0000-4000-8000-000000000373'; sa uuid:='10000000-0000-4000-8000-000000000371'; sb uuid:='10000000-0000-4000-8000-000000000372'; sz uuid:='10000000-0000-4000-8000-000000000373'; o uuid:='20000000-0000-4000-8000-000000000371'; v uuid:='30000000-0000-4000-8000-000000000371'; i uuid:='40000000-0000-4000-8000-000000000371'; ass uuid:='50000000-0000-4000-8000-000000000371'; code uuid; mid uuid; r jsonb; q jsonb; base jsonb; cap jsonb; fact jsonb;
 BEGIN
  PERFORM scc.identity_admit(a,sa); code:=(scc.identity_admit(b,sb)->>'accountId')::uuid;PERFORM scc.identity_admit(z,sz);
  base:=jsonb_build_object('organizationId',o);
@@ -44,8 +48,22 @@ BEGIN
  r:=scc.a16_partner_workspace(z,sz,'{"action":"portfolio","providerId":"73000000-0000-4000-8000-000000000371"}');
  IF r->>'status' IS DISTINCT FROM 'ready' OR jsonb_array_length(r->'links')<>1 OR r::text LIKE '%driverAssignmentId%' OR r::text LIKE '%recordedById%' OR r::text LIKE '%payments%' THEN RAISE EXCEPTION 'company partner portfolio privacy'; END IF;
  IF scc.a16_provider_link(a,sa,'{"action":"revoke","linkId":"74000000-0000-4000-8000-000000000371"}')->>'state' IS DISTINCT FROM 'REVOKED' THEN RAISE EXCEPTION 'company link revoke'; END IF;
+ cap:=jsonb_build_object('attachmentId','75000000-0000-4000-8000-000000000371');
+ IF scc.a14_pending_capture(b,sb,v,cap||jsonb_build_object('action','reserve','sizeBytes','1024','checksum',repeat('a',64)))->'capture'->>'state' IS DISTINCT FROM 'RESERVED' THEN RAISE EXCEPTION 'driver capture reserve'; END IF;
+ PERFORM set_config('scc_test.object_state','PRESENT',true);
+ IF scc.a14_pending_capture(b,sb,v,cap||'{"action":"markReady"}')->'capture'->>'state' IS DISTINCT FROM 'READY' THEN RAISE EXCEPTION 'driver capture ready'; END IF;
+ IF scc.a14_pending_capture(b,sb,v,cap||'{"action":"targets"}')->>'status' IS DISTINCT FROM 'denied' OR scc.a14_pending_capture(b,sb,v,cap||'{"action":"remove"}')->>'status' IS DISTINCT FROM 'denied' OR scc.a14_pending_capture(z,sz,v,cap||'{"action":"get"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'capture role and foreign denial'; END IF;
+ r:=scc.a17_fleet(a,sa,base||jsonb_build_object('action','invite','recipientCode',scc.identity_admit(z,sz)->>'accountId','invitationId','76000000-0000-4000-8000-000000000371','role','FINANCE'));
+ IF r->>'status' IS DISTINCT FROM 'ready' OR scc.a17_fleet(z,sz,base||'{"action":"accept","invitationId":"76000000-0000-4000-8000-000000000371"}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'finance review membership'; END IF;
  IF scc.a17_fleet(a,sa,base||jsonb_build_object('action','revoke','membershipId',mid))->>'status' IS DISTINCT FROM 'ready' OR scc.a17_fleet(b,sb,base||'{"action":"vehicles"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'revoke';END IF;
  IF scc.personal_services(b,sb,v,q)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'revoked service replay';END IF;
+ IF scc.a14_pending_capture(b,sb,v,cap||'{"action":"get"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'revoked driver evidence'; END IF;
+ r:=scc.a14_pending_capture(z,sz,v,cap||'{"action":"targets"}');
+ SELECT x INTO fact FROM jsonb_array_elements(r->'targets') x WHERE x->>'kind'='expense' AND x->>'id'='60000000-0000-4000-8000-000000000371';
+ IF fact IS NULL OR scc.a14_pending_capture(z,sz,v,cap||jsonb_build_object('action','confirm','fact',(fact||'{"value":"999"}')::text))->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'review assignment target and exact fact'; END IF;
+ IF scc.a14_pending_capture(z,sz,v,cap||jsonb_build_object('action','confirm','fact',fact::text))->'capture'->>'state' IS DISTINCT FROM 'CONFIRMED_PENDING_DELETE' OR scc.a14_pending_capture(z,sz,v,cap||'{"action":"markCleared"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'finance review and presence fence'; END IF;
+ PERFORM set_config('scc_test.object_state','ABSENT',true);
+ IF scc.a14_pending_capture(z,sz,v,cap||'{"action":"markCleared"}')->'capture'->>'state' IS DISTINCT FROM 'CONFIRMED_CLEARED' THEN RAISE EXCEPTION 'absence-gated finance cleanup'; END IF;
 END $test$;
 RESET ROLE;
 DO $native$
@@ -53,6 +71,8 @@ BEGIN
  IF (SELECT count(*) FROM scc."Vehicle" WHERE id='30000000-0000-4000-8000-000000000371')<>1 OR (SELECT count(*) FROM scc."FleetDriverAssignment" WHERE id='50000000-0000-4000-8000-000000000371' AND "revokedAt" IS NOT NULL)<>1 THEN RAISE EXCEPTION 'canonical identity/provenance';END IF;
  IF (SELECT count(*) FROM scc."Expense" WHERE id='60000000-0000-4000-8000-000000000371' AND "driverAssignmentId"='50000000-0000-4000-8000-000000000371' AND amount=100)<>1 OR (SELECT count(*) FROM scc."OdometerRecord" WHERE id='60000000-0000-4000-8000-000000000371' AND "driverAssignmentId"='50000000-0000-4000-8000-000000000371')<>1 OR (SELECT count(*) FROM scc."FuelRecord" WHERE "expenseId"='60000000-0000-4000-8000-000000000371')<>1 THEN RAISE EXCEPTION 'driver canonical provenance';END IF;
  IF (SELECT count(*) FROM scc."ServiceRecord" WHERE id='70000000-0000-4000-8000-000000000371' AND "driverAssignmentId"='50000000-0000-4000-8000-000000000371')<>1 OR (SELECT count(*) FROM scc."Expense" WHERE id='71000000-0000-4000-8000-000000000371' AND "driverAssignmentId"='50000000-0000-4000-8000-000000000371' AND amount=25.50 AND kind='SERVICE')<>1 OR (SELECT count(*) FROM scc."ServiceExpenseLink" WHERE "serviceRecordId"='70000000-0000-4000-8000-000000000371' AND "expenseId"='71000000-0000-4000-8000-000000000371')<>1 THEN RAISE EXCEPTION 'canonical service and expense provenance';END IF;
+ IF (SELECT count(*) FROM scc."Attachment" WHERE id='75000000-0000-4000-8000-000000000371' AND "driverAssignmentId"='50000000-0000-4000-8000-000000000371' AND "evidenceState"='CONFIRMED_CLEARED' AND "evidenceReviewerId"<>"ownerUserId")<>1 OR (SELECT count(*) FROM scc."ExpenseAttachment" WHERE "attachmentId"='75000000-0000-4000-8000-000000000371' AND "expenseId"='60000000-0000-4000-8000-000000000371')<>1 THEN RAISE EXCEPTION 'typed evidence attribution and no duplicate fact'; END IF;
+ IF has_function_privilege('scc_app_login','scc.a17_capture_targets(uuid,uuid,uuid,uuid)','EXECUTE') THEN RAISE EXCEPTION 'private capture targets ACL'; END IF;
  IF has_function_privilege('scc_app_login','scc.a17_has_company_owner(uuid,uuid)','EXECUTE') THEN RAISE EXCEPTION 'company owner helper ACL'; END IF;
  IF has_function_privilege('scc_app_login','scc.a17_record_scope(uuid,uuid)','EXECUTE') THEN RAISE EXCEPTION 'private scope ACL';END IF;
  IF has_function_privilege('authenticated','scc.a17_fleet(uuid,uuid,jsonb)','EXECUTE') OR has_table_privilege('scc_app_login','scc."FleetMembership"','SELECT,INSERT,UPDATE,DELETE') THEN RAISE EXCEPTION 'fleet ACL';END IF;

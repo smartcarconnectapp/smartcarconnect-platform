@@ -13,7 +13,7 @@ const reasons:Record<string,string>={PERSONAL_PLAN:'คำนวณตามร�
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
 const localDate=(x:string|null)=>x?new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeZone:'Asia/Bangkok'}).format(new Date(x.length===10?x+'T00:00:00+07:00':x)):'ไม่ทราบ';
 const fresh=(doc?:Doc):Draft=>({requestId:crypto.randomUUID(),type:doc?.type??'ROAD_TAX',expiresOn:'',effectiveFrom:'',eventDate:'',note:'',provider:'',plan:'',taxYear:'',outcome:'UNKNOWN',supersedesId:doc?.id??'',amount:'',paidOn:'',existingExpenseId:'',insuredAmount:'',deductible:'',coverageNotes:''});
-export function MaintenancePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,mode}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:()=>void;mode:'plan'|'tax'|'insurance'}){
+export function MaintenancePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,mode,captureEntry=false}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;mode:'plan'|'tax'|'insurance';captureEntry?:boolean}){
  const [personal,setPersonal]=useState<{code:string;revision:number;requestId:string;mode:'INTERVAL'|'TARGET';km:string;months:string;nextKm:string;nextDate:string}|null>(null);
  const [data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  useNavigationGuard(!!draft||!!personal);
@@ -34,7 +34,9 @@ export function MaintenancePanel({access,vehicleId,vehicleName,refreshRevision,o
  useEffect(()=>{if(seen.current!==refreshRevision&&!draft&&!personal&&!busy){seen.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,personal,busy]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  const update=(p:Partial<Draft>)=>{if(!pending.current)setDraft(d=>d?{...d,...p}:d);};
- async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current)return;if(!pending.current){const {requestId,type,...fields}=draft;const payload:Record<string,unknown>={action:'record',requestId,type};for(const [k,v] of Object.entries(fields))if(v.trim()&&!(k==='outcome'&&type!=='INSPECTION'))payload[k]=v.trim();pending.current=payload;}if(await call(pending.current)){pending.current=null;setDraft(null);onSaved();setNotice('บันทึกข้อมูลกำหนดหมดอายุสำเร็จ');}}
+ const captureStarted=useRef(false);
+ useEffect(()=>{if(captureEntry&&mode!=='plan'&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;setDraft({...fresh(),type:mode==='insurance'?'VOLUNTARY_INSURANCE':'ROAD_TAX'});}},[captureEntry,mode,data,busy,draft]);
+ async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current)return;if(!pending.current){const {requestId,type,...fields}=draft;const payload:Record<string,unknown>={action:'record',requestId,type};for(const [k,v] of Object.entries(fields))if(v.trim()&&!(k==='outcome'&&type!=='INSPECTION'))payload[k]=v.trim();pending.current=payload;}if(await call(pending.current)){const id=draft.requestId;pending.current=null;setDraft(null);onSaved(id);setNotice('บันทึกข้อมูลกำหนดหมดอายุสำเร็จ');}}
  async function savePersonal(clear=false){
   if(!personal||lock.current)return;
   if(!pending.current){const payload:Record<string,unknown>={action:'setPlan',requestId:personal.requestId,taskCode:personal.code,expectedRevision:String(personal.revision)};

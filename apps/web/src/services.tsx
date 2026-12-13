@@ -17,7 +17,7 @@ const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{
 const freshLine=():Line=>({id:crypto.randomUUID(),type:'PART',description:'',brand:'',code:'',quantity:'',unitCost:''});
 const freshWarranty=():Warranty=>({lineId:'',startsOn:'',endsOn:'',terms:'',providerRef:''});
 const categories=[['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','ซ่อมและอะไหล่'],['LABOR','ค่าแรง']];
-export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:()=>void;readOnly?:boolean;shared?:boolean}){
+export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false,captureEntry=false}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;readOnly?:boolean;shared?:boolean;captureEntry?:boolean}){
  const [data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  useNavigationGuard(!!draft);
  const locked=useRef(false),seq=useRef(0),abort=useRef<AbortController|null>(null),pending=useRef<Record<string,unknown>|null>(null),seen=useRef(refreshRevision);
@@ -41,6 +41,8 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  const update=(p:Partial<Draft>)=>{if(!pending.current)setDraft(d=>d?{...d,...p}:d);};
  const begin=()=>{if(readOnly)return;setDraft({id:crypto.randomUUID(),when:now(),work:'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:[]});setError('');setNotice('');};
+ const captureStarted=useRef(false);
+ useEffect(()=>{if(captureEntry&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin();}},[captureEntry,data,busy,draft]);
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||locked.current||readOnly)return;
   if(!pending.current){try{
    const paidAt=iso(draft.when);const payments=draft.payments.map(p=>p.mode==='existing'?{id:p.id,mode:p.mode}:{...p,paidAt:iso(p.paidAt||draft.when)});
@@ -48,7 +50,7 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    if(draft.amount.trim())payments.unshift({id:draft.id,mode:'new',amount:draft.amount.trim(),category:'MAINTENANCE',paidAt});
    pending.current={action:'record',requestId:draft.id,performedAt:paidAt,workType:draft.work.trim(),provider:draft.provider.trim()||null,summary:draft.summary.trim()||null,odometerKm:draft.km.trim()||null,lines:draft.lines.map(l=>({...l,brand:l.brand.trim()||null,code:l.code.trim()||null,quantity:l.quantity.trim()||null,unitCost:l.unitCost.trim()||null})),payments,noPayment:String(draft.noPayment),warranties:draft.warranties.map(w=>Object.fromEntries(Object.entries(w).map(([k,v])=>[k,v.trim()||null]))),tasks:draft.tasks};
   }catch{setError('ตรวจสอบวันเวลา');return;}}
-  if(await call(pending.current)){pending.current=null;setDraft(null);setNotice('บันทึกงานซ่อมบำรุงสำเร็จ');onSaved();}
+  if(await call(pending.current)){const id=draft.id;pending.current=null;setDraft(null);setNotice('บันทึกงานซ่อมบำรุงสำเร็จ');onSaved(id);}
  }
  const disabled=busy||!!pending.current;
  return <section aria-label="ประวัติซ่อมบำรุง" className="rounded-2xl border border-border bg-surface p-4 space-y-4">

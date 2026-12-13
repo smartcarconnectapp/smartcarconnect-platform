@@ -1,0 +1,79 @@
+import {useEffect,useRef,useState} from 'react';
+import {Button} from './components/ui/button';
+import {useNavigationGuard} from './navigation';
+import type {GarageAccess} from './identity';
+const categories=[['BASIC','ข้อมูลพื้นฐานรถ'],['ODOMETER','เลขไมล์'],['SERVICE','ซ่อมบำรุงและอะไหล่'],['FUEL','เติมน้ำมัน / ชาร์จไฟ'],['COMPLIANCE','ภาษี พ.ร.บ. ประกันภัย']] as const;
+type Category=typeof categories[number][0];
+type Link={id:string;providerId?:string;name?:string;state:string;categories:Category[];custom?:boolean;awaiting?:string;vehicleId?:string;basic?:{make?:string;model?:string;year?:number}|null;odometer?:number|null;compliance?:{type:string;expiresOn?:string|null}[]|null};
+type Person={id:string;name:string;role:string;state:string};
+type Workspace={id:string;name:string;verification:string};
+const field='w-full rounded-xl border border-border bg-surface px-3 py-3 text-sm';
+const stateLabel=(s:string)=>({ACTIVE:'เชื่อมโยงแล้ว',PENDING:'รอตอบรับ',REVOKED:'ยกเลิกแล้ว',EXPIRED:'หมดอายุ',UNAVAILABLE:'ไม่สามารถเข้าถึงได้'}[s]??s);
+const complianceLabel=(s:string)=>({ROAD_TAX:'ภาษี',COMPULSORY_INSURANCE:'พ.ร.บ.',VOLUNTARY_INSURANCE:'ประกันภัย',INSPECTION:'ตรวจสภาพ'}[s]??s);
+function usePartnerRequest(access:GarageAccess){
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ const lock=useRef(false),alive=useRef(true),abort=useRef<AbortController|null>(null);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;abort.current?.abort();};},[access.token]);
+ useNavigationGuard(busy);
+ async function request(path:'links'|'workspace',payload:Record<string,unknown>){
+  if(lock.current)return null;
+  lock.current=true;setBusy(true);setError('');const ctrl=new AbortController();abort.current=ctrl;
+  try{
+   const r=await fetch('/api/partners/'+path,{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store',signal:ctrl.signal});
+   if(!r.ok)throw Error(r.status===403?'ไม่มีสิทธิ์เข้าถึงข้อมูลนี้':r.status===400?'ตรวจสอบข้อมูลอีกครั้ง':r.status===409?'ข้อมูลเปลี่ยนหรือมีคำขออยู่แล้ว กรุณาโหลดใหม่':'ยังไม่สามารถยืนยันผลได้ กรุณาโหลดใหม่');
+   const j=await r.json();if(j.status!=='ready')throw Error('ข้อมูลไม่พร้อม');
+   return alive.current&&!ctrl.signal.aborted?j:null;
+  }catch(e){if(alive.current&&!ctrl.signal.aborted)setError(e instanceof Error?e.message:'ไม่สามารถโหลดข้อมูลได้');return null;}
+  finally{lock.current=false;if(alive.current)setBusy(false);}
+ }
+ return {busy,error,request};
+}
+function Scope({selected}:{selected:Category[]}){return <p className="text-xs text-muted-foreground">ข้อมูลที่แบ่งปัน: {categories.filter(([id])=>selected.includes(id)).map(([,name])=>name).join(' · ')||'ไม่แบ่งปันข้อมูลทั่วไป'}</p>;}
+export function VehicleConnections({access,vehicleId}:{access:GarageAccess;vehicleId:string}){
+ const {busy,error,request}=usePartnerRequest(access);
+ const [links,setLinks]=useState<Link[]>([]),[people,setPeople]=useState<Person[]>([]),[ready,setReady]=useState(false),[provider,setProvider]=useState(''),[edit,setEdit]=useState<{id:string;categories:Category[]}|null>(null);
+ const inviteId=useRef(crypto.randomUUID());
+ async function load(){setReady(false);setLinks([]);setPeople([]);const j=await request('links',{action:'list',vehicleId});if(j&&Array.isArray(j.links)&&Array.isArray(j.people)){setLinks(j.links);setPeople(j.people);setReady(true);}}
+ useEffect(()=>{void load();},[vehicleId,access.token]);
+ async function change(payload:Record<string,unknown>){const j=await request('links',payload);if(j){setEdit(null);await load();}return !!j;}
+ return <section aria-label="ผู้ที่เชื่อมโยงกับรถ" className="space-y-3 rounded-2xl border border-border bg-surface p-4">
+  <h2 className="text-lg font-semibold">ผู้ที่เชื่อมโยงกับรถ</h2><p className="text-sm text-muted-foreground">คุณเป็นผู้อนุมัติและกำหนดสิทธิ์ของรถคันนี้ ผู้เริ่มบันทึกข้อมูลไม่ได้เป็นเจ้าของรถ</p>
+  <Button type="button" disabled={busy} onClick={()=>void load()}>ตรวจสอบล่าสุด</Button>
+  {error&&<p role="alert">{error}</p>}
+  {!ready&&!error&&<p role="status">กำลังตรวจสอบความสัมพันธ์</p>}
+  {ready&&<><div className="rounded-xl bg-accent p-3"><p className="font-medium">เจ้าของรถ: คุณ</p>{people.map(person=><p key={person.id} className="text-sm">{person.name} · ครอบครัว / ผู้ร่วมดูแล · {person.role} · {stateLabel(person.state)}</p>)}</div>
+  <h3 className="font-semibold">ผู้ให้บริการ</h3>{links.length===0&&<p className="text-sm">ยังไม่มีผู้ให้บริการเชื่อมโยงในระบบ</p>}
+  {links.map(l=><article key={l.id} className="space-y-2 rounded-xl border border-border p-3"><b>{l.name||'ผู้ให้บริการ'}</b><p className="text-sm">{stateLabel(l.state)}</p><Scope selected={l.categories}/>
+   {l.state==='PENDING'&&l.awaiting==='OWNER'&&<Button disabled={busy} onClick={()=>{if(window.confirm('ยืนยันเชื่อมโยงและแบ่งปันข้อมูลทั่วไปตามที่แสดง?'))void change({action:'accept',linkId:l.id});}}>อนุมัติ</Button>}
+   {l.state==='ACTIVE'&&<><Button disabled={busy} onClick={()=>setEdit({id:l.id,categories:[...l.categories]})}>กำหนดข้อมูลที่แบ่งปัน</Button>{edit?.id===l.id&&<div className="space-y-2">{categories.map(([id,label])=><label className="flex gap-2" key={id}><input type="checkbox" checked={edit.categories.includes(id)} onChange={e=>setEdit(x=>x?{...x,categories:e.target.checked?[...x.categories,id]:x.categories.filter(y=>y!==id)}:null)}/>{label}</label>)}<Button disabled={busy} onClick={()=>void change({action:'policy',linkId:l.id,categories:edit.categories})}>บันทึกสิทธิ์</Button><Button disabled={busy} onClick={()=>void change({action:'policy',linkId:l.id,categories:null})}>ใช้ค่าเริ่มต้น</Button></div>}</>}
+   {['ACTIVE','PENDING'].includes(l.state)&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>{if(window.confirm('ยกเลิกความสัมพันธ์นี้? ประวัติเดิมยังคงอยู่'))void change({action:'revoke',linkId:l.id});}}>ยกเลิกการเชื่อมโยง</Button>}
+  </article>)}
+  <form className="space-y-2" onSubmit={e=>{e.preventDefault();if(!window.confirm('เชิญผู้ให้บริการ และแบ่งปันข้อมูลทั่วไปหลังตอบรับ?'))return;void change({action:'invite',providerId:provider.trim(),vehicleId,linkId:inviteId.current}).then(ok=>{if(ok){setProvider('');inviteId.current=crypto.randomUUID();}});}}><label className="block">รหัสผู้ให้บริการ<input className={field} value={provider} onChange={e=>{setProvider(e.target.value);inviteId.current=crypto.randomUUID();}} required maxLength={36} autoComplete="off"/></label><p className="text-xs text-muted-foreground">ค่าเริ่มต้นแบ่งปันข้อมูลทั่วไปตามหมวดที่แสดง ไม่รวมข้อมูลส่วนตัว เอกสารภาพ และค่าใช้จ่ายส่วนตัว</p><Scope selected={categories.map(([id])=>id)}/><Button type="submit" disabled={busy}>เชิญผู้ให้บริการ</Button></form>
+  <details><summary>รหัสรถสำหรับส่งให้ผู้ให้บริการที่คุณเลือก</summary><p className="break-all text-xs select-all">{vehicleId}</p><p className="text-xs">การส่งรหัสไม่ให้สิทธิ์ทันที คุณต้องอนุมัติคำขอในหน้านี้</p></details></>}
+ </section>;
+}
+export function PartnerWorkspace({access}:{access:GarageAccess}){
+ const {busy,error,request}=usePartnerRequest(access);
+ const [workspaces,setWorkspaces]=useState<Workspace[]>([]),[selected,setSelected]=useState(''),[name,setName]=useState(''),[links,setLinks]=useState<Link[]>([]),[vehicle,setVehicle]=useState(''),[next,setNext]=useState<string|null>(null),[ready,setReady]=useState(false);
+ const registerId=useRef(crypto.randomUUID()),inviteId=useRef(crypto.randomUUID());
+ async function loadWorkspaces(){setWorkspaces([]);const j=await request('workspace',{action:'workspaces'});if(j&&Array.isArray(j.workspaces))setWorkspaces(j.workspaces);}
+ async function loadPortfolio(id:string,after?:string){setReady(false);setLinks([]);setNext(null);if(!id)return;const j=await request('workspace',{action:'portfolio',providerId:id,after:after??null});if(j&&Array.isArray(j.links)){setLinks(j.links);setNext(typeof j.next==='string'?j.next:null);setReady(true);}}
+ useEffect(()=>{void loadWorkspaces();},[access.token]);
+ async function modify(p:Record<string,unknown>){const j=await request('links',p);if(j){await loadPortfolio(selected);return true;}return false;}
+ return <section aria-label="สถานบริการ" className="space-y-3 rounded-2xl border border-border bg-surface p-4">
+ <h2 className="text-lg font-semibold">สถานบริการและผู้ดูแลรถ</h2><p className="text-sm text-muted-foreground">สำหรับอู่ ร้านยาง สำนักงานประกัน และผู้ประกอบการอื่น ๆ ใช้เฉพาะข้อมูลที่เจ้าของรถอนุญาต</p>
+ {error&&<p role="alert">{error}</p>}
+ <form className="space-y-2" onSubmit={e=>{e.preventDefault();void request('workspace',{action:'register',providerId:registerId.current,name}).then(async j=>{if(j){setName('');registerId.current=crypto.randomUUID();await loadWorkspaces();}});}}><label className="block">ชื่อสถานบริการ<input className={field} required value={name} maxLength={120} onChange={e=>{setName(e.target.value);registerId.current=crypto.randomUUID();}}/></label><Button disabled={busy} type="submit">สร้างสถานบริการ</Button></form>
+ <label className="block">เลือกสถานบริการ<select className={field} disabled={busy} value={selected} onChange={e=>{const id=e.target.value;setSelected(id);setVehicle('');inviteId.current=crypto.randomUUID();void loadPortfolio(id);}}><option value="">เลือก</option>{workspaces.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+ {selected&&<><p className="text-sm">รหัสสถานบริการสำหรับเชิญ: <span className="break-all select-all">{selected}</span></p><p className="text-xs text-muted-foreground">การสร้างพื้นที่ทำงานไม่ใช่การรับรองใบอนุญาตหรือสถานะผู้ประกอบการ</p>
+ <form className="space-y-2" onSubmit={e=>{e.preventDefault();void modify({action:'invite',providerId:selected,vehicleId:vehicle.trim(),linkId:inviteId.current}).then(ok=>{if(ok){setVehicle('');inviteId.current=crypto.randomUUID();}});}}><label className="block">รหัสรถที่เจ้าของส่งให้<input className={field} required maxLength={36} value={vehicle} onChange={e=>{setVehicle(e.target.value);inviteId.current=crypto.randomUUID();}}/></label><Button disabled={busy}>ขอเชื่อมโยงรถ</Button></form>
+ <Button disabled={busy} onClick={()=>void loadPortfolio(selected)}>ตรวจสอบล่าสุด</Button>
+ {ready&&links.length===0&&<p>ยังไม่มีรถหรือคำเชิญ</p>}
+ {links.map(l=><article key={l.id} className="space-y-2 rounded-xl border border-border p-3"><p className="font-semibold">{l.basic?[l.basic.make,l.basic.model,l.basic.year].filter(Boolean).join(' ')||'รถที่เชื่อมโยง':'รถที่เชื่อมโยง / คำขอ'}</p><p>{stateLabel(l.state)}</p><Scope selected={l.categories}/>
+ {l.odometer!=null&&<p>เลขไมล์ {l.odometer.toLocaleString('th-TH')} กม.</p>}
+ {l.compliance?.map((d,i)=><p key={d.type+i}>{complianceLabel(d.type)}: {d.expiresOn??'ไม่ทราบวันหมดอายุ'}</p>)}
+ {l.state==='PENDING'&&l.awaiting==='PROVIDER'&&<Button disabled={busy} onClick={()=>{if(window.confirm('ตอบรับคำเชิญตามขอบเขตที่แสดง?'))void modify({action:'accept',linkId:l.id});}}>ตอบรับ</Button>}
+ <Button disabled={busy} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(window.confirm('ยกเลิกการเชื่อมโยง?'))void modify({action:'revoke',linkId:l.id});}}>ยกเลิก</Button></article>)}
+ {next&&<Button disabled={busy} onClick={()=>void loadPortfolio(selected,next)}>หน้าถัดไป</Button>}</>}
+ </section>;
+}

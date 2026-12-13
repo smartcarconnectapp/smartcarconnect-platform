@@ -52,3 +52,11 @@ test('HTTP requires provider verification AND current database admission',async(
   assert.equal((await fetch(base+'/api/vehicles',{headers:{Authorization:'Bearer '+token()}})).status,404);
  }finally{await new Promise(r=>api.close(r));}
 });
+
+test('member overview HTTP rejects unverified requests and uses only current verified database owner boundary',async()=>{
+ let called=0,allowed=false;
+ const db={health:async()=>({status:'ready'}),memberOverview:async(s,ss)=>{called++;assert.equal(s,subject);assert.equal(ss,session);return allowed?{status:'ready',counts:{registered:8},asOf:'2026-12-13T00:00:00Z',minimumCohort:5}:{status:'denied'};}};
+ const api=createApi(db,'fixture',createIdentity(env,async()=>result(user)));
+ await new Promise(r=>api.listen(0,'127.0.0.1',r));const path='http://127.0.0.1:'+api.address().port+'/api/admin/member-overview',headers={Authorization:'Bearer '+token()};
+ try{assert.equal((await fetch(path)).status,401);assert.equal(called,0);assert.equal((await fetch(path+'?userId=fixture',{headers})).status,400);assert.equal((await fetch(path,{method:'POST',headers})).status,405);assert.equal(called,0);assert.equal((await fetch(path,{headers})).status,403);allowed=true;const r=await fetch(path,{headers});assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'no-store');assert.equal((await r.json()).counts.registered,8);}finally{await new Promise(r=>api.close(r));}
+});

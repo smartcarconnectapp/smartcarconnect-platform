@@ -13,6 +13,17 @@ export type GarageAction='list'|'create'|'edit'|'select'|'archive'|'restore';
 export type GarageResult={status:'ready';garageId:string|null;selectedVehicleId:string|null;vehicles:unknown[];catalog?:unknown;privateAvailable?:boolean}|{status:'invalid'|'denied'|'unavailable'};
 export type UsageResult={status:'ready';vehicleId:string;periodId:string;odometer:unknown[];estimates:unknown[];energy:unknown[];latestActual:unknown;latestEstimate:unknown;metrics:unknown;replayed:boolean;historyLimit:number}|{status:'invalid'|'denied'|'unavailable'};
 export type ExpenseResult={status:'ready';vehicleId:string;periodId:string;period:string;scope:string;entries:unknown[];totals:unknown[];byCategory:unknown[];byVehicle:unknown[];categories:unknown[];count:number;truncated:boolean;replayed:boolean;cashPerKm:unknown;economicTco:null}|{status:'invalid'|'denied'|'unavailable'};
+export type MemberOverviewResult={status:'ready';counts:Record<string,number|null>;asOf:string;minimumCohort:5}|{status:'denied'|'unavailable'};
+const overviewKeys=['registered','enabled','newToday','new7d','new30d','activeVehicles','withPersonalVehicle','withCareRecord','withSavedProduct'] as const;
+function memberOverview(r:unknown):MemberOverviewResult{
+ if(!r||typeof r!=='object')return {status:'unavailable'};
+ const v=r as Record<string,unknown>;
+ if(v.status==='denied')return {status:'denied'};
+ if(v.status!=='ready'||typeof v.asOf!=='string'||!Number.isFinite(Date.parse(v.asOf))||v.minimumCohort!==5||!v.counts||typeof v.counts!=='object')return {status:'unavailable'};
+ const raw=v.counts as Record<string,unknown>,counts:Record<string,number|null>={};
+ for(const k of overviewKeys){const n=raw[k];if(n===null&&k.startsWith('with'))counts[k]=null;else if(typeof n==='number'&&Number.isSafeInteger(n)&&n>=0)counts[k]=n;else return {status:'unavailable'};}
+ return {status:'ready',counts,asOf:v.asOf,minimumCohort:5};
+}
 export type BackofficeResult={status:'ready';role:'OWNER'|'ADMIN'|'STAFF';members:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export type AffiliateResult={status:'ready';accounts:unknown[];offers:unknown[];links:unknown[];observations:unknown[];activationEnabled:false;payoutEnabled:false;queueEnabled?:boolean;missingCount?:number;tasks?:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export type SavedResult={status:'ready';items:unknown[];reorder?:{originalUrl:string;effectiveUrl:string;source:'ORIGINAL'|'AFFILIATE';disclosure:string|null}}|{status:'invalid'|'denied'|'conflict'|'limit'|'unavailable'};
@@ -24,7 +35,7 @@ export type IdentifierResult={status:'ready';registration:string|null;vin:string
 export function createDatabase(env: NodeJS.ProcessEnv) {
   const codec=createVehicleIdentifierCodec(env.SCC_VEHICLE_IDENTIFIER_KEY_V1);
   const url=env.DATABASE_URL;
-  if (!url) return {vehicleTransfer:async():Promise<TransferResult>=>({status:'unavailable'}),personalHistory:async():Promise<LifecycleResult>=>({status:'unavailable'}),pendingCapture:async():Promise<CaptureResult>=>({status:'unavailable'}),temporaryEvidence:async():Promise<EvidenceResult>=>({status:'unavailable'}),health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),familyGarage:async():Promise<FamilyResult>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),personalExpenses:async():Promise<ExpenseResult>=>({status:'unavailable'}),personalServices:async():Promise<ServiceResult>=>({status:'unavailable'}),personalMaintenance:async():Promise<MaintenanceResult>=>({status:'unavailable'}),productMatches:async():Promise<ProductMatchResult>=>({status:'unavailable'}),backoffice:async():Promise<BackofficeResult>=>({status:'unavailable'}),affiliateAdmin:async():Promise<AffiliateResult>=>({status:'unavailable'}),catalogOffers:async():Promise<SavedResult>=>({status:'unavailable'}),savedProducts:async():Promise<SavedResult>=>({status:'unavailable'}),curatedProducts:async():Promise<CuratedResult>=>({status:'unavailable'}),close:async()=>{}};
+  if (!url) return {memberOverview:async():Promise<MemberOverviewResult>=>({status:'unavailable'}),vehicleTransfer:async():Promise<TransferResult>=>({status:'unavailable'}),personalHistory:async():Promise<LifecycleResult>=>({status:'unavailable'}),pendingCapture:async():Promise<CaptureResult>=>({status:'unavailable'}),temporaryEvidence:async():Promise<EvidenceResult>=>({status:'unavailable'}),health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),familyGarage:async():Promise<FamilyResult>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),personalExpenses:async():Promise<ExpenseResult>=>({status:'unavailable'}),personalServices:async():Promise<ServiceResult>=>({status:'unavailable'}),personalMaintenance:async():Promise<MaintenanceResult>=>({status:'unavailable'}),productMatches:async():Promise<ProductMatchResult>=>({status:'unavailable'}),backoffice:async():Promise<BackofficeResult>=>({status:'unavailable'}),affiliateAdmin:async():Promise<AffiliateResult>=>({status:'unavailable'}),catalogOffers:async():Promise<SavedResult>=>({status:'unavailable'}),savedProducts:async():Promise<SavedResult>=>({status:'unavailable'}),curatedProducts:async():Promise<CuratedResult>=>({status:'unavailable'}),close:async()=>{}};
   const parsed=new URL(url);
   if (!['postgres:','postgresql:'].includes(parsed.protocol)) throw new Error('Invalid database protocol');
   if (env.SCC_ENV==='dev') {
@@ -104,6 +115,9 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     if(r?.status==='ready'&&r.vehicleId===vehicle.toLowerCase()&&Array.isArray(r.items)&&Array.isArray(r.documents)&&Array.isArray(r.warranties)&&Array.isArray(r.eligible))return r as MaintenanceResult;
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
    }catch(e){const code=e&&typeof e==='object'&&'code' in e&&typeof e.code==='string'&&/^[A-Z0-9]{5}$/.test(e.code)?e.code:'unknown';console.warn('A06 maintenance unavailable',{code});return {status:'unavailable'};}
+  },memberOverview:async(subject:string,session:string):Promise<MemberOverviewResult>=>{
+   try{const {rows}=await pool.query('SELECT scc.platform_member_overview($1::uuid,$2::uuid) AS result',[subject,session]);return memberOverview(rows[0]?.result);}
+   catch{return {status:'unavailable'};}
   },backoffice:async(subject:string,session:string,payload:unknown):Promise<BackofficeResult>=>{
    try{const {rows}=await pool.query('SELECT scc.a09_backoffice($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);
     const r=rows[0]?.result;

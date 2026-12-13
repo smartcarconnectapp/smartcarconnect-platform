@@ -235,6 +235,8 @@ test('curated owner draft retry preserves exact request across page reload; ordi
  await expect(page.getByText('ฉบับร่าง — รอตรวจหลักฐาน')).toBeVisible();
  await page.goto('/');await expect(page.getByRole('region',{name:'เลือกพื้นที่ใช้งาน'})).toBeVisible();await page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม',exact:true}).click();await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
  const nav=page.getByRole('navigation',{name:'เมนูหลังบ้าน'});
+ await expect(nav.getByRole('button',{name:'ภาพรวมแพลตฟอร์ม'})).toHaveAttribute('aria-current','page');
+ await nav.getByRole('button',{name:'คลังสินค้าคัดสรร'}).click();
  const catalog=page.getByRole('region',{name:'คลังสินค้าคัดสรร'});
  await expect(nav.getByRole('button',{name:'คลังสินค้าคัดสรร'})).toHaveAttribute('aria-current','page');
  await expect(page.getByRole('button',{name:'ออกจากระบบทุกอุปกรณ์'})).not.toBeVisible();

@@ -2697,6 +2697,8 @@ model FleetMembership {
   status MembershipStatus @default(ACTIVE)
   joinedAt DateTime @db.Timestamptz(3)
   revokedAt DateTime? @db.Timestamptz(3)
+  invitationId String? @db.Uuid
+  invitationExpiresAt DateTime? @db.Timestamptz(3)
   grantedById String @db.Uuid
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)

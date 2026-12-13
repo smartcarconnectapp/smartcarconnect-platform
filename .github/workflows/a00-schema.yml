@@ -116,6 +116,10 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/a16-partner-relationships.sql
+      - name: Test A17 company membership and assignment core
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/a17-fleet-workspace.sql
       - name: Test A14 temporary evidence native lifecycle (provider transitions are fixtures)
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}

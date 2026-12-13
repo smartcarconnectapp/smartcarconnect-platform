@@ -122,3 +122,10 @@ ALTER FUNCTION scc.a16_services_core(uuid,uuid,uuid,jsonb,uuid) OWNER TO scc_mig
 ALTER FUNCTION scc.a16_maintenance_core(uuid,uuid,uuid,jsonb,uuid) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a16_partner_write(uuid,uuid,jsonb) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a16_intake(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+
+-- A17 restricted owner parity in disposable native qualification.
+ALTER TYPE scc."FleetRole" OWNER TO scc_migration_login;
+ALTER TABLE scc."FleetOrganization" OWNER TO scc_migration_login;
+ALTER TABLE scc."FleetMembership" OWNER TO scc_migration_login;
+ALTER TABLE scc."FleetDriverAssignment" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a17_fleet(uuid,uuid,jsonb) OWNER TO scc_migration_login;

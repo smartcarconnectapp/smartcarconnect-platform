@@ -32,7 +32,7 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
   const usageAction=path==='/api/usage/list'||path==='/api/usage/record';
   const evidenceAction=path==='/api/evidence/odometer'||path==='/api/evidence/capture';
   const expenseAction=path==='/api/expenses/list'||path==='/api/expenses/record';
-  const serviceAction=path==='/api/services/list'||path==='/api/services/record';
+  const serviceAction=path==='/api/services/list'||path==='/api/services/record'||path==='/api/services/eligible-payments';
   const maintenanceAction=path==='/api/maintenance/list'||path==='/api/maintenance/record';
   const productMatchAction=path==='/api/parts/match';
   const offerAction=path==='/api/catalog/offers';
@@ -64,7 +64,7 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
     if(verified.kind!=='verified')return send(401,{error:'identity_required'});
     const body=await readGarageBody(req,65536);
     if(!body||!body.details||typeof body.details!=='object'||Array.isArray(body.details))return send(400,{error:'invalid_service'});
-    if((body.details as Record<string,unknown>).action!==(path==='/api/services/list'?'list':'record'))return send(400,{error:'invalid_service'});
+    if((body.details as Record<string,unknown>).action!==(path==='/api/services/list'?'list':path==='/api/services/eligible-payments'?'eligiblePayments':'record'))return send(400,{error:'invalid_service'});
     const result=await db.personalServices?.(verified.subject,verified.sessionId,body.vehicleId,body.details);
     if(!result||result.status==='unavailable')return send(503,{error:'services_unavailable'});
     if(result.status==='denied')return send(403,{error:'service_denied'});

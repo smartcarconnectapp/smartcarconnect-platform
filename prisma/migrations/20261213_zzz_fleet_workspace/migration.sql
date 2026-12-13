@@ -499,7 +499,17 @@ BEGIN
  IF scope_role='VIEWER' AND p_payload->>'action' IS DISTINCT FROM 'list' THEN RETURN jsonb_build_object('status','denied'); END IF;
 
  op:=p_payload->>'action';
- IF scope_role='DRIVER' AND op IS DISTINCT FROM 'record' THEN RETURN jsonb_build_object('status','denied'); END IF;
+ IF scope_role='DRIVER' AND op NOT IN ('record','eligiblePayments') THEN RETURN jsonb_build_object('status','denied'); END IF;
+ -- A driver may select only their own unlinked repair payments in this live assignment.
+ IF op='eligiblePayments' THEN
+  IF scope_role<>'DRIVER' OR p_payload IS DISTINCT FROM '{"action":"eligiblePayments"}'::jsonb THEN RETURN jsonb_build_object('status','denied'); END IF;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id',e.id,'amount',e.amount::text,'category',e.name,'paidAt',e."occurredAt") ORDER BY e."occurredAt" DESC,e.id),'[]'::jsonb) INTO eligible
+  FROM (SELECT ex.*,c.name FROM scc."Expense" ex JOIN scc."ExpenseCategory" c ON c.id=ex."categoryId"
+   WHERE ex."vehicleId"=p_vehicle AND ex."periodId"=pid AND ex."recordedById"=u AND ex."driverAssignmentId"=driver_assignment AND ex."occurredAt">=started AND (assignment_end IS NULL OR ex."occurredAt"<assignment_end)
+   AND ex.kind='GENERAL' AND ex.status='ACTIVE' AND ex.currency='THB' AND c.code IN ('MAINTENANCE','REPAIR_PARTS','LABOR')
+   ORDER BY ex."occurredAt" DESC,ex.id LIMIT 100) e;
+  RETURN jsonb_build_object('status','ready','vehicleId',p_vehicle,'periodId',pid,'entries','[]'::jsonb,'eligible',eligible,'tasks','[]'::jsonb,'historyLimit',0);
+ END IF;
  IF scope_role LIKE 'FLEET_%' AND NOT (scope_role='FLEET_OWNER' AND op IN ('list','record') OR scope_role='FLEET_FLEET_MANAGER' AND op='record') THEN RETURN jsonb_build_object('status','denied'); END IF;
  IF scope_role='FLEET_FLEET_MANAGER' AND (coalesce(p_payload->'payments','[]'::jsonb)<>'[]'::jsonb OR p_payload ? 'noPayment' OR p_payload ? 'warranties') THEN RETURN jsonb_build_object('status','denied'); END IF;
  IF scope_role NOT IN ('OWNER','FLEET_OWNER') AND op='record' AND coalesce(p_payload->'warranties','[]'::jsonb)<>'[]'::jsonb THEN RETURN jsonb_build_object('status','denied'); END IF;

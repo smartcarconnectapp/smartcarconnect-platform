@@ -466,6 +466,25 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await entry.getByRole('button',{name:'บันทึกข้อมูล',exact:true}).click();
  await expect(entry.getByText('บันทึกข้อมูลรถบริษัทสำเร็จ')).toBeVisible();
  expect(records[1]).toMatchObject({vehicleId:car,details:{action:'record',workType:'เปลี่ยนกรอง',payments:[{mode:'new',amount:'25.50',category:'MAINTENANCE'}]}});
+ const paymentId='61000000-0000-4000-8000-000000000371';
+ await page.route('**/api/services/eligible-payments',async r=>{expect(r.request().postDataJSON()).toEqual({vehicleId:car,details:{action:'eligiblePayments'}});await r.fulfill({json:{status:'ready',vehicleId:car,periodId:'period-fixture',entries:[],tasks:[],eligible:[{id:paymentId,amount:'40',category:'ค่าซ่อม',paidAt:'2026-12-13T10:00:00Z'}]}});});
+ await entry.getByLabel('งานซ่อมบำรุง',{exact:true}).fill('เชื่อมรายการเดิม');
+ await entry.getByLabel('วิธีบันทึกค่าใช้จ่าย').selectOption('existing');
+ await entry.getByLabel('ค่าใช้จ่ายเดิม',{exact:true}).selectOption(paymentId);
+ let attempts=0;
+ await page.route('**/api/services/record',async r=>{const p=r.request().postDataJSON();records.push(p);attempts++;if(attempts===1){await r.abort();return;}await r.fulfill({json:{status:'ready',vehicleId:car,periodId:'period-fixture',entries:[],eligible:[],tasks:[]}});});
+ await entry.getByRole('button',{name:'บันทึกข้อมูล',exact:true}).click();
+ await expect(entry.getByRole('button',{name:'ตรวจสอบและส่งรายการเดิม'})).toBeVisible();
+ expect(records[2]).toMatchObject({vehicleId:car,details:{action:'record',workType:'เชื่อมรายการเดิม',payments:[{mode:'existing',id:paymentId}]}});
+ await page.reload();
+ await page.getByRole('button',{name:'รถบริษัทและพนักงานขับรถ',exact:true}).click();
+ await expect(box.getByText('Fleet car',{exact:true})).toBeVisible();
+ await box.getByRole('button',{name:'บันทึกการใช้งานรถ'}).click();
+ await expect(entry.getByRole('button',{name:'ตรวจสอบและส่งรายการเดิม'})).toBeVisible();
+ await entry.getByRole('button',{name:'ตรวจสอบและส่งรายการเดิม'}).click();
+ await expect(entry.getByText('บันทึกข้อมูลรถบริษัทสำเร็จ')).toBeVisible();
+ expect(records[3]).toEqual(records[2]);
+ expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('scc-fleet-pending-v1:')))).toEqual([]);
 
  await page.setViewportSize({width:360,height:780});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

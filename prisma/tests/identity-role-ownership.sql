@@ -105,6 +105,11 @@ ALTER FUNCTION scc.a13_archive_revoke() OWNER TO scc_migration_login;
 -- A14: mirror the restricted private attachment/function owner.
 ALTER TABLE scc."Attachment" OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a14_odometer_evidence(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;
+ALTER TABLE scc."ExpenseAttachment" OWNER TO scc_migration_login;
+ALTER TABLE scc."ServiceAttachment" OWNER TO scc_migration_login;
+ALTER TABLE scc."VehicleComplianceAttachment" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a14_capture_targets(uuid,uuid,uuid) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a14_pending_capture(uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;
 
 -- A16: qualify the same restricted owner on canonical cores and the new relationship boundary.
 ALTER TYPE scc."ProviderReadCategory" OWNER TO scc_migration_login;

@@ -1,4 +1,4 @@
-import {PendingCapturePanel} from './pending-capture';
+import {PendingCapturePanel,type CaptureTargetKind} from './pending-capture';
 import {FamilyPanel} from './family';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck} from 'lucide-react';
@@ -23,6 +23,7 @@ type Work=typeof workMenu[number]['id'];
 const knownFuel=(v:Vehicle)=>{const engine=v.engine??'';return /(?:ดีเซล|\bdiesel\b)/i.test(engine)?'ดีเซล':/(?:เบนซิน|\bgasoline\b|\bpetrol\b)/i.test(engine)?'เบนซิน':null;};
 const carTitle=(v:Vehicle)=>[v.catalogMake??v.make,v.catalogModel??v.model].filter(Boolean).join(' ')||v.nickname||'รถของฉัน';
 export function GaragePanel({access}:{access:GarageAccess}){
+ const [captureReview,setCaptureReview]=useState(false),[captureReset,setCaptureReset]=useState(0);
  const [expenseRevision,setExpenseRevision]=useState(0),[serviceRevision,setServiceRevision]=useState(0),[usageRevision,setUsageRevision]=useState(0);
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[form,setForm]=useState<{id:string;editing:boolean;details:Details}|null>(null),[retry,setRetry]=useState(0),[privateForm,setPrivateForm]=useState<{id:string;registration:string;vin:string}|null>(null);
  const [chosen,setChosen]=useState<string|null>(null),[work,setWork]=useState<Work|null>(null),[archiveOpen,setArchiveOpen]=useState(false);
@@ -74,14 +75,14 @@ export function GaragePanel({access}:{access:GarageAccess}){
  const selected=snapshot?.vehicles.find(v=>v.id===chosen&&v.id===snapshot.selectedVehicleId&&v.status==='ACTIVE');
  function remember(v:Vehicle,w:Work|null){rememberWorkLocation({accountId:access.accountId,vehicleId:v.id,periodId:v.periodId,work:w});}
  async function choose(v:Vehicle){if(!canLeave()||pending.current)return;if(snapshot?.selectedVehicleId!==v.id&&!await call('select',v.id))return;remember(v,null);setChosen(v.id);setWork(null);scrollTop();}
- function back(){if(!canLeave())return;if(work&&selected){remember(selected,null);setWork(null);}else{clearWorkLocation();setChosen(null);}scrollTop();}
+ function back(){if(!canLeave())return;if(captureReview){setCaptureReview(false);setCaptureReset(n=>n+1);scrollTop();return;}if(work&&selected){remember(selected,null);setWork(null);}else{clearWorkLocation();setChosen(null);}scrollTop();}
  const catalog=snapshot?.catalog??noCatalog;
  const models=catalog.models.filter(m=>m.makeId===form?.details.makeId);
  const variants=catalog.variants.filter(v=>v.modelId===form?.details.modelId&&(!form?.details.modelYear||((v.yearFrom===null||Number(form.details.modelYear)>=v.yearFrom)&&(v.yearTo===null||Number(form.details.modelYear)<=v.yearTo))));
  const inputClass='w-full rounded-xl border border-border bg-surface px-3 py-3 text-sm text-foreground';
  function renderOwnedCard(id:string){const v=snapshot?.vehicles.find(x=>x.id===id&&x.status==='ACTIVE');if(!v)return null;return <article key={v.id+':'+v.periodId}><button type="button" disabled={busy} aria-label={'เลือกรถ '+carTitle(v)} onClick={()=>void choose(v)} className="w-full rounded-2xl border border-border bg-surface px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2"><span className="flex min-w-0 items-center gap-2"><span role="heading" aria-level={2} className="min-w-0 flex-1 break-words text-base font-semibold sm:text-lg">{carTitle(v)}</span>{(v.modelYear||knownFuel(v))&&<span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{[v.modelYear,knownFuel(v)].filter(Boolean).join(' · ')}</span>}<ChevronRight className="shrink-0 text-action-ink" size={17}/></span><VehicleSummary access={access} vehicleId={v.id} periodId={v.periodId}/></button></article>;}
  return <section aria-label="โรงรถส่วนตัว" className="space-y-4">
-  {selected&&!form&&!privateForm&&<div className="flex items-center gap-3"><button type="button" aria-label={work?'กลับเมนูรถ':'กลับรายการรถ'} onClick={back} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-action-ink"><ArrowLeft size={22}/></button><h1 className="min-w-0 break-words text-xl font-bold">{carTitle(selected)}</h1></div>}
+  {selected&&!form&&!privateForm&&<div className="flex items-center gap-3"><button type="button" aria-label={captureReview?'กลับรายการรอบันทึก':work?'กลับเมนูรถ':'กลับรายการรถ'} onClick={back} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-action-ink"><ArrowLeft size={22}/></button><h1 className="min-w-0 break-words text-xl font-bold">{carTitle(selected)}</h1></div>}
   {message&&<p role="status" className="text-sm text-error">{message}</p>}
   {!snapshot&&<><p className="text-sm text-muted-foreground">{busy?'กำลังตรวจสอบโรงรถ':'ยังไม่สามารถโหลดโรงรถ'}</p><Button disabled={busy} onClick={()=>setRetry(v=>v+1)}>ตรวจสอบอีกครั้ง</Button></>}
   {snapshot&&privateForm&&<form onSubmit={e=>{e.preventDefault();void privateCall('write',privateForm.id,{registration:privateForm.registration,vin:privateForm.vin});}} className="space-y-3"><h3 className="font-semibold">ข้อมูลส่วนตัวของรถ</h3><p className="text-xs text-muted-foreground">ไม่บังคับ ข้อมูลทะเบียนและเลขตัวถังจัดเก็บแบบเข้ารหัส ไม่แสดงในรายการรถ</p>
@@ -115,7 +116,15 @@ export function GaragePanel({access}:{access:GarageAccess}){
    {snapshot.vehicles.some(v=>v.status==='ARCHIVED')&&<><Button className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>setArchiveOpen(x=>!x)}><Archive size={17}/> รถที่เก็บเข้าคลัง</Button>{archiveOpen&&snapshot.vehicles.filter(v=>v.status==='ARCHIVED').map(v=><article key={v.id} className="rounded-xl border border-border bg-surface p-4"><h3 className="font-semibold">{carTitle(v)}</h3><Button disabled={busy} onClick={()=>void call('restore',v.id)}><RotateCcw size={16}/> นำกลับมาใช้</Button></article>)}</>}
   </>}
   {selected&&!form&&!privateForm&&<div key={selected.id} className="space-y-3">
-   <PendingCapturePanel key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} onWork={w=>{if(canLeave()){remember(selected,w);setWork(w);}}}/>
+   <PendingCapturePanel key={access.accountId+':'+selected.id+':'+selected.periodId+':'+captureReset} access={access} vehicleId={selected.id} onReviewChange={setCaptureReview} renderEntry={(w,saved)=>{
+    const props={access,vehicleId:selected.id,vehicleName:selected.nickname||carTitle(selected)};
+    const notify=(kind:CaptureTargetKind,id?:string)=>{if(id)saved(kind,id);};
+    if(w==='odometer'||w==='energy')return <UsagePanel mode={w} refreshRevision={usageRevision} onSaved={(id,kind)=>{setExpenseRevision(n=>n+1);if(kind)notify(kind,id);}} {...props}/>;
+    if(w==='expense')return <ExpensePanel refreshRevision={expenseRevision} onSaved={id=>{setServiceRevision(n=>n+1);notify('expense',id);}} {...props}/>;
+    if(w==='service')return <ServicePanel refreshRevision={serviceRevision} onSaved={id=>{setExpenseRevision(n=>n+1);setUsageRevision(n=>n+1);notify('service',id);}} {...props}/>;
+    return <MaintenancePanel mode={w} refreshRevision={usageRevision+expenseRevision} onSaved={id=>{setExpenseRevision(n=>n+1);notify('compliance',id);}} {...props}/>;
+   }}/>
+   {!captureReview&&<>
    {!work&&<nav aria-label="เมนูงานรถ" className="grid grid-cols-3 gap-2">{workMenu.map(({id,label,Icon})=><button key={id} type="button" onClick={()=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}} className="flex min-h-28 min-w-0 flex-col items-center justify-center gap-2 rounded-2xl border border-border bg-surface px-2 py-3 text-center focus-visible:outline-2 focus-visible:outline-offset-2"><span className="grid size-11 place-items-center rounded-xl bg-accent text-action-ink"><Icon size={24}/></span><span className="text-sm font-medium leading-snug">{label}</span></button>)}</nav>}
    {(work==='odometer'||work==='energy')&&<UsagePanel key={work} mode={work} refreshRevision={usageRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='expense'&&<ExpensePanel onSaved={()=>setServiceRevision(n=>n+1)} refreshRevision={expenseRevision} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
@@ -123,6 +132,7 @@ export function GaragePanel({access}:{access:GarageAccess}){
    {(work==='plan'||work==='tax'||work==='insurance')&&<MaintenancePanel key={work} mode={work} refreshRevision={usageRevision+expenseRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='products'&&<CuratedOffers key={selected.id} access={access} vehicleId={selected.id}/>}
    {work==='details'&&<section aria-label="ข้อมูลรถ" className="rounded-2xl border border-border bg-surface p-4 space-y-3"><h2 className="text-lg font-semibold">ข้อมูลรถ</h2><p className="text-sm">{[selected.nickname,selected.catalogMake??selected.make,selected.catalogModel??selected.model,selected.modelYear,selected.catalogVariant??selected.variant,selected.engine,selected.transmission,selected.drivetrain].filter(Boolean).join(' · ')}</p><Button className="w-full" disabled={busy} onClick={()=>edit(selected)}><Pencil size={17}/> แก้ไข</Button><Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy||!snapshot?.privateAvailable} onClick={()=>void privateCall('read',selected.id)}>ข้อมูลส่วนตัว</Button>{!snapshot?.privateAvailable&&<p className="text-xs text-muted-foreground">ทะเบียนรถและ VIN ยังไม่เปิดจนกว่าระบบเข้ารหัสจะพร้อม</p>}<Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>{if(window.confirm('เก็บรถเข้าคลังโดยไม่ลบประวัติ?'))void call('archive',selected.id).then(ok=>{if(ok){clearWorkLocation();setChosen(null);setWork(null);}});}}><Archive size={16}/> เก็บเข้าคลัง</Button></section>}
+   </>}
   </div>}
  </section>;
 }

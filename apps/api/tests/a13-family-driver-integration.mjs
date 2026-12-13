@@ -49,4 +49,43 @@ try{
  assert.equal(final.entries.filter(x=>x.id===racing.requestId).length,race.status===200?1:0);
  await record('/api/maintenance/list',{action:'list'},'003',403);
  console.log('PASS A13 isolated HTTP family invitation, role isolation, concurrent canonical writers, retry and revocation');
+ // A15 real HTTP/PG through the same isolated app role; no hosted DEV account or writes.
+ const car='20000000-0000-4000-8000-000000000151',odo='30000000-0000-4000-8000-000000000151',privateExpense='40000000-0000-4000-8000-000000000151';
+ const t1='50000000-0000-4000-8000-000000000151',t2='50000000-0000-4000-8000-000000000152';
+ const transfer=(body,actor='004',status=200)=>call('/api/lifecycle/transfer',body,actor,status);
+ const history=(body,actor='004',status=200)=>call('/api/lifecycle/history',body,actor,status);
+ const created=await record('/api/garage/vehicles/create',{make:'Fixture',model:'A15'},'004',200,car);
+ const oldPeriod=created.vehicles.find(x=>x.id===car).periodId;
+ await record('/api/usage/record',{action:'odometer',requestId:odo,occurredAt:'2025-04-01T00:00:00Z',odometerKm:'123456'},'004',200,car);
+ await record('/api/expenses/record',{...expense,requestId:privateExpense},'004',200,car);
+ const prior=await history({periodId:oldPeriod,includeExpenses:true});assert.equal(prior.rows.length,2);
+ await history({periodId:oldPeriod,includeExpenses:true},'003',403);
+ await transfer({action:'list'},null,401);
+ const previewPayload={action:'preview',vehicleId:car,recipientCode:recipient.accountId,selection:[{kind:'odometer',id:odo}]};
+ await transfer(previewPayload,'003',403);
+ const preview=await transfer(previewPayload);assert.equal(preview.snapshot.facts.length,1);assert.equal(preview.snapshot.facts[0].km,123456);
+ const offer1={...previewPayload,action:'offer',transferId:t1,digest:preview.digest};
+ assert.equal((await transfer(offer1)).state,'PENDING');
+ assert.equal((await transfer({action:'cancel',transferId:t1})).state,'CANCELLED');
+ await transfer({action:'accept',transferId:t1,digest:preview.digest},'003',409);
+ const offer2={...offer1,transferId:t2};
+ assert.equal((await transfer(offer2)).state,'PENDING');
+ const accept={action:'accept',transferId:t2,digest:preview.digest};
+ await transfer(accept,'004',403);
+ const incoming=(await transfer({action:'list'},'003')).transfers.find(x=>x.id===t2);
+ assert.equal(incoming.snapshot.facts.length,1);assert.equal(incoming.snapshot.facts[0].id,odo);assert.ok(!JSON.stringify(incoming.snapshot).includes(privateExpense));
+ // Concurrent accept replays: actual separate pool connections, exactly one state transition.
+ const accepted=await Promise.all(Array.from({length:4},()=>transfer(accept,'003')));
+ assert.ok(accepted.every(x=>x.state==='COMPLETED'));
+ const ownerHistory=await history({periodId:oldPeriod,includeExpenses:true});assert.deepEqual(ownerHistory.rows,prior.rows);
+ await history({periodId:oldPeriod,includeExpenses:true},'003',403);
+ await record('/api/usage/list',{action:'list'},'004',403,car);
+ const next=await record('/api/usage/list',{action:'list'},'003',200,car);
+ assert.notEqual(next.periodId,oldPeriod);assert.equal(next.odometer.length,0);
+ const receivedHistory=await transfer({action:'received',vehicleId:car},'003');
+ assert.equal(receivedHistory.received.length,1);assert.equal(receivedHistory.received[0].snapshot.facts[0].km,123456);
+ await transfer({action:'received',vehicleId:car},'004',403);
+ assert.equal((await history({periodId:next.periodId,includeExpenses:true},'003')).rows.length,0);
+ console.log('PASS A15 isolated HTTP/PG transfer cancel, concurrent acceptance replay, exact period scope and in-car disclosure');
+
 }finally{await new Promise(resolve=>api.close(resolve));await db.close();}

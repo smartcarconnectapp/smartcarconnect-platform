@@ -48,3 +48,61 @@ BEGIN
  RAISE NOTICE 'PASS A16 isolated two-way invitation, multi-provider, owner policy, independent revocation, scope and archive fence';
 END $a16_native$;
 ROLLBACK;
+
+
+-- Provider-first intake, recipient binding and shared canonical writing (disposable only).
+BEGIN;
+INSERT INTO auth.users(id) VALUES('00000000-0000-4000-8000-000000000271'),('00000000-0000-4000-8000-000000000272'),('00000000-0000-4000-8000-000000000273');
+INSERT INTO auth.sessions(id,user_id) VALUES('10000000-0000-4000-8000-000000000271','00000000-0000-4000-8000-000000000271'),('10000000-0000-4000-8000-000000000272','00000000-0000-4000-8000-000000000272'),('10000000-0000-4000-8000-000000000273','00000000-0000-4000-8000-000000000273');
+SET LOCAL ROLE scc_app_login;
+DO $intake_test$
+DECLARE a uuid:='00000000-0000-4000-8000-000000000271'; b uuid:='00000000-0000-4000-8000-000000000272'; z uuid:='00000000-0000-4000-8000-000000000273'; sa uuid:='10000000-0000-4000-8000-000000000271'; sb uuid:='10000000-0000-4000-8000-000000000272'; sz uuid:='10000000-0000-4000-8000-000000000273'; p uuid:='20000000-0000-4000-8000-000000000271'; i uuid:='30000000-0000-4000-8000-000000000271'; j uuid:='30000000-0000-4000-8000-000000000272'; v uuid:='40000000-0000-4000-8000-000000000271'; s uuid:='50000000-0000-4000-8000-000000000271'; doc uuid:='60000000-0000-4000-8000-000000000271'; ac uuid; l uuid; r jsonb; payload jsonb; q jsonb;
+BEGIN
+ ac:=(scc.identity_admit(a,sa)->>'accountId')::uuid;
+ IF ac IS NULL OR scc.identity_admit(b,sb)->>'status' IS DISTINCT FROM 'active' OR scc.identity_admit(z,sz)->>'status' IS DISTINCT FROM 'active' THEN RAISE EXCEPTION 'admit actors'; END IF;
+ IF scc.a16_partner_workspace(b,sb,jsonb_build_object('action','register','providerId',p,'name','Intake fixture'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'provider workspace';END IF;
+ payload:=jsonb_build_object('action','draft','providerId',p,'intakeId',i,'make','Fixture','model','Owner first','modelYear',2020,'customerGroup','Group A','insuranceExpiresOn','2027-04-01');
+ IF scc.a16_intake(b,sb,payload)->>'state' IS DISTINCT FROM 'DRAFT' OR scc.a16_intake(b,sb,payload)->>'state' IS DISTINCT FROM 'DRAFT' THEN RAISE EXCEPTION 'draft/replay'; END IF;
+ IF scc.a16_intake(z,sz,payload)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'foreign draft'; END IF;
+ IF jsonb_array_length(scc.a16_intake(a,sa,'{"action":"inbox"}')->'intakes')<>0 THEN RAISE EXCEPTION 'uninvited inbox';END IF;
+ IF scc.a16_intake(b,sb,jsonb_build_object('action','invite','intakeId',i,'recipientCode',ac))->>'state' IS DISTINCT FROM 'INVITED' THEN RAISE EXCEPTION 'targeted invite';END IF;
+ IF jsonb_array_length(scc.a16_intake(a,sa,'{"action":"inbox"}')->'intakes')<>1 OR jsonb_array_length(scc.a16_intake(z,sz,'{"action":"inbox"}')->'intakes')<>0 THEN RAISE EXCEPTION 'private inbox'; END IF;
+ q:=jsonb_build_object('action','claim','intakeId',i,'newVehicle',true,'vehicleId',null,'importDates',true,'categories',null);
+ IF scc.a16_intake(z,sz,q)->>'status' IS DISTINCT FROM 'denied' OR scc.a16_intake(b,sb,q)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'foreign/self claim';END IF;
+ r:=scc.a16_intake(a,sa,q);
+ IF r->>'state' IS DISTINCT FROM 'CLAIMED' OR r->>'vehicleId' IS DISTINCT FROM i::text THEN RAISE EXCEPTION 'owner new claim %',r; END IF;
+ IF scc.a16_intake(a,sa,q)->>'state' IS DISTINCT FROM 'CLAIMED' THEN RAISE EXCEPTION 'claim retry'; END IF;
+ r:=scc.a16_provider_link(a,sa,jsonb_build_object('action','list','vehicleId',i));
+ l:=(r->'links'->0->>'id')::uuid;
+ IF l IS NULL OR jsonb_array_length(r->'links')<>1 THEN RAISE EXCEPTION 'claim relationship';END IF;
+ payload:=jsonb_build_object('action','service','linkId',l,'details',jsonb_build_object('action','record','requestId',s::text,'performedAt','2025-03-01T00:00:00Z','workType','Oil change','lines',jsonb_build_array(jsonb_build_object('id','70000000-0000-4000-8000-000000000271','type','PART','description','Oil filter')),'tasks','["ENGINE_OIL"]'::jsonb));
+ IF scc.a16_partner_write(b,sb,payload)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'write before owner grant'; END IF;
+ IF scc.a16_provider_link(a,sa,jsonb_build_object('action','writePolicy','linkId',l,'categories','["SERVICE","COMPLIANCE"]'::jsonb))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'owner grants writes';END IF;
+ IF scc.a16_partner_write(z,sz,payload)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'foreign write'; END IF;
+ r:=scc.a16_partner_write(b,sb,payload);
+ IF r->>'status' IS DISTINCT FROM 'ready' OR r ? 'entries' OR r ? 'eligible' OR r->>'recordId' IS DISTINCT FROM s::text THEN RAISE EXCEPTION 'canonical provider service %',r; END IF;
+ IF scc.a16_partner_write(b,sb,payload)->>'replayed' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'service idempotency';END IF;
+ IF scc.a16_partner_write(b,sb,jsonb_set(payload,'{details,payments}','[]'::jsonb))->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'provider money admission'; END IF;
+ r:=scc.a16_partner_write(b,sb,jsonb_build_object('action','compliance','linkId',l,'details',jsonb_build_object('action','record','requestId',doc::text,'type','ROAD_TAX','expiresOn','2027-05-01')));
+ IF r->>'status' IS DISTINCT FROM 'ready' OR r ? 'documents' OR r ? 'eligible' THEN RAISE EXCEPTION 'canonical provider expiry %',r;END IF;
+ IF scc.a16_partner_write(b,sb,jsonb_build_object('action','compliance','linkId',l,'details',jsonb_build_object('action','record','requestId','60000000-0000-4000-8000-000000000272','type','ROAD_TAX','expiresOn','2028-05-01')))->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'duplicate current expiry'; END IF;
+ IF scc.a16_provider_link(a,sa,jsonb_build_object('action','policy','linkId',l,'categories','["BASIC"]'::jsonb))->>'status' IS DISTINCT FROM 'ready' OR scc.a16_partner_write(b,sb,payload)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'category removal stops write';END IF;
+ IF scc.a16_provider_link(a,sa,jsonb_build_object('action','policy','linkId',l,'categories',null))->>'status' IS DISTINCT FROM 'ready' OR scc.a16_partner_write(b,sb,payload)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'read reset cannot restore write';END IF;
+ -- Existing car: attach the claim to selected canonical identity, not the draft UUID.
+ IF scc.personal_garage(a,sa,'create',v,'{"make":"Fixture","model":"Existing car"}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'existing vehicle';END IF;
+ IF scc.a16_intake(b,sb,jsonb_build_object('action','draft','providerId',p,'intakeId',j,'make','Fixture','model','Existing car'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'draft existing';END IF;
+ IF scc.a16_intake(b,sb,jsonb_build_object('action','invite','intakeId',j,'recipientCode',ac))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'invite existing';END IF;
+ q:=jsonb_build_object('action','claim','intakeId',j,'newVehicle',false,'vehicleId',v,'importDates',false,'categories','["BASIC"]'::jsonb);
+ IF scc.a16_intake(a,sa,q)->>'vehicleId' IS DISTINCT FROM v::text THEN RAISE EXCEPTION 'reconcile existing vehicle';END IF;
+END $intake_test$;
+RESET ROLE;
+DO $native_intake$
+BEGIN
+ IF (SELECT count(*) FROM scc."Vehicle" WHERE id IN ('30000000-0000-4000-8000-000000000271','40000000-0000-4000-8000-000000000271'))<>2 OR EXISTS(SELECT 1 FROM scc."Vehicle" WHERE id='30000000-0000-4000-8000-000000000272') THEN RAISE EXCEPTION 'duplicate vehicle'; END IF;
+ IF (SELECT count(*) FROM scc."ProviderVehicleIntake" WHERE id IN ('30000000-0000-4000-8000-000000000271','30000000-0000-4000-8000-000000000272') AND state='CLAIMED')<>2 THEN RAISE EXCEPTION 'claim persistence';END IF;
+ IF (SELECT count(*) FROM scc."ServiceRecord" s JOIN scc."ServiceLocation" sl ON sl.id=s."providerLocationId" WHERE s.id='50000000-0000-4000-8000-000000000271' AND sl."providerId"='20000000-0000-4000-8000-000000000271')<>1 THEN RAISE EXCEPTION 'provider provenance'; END IF;
+ IF (SELECT count(*) FROM scc."VehicleDocumentExpiry" WHERE "vehicleId"='30000000-0000-4000-8000-000000000271' AND "providerLinkId" IS NOT NULL)<>2 OR EXISTS(SELECT 1 FROM scc."Expense" WHERE "vehicleId"='30000000-0000-4000-8000-000000000271') THEN RAISE EXCEPTION 'canonical expiry/money integrity';END IF;
+ IF has_table_privilege('scc_app_login','scc."ProviderVehicleIntake"','SELECT,INSERT,UPDATE,DELETE') OR has_function_privilege('scc_app_login','scc.a16_services_core(uuid,uuid,uuid,jsonb,uuid)','EXECUTE') OR has_function_privilege('authenticated','scc.a16_intake(uuid,uuid,jsonb)','EXECUTE') THEN RAISE EXCEPTION 'private ACL';END IF;
+ RAISE NOTICE 'PASS A16 verified recipient claim, canonical history write and no money/identity duplication';
+END $native_intake$;
+ROLLBACK;

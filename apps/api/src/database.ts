@@ -1,3 +1,4 @@
+import type {CaptureResult} from './pending-capture.js';
 import pg from 'pg';
 import type {EvidenceResult,EvidenceRow} from './temporary-evidence.js';
 import {createVehicleIdentifierCodec,parseIdentifierPayload} from './vehicle-identifiers.js';
@@ -21,7 +22,7 @@ export type IdentifierResult={status:'ready';registration:string|null;vin:string
 export function createDatabase(env: NodeJS.ProcessEnv) {
   const codec=createVehicleIdentifierCodec(env.SCC_VEHICLE_IDENTIFIER_KEY_V1);
   const url=env.DATABASE_URL;
-  if (!url) return {temporaryEvidence:async():Promise<EvidenceResult>=>({status:'unavailable'}),health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),familyGarage:async():Promise<FamilyResult>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),personalExpenses:async():Promise<ExpenseResult>=>({status:'unavailable'}),personalServices:async():Promise<ServiceResult>=>({status:'unavailable'}),personalMaintenance:async():Promise<MaintenanceResult>=>({status:'unavailable'}),productMatches:async():Promise<ProductMatchResult>=>({status:'unavailable'}),backoffice:async():Promise<BackofficeResult>=>({status:'unavailable'}),affiliateAdmin:async():Promise<AffiliateResult>=>({status:'unavailable'}),catalogOffers:async():Promise<SavedResult>=>({status:'unavailable'}),savedProducts:async():Promise<SavedResult>=>({status:'unavailable'}),curatedProducts:async():Promise<CuratedResult>=>({status:'unavailable'}),close:async()=>{}};
+  if (!url) return {pendingCapture:async():Promise<CaptureResult>=>({status:'unavailable'}),temporaryEvidence:async():Promise<EvidenceResult>=>({status:'unavailable'}),health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),familyGarage:async():Promise<FamilyResult>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),personalExpenses:async():Promise<ExpenseResult>=>({status:'unavailable'}),personalServices:async():Promise<ServiceResult>=>({status:'unavailable'}),personalMaintenance:async():Promise<MaintenanceResult>=>({status:'unavailable'}),productMatches:async():Promise<ProductMatchResult>=>({status:'unavailable'}),backoffice:async():Promise<BackofficeResult>=>({status:'unavailable'}),affiliateAdmin:async():Promise<AffiliateResult>=>({status:'unavailable'}),catalogOffers:async():Promise<SavedResult>=>({status:'unavailable'}),savedProducts:async():Promise<SavedResult>=>({status:'unavailable'}),curatedProducts:async():Promise<CuratedResult>=>({status:'unavailable'}),close:async()=>{}};
   const parsed=new URL(url);
   if (!['postgres:','postgresql:'].includes(parsed.protocol)) throw new Error('Invalid database protocol');
   if (env.SCC_ENV==='dev') {
@@ -54,6 +55,11 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     const r=rows[0]?.result;
     if(r?.status==='ready'&&Array.isArray(r.vehicles))return {status:'ready',garageId:r.garageId??null,selectedVehicleId:r.selectedVehicleId??null,vehicles:r.vehicles,catalog:r.catalog,privateAvailable:!!codec};
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
+   }catch{return {status:'unavailable'};}
+  },pendingCapture:async(subject:string,session:string,vehicle:string,details:Record<string,string>):Promise<CaptureResult>=>{
+   try{const {rows}=await pool.query('SELECT scc.a14_pending_capture($1::uuid,$2::uuid,$3::uuid,$4::jsonb) AS result',[subject,session,vehicle,JSON.stringify(details)]);const r=rows[0]?.result;
+    if(r?.status==='ready')return r as CaptureResult;
+    return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':r?.status==='conflict'?'conflict':r?.status==='limit'?'limit':'unavailable'};
    }catch{return {status:'unavailable'};}
   },temporaryEvidence:async(subject:string,session:string,vehicle:string,details:Record<string,string>):Promise<EvidenceResult>=>{
    try{const {rows}=await pool.query('SELECT scc.a14_odometer_evidence($1::uuid,$2::uuid,$3::uuid,$4::jsonb) AS result',[subject,session,vehicle,JSON.stringify(details)]);const r=rows[0]?.result;

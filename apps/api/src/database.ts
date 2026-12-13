@@ -6,6 +6,8 @@ const { Pool } = pg;
 export type DatabaseHealth = {status:'ready'|'unavailable'|'unconfigured'};
 export type AccountIdentity={status:'active';accountId:string;locale:string;timezone:string}|{status:'denied'|'unavailable'};
 export type AccountRequest={status:'queued';requestId:string}|{status:'denied'|'unavailable'};
+export type TransferResult={status:'ready';[key:string]:unknown}|{status:'invalid'|'denied'|'conflict'|'blocked'|'limit'|'unavailable';reason?:string};
+export type LifecycleResult={status:'ready';periods:unknown[]}|{status:'ready';periodId:string;rows:unknown[]}|{status:'invalid'|'denied'|'limit'|'unavailable'};
 export type FamilyResult={status:'ready';incoming:unknown[];shared:unknown[];outgoing:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export type GarageAction='list'|'create'|'edit'|'select'|'archive'|'restore';
 export type GarageResult={status:'ready';garageId:string|null;selectedVehicleId:string|null;vehicles:unknown[];catalog?:unknown;privateAvailable?:boolean}|{status:'invalid'|'denied'|'unavailable'};
@@ -22,7 +24,7 @@ export type IdentifierResult={status:'ready';registration:string|null;vin:string
 export function createDatabase(env: NodeJS.ProcessEnv) {
   const codec=createVehicleIdentifierCodec(env.SCC_VEHICLE_IDENTIFIER_KEY_V1);
   const url=env.DATABASE_URL;
-  if (!url) return {pendingCapture:async():Promise<CaptureResult>=>({status:'unavailable'}),temporaryEvidence:async():Promise<EvidenceResult>=>({status:'unavailable'}),health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),familyGarage:async():Promise<FamilyResult>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),personalExpenses:async():Promise<ExpenseResult>=>({status:'unavailable'}),personalServices:async():Promise<ServiceResult>=>({status:'unavailable'}),personalMaintenance:async():Promise<MaintenanceResult>=>({status:'unavailable'}),productMatches:async():Promise<ProductMatchResult>=>({status:'unavailable'}),backoffice:async():Promise<BackofficeResult>=>({status:'unavailable'}),affiliateAdmin:async():Promise<AffiliateResult>=>({status:'unavailable'}),catalogOffers:async():Promise<SavedResult>=>({status:'unavailable'}),savedProducts:async():Promise<SavedResult>=>({status:'unavailable'}),curatedProducts:async():Promise<CuratedResult>=>({status:'unavailable'}),close:async()=>{}};
+  if (!url) return {vehicleTransfer:async():Promise<TransferResult>=>({status:'unavailable'}),personalHistory:async():Promise<LifecycleResult>=>({status:'unavailable'}),pendingCapture:async():Promise<CaptureResult>=>({status:'unavailable'}),temporaryEvidence:async():Promise<EvidenceResult>=>({status:'unavailable'}),health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),familyGarage:async():Promise<FamilyResult>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),personalExpenses:async():Promise<ExpenseResult>=>({status:'unavailable'}),personalServices:async():Promise<ServiceResult>=>({status:'unavailable'}),personalMaintenance:async():Promise<MaintenanceResult>=>({status:'unavailable'}),productMatches:async():Promise<ProductMatchResult>=>({status:'unavailable'}),backoffice:async():Promise<BackofficeResult>=>({status:'unavailable'}),affiliateAdmin:async():Promise<AffiliateResult>=>({status:'unavailable'}),catalogOffers:async():Promise<SavedResult>=>({status:'unavailable'}),savedProducts:async():Promise<SavedResult>=>({status:'unavailable'}),curatedProducts:async():Promise<CuratedResult>=>({status:'unavailable'}),close:async()=>{}};
   const parsed=new URL(url);
   if (!['postgres:','postgresql:'].includes(parsed.protocol)) throw new Error('Invalid database protocol');
   if (env.SCC_ENV==='dev') {
@@ -45,6 +47,17 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
    try{const {rows}=await pool.query('SELECT scc.identity_account_request($1::uuid,$2::uuid,$3::text) AS result',[subject,session,kind]);const r=rows[0]?.result;
     if(r?.status==='queued'&&typeof r.requestId==='string')return {status:'queued',requestId:r.requestId};
     return {status:r?.status==='denied'?'denied':'unavailable'};
+   }catch{return {status:'unavailable'};}
+  },vehicleTransfer:async(subject:string,session:string,payload:unknown):Promise<TransferResult>=>{
+   try{const {rows}=await pool.query('SELECT scc.a15_transfer($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);const r=rows[0]?.result;
+    if(r?.status==='ready')return r as TransferResult;
+    if(r?.status==='blocked')return {status:'blocked',reason:['pending_evidence','private_identifiers','active_external_access'].includes(r.reason)?r.reason:undefined};
+    return {status:['invalid','denied','conflict','limit'].includes(r?.status)?r.status:'unavailable'};
+   }catch{return {status:'unavailable'};}
+  },personalHistory:async(subject:string,session:string,periodId:string|null,includeExpenses:boolean):Promise<LifecycleResult>=>{
+   try{const {rows}=await pool.query('SELECT scc.a15_personal_history($1::uuid,$2::uuid,$3::uuid,$4::boolean) AS result',[subject,session,periodId,includeExpenses]);const r=rows[0]?.result;
+    if(r?.status==='ready'&&((periodId===null&&Array.isArray(r.periods))||(periodId!==null&&r.periodId===periodId.toLowerCase()&&Array.isArray(r.rows))))return r as LifecycleResult;
+    return {status:r?.status==='denied'?'denied':r?.status==='limit'?'limit':r?.status==='invalid'?'invalid':'unavailable'};
    }catch{return {status:'unavailable'};}
   },familyGarage:async(subject:string,session:string,payload:unknown):Promise<FamilyResult>=>{
    try{const {rows}=await pool.query('SELECT scc.a13_family($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);const r=rows[0]?.result;

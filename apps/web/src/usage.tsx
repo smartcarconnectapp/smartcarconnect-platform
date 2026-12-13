@@ -3,7 +3,6 @@ import {BatteryCharging,Fuel,Gauge,History,Pencil} from 'lucide-react';
 import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
-import {OdometerOcr} from './odometer-ocr';
 import {TemporaryEvidencePanel} from './temporary-evidence';
 
 type Kind='odometer'|'fuel'|'charging'|'estimate'|'reset'|'correction';
@@ -83,7 +82,6 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
    {!readOnly&&!draft&&<><div className="grid grid-cols-2 gap-2">{mode==='energy'&&<><Button disabled={busy} onClick={()=>begin('fuel')}><Fuel size={18}/> เติมน้ำมัน</Button><Button disabled={busy} onClick={()=>begin('charging')}><BatteryCharging size={18}/> ชาร์จไฟ</Button></>}{mode==='odometer'&&<Button className="col-span-2 bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>begin('odometer')}><Gauge size={18}/> บันทึกเลขไมล์</Button>}</div>{mode==='odometer'&&!shared&&<details className="text-sm"><summary className="cursor-pointer font-medium text-action-ink">ตัวเลือกเลขไมล์เพิ่มเติม</summary><div className="mt-2 flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>begin('estimate')}>บันทึกค่าประมาณ</Button>{!shared&&<Button disabled={busy} onClick={()=>begin('reset')}>เปลี่ยน / รีเซ็ตมิเตอร์</Button>}</div></details>}</>}
    {draft&&<form onSubmit={save} className="space-y-3 border-t border-border pt-3"><h3 className="font-semibold">{labels[draft.kind]}</h3>
     {isEnergy&&field('ยอดเงิน (บาท)', 'amount',{required:true,numeric:true,maxLength:14})}
-    {draft.kind==='odometer'&&!shared&&!readOnly&&<OdometerOcr key={draft.id+':'+access.accountId+':'+vehicleId} disabled={busy||!!pendingPayload.current} onApply={v=>change('km',v)}/>}
     {!isEnergy&&field('เลขไมล์ (กม.)','km',{required:true,numeric:true,maxLength:9})}
     {draft.kind==='reset'&&field('เหตุผลที่เปลี่ยนหรือรีเซ็ตมิเตอร์','resetReason',{required:true,maxLength:240})}
     {draft.kind==='estimate'&&<p className="text-xs text-muted-foreground">ต้องมีเลขไมล์จริงก่อน ค่าประมาณไม่ทับข้อมูลจริง</p>}

@@ -2,24 +2,9 @@ import {useEffect,useRef,useState} from 'react';
 import {Button} from './components/ui/button';
 import {Camera,Image as ImageIcon} from 'lucide-react';
 import type {GarageAccess} from './identity';
-import {prepareImage} from './local-ocr';
+import {compact,base64} from './private-image';
 type Evidence={id:string;recordId:string;state:string;reviewedKm:number|null;reviewedAt:string|null;clearedAt:string|null;recordKm:number;superseded:boolean};
 const cap=524288;
-async function compact(file:File){
- const original=await prepareImage(file),c=document.createElement('canvas');
- try{
-  const scale=Math.min(1,1600/Math.max(original.width,original.height));
-  c.width=Math.max(1,Math.round(original.width*scale));c.height=Math.max(1,Math.round(original.height*scale));
-  const ctx=c.getContext('2d');if(!ctx)throw Error('เปิดภาพไม่ได้');
-  ctx.drawImage(original,0,0,c.width,c.height);
-  for(const quality of [.86,.72,.58]){
-   const b=await new Promise<Blob|null>(resolve=>c.toBlob(resolve,'image/jpeg',quality));
-   if(b&&b.size<=cap)return b;
-  }
-  throw Error('ภาพยังใหญ่เกิน 512 KB กรุณาเลือกภาพเฉพาะหน้าปัด');
- }finally{original.width=0;original.height=0;c.width=0;c.height=0;}
-}
-async function base64(b:Blob){const bytes=new Uint8Array(await b.arrayBuffer());let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s);}
 export function TemporaryEvidencePanel({access,vehicleId,record,onClose}:{access:GarageAccess;vehicleId:string;record:{id:string;valueKm:number;superseded?:boolean};onClose:()=>void}){
  const [row,setRow]=useState<Evidence|null>(null),[loaded,setLoaded]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[preview,setPreview]=useState(''),[selected,setSelected]=useState(false),[viewed,setViewed]=useState(false);
  const blob=useRef<Blob|null>(null),id=useRef(''),objectUrl=useRef(''),seq=useRef(0),locked=useRef(false),request=useRef<AbortController|null>(null),camera=useRef<HTMLInputElement>(null),gallery=useRef<HTMLInputElement>(null);

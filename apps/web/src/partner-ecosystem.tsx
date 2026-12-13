@@ -4,12 +4,12 @@ import {useNavigationGuard} from './navigation';
 import type {GarageAccess} from './identity';
 const categories=[['BASIC','ข้อมูลพื้นฐานรถ'],['ODOMETER','เลขไมล์'],['SERVICE','ซ่อมบำรุงและอะไหล่'],['FUEL','เติมน้ำมัน / ชาร์จไฟ'],['COMPLIANCE','ภาษี พ.ร.บ. ประกันภัย']] as const;
 type Category=typeof categories[number][0];
-type Link={id:string;providerId?:string;name?:string;state:string;categories:Category[];custom?:boolean;awaiting?:string;vehicleId?:string;basic?:{make?:string;model?:string;year?:number}|null;odometer?:number|null;compliance?:{type:string;expiresOn?:string|null}[]|null};
+type Link={id:string;providerId?:string;name?:string;state:string;categories:Category[];custom?:boolean;awaiting?:string;vehicleId?:string;basic?:{make?:string;model?:string;year?:number}|null;odometer?:number|null;lastService?:string|null;lastFuel?:{litres?:string|null;occurredAt?:string}|null;compliance?:{type:string;expiresOn?:string|null}[]|null};
 type Person={id:string;name:string;role:string;state:string};
 type Workspace={id:string;name:string;verification:string};
 const field='w-full rounded-xl border border-border bg-surface px-3 py-3 text-sm';
-const stateLabel=(s:string)=>({ACTIVE:'เชื่อมโยงแล้ว',PENDING:'รอตอบรับ',REVOKED:'ยกเลิกแล้ว',EXPIRED:'หมดอายุ',UNAVAILABLE:'ไม่สามารถเข้าถึงได้'}[s]??s);
-const complianceLabel=(s:string)=>({ROAD_TAX:'ภาษี',COMPULSORY_INSURANCE:'พ.ร.บ.',VOLUNTARY_INSURANCE:'ประกันภัย',INSPECTION:'ตรวจสภาพ'}[s]??s);
+const stateLabel=(s:string)=>(({ACTIVE:'เชื่อมโยงแล้ว',PENDING:'รอตอบรับ',REVOKED:'ยกเลิกแล้ว',EXPIRED:'หมดอายุ',UNAVAILABLE:'ไม่สามารถเข้าถึงได้'} as Record<string,string>)[s]??s);
+const complianceLabel=(s:string)=>(({ROAD_TAX:'ภาษี',COMPULSORY_INSURANCE:'พ.ร.บ.',VOLUNTARY_INSURANCE:'ประกันภัย',INSPECTION:'ตรวจสภาพ'} as Record<string,string>)[s]??s);
 function usePartnerRequest(access:GarageAccess){
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const lock=useRef(false),alive=useRef(true),abort=useRef<AbortController|null>(null);
@@ -46,7 +46,7 @@ export function VehicleConnections({access,vehicleId}:{access:GarageAccess;vehic
   {links.map(l=><article key={l.id} className="space-y-2 rounded-xl border border-border p-3"><b>{l.name||'ผู้ให้บริการ'}</b><p className="text-sm">{stateLabel(l.state)}</p><Scope selected={l.categories}/>
    {l.state==='PENDING'&&l.awaiting==='OWNER'&&<Button disabled={busy} onClick={()=>{if(window.confirm('ยืนยันเชื่อมโยงและแบ่งปันข้อมูลทั่วไปตามที่แสดง?'))void change({action:'accept',linkId:l.id});}}>อนุมัติ</Button>}
    {l.state==='ACTIVE'&&<><Button disabled={busy} onClick={()=>setEdit({id:l.id,categories:[...l.categories]})}>กำหนดข้อมูลที่แบ่งปัน</Button>{edit?.id===l.id&&<div className="space-y-2">{categories.map(([id,label])=><label className="flex gap-2" key={id}><input type="checkbox" checked={edit.categories.includes(id)} onChange={e=>setEdit(x=>x?{...x,categories:e.target.checked?[...x.categories,id]:x.categories.filter(y=>y!==id)}:null)}/>{label}</label>)}<Button disabled={busy} onClick={()=>void change({action:'policy',linkId:l.id,categories:edit.categories})}>บันทึกสิทธิ์</Button><Button disabled={busy} onClick={()=>void change({action:'policy',linkId:l.id,categories:null})}>ใช้ค่าเริ่มต้น</Button></div>}</>}
-   {['ACTIVE','PENDING'].includes(l.state)&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>{if(window.confirm('ยกเลิกความสัมพันธ์นี้? ประวัติเดิมยังคงอยู่'))void change({action:'revoke',linkId:l.id});}}>ยกเลิกการเชื่อมโยง</Button>}
+   {['ACTIVE','PENDING','UNAVAILABLE'].includes(l.state)&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>{if(window.confirm('ยกเลิกความสัมพันธ์นี้? ประวัติเดิมยังคงอยู่'))void change({action:'revoke',linkId:l.id});}}>ยกเลิกการเชื่อมโยง</Button>}
   </article>)}
   <form className="space-y-2" onSubmit={e=>{e.preventDefault();if(!window.confirm('เชิญผู้ให้บริการ และแบ่งปันข้อมูลทั่วไปหลังตอบรับ?'))return;void change({action:'invite',providerId:provider.trim(),vehicleId,linkId:inviteId.current}).then(ok=>{if(ok){setProvider('');inviteId.current=crypto.randomUUID();}});}}><label className="block">รหัสผู้ให้บริการ<input className={field} value={provider} onChange={e=>{setProvider(e.target.value);inviteId.current=crypto.randomUUID();}} required maxLength={36} autoComplete="off"/></label><p className="text-xs text-muted-foreground">ค่าเริ่มต้นแบ่งปันข้อมูลทั่วไปตามหมวดที่แสดง ไม่รวมข้อมูลส่วนตัว เอกสารภาพ และค่าใช้จ่ายส่วนตัว</p><Scope selected={categories.map(([id])=>id)}/><Button type="submit" disabled={busy}>เชิญผู้ให้บริการ</Button></form>
   <details><summary>รหัสรถสำหรับส่งให้ผู้ให้บริการที่คุณเลือก</summary><p className="break-all text-xs select-all">{vehicleId}</p><p className="text-xs">การส่งรหัสไม่ให้สิทธิ์ทันที คุณต้องอนุมัติคำขอในหน้านี้</p></details></>}
@@ -70,7 +70,7 @@ export function PartnerWorkspace({access}:{access:GarageAccess}){
  <Button disabled={busy} onClick={()=>void loadPortfolio(selected)}>ตรวจสอบล่าสุด</Button>
  {ready&&links.length===0&&<p>ยังไม่มีรถหรือคำเชิญ</p>}
  {links.map(l=><article key={l.id} className="space-y-2 rounded-xl border border-border p-3"><p className="font-semibold">{l.basic?[l.basic.make,l.basic.model,l.basic.year].filter(Boolean).join(' ')||'รถที่เชื่อมโยง':'รถที่เชื่อมโยง / คำขอ'}</p><p>{stateLabel(l.state)}</p><Scope selected={l.categories}/>
- {l.odometer!=null&&<p>เลขไมล์ {l.odometer.toLocaleString('th-TH')} กม.</p>}
+ {l.odometer!=null&&<p>เลขไมล์ {l.odometer.toLocaleString('th-TH')} กม.</p>}{l.lastService&&<p>เข้ารับบริการล่าสุด: {new Date(l.lastService).toLocaleDateString('th-TH',{timeZone:'Asia/Bangkok'})}</p>}{l.lastFuel&&<p>เติมน้ำมันล่าสุด: {l.lastFuel.litres??'ไม่ทราบ'} ลิตร</p>}
  {l.compliance?.map((d,i)=><p key={d.type+i}>{complianceLabel(d.type)}: {d.expiresOn??'ไม่ทราบวันหมดอายุ'}</p>)}
  {l.state==='PENDING'&&l.awaiting==='PROVIDER'&&<Button disabled={busy} onClick={()=>{if(window.confirm('ตอบรับคำเชิญตามขอบเขตที่แสดง?'))void modify({action:'accept',linkId:l.id});}}>ตอบรับ</Button>}
  <Button disabled={busy} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(window.confirm('ยกเลิกการเชื่อมโยง?'))void modify({action:'revoke',linkId:l.id});}}>ยกเลิก</Button></article>)}

@@ -135,6 +135,24 @@ try{
   workbench=await post(aff,review);
   assert.equal(workbench.comparisonMembers.find(m=>m.id===member).active,true);
  }
+ // Aggregate demand: only a cohort of five distinct synthetic member accounts is disclosed.
+ for(let i=0;i<3;i++){
+  const name='cohort'+i,subject=randomUUID(),sessionId=randomUUID(),bookmark=randomUUID(),original='https://s.shopee.co.th/fixture_cohort_'+i;
+  actors[name]={subject,sessionId};
+  await q('INSERT INTO auth.users(id) VALUES($1)',[subject]);
+  await q('INSERT INTO auth.sessions(id,user_id) VALUES($1,$2)',[sessionId,subject]);
+  assert.equal((await db.establishIdentity(subject,sessionId)).status,'active');
+  await post(saved,{action:'save',requestId:bookmark,url:original,scope:'UNCLASSIFIED'},name);
+  assert.equal((await one(`SELECT scc.a11_bind_saved_identity($1,$2,$3,1,$4,$5,$6,$7,'fixture-v1',$8,now()+interval '1 day') ok`,[subject,sessionId,bookmark,hash(original),seller,item,variant,hash('synthetic cohort '+i)])).ok,true);
+  const current=await list();
+  if(i<2)assert.deepEqual(current.demandOpportunities,[]);
+  else{
+   assert.equal(current.demandOpportunities.length,1);
+   const d=current.demandOpportunities[0];assert.equal(d.savedBand,'5–9');assert.equal(d.reorderBand,null);assert.equal(d.comparisonStatus,'CENTRAL_AVAILABLE');
+   assert.ok(!JSON.stringify(current.demandOpportunities).includes('fixture_cohort_'));
+   assert.ok(!JSON.stringify(current.demandOpportunities).includes(subject));
+  }
+ }
  const altMember=workbench.comparisonMembers.find(m=>m.offerId===altOffer);
  const edit={action:'comparisonMemberEdit',requestId:randomUUID(),memberId:altMember.id,expectedDigest:altMember.digest,groupId:group,offerId:altOffer,evidenceId:altEvidence,brand:'Fixture B',specification:'Synthetic size and material'};
  workbench=await post(aff,edit);const edited=workbench.comparisonMembers.find(m=>m.id===altMember.id);assert.equal(edited.active,false);

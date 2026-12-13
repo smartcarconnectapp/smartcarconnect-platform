@@ -116,7 +116,7 @@ DECLARE a uuid:='00000000-0000-4000-8000-000000000281'; b uuid:='00000000-0000-4
 BEGIN
  owner_id:=(scc.identity_admit(a,sa)->>'accountId')::uuid;
  u:=(scc.identity_admit(b,sb)->>'accountId')::uuid;
- IF scc.personal_garage(a,sa,'list',NULL,NULL)->>'status' IS DISTINCT FROM 'ready' OR scc.a16_partner_workspace(b,sb,jsonb_build_object('action','register','providerId',pr,'name','Scale fixture'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'scale setup';END IF;
+ IF scc.personal_garage(a,sa,'create','20000000-0000-4000-8000-000000000282','{"make":"Scale setup"}')->>'status' IS DISTINCT FROM 'ready' OR scc.a16_partner_workspace(b,sb,jsonb_build_object('action','register','providerId',pr,'name','Scale fixture'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'scale setup';END IF;
  SELECT id INTO g FROM scc."Garage" WHERE "createdById"=owner_id AND kind='PERSONAL';
  IF g IS NULL THEN RAISE EXCEPTION 'personal garage';END IF;
  INSERT INTO scc."Vehicle"(id,"garageId","enteredMake","enteredModel","updatedAt") SELECT md5('a16-scale-v'||n)::uuid,g,'Scale fixture',CASE WHEN n=2000 THEN 'Needle' ELSE 'Regular' END,now() FROM generate_series(1,2000) n;

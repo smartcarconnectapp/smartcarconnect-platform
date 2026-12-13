@@ -99,7 +99,7 @@ BEGIN
  JOIN scc."GarageMembership" gm ON gm."garageId"=ga.id AND gm."userId"=ga."createdById" AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL
  JOIN scc."AppUser" own ON own.id=ga."createdById" AND own.status='ACTIVE'
  JOIN scc."VehicleOwnershipPeriod" op ON op."vehicleId"=ve.id AND op."garageId"=ga.id AND op."endedAt" IS NULL WHERE ve.id=v AND ve.status='ACTIVE'
- FOR UPDATE OF ve FOR SHARE OF op,gm;
+ FOR UPDATE OF ve FOR SHARE OF op,gm,own;
  IF NOT FOUND THEN RETURN jsonb_build_object('status','conflict'); END IF;
  now_at:=date_trunc('milliseconds',clock_timestamp());
  IF scc_auth_private.is_live_session(p_subject,p_session) IS DISTINCT FROM true THEN RETURN jsonb_build_object('status','denied'); END IF;

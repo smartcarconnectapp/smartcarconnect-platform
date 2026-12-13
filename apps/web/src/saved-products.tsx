@@ -1,6 +1,6 @@
 import {useContext,useEffect,useRef,useState} from 'react';
 import type {MouseEvent} from 'react';
-import {ClipboardPlus,Package,Car,House,Wrench,PawPrint,ShoppingBag,Shirt,Utensils,Monitor,Pencil} from 'lucide-react';
+import {ClipboardPlus,Package,Car,House,Wrench,PawPrint,ShoppingBag,Shirt,Utensils,Monitor,Pencil,ArrowLeftRight} from 'lucide-react';
 import {copiedProductUrl} from './clipboard-product';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
@@ -13,7 +13,9 @@ type SavedCategory={id:string;name:string;iconKey:IconKey;revision:number};
 type CategoryDraft={id?:string;name:string;iconKey:IconKey;revision?:number};
 function readCategories(value:unknown):SavedCategory[]|null {if(!Array.isArray(value))return null;return value.every(c=>c&&typeof c.id==='string'&&typeof c.name==='string'&&Object.prototype.hasOwnProperty.call(categoryIcons,c.iconKey)&&Number.isInteger(c.revision)&&c.revision>0)?value:null;}
 type OwnedVehicle={periodId:string;title:string};
-type Item={vehiclePeriodId?:string|null;categoryId?:string|null;id:string;url:string;title:string|null;category:string|null;scope:Scope;revision:number;createdAt:string;clickCount:number;purchaseCount:number;lastPurchase:string|null;affiliateAvailable?:boolean};
+type Comparable={title:string;brand:string;specification:string;offerId?:string};
+type Comparison={group:string;basis:string;original:Comparable;alternatives:Comparable[]};
+type Item={compareAvailable?:boolean;vehiclePeriodId?:string|null;categoryId?:string|null;id:string;url:string;title:string|null;category:string|null;scope:Scope;revision:number;createdAt:string;clickCount:number;purchaseCount:number;lastPurchase:string|null;affiliateAvailable?:boolean};
 type Payload=Record<string,unknown>;
 // Only transient memory; never persist URLs or private mutations in web storage.
 let retained:{accountId:string;payload:Payload}|null=null;
@@ -27,7 +29,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  const [reading,setReading]=useState(false),[manual,setManual]=useState(false);
  const [selectedCategory,setSelectedCategory]=useState<string|null>(null),[naming,setNaming]=useState<Item|null>(null),[showTools,setShowTools]=useState(false);
  const [persistentCategories,setPersistentCategories]=useState<SavedCategory[]|null>(null),[manageCategories,setManageCategories]=useState(false),[categoryDraft,setCategoryDraft]=useState<CategoryDraft|null>(null);
- const [ownedVehicles,setOwnedVehicles]=useState<OwnedVehicle[]>([]);
+ const [ownedVehicles,setOwnedVehicles]=useState<OwnedVehicle[]>([]),[comparison,setComparison]=useState<{itemId:string;data:Comparison}|null>(null);
  const {canLeave}=useContext(NavigationContext);
  const lock=useRef(false),clipboardLock=useRef(false),generation=useRef(0),controller=useRef<AbortController|null>(null),latest=useRef(access);
  latest.current=access;
@@ -35,7 +37,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  function finishSave(rows:Item[],payload:Payload){const saved=rows.find(i=>i.url===payload.url);if(!saved)return false;setSelectedCategory(null);setUrl('');setManual(false);onShareConsumed?.();setMessage('บันทึกแล้ว');setNaming(saved.title?.trim()?null:saved);return true;}
  async function call(payload:Payload,onResolved?:(result:unknown)=>void){
   if(lock.current)return false;lock.current=true;setBusy(true);setMessage('');
-  const mutation=!['list','export'].includes(String(payload.action));
+  const mutation=!['list','export','compare','compareOpen'].includes(String(payload.action));
   if(mutation){retained={accountId:access.accountId,payload};setPending(payload);}
   const clearPending=()=>{if(retained?.accountId===access.accountId)retained=null;setPending(null);};
   const n=++generation.current,ctrl=new AbortController();controller.current=ctrl;
@@ -50,7 +52,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    }
    if(n!==generation.current)return false;
    if(!r.ok){
-    if(r.status===401||r.status===403){setItems([]);setOwnedVehicles([]);setPersistentCategories(null);setCategoryDraft(null);setManageCategories(false);clearPending();setMessage('ไม่สามารถเข้าถึงข้อมูล กรุณาตรวจสอบบัญชี');}
+    if(r.status===401||r.status===403){setItems([]);setComparison(null);setOwnedVehicles([]);setPersistentCategories(null);setCategoryDraft(null);setManageCategories(false);clearPending();setMessage('ไม่สามารถเข้าถึงข้อมูล กรุณาตรวจสอบบัญชี');}
     else if(r.status===400||r.status===409){clearPending();setMessage(d.error==='saved_product_limit'?'รายการเต็ม (200 รายการ) กรุณาลบรายการที่ไม่ใช้':r.status===400?'ตรวจสอบลิงก์ Shopee หรือ Lazada และข้อมูลที่กรอก':'อาจมีรายการเดิมในอีกพื้นที่ หรือข้อมูลเปลี่ยนแปลง กรุณาตรวจรายการล่าสุด');}
     else throw Error('unavailable');
     return false;
@@ -78,6 +80,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
    if(payload.action==='confirmPurchase')setMessage('บันทึกการยืนยันซื้อแล้ว');
    if(payload.action==='click')onResolved?.(d.reorder);
+   if(payload.action==='compare'||payload.action==='compareOpen')onResolved?.(d.comparison);
    return true;
   }catch{if(n===generation.current){setMessage(payload.action==='list'?'โหลดรายการไม่ได้ กรุณาลองใหม่':'ยังยืนยันผลไม่ได้ กรุณาลองคำขอเดิมหรือโหลดรายการเพื่อกระทบยอด');if(mutation)setPending(payload);}return false;}
   finally{clearTimeout(timer);if(n===generation.current){lock.current=false;setBusy(false);}}
@@ -129,6 +132,26 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   e.preventDefault();
   navigateResolved({action:'click',id:item.id,requestId:crypto.randomUUID(),preferOriginal:false},item);
  }
+ function viewComparison(item:Item){
+  setComparison(null);
+  void call({action:'compare',id:item.id},result=>{
+   const c=result as Comparison|null;
+   if(c&&typeof c.group==='string'&&typeof c.basis==='string'&&c.original&&Array.isArray(c.alternatives)&&c.alternatives.length)setComparison({itemId:item.id,data:c});
+   else setMessage('ยังไม่มีสินค้าทางเลือกที่ผ่านการตรวจสอบ');
+  });
+ }
+ function openAlternative(itemId:string,offerId:string){
+  const popup=window.open('about:blank','_blank');if(popup)popup.opener=null;
+  const account=access.accountId;
+  void call({action:'compareOpen',id:itemId,offerId},result=>{
+   if(latest.current.accountId!==account||popup?.closed)return;
+   const r=result as {destination?:unknown;disclosure?:unknown}|null;
+   if(typeof r?.destination!=='string'||!/^https:\/\/(s\.shopee\.co\.th|th\.shp\.ee)\/[A-Za-z0-9_-]{1,200}$/.test(r.destination)||typeof r.disclosure!=='string'||!r.disclosure.trim()){
+    if(popup&&!popup.closed)popup.close();setMessage('สินค้าทางเลือกนี้ยังไม่พร้อมใช้งาน');return;
+   }
+   const doc=popup?.document??document;const a=doc.createElement('a');a.href=r.destination;a.rel='noopener noreferrer';a.referrerPolicy='no-referrer';a.target='_self';doc.body.append(a);a.click();a.remove();
+  }).then(ok=>{if(!ok&&popup&&!popup.closed)popup.close();});
+ }
  function retryPending(payload:Payload){
   const item=payload.action==='click'?items.find(i=>i.id===payload.id):undefined;
   if(item&&!payload.preferOriginal){navigateResolved(payload,item);return;}
@@ -166,6 +189,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    <label className="block text-sm">ชื่อสินค้า<input autoFocus required className={control} maxLength={160} value={naming.title??''} disabled={blocked} onChange={e=>setNaming({...naming,title:e.target.value})}/></label>
    <div className="flex gap-2"><Button disabled={blocked||!naming.title?.trim()}>บันทึกชื่อ</Button><Button type="button" className="bg-surface text-action-ink ring-1 ring-border" disabled={blocked} onClick={()=>setNaming(null)}>ไว้ภายหลัง</Button></div>
   </form>}
+  {!compact&&comparison&&<section aria-label="เปรียบเทียบสินค้า" className="space-y-3 rounded-xl border border-border bg-surface p-3"><div className="flex items-center justify-between gap-2"><h2 className="font-semibold">เปรียบเทียบสินค้า — {comparison.data.group}</h2><button type="button" className="min-h-11 shrink-0 px-2 text-action-ink" disabled={blocked} onClick={()=>setComparison(null)}>ปิด</button></div><p className="text-sm">{comparison.data.basis}</p><div className="rounded-lg border border-border p-3"><p className="text-xs text-action-ink">สินค้าเดิม</p><p className="font-semibold">{comparison.data.original.title}</p><p className="text-sm">{comparison.data.original.brand} · {comparison.data.original.specification}</p></div>{comparison.data.alternatives.map(a=><article key={a.offerId} className="space-y-1 rounded-lg border border-border p-3"><p className="font-semibold">{a.title}</p><p className="text-sm">{a.brand} · {a.specification}</p><Button type="button" disabled={blocked||!a.offerId} onClick={()=>a.offerId&&openAlternative(comparison.itemId,a.offerId)}>เลือกสินค้านี้</Button></article>)}<p className="text-xs">ตรวจสอบราคาและรายละเอียดล่าสุดที่ร้านค้า แพลตฟอร์มอาจได้รับค่าคอมมิชชันจากลิงก์</p></section>}
   {!compact&&<>
    <div className="flex min-w-0 gap-2"><select className="min-w-0 max-w-[46%] rounded-xl border border-border bg-surface px-2 text-sm" aria-label="หมวดหมู่สินค้า" value={activeCategory===null?'all':'category:'+activeCategory} disabled={blocked||!!edit} onChange={e=>setSelectedCategory(e.target.value==='all'?null:e.target.value.slice(9))}><option value="all">สินค้าทั้งหมด</option><option value="category:">ยังไม่จัดหมวดหมู่</option>{categories.map(([key,label])=><option key={key} value={'category:'+key}>{label}</option>)}</select><input className={control+' min-w-0 flex-1'} aria-label="ค้นหาสินค้าที่บันทึก" disabled={blocked||!!edit} placeholder="ค้นหาชื่อสินค้า" value={query} onChange={e=>setQuery(e.target.value)}/></div>
    {persistentCategories!==null&&<><button type="button" aria-expanded={manageCategories} disabled={blocked||!!edit||!!naming||!!categoryDraft} className="min-h-11 text-sm text-action-ink underline" onClick={()=>setManageCategories(!manageCategories)}>จัดการหมวดหมู่</button>
@@ -184,6 +208,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    <div className="divide-y divide-border rounded-xl border border-border bg-surface">{visible.map(i=>{const Icon=iconFor(i);return <article key={i.id} className="min-w-0">
     <div className="flex min-w-0 items-center gap-1 px-2">
      <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} aria-label={'ซื้อซ้ำ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} onClick={e=>reorder(e,i)} className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-lg py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep"><Icon size={20} strokeWidth={1.75} className="shrink-0 text-action-ink" aria-hidden="true"/><span className="min-w-0 flex-1 truncate font-medium" title={i.title??undefined}>{i.title?.trim()||'กรุณาตั้งชื่อสินค้า'}</span><span className="shrink-0 text-action-ink font-semibold">ซื้อซ้ำ</span></a>
+     {i.compareAvailable===true&&<button type="button" aria-label={'เปรียบเทียบ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!edit||!!naming||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>viewComparison(i)}><ArrowLeftRight size={18} aria-hidden="true"/></button>}
      <button type="button" aria-label={'แก้ไข '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!naming||!!edit||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>setEdit(i)}><Pencil size={18} aria-hidden="true"/></button>
     </div>
     {edit?.id===i.id&&<form className="space-y-2 border-t border-border p-3" onSubmit={e=>{e.preventDefault();void call({action:'edit',id:i.id,expectedRevision:edit.revision,title:edit.title??'',category:edit.category??'',scope:edit.scope});}}>

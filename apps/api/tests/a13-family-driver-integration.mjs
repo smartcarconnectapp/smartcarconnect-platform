@@ -132,7 +132,13 @@ try{
  const org='20000000-0000-4000-8000-000000000171',fleetCar='30000000-0000-4000-8000-000000000171',fleetInvite='40000000-0000-4000-8000-000000000171',assignment='50000000-0000-4000-8000-000000000171';
  const fleet=(action,body={},actor='004',status=200)=>call('/api/fleet/workspace',{action,organizationId:org,...body},actor,status);
  await call('/api/fleet/workspace',{action:'workspaces'},null,401);
- await Promise.all(Array.from({length:4},()=>fleet('register',{name:'A17 isolated company'})));
+ const registrations=await Promise.all(Array.from({length:4},()=>fleet('register',{name:'A17 isolated company'})));
+ assert.ok(registrations.every(x=>x.status==='ready'&&x.organizationId===org));
+ // Same identifier with a different intent or actor must not become a successful replay.
+ await fleet('register',{name:'Different company'},'004',409);
+ await fleet('register',{name:'A17 isolated company'},'003',409);
+ const registered=(await call('/api/fleet/workspace',{action:'workspaces'},'004')).workspaces.filter(x=>x.id===org);
+ assert.equal(registered.length,1);assert.equal(registered[0].name,'A17 isolated company');
  await fleet('addVehicle',{vehicleId:fleetCar,make:'Fixture',model:'Fleet'});
  await fleet('vehicles',{},'003',403);
  const inv=await fleet('invite',{recipientCode:ownerAccount,invitationId:fleetInvite,role:'DRIVER'});

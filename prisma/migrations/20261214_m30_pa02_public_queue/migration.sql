@@ -425,7 +425,7 @@ BEGIN
   IF act<>'categoryRemove' THEN
    IF jsonb_typeof(p_payload->'name') IS DISTINCT FROM 'string' OR jsonb_typeof(p_payload->'iconKey') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status','invalid');END IF;
    label:=btrim(p_payload->>'name');icon:=p_payload->>'iconKey';k:=lower(normalize(label,NFC));
-   IF length(label) NOT BETWEEN 1 AND 60 OR label~'[[:cntrl:]]' OR icon NOT IN ('package','car','house','wrench','pet','shopping','shirt','food','monitor') THEN RETURN jsonb_build_object('status','invalid');END IF;
+   IF length(label) NOT BETWEEN 1 AND 60 OR label~'[[:cntrl:]]' OR icon NOT IN ('package','car','house','wrench','pet','shopping','shirt','food','monitor','bike','smartphone','headphones','plug','sprout','heart','dumbbell','notebook','baby','generic') THEN RETURN jsonb_build_object('status','invalid');END IF;
   END IF;
   IF act='categoryCreate' THEN
    SELECT * INTO c FROM scc."SavedProductCategory" WHERE id=rid;

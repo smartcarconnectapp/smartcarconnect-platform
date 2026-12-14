@@ -1,7 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 const root='https://api.github.com/repos/smartcarconnectapp/smartcarconnect-platform';
-const candidate='5c3d4afc252328cfa1f4bd46448030d78fdd6108', priorMain='40af67f5a538da204d870bb181a9cdcd2cb49ce7';
+const candidate='386d652b82695b7304f5f6b9cae5fea7fe1befe1', priorMain='1e32f5eac059e83d0fd3f9fc6758624b2f36fadb';
 const transient=new Set([5,6,7,18,28,52,55,56,92]);
 const retryStatus=new Set([408,429,500,502,503,504]);
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -34,7 +34,7 @@ export async function checkSource(qualified=true){
  const p=await getJson('/pulls/63');
  assert.equal(main.commit.sha,priorMain,'main moved; reconcile before effect');
  assert.equal(p.state,'open');if(qualified){assert.equal(p.draft,true);assert.equal(p.merged,false);}assert.equal(p.base.sha,priorMain);assert.equal(p.head.sha,candidate);assert.equal(p.head.repo.id,1490773785);
- if(qualified)for(const id of [49199751158,49199751129]){
+ if(qualified)for(const id of [49201436173,49201436082]){
   const r=await getJson('/actions/runs/'+id);assert.equal(r.head_sha,candidate);assert.equal(r.conclusion,'success');
  }
  console.log(qualified?'Exact main, PR63 and both qualification runs verified':'Exact main and PR63 verified for isolated rehearsal');

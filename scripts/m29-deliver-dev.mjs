@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import assert from 'node:assert/strict';
 const mode=process.argv[2];assert(['isolated','hosted'].includes(mode),'explicit mode required');
 const hosted=mode==='hosted',ref='dlgqnjsyseshrsetdvte';
-const candidate='5c3d4afc252328cfa1f4bd46448030d78fdd6108',priorMain='40af67f5a538da204d870bb181a9cdcd2cb49ce7';
+const candidate='386d652b82695b7304f5f6b9cae5fea7fe1befe1',priorMain='1e32f5eac059e83d0fd3f9fc6758624b2f36fadb';
 const names=['20261210_initial','20261210_m02_insurance_commerce','20261210_m03_fleet_access','20261210_m04_private_baseline','20261210_m05_lifecycle_analytics','20261210_m06_identity_access','20261210_m07_personal_garage','20261211_m08_personal_usage','20261211_m09_personal_expenses','20261211_m10_personal_services','20261211_m11_personal_maintenance','20261211_m12_personal_service_plan','20261211_m13_a08_parts_catalog','20261211_m14_a09_curated_drafts','20261211_m15_a09_backoffice','20261212_m16_a10_saved_products','20261212_m17_a11_affiliate_admin','20261212_m18_a11_central_matching','20261213_a13_family_sharing','20261213_a14_temporary_evidence','20261213_a14_verification_retention','20261213_a14_z_capture_first','20261213_a15_personal_history','20261213_z_platform_member_overview','20261213_zz_a16_provider_relationship','20261213_zzz_commerce_categories','20261213_zzz_fleet_workspace','20261214_m28_commerce_category_icons','20261214_m29_a17_mixed_use'];
 const expected=names.map(n=>n+'|'+createHash('sha256').update(readFileSync(join('prisma','migrations',n,'migration.sql'))).digest('hex'));
 const temp=mkdtempSync(join(tmpdir(),'scc-m29-'));

@@ -3,7 +3,7 @@
 set -euo pipefail
 test "${GITHUB_ACTIONS:-}" = true
 test "${GITHUB_REF:-}" = refs/heads/a17/m29-dev-delivery
-test "$(git rev-parse HEAD)" = '5c3d4afc252328cfa1f4bd46448030d78fdd6108'
+test "$(git rev-parse HEAD)" = '386d652b82695b7304f5f6b9cae5fea7fe1befe1'
 : "${PG_CONTAINER:?Disposable PostgreSQL container required}"
 migration=prisma/migrations/20261214_m29_a17_mixed_use
 tmp="$(mktemp -d)"

@@ -1,6 +1,7 @@
+import {createPa03Service} from './platform-support.js';
+import {createAccountRightsService} from './account-rights-route.js';
 import type {CaptureResult} from './pending-capture.js';
 import pg from 'pg';
-import {createAccountRightsService} from './account-rights-route.js';
 import type {EvidenceResult,EvidenceRow} from './temporary-evidence.js';
 import {createVehicleIdentifierCodec,parseIdentifierPayload} from './vehicle-identifiers.js';
 const { Pool } = pg;
@@ -27,7 +28,7 @@ function memberOverview(r:unknown):MemberOverviewResult{
 }
 export type BackofficeResult={status:'ready';role:'OWNER'|'ADMIN'|'STAFF';members:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export type AffiliateResult={status:'ready';accounts:unknown[];offers:unknown[];links:unknown[];observations:unknown[];activationEnabled:false;payoutEnabled:false;queueEnabled?:boolean;missingCount?:number;tasks?:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
-export type SavedResult={status:'ready';items:unknown[];reorder?:{originalUrl:string;effectiveUrl:string;source:'ORIGINAL'|'AFFILIATE';disclosure:string|null}}|{status:'invalid'|'denied'|'conflict'|'limit'|'unavailable'};
+export type SavedResult={status:'ready';items:unknown[];autoListingNoticeIds?:string[];autoIntakeDeferred?:boolean;reorder?:{originalUrl:string;effectiveUrl:string;source:'ORIGINAL'|'AFFILIATE';disclosure:string|null}}|{status:'invalid'|'denied'|'conflict'|'limit'|'unavailable'};
 export type CuratedResult={status:'ready';items:unknown[];categories:unknown[];truncated:boolean}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export type ProductMatchResult={status:'ready';vehicleId:string;periodId:string;category:string;variantKnown:boolean;matches:unknown[];requirements:unknown[];truncated:boolean}|{status:'invalid'|'denied'|'unavailable'};
 export type MaintenanceResult={status:'ready';vehicleId:string;periodId:string;items:unknown[];documents:unknown[];warranties:unknown[];eligible:unknown[];asOf:string;variantKnown:boolean}|{status:'invalid'|'denied'|'unavailable'};
@@ -45,7 +46,7 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
   }
   const pool=new Pool({connectionString:url,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000,query_timeout:5000,statement_timeout:5000,ssl:env.SCC_ENV==='dev'?{ca:env.DATABASE_CA_PEM,rejectUnauthorized:true}:undefined});
   pool.on('error',()=>console.error('Idle database connection failed'));
-  return {accountRights:createAccountRightsService(pool),health:async():Promise<DatabaseHealth>=>{
+  return {accountRights:createAccountRightsService(pool),pa03:createPa03Service((text,values)=>pool.query(text,values)),health:async():Promise<DatabaseHealth>=>{
     try {const r=await pool.query('SELECT 1 AS ok');return {status:r.rows[0]?.ok===1?'ready':'unavailable'};}
     catch {return {status:'unavailable'};}
   },

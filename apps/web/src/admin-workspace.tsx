@@ -1,12 +1,16 @@
-import {useState,useEffect,useRef,useContext} from 'react';
+import {useState,useEffect,useRef,useContext,lazy} from 'react';
 import {Button} from './components/ui/button';
+import {ScreenStatus} from './components/ui/screen';
 import {Package,UsersRound,ShieldCheck,Menu,LayoutDashboard,BarChart3,Store,Link2} from 'lucide-react';
 import {useNavigationGuard,NavigationContext} from './navigation';
-import {CuratedCatalog} from './curated-catalog';
-import {SellerOffers} from './seller-offers';
-import {AffiliateAdmin} from './affiliate-admin';
-import {MemberOverview} from './member-overview';
+import {RouteLoading} from './route-loading';
 import type {GarageAccess} from './identity';
+const CuratedCatalog=lazy(()=>import('./curated-catalog').then(m=>({default:m.CuratedCatalog})));
+const SellerOffers=lazy(()=>import('./seller-offers').then(m=>({default:m.SellerOffers})));
+const AffiliateAdmin=lazy(()=>import('./affiliate-admin').then(m=>({default:m.AffiliateAdmin})));
+const MemberOverview=lazy(()=>import('./member-overview').then(m=>({default:m.MemberOverview})));
+const PartnerOverview=lazy(()=>import('./partner-overview').then(m=>({default:m.PartnerOverview})));
+const SupportCases=lazy(()=>import('./support-cases').then(m=>({default:m.SupportCases})));
 export type Role='OWNER'|'ADMIN'|'STAFF';
 type Member={accountId:string;role:'ADMIN'|'STAFF';assignmentId:string;active:boolean};
 type Team={status:'ready';role:Role;members:Member[]};
@@ -27,7 +31,7 @@ export function AdminEntryShortcut({access}:{access:GarageAccess}){
  return <section className="rounded-xl border border-border bg-surface p-4"><h2 className="font-semibold">จัดการแพลตฟอร์ม</h2><Button onClick={()=>{if(canLeave())window.location.assign('/admin');}}>เข้าสู่ระบบหลังบ้าน</Button></section>;
 }
 export function AdminWorkspace({access}:{access:GarageAccess}){
- const [data,setData]=useState<Team|null>(null),[phase,setPhase]=useState<'loading'|'denied'|'error'|'ready'>('loading'),[tab,setTab]=useState<'overview'|'growth'|'catalog'|'team'|'offers'|'affiliate'>('overview'),[account,setAccount]=useState(''),[role,setRole]=useState<'ADMIN'|'STAFF'>('STAFF'),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[reload,setReload]=useState(0);
+ const [data,setData]=useState<Team|null>(null),[phase,setPhase]=useState<'loading'|'denied'|'error'|'ready'>('loading'),[tab,setTab]=useState<'overview'|'growth'|'catalog'|'team'|'offers'|'affiliate'|'partners'|'support'>('overview'),[account,setAccount]=useState(''),[role,setRole]=useState<'ADMIN'|'STAFF'>('STAFF'),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[reload,setReload]=useState(0);
  const [diagnostic,setDiagnostic]=useState('');
  const [menuOpen,setMenuOpen]=useState(false),[productContext,setProductContext]=useState(''),[offerContext,setOfferContext]=useState('');
  const pendingKey='scc-a09-team-pending:'+access.accountId;
@@ -52,17 +56,17 @@ export function AdminWorkspace({access}:{access:GarageAccess}){
  {data.role==='OWNER'&&<>{item('overview','ภาพรวมแพลตฟอร์ม',LayoutDashboard)}{item('growth','สมาชิกและการเติบโต',BarChart3)}</>}
  <p className="pt-3 px-2 text-xs font-semibold text-muted-foreground">Commerce</p>
  {item('catalog','คลังสินค้าคัดสรร',Package)}
- {data.role==='OWNER'&&<>{item('offers','ร้านค้าและรายการจำหน่าย',Store)}{item('affiliate','จัดการ Affiliate Link',Link2)}<p className="pt-3 px-2 text-xs font-semibold text-muted-foreground">บริหารแพลตฟอร์ม</p>{item('team','จัดการทีมงาน',UsersRound)}</>}
+ {data.role==='OWNER'&&<>{item('offers','ร้านค้าและรายการจำหน่าย',Store)}{item('affiliate','จัดการ Affiliate Link',Link2)}<p className="pt-3 px-2 text-xs font-semibold text-muted-foreground">พาร์ตเนอร์และบริการ</p>{item('partners','ภาพรวมพาร์ตเนอร์',Store)}{item('support','คำขอช่วยเหลือ',ShieldCheck)}<p className="pt-3 px-2 text-xs font-semibold text-muted-foreground">บริหารแพลตฟอร์ม</p>{item('team','จัดการทีมงาน',UsersRound)}</>}
  </nav></aside>
  <div className="min-w-0">
  {(tab==='catalog'||tab==='offers'||tab==='affiliate')&&data.role==='OWNER'&&<section aria-label="Commerce Workspace" className="mb-3 rounded-xl border border-border bg-surface p-3"><p className="text-xs font-semibold text-action-ink">Commerce Workspace</p><p className="mt-1 text-sm">1 สินค้าและหลักฐาน · 2 ร้านค้าและรายการจำหน่าย · 3 ลิงก์ฉบับร่างและสินค้าเปรียบเทียบ</p><p className="mt-1 text-xs text-muted-foreground">ใช้รายการกลางเดียวกัน ไม่เปิด Affiliate จริง</p></section>}
- {tab==='overview'&&data.role==='OWNER'?<MemberOverview access={access} onGrowth={()=>go('growth')} onCommerce={()=>go('affiliate')}/>:tab==='growth'&&data.role==='OWNER'?<MemberOverview access={access} mode="growth"/>:tab==='catalog'||data.role!=='OWNER'?<CuratedCatalog access={access} role={data.role} onOffers={data.role==='OWNER'?(id)=>go('offers',id):undefined}/>:tab==='offers'?<SellerOffers key={productContext} access={access} productId={productContext} onAffiliate={(id)=>go('affiliate',id)}/>:tab==='affiliate'?<AffiliateAdmin key={offerContext} access={access} initialOfferId={offerContext}/>:<section aria-label="จัดการทีมงาน" className="admin-panel space-y-4"><div><p className="text-xs font-medium text-action-ink">สิทธิ์และการเข้าถึง</p><h2 className="mt-1 text-xl font-bold">จัดการทีมงาน</h2><p className="mt-2 text-sm text-muted-foreground">เพิ่มบัญชีที่เข้าสู่ระบบแล้วด้วย Account ID ที่เจ้าตัวส่งให้คุณ ไม่ต้องเปิดเผยรหัสผ่าน</p></div><div className="grid grid-cols-2 gap-3"><div className="rounded-xl border border-border p-3"><p className="text-xs text-muted-foreground">Admin ที่ใช้งาน</p><p className="text-2xl font-bold">{data.members.filter(m=>m.active&&m.role==='ADMIN').length}</p></div><div className="rounded-xl border border-border p-3"><p className="text-xs text-muted-foreground">พนักงานที่ใช้งาน</p><p className="text-2xl font-bold">{data.members.filter(m=>m.active&&m.role==='STAFF').length}</p></div></div>
- {notice&&<p role="status">{notice}</p>}
+ <RouteLoading key={tab+':'+data.role}>{tab==='overview'&&data.role==='OWNER'?<MemberOverview access={access} onGrowth={()=>go('growth')} onCommerce={()=>go('affiliate')}/>:tab==='growth'&&data.role==='OWNER'?<MemberOverview access={access} mode="growth"/>:tab==='catalog'||data.role!=='OWNER'?<CuratedCatalog access={access} role={data.role} onOffers={data.role==='OWNER'?(id)=>go('offers',id):undefined}/>:tab==='offers'?<SellerOffers key={productContext} access={access} productId={productContext} onAffiliate={(id)=>go('affiliate',id)}/>:tab==='affiliate'?<AffiliateAdmin key={offerContext} access={access} initialOfferId={offerContext}/>:tab==='partners'?<PartnerOverview key={access.accountId} access={access}/>:tab==='support'?<SupportCases key={access.accountId} access={access} admin/>:<section aria-label="จัดการทีมงาน" className="admin-panel space-y-4"><div><p className="text-xs font-medium text-action-ink">สิทธิ์และการเข้าถึง</p><h2 className="mt-1 text-xl font-bold">จัดการทีมงาน</h2><p className="mt-2 text-sm text-muted-foreground">เพิ่มบัญชีที่เข้าสู่ระบบแล้วด้วย Account ID ที่เจ้าตัวส่งให้คุณ ไม่ต้องเปิดเผยรหัสผ่าน</p></div><div className="grid grid-cols-2 gap-3"><div className="rounded-xl border border-border p-3"><p className="text-xs text-muted-foreground">Admin ที่ใช้งาน</p><p className="text-2xl font-bold">{data.members.filter(m=>m.active&&m.role==='ADMIN').length}</p></div><div className="rounded-xl border border-border p-3"><p className="text-xs text-muted-foreground">พนักงานที่ใช้งาน</p><p className="text-2xl font-bold">{data.members.filter(m=>m.active&&m.role==='STAFF').length}</p></div></div>
+ {notice&&<ScreenStatus>{notice}</ScreenStatus>}
  {pending?<Button disabled={busy} onClick={()=>void mutate(pending)}>ลองอีกครั้งด้วยคำขอเดิม</Button>:<form className="grid gap-3 rounded-xl border border-border bg-background p-3 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();if(window.confirm('ให้สิทธิ์ '+roleName[role]+' กับบัญชี '+account+' หรือไม่?'))void mutate({action:'grant',requestId:crypto.randomUUID(),accountId:account.trim(),role});}}>
  <label className="block text-sm">Account ID พนักงาน<input required className="admin-input mt-1" value={account} onChange={e=>setAccount(e.target.value)} /></label>
  <label className="block text-sm">บทบาท<select className="admin-input mt-1" value={role} onChange={e=>setRole(e.target.value==='ADMIN'?'ADMIN':'STAFF')}><option value="STAFF">พนักงาน — เพิ่ม/แก้ไขฉบับร่าง</option><option value="ADMIN">Admin — ตรวจรับและบริหารสินค้า</option></select></label><div className="sm:col-span-2"><Button disabled={busy} type="submit">เพิ่มทีมงาน</Button></div></form>}
  <h3 className="font-semibold">สมาชิกทีมงาน</h3>{data.members.length===0&&<p className="text-sm">ยังไม่มีทีมงานเพิ่มเติม</p>}
- {data.members.map(m=><div key={m.assignmentId} className="rounded-xl border border-border p-3"><p className="break-all font-mono text-xs">{m.accountId}</p><p>{roleName[m.role]} · {m.active?'ใช้งาน':'ยกเลิกสิทธิ์แล้ว'}</p>{m.active&&<Button className="admin-secondary" disabled={busy||!!pending} onClick={()=>{if(window.confirm('ยกเลิกสิทธิ์ของบัญชีนี้?'))void mutate({action:'revoke',requestId:crypto.randomUUID(),accountId:m.accountId,assignmentId:m.assignmentId});}}>ยกเลิกสิทธิ์</Button>}</div>)}
- <Button className="admin-secondary" disabled={busy||!!pending} onClick={()=>setReload(x=>x+1)}>โหลดทีมงานใหม่</Button></section>}
+ {data.members.map(m=><div key={m.assignmentId} className="rounded-xl border border-border p-3"><p className="break-all font-mono text-xs">{m.accountId}</p><p>{roleName[m.role]} · {m.active?'ใช้งาน':'ยกเลิกสิทธิ์แล้ว'}</p>{m.active&&<Button variant="destructive" disabled={busy||!!pending} onClick={()=>{if(window.confirm('ยกเลิกสิทธิ์ของบัญชีนี้?'))void mutate({action:'revoke',requestId:crypto.randomUUID(),accountId:m.accountId,assignmentId:m.assignmentId});}}>ยกเลิกสิทธิ์</Button>}</div>)}
+ <Button className="admin-secondary" disabled={busy||!!pending} onClick={()=>setReload(x=>x+1)}>โหลดทีมงานใหม่</Button></section>}</RouteLoading>
  </div></section>;
 }

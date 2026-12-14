@@ -1,6 +1,7 @@
+import {handleAccountRightsRoute,type AccountRightsService} from './account-rights-route.js';
+import {handlePa03,type Pa03Service} from './platform-support.js';
 import type {CaptureService} from './pending-capture.js';
 import {createServer} from 'node:http';
-import {handleAccountRightsRoute,type AccountRightsService} from './account-rights-route.js';
 import {commercePushEndpoint,deliverCommerceNotices,type CommercePushTransport} from './commerce-owner-push.js';
 import type {Identity} from './identity.js';
 import type {EvidenceService} from './temporary-evidence.js';
@@ -21,9 +22,10 @@ async function readCuratedBody(req:import('node:http').IncomingMessage):Promise<
  const chunks:Buffer[]=[];let size=0;for await(const chunk of req){const b=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);size+=b.length;if(size>16384)return null;chunks.push(b);}
  const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));return data&&typeof data==='object'&&!Array.isArray(data)?data:null;}catch{return null;}
 }
-export function createApi(db:{accountRights?:AccountRightsService;health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;fleet?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerIntake?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerWrite?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerWorkspace?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;providerLink?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;vehicleTransfer?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;personalHistory?:(subject:string,session:string,periodId:string|null,includeExpenses:boolean)=>Promise<LifecycleResult>;familyGarage?:(subject:string,session:string,payload:unknown)=>Promise<FamilyResult>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;personalUsage?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<UsageResult>;personalExpenses?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ExpenseResult>;personalServices?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ServiceResult>;personalMaintenance?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<MaintenanceResult>;memberOverview?:(subject:string,session:string)=>Promise<MemberOverviewResult>;backoffice?:(subject:string,session:string,payload:unknown)=>Promise<BackofficeResult>;affiliateAdmin?:(subject:string,session:string,payload:unknown)=>Promise<AffiliateResult>;catalogOffers?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;savedProducts?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;curatedProducts?:(subject:string,session:string,payload:unknown)=>Promise<CuratedResult>;productMatches?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ProductMatchResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity,evidence?:EvidenceService,capture?:CaptureService,push?:CommercePushTransport) {
+export function createApi(db:{accountRights?:AccountRightsService;pa03?:Pa03Service;health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;fleet?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerIntake?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerWrite?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerWorkspace?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;providerLink?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;vehicleTransfer?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;personalHistory?:(subject:string,session:string,periodId:string|null,includeExpenses:boolean)=>Promise<LifecycleResult>;familyGarage?:(subject:string,session:string,payload:unknown)=>Promise<FamilyResult>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;personalUsage?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<UsageResult>;personalExpenses?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ExpenseResult>;personalServices?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ServiceResult>;personalMaintenance?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<MaintenanceResult>;memberOverview?:(subject:string,session:string)=>Promise<MemberOverviewResult>;backoffice?:(subject:string,session:string,payload:unknown)=>Promise<BackofficeResult>;affiliateAdmin?:(subject:string,session:string,payload:unknown)=>Promise<AffiliateResult>;catalogOffers?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;savedProducts?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;curatedProducts?:(subject:string,session:string,payload:unknown)=>Promise<CuratedResult>;productMatches?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ProductMatchResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity,evidence?:EvidenceService,capture?:CaptureService,push?:CommercePushTransport) {
  return createServer(async(req,res)=>{
   if(await handleAccountRightsRoute(req,res,identity,db.accountRights,readCuratedBody))return;
+  if(await handlePa03(req,res,identity,db.pa03))return;
   res.setHeader('Content-Type','application/json; charset=utf-8');
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');
@@ -209,14 +211,18 @@ export function createApi(db:{accountRights?:AccountRightsService;health:()=>Pro
     if(result.status==='denied')return send(403,{error:'saved_product_denied'});
     if(result.status==='invalid')return send(400,{error:'invalid_saved_product'});
     if(result.status==='conflict'||result.status==='limit')return send(409,{error:result.status==='limit'?'saved_product_limit':'saved_product_conflict'});
-    if(push&&body.action==='submitPublicListing'&&typeof body.requestId==='string'){
-      const submissionId=body.requestId;
+    if(result.status!=='ready')return send(503,{error:'saved_products_unavailable'});
+    // The bookmark result is independent of commerce and provider availability.
+    const noticeIds=body.action==='submitPublicListing'&&typeof body.requestId==='string'?[body.requestId]:
+      ['save','list','autoIntakeGrant'].includes(String(body.action))&&Array.isArray(result.autoListingNoticeIds)?result.autoListingNoticeIds.filter(id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)):[];
+    if(result.autoIntakeDeferred===true)console.warn('PA02 automatic intake deferred; canonical bookmark retained');
+    send(200,result);
+    if(push)for(const submissionId of [...new Set(noticeIds)].slice(0,5)){
       const claims=await db.savedProducts?.(verified.subject,verified.sessionId,{action:'pushClaim',submissionId,vapidKey:push.publicKey}).catch(()=>undefined);
-      send(200,result);
       await deliverCommerceNotices(push,claims,(claimId,outcome)=>db.savedProducts!(verified.subject,verified.sessionId,{action:'pushFinish',submissionId,claimId,result:outcome}));
-      return;
     }
-    return send(200,result);
+    // Larger batches remain in the durable owner queue and existing pushRetry recovery.
+    return;
   }
   if(curatedAction){
     const verified=await identity?.verify(req.headers.authorization);

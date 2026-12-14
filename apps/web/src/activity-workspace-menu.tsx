@@ -4,11 +4,11 @@ import {ChevronRight,Gauge} from 'lucide-react';
 export type ActivityAction<T extends string>={id:T;label:string;Icon:LucideIcon};
 const groups=[
  {label:'บันทึกประจำวัน',ids:['energy','expense'],layout:'primary'},
- {label:'ดูแลและบำรุงรักษา',ids:['service','plan','products'],layout:'care'},
+ {label:'ดูแลและบำรุงรักษา',ids:['service','plan','care','products'],layout:'care'},
  {label:'เอกสารและความคุ้มครอง',ids:['tax','insurance'],layout:'rows'},
  {label:'ข้อมูลและการจัดการรถ',ids:['details','received','connections'],layout:'secondary'}
 ] as const;
-const known=new Set<string>(['odometer',...groups.flatMap(g=>[...g.ids])]);
+const known=new Set<string>(['odometer',...groups.flatMap<string>(g=>[...g.ids])]);
 
 /** Presents only actions admitted by the caller. No authorization or record-writing
  * semantics live here. Unknown authorized actions stay reachable. */

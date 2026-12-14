@@ -1,6 +1,6 @@
 import {useContext,useEffect,useRef,useState} from 'react';
 import type {MouseEvent} from 'react';
-import {ClipboardPlus,Package,Car,House,Wrench,PawPrint,ShoppingBag,Shirt,Utensils,Monitor,Pencil,ArrowLeftRight} from 'lucide-react';
+import {ClipboardPlus,Package,Car,House,Wrench,PawPrint,ShoppingBag,Shirt,Utensils,Monitor,Pencil,ArrowLeftRight,Bike,Smartphone,Headphones,Plug,Sprout,HeartPulse,Dumbbell,NotebookPen,Baby} from 'lucide-react';
 import {copiedProductUrl} from './clipboard-product';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
@@ -8,7 +8,7 @@ import {NavigationContext,useNavigationGuard} from './navigation';
 type Scope='VEHICLE'|'PERSONAL'|'UNCLASSIFIED';
 const categoryIcons={package:Package,car:Car,house:House,wrench:Wrench,pet:PawPrint,shopping:ShoppingBag,shirt:Shirt,food:Utensils,monitor:Monitor};
 type IconKey=keyof typeof categoryIcons;
-const iconLabels:Record<IconKey,string>={package:'ทั่วไป',car:'รถยนต์',house:'บ้าน',wrench:'เครื่องมือ',pet:'สัตว์เลี้ยง',shopping:'ช้อปปิ้ง',shirt:'เสื้อผ้า',food:'อาหาร',monitor:'อิเล็กทรอนิกส์'};
+const iconLabels:Record<IconKey,string>={package:'อัตโนมัติ (ตามหมวดหมู่)',car:'รถยนต์',house:'บ้าน',wrench:'เครื่องมือ',pet:'สัตว์เลี้ยง',shopping:'ช้อปปิ้ง',shirt:'เสื้อผ้า',food:'อาหาร',monitor:'อิเล็กทรอนิกส์'};
 type SavedCategory={id:string;name:string;iconKey:IconKey;revision:number};
 type CategoryDraft={id?:string;name:string;iconKey:IconKey;revision?:number};
 function readCategories(value:unknown):SavedCategory[]|null {if(!Array.isArray(value))return null;return value.every(c=>c&&typeof c.id==='string'&&typeof c.name==='string'&&Object.prototype.hasOwnProperty.call(categoryIcons,c.iconKey)&&Number.isInteger(c.revision)&&c.revision>0)?value:null;}
@@ -21,9 +21,25 @@ type Payload=Record<string,unknown>;
 let retained:{accountId:string;payload:Payload}|null=null;
 export function clearSavedProductPending(){retained=null;}
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
-const commonCategories=['ของใช้ในบ้าน','ของใช้ส่วนตัว','อาหารและเครื่องดื่ม','อุปกรณ์อิเล็กทรอนิกส์','เสื้อผ้าและแฟชั่น','อุปกรณ์สำนักงาน','เครื่องมือและอุปกรณ์ช่าง','สัตว์เลี้ยง','บ้านและสวน','สุขภาพ','รถยนต์และอะไหล่','เกษตร'];
 // Group existing free-text categories without changing stored user data.
 const categoryKey=(category:string|null)=> (category??'').trim().normalize('NFC').toLocaleLowerCase('th-TH');
+// Presets are suggestions only, not central taxonomy or seeded private categories.
+const categoryPresets:[string,typeof Package][]=[
+ ['รถยนต์และอะไหล่',Car],['รถจักรยานยนต์',Bike],
+ ['คอมพิวเตอร์และอุปกรณ์ไอที',Monitor],['โทรศัพท์และอุปกรณ์มือถือ',Smartphone],
+ ['เครื่องเสียงและอิเล็กทรอนิกส์',Headphones],['เครื่องใช้ไฟฟ้า',Plug],
+ ['ของใช้ในบ้าน',House],['บ้านและสวน',House],['การเกษตร',Sprout],
+ ['เครื่องมือและอุปกรณ์ช่าง',Wrench],['เสื้อผ้าและแฟชั่น',Shirt],
+ ['ของใช้ส่วนตัวและความงาม',ShoppingBag],['อาหารและเครื่องดื่ม',Utensils],
+ ['สุขภาพ',HeartPulse],['สัตว์เลี้ยง',PawPrint],['กีฬาและกิจกรรมกลางแจ้ง',Dumbbell],
+ ['อุปกรณ์สำนักงาน',NotebookPen],['แม่และเด็ก',Baby],
+];
+const commonCategories=categoryPresets.map(([name])=>name);
+const presetIcons=new Map(categoryPresets.map(([name,Icon])=>[categoryKey(name),Icon]));
+// The existing native package value is the automatic visual default. Keep all
+// explicit non-default icon keys and the existing DB/API allowlist unchanged.
+const defaultCategoryIcon=(name:string|null)=>presetIcons.get(categoryKey(name))??new Map([['เกษตร',Sprout],['อุปกรณ์อิเล็กทรอนิกส์',Monitor],['ของใช้ส่วนตัว',ShoppingBag]]).get(categoryKey(name))??Package;
+const displayCategoryIcon=(name:string|null,key:IconKey)=>key==='package'?defaultCategoryIcon(name):categoryIcons[key];
 // Choose an existing or recommended category first; free text is an explicit alternative.
 function CategoryPicker({value,onChange,options,label,customLabel,required=false,disabled=false}:{value:string;onChange:(value:string)=>void;options:string[];label:string;customLabel:string;required?:boolean;disabled?:boolean}){
  const [custom,setCustom]=useState(false);
@@ -187,7 +203,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   return call({action:'save',requestId:crypto.randomUUID(),url:original,scope:existing?.scope??'UNCLASSIFIED'});
  }
  function cancelCapture(){if(blocked||lock.current)return;setUrl('');setManual(false);setMessage('');onShareConsumed?.();}
- function iconFor(item:Item){const c=persistentCategories?.find(c=>c.id===item.categoryId);if(c)return categoryIcons[c.iconKey];const key=categoryKey(item.category);if(/รถ|น้ำมันเครื่อง|อะไหล่/.test(key))return Car;if(/บ้าน|สวน/.test(key))return House;if(/ช่าง|เครื่องมือ/.test(key))return Wrench;if(/สัตว์|แมว|สุนัข/.test(key))return PawPrint;if(/เสื้อ|แฟชั่น/.test(key))return Shirt;if(/อาหาร|เครื่องดื่ม/.test(key))return Utensils;if(/อิเล็กทรอนิกส์|คอมพิวเตอร์/.test(key))return Monitor;if(key)return ShoppingBag;return Package;}
+ function iconFor(item:Item){const c=persistentCategories?.find(c=>c.id===item.categoryId);if(c)return displayCategoryIcon(c.name,c.iconKey);const key=categoryKey(item.category);const preset=presetIcons.get(key);if(preset)return preset;if(/รถ|น้ำมันเครื่อง|อะไหล่/.test(key))return Car;if(/บ้าน|สวน/.test(key))return House;if(/ช่าง|เครื่องมือ/.test(key))return Wrench;if(/สัตว์|แมว|สุนัข/.test(key))return PawPrint;if(/เสื้อ|แฟชั่น/.test(key))return Shirt;if(/อาหาร|เครื่องดื่ม/.test(key))return Utensils;if(/อิเล็กทรอนิกส์|คอมพิวเตอร์/.test(key))return Monitor;if(key)return ShoppingBag;return Package;}
  return <section className={compact?'space-y-2 rounded-2xl border border-border bg-surface p-3':'min-w-0 space-y-3'} aria-label={compact?'บันทึกสินค้าด่วน':'สินค้าที่บันทึก'}>
   {!compact&&<h1 className="text-xl font-bold">สินค้าที่บันทึก</h1>}
   <Button type="button" className="w-full" disabled={blocked||!!edit||!!naming||!!categoryDraft||!!url.trim()} onClick={()=>void quickCapture()}><ClipboardPlus size={20}/>{reading?'กำลังอ่านลิงก์…':'บันทึกสินค้าจากลิงก์ที่คัดลอก'}</Button>
@@ -209,10 +225,10 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    {persistentCategories!==null&&<><button type="button" aria-expanded={manageCategories} disabled={blocked||!!edit||!!naming||!!categoryDraft} className="min-h-11 text-sm text-action-ink underline" onClick={()=>setManageCategories(!manageCategories)}>จัดการหมวดหมู่</button>
     {manageCategories&&<section aria-label="จัดการหมวดหมู่ส่วนตัว" className="space-y-2 rounded-xl border border-border bg-surface p-3">
      {!categoryDraft&&<Button type="button" disabled={blocked||!!edit||!!naming} onClick={()=>setCategoryDraft({name:'',iconKey:'package'})}>สร้างหมวดหมู่</Button>}
-     {persistentCategories.map(c=>{const Icon=categoryIcons[c.iconKey];return <div key={c.id} className="flex min-w-0 items-center gap-2"><Icon size={20} className="shrink-0 text-action-ink" aria-hidden="true"/><span className="min-w-0 flex-1 truncate text-sm">{c.name}</span><button type="button" className="min-h-11 px-2 text-sm text-action-ink" disabled={blocked||!!categoryDraft||!!edit||!!naming} aria-label={'แก้ไขหมวดหมู่ '+c.name} onClick={()=>setCategoryDraft({...c})}>แก้ไข</button></div>})}
+     {persistentCategories.map(c=>{const Icon=displayCategoryIcon(c.name,c.iconKey);return <div key={c.id} className="flex min-w-0 items-center gap-2"><Icon size={20} className="shrink-0 text-action-ink" aria-hidden="true"/><span className="min-w-0 flex-1 truncate text-sm">{c.name}</span><button type="button" className="min-h-11 px-2 text-sm text-action-ink" disabled={blocked||!!categoryDraft||!!edit||!!naming} aria-label={'แก้ไขหมวดหมู่ '+c.name} onClick={()=>setCategoryDraft({...c})}>แก้ไข</button></div>})}
      {categoryDraft&&<form aria-label="ข้อมูลหมวดหมู่" className="space-y-2" onSubmit={e=>{e.preventDefault();const name=categoryDraft.name.trim();if(!name)return;void call(categoryDraft.id?{action:'categoryEdit',id:categoryDraft.id,expectedRevision:categoryDraft.revision,name,iconKey:categoryDraft.iconKey}:{action:'categoryCreate',requestId:crypto.randomUUID(),name,iconKey:categoryDraft.iconKey});}}>
       <CategoryPicker label="เลือกชื่อหมวดหมู่" customLabel="ชื่อหมวดหมู่" required disabled={blocked} value={categoryDraft.name} options={[...suggestions.values()].filter(name=>!persistentCategories.some(c=>c.id!==categoryDraft.id&&categoryKey(c.name)===categoryKey(name)))} onChange={name=>setCategoryDraft({...categoryDraft,name})}/>
-      <fieldset disabled={blocked}><legend className="text-sm">เลือกไอคอน</legend><div className="grid grid-cols-5 gap-1">{(Object.keys(categoryIcons) as IconKey[]).map(key=>{const Icon=categoryIcons[key];return <button key={key} type="button" aria-label={iconLabels[key]} aria-pressed={categoryDraft.iconKey===key} className={'flex min-h-11 items-center justify-center rounded-lg border '+(categoryDraft.iconKey===key?'border-primary bg-accent text-action-ink':'border-border text-action-ink')} onClick={()=>setCategoryDraft({...categoryDraft,iconKey:key})}><Icon size={20} aria-hidden="true"/></button>})}</div></fieldset>
+      <fieldset disabled={blocked}><legend className="text-sm">เลือกไอคอน</legend><div className="grid grid-cols-5 gap-1">{(Object.keys(categoryIcons) as IconKey[]).map(key=>{const Icon=displayCategoryIcon(categoryDraft.name,key);return <button key={key} type="button" aria-label={iconLabels[key]} aria-pressed={categoryDraft.iconKey===key} className={'flex min-h-11 items-center justify-center rounded-lg border '+(categoryDraft.iconKey===key?'border-primary bg-accent text-action-ink':'border-border text-action-ink')} onClick={()=>setCategoryDraft({...categoryDraft,iconKey:key})}><Icon size={20} aria-hidden="true"/></button>})}</div></fieldset>
       <div className="flex flex-wrap gap-2"><Button disabled={blocked||!categoryDraft.name.trim()}>บันทึกหมวดหมู่</Button><Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>setCategoryDraft(null)}>ยกเลิก</Button>{categoryDraft.id&&<Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(window.confirm('ลบหมวดหมู่นี้? สินค้าจะยังอยู่ในรายการทั้งหมด'))void call({action:'categoryRemove',id:categoryDraft.id,expectedRevision:categoryDraft.revision});}}>ลบหมวดหมู่</Button>}</div>
      </form>}
     </section>}

@@ -9,14 +9,15 @@ const oneOf=(v:unknown,choices:string[])=>typeof v==='string'&&choices.includes(
 const date=(v:unknown)=>typeof v==='string'&&Number.isFinite(Date.parse(v));
 const categories=['ACCOUNT','VEHICLE_APP','COMMERCE','PRIVACY','OTHER'];
 const states=['OPEN','IN_PROGRESS','RESOLVED','CLOSED'];
-function caseRow(v:unknown):boolean{
- return obj(v)&&exact(v,['id','category','subject','state','createdAt','updatedAt'])&&typeof v.id==='string'&&uuid.test(v.id)&&oneOf(v.category,categories)&&typeof v.subject==='string'&&v.subject.length<=320&&oneOf(v.state,states)&&date(v.createdAt)&&date(v.updatedAt);
+function caseRow(v:unknown,list=false):boolean{
+ return obj(v)&&exact(v,['id','category','subject','state','createdAt','updatedAt',...(list?['nextAction']:[])])&&(!list||v.nextAction===null||oneOf(v.nextAction,['claim','resolve','close','recover']))&&typeof v.id==='string'&&uuid.test(v.id)&&oneOf(v.category,categories)&&typeof v.subject==='string'&&v.subject.length<=320&&oneOf(v.state,states)&&date(v.createdAt)&&date(v.updatedAt);
 }
-export function parsePa03Result(v:unknown,kind:'overview'|'list'|'mutation'):Row{
+export function parsePa03Result(v:unknown,kind:'overview'|'list'|'mutation'|'receipt'):Row{
  if(!obj(v))return {status:'unavailable'};
  if(exact(v,['status'])&&oneOf(v.status,['denied','invalid','conflict','limit','unavailable']))return v;
  if(v.status!=='ready')return {status:'unavailable'};
- if(kind==='list'&&exact(v,['status','items','truncated'])&&Array.isArray(v.items)&&v.items.length<=100&&v.items.every(caseRow)&&typeof v.truncated==='boolean'&&(!v.truncated||v.items.length===100))return v;
+ if(kind==='receipt'&&exact(v,['status','recorded'])&&typeof v.recorded==='boolean')return v;
+ if(kind==='list'&&exact(v,['status','items','truncated'])&&Array.isArray(v.items)&&v.items.length<=100&&v.items.every(x=>caseRow(x,true))&&typeof v.truncated==='boolean'&&(!v.truncated||v.items.length===100))return v;
  if(kind==='mutation'&&exact(v,['status','item'])&&caseRow(v.item))return v;
  if(kind==='overview'&&exact(v,['status','asOf','minimumCohort','partners','truncated','membersWithOpenSupport'])&&date(v.asOf)&&v.minimumCohort===5&&typeof v.truncated==='boolean'&&Array.isArray(v.partners)&&v.partners.length<=200&&(!v.truncated||v.partners.length===200)
  &&(v.membersWithOpenSupport===null||(typeof v.membersWithOpenSupport==='number'&&Number.isSafeInteger(v.membersWithOpenSupport)&&v.membersWithOpenSupport>=5))
@@ -26,7 +27,7 @@ export function parsePa03Result(v:unknown,kind:'overview'|'list'|'mutation'):Row
 export function createPa03Service(query:Query){
  return {
   overview:async(subject:string,session:string):Promise<Row>=>{try{const r=await query('SELECT scc.platform_partner_overview($1::uuid,$2::uuid) AS result',[subject,session]);return parsePa03Result(r.rows[0]?.result,'overview');}catch{return {status:'unavailable'};}},
-  support:async(subject:string,session:string,admin:boolean,payload:Row):Promise<Row>=>{try{const r=await query('SELECT scc.platform_support_case($1::uuid,$2::uuid,$3::boolean,$4::jsonb) AS result',[subject,session,admin,JSON.stringify(payload)]);return parsePa03Result(r.rows[0]?.result,payload.action==='list'?'list':'mutation');}catch{return {status:'unavailable'};}}
+  support:async(subject:string,session:string,admin:boolean,payload:Row):Promise<Row>=>{try{const r=await query('SELECT scc.platform_support_case($1::uuid,$2::uuid,$3::boolean,$4::jsonb) AS result',[subject,session,admin,JSON.stringify(payload)]);return parsePa03Result(r.rows[0]?.result,payload.action==='list'?'list':payload.action==='receipt'?'receipt':'mutation');}catch{return {status:'unavailable'};}}
  };
 }
 export type Pa03Service=ReturnType<typeof createPa03Service>;
@@ -36,8 +37,9 @@ async function body(req:IncomingMessage):Promise<Row|null>{
 }
 function validPayload(v:Row,admin:boolean){
  if(v.action==='list')return exact(v,['action']);
+ if(v.action==='receipt')return exact(v,['action','requestId'])&&typeof v.requestId==='string'&&uuid.test(v.requestId);
  if(v.action==='create')return !admin&&exact(v,['action','requestId','category','subject','consent'])&&typeof v.requestId==='string'&&uuid.test(v.requestId)&&oneOf(v.category,categories)&&typeof v.subject==='string'&&v.subject.trim().length>=3&&v.subject.length<=320&&v.consent===true;
- return oneOf(v.action,admin?['claim','resolve','close']:['close'])&&exact(v,['action','requestId','caseId','expectedState'])&&typeof v.requestId==='string'&&uuid.test(v.requestId)&&typeof v.caseId==='string'&&uuid.test(v.caseId)&&oneOf(v.expectedState,states.slice(0,3));
+ return oneOf(v.action,admin?['claim','resolve','close','recover']:['close'])&&exact(v,['action','requestId','caseId','expectedState'])&&typeof v.requestId==='string'&&uuid.test(v.requestId)&&typeof v.caseId==='string'&&uuid.test(v.caseId)&&oneOf(v.expectedState,states.slice(0,3));
 }
 // Integration hook: invoke before generic routing; identity and existing bounded DB pool are injected.
 export async function handlePa03(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,service:Pa03Service|undefined):Promise<boolean>{

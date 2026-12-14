@@ -44,12 +44,16 @@ try{
  const created=await Promise.all([post(memberPath,'member',payload),post(memberPath,'member',payload),post(memberPath,'member',payload)]);
  assert.ok(created.every(r=>r.item.id===id&&r.item.state==='OPEN'));
  assert.equal((await one('SELECT count(*)::int n FROM scc."SupportCase" WHERE id=$1',[id])).n,1);
+ assert.equal((await post(memberPath,'member',{action:'receipt',requestId:id})).recorded,true);
+ assert.equal((await post(memberPath,'other',{action:'receipt',requestId:id})).recorded,false);
+ assert.equal((await post(adminPath,'owner',{action:'receipt',requestId:id})).recorded,false);
+ assert.equal((await post(memberPath,'member',{action:'receipt',requestId:randomUUID()})).recorded,false);
  assert.equal((await one('SELECT count(*)::int n FROM scc."AuditEvent" WHERE id=$1',[id])).n,1);
  await post(memberPath,'member',{...payload,subject:'Changed retry'},409);
  assert.ok(!(await list(memberPath,'other')).items.some(c=>c.id===id));
  const own=await list(memberPath,'member'),queue=await list(adminPath,'owner');
  assert.ok(own.items.some(c=>c.id===id));assert.ok(queue.items.some(c=>c.id===id));
- for(const r of [own,queue])assert.ok(r.items.every(c=>c.id!==legacy&&Object.keys(c).sort().join(',')==='category,createdAt,id,state,subject,updatedAt'));
+ for(const r of [own,queue])assert.ok(r.items.every(c=>c.id!==legacy&&Object.keys(c).sort().join(',')==='category,createdAt,id,nextAction,state,subject,updatedAt'));
  const transition=(action,expectedState,caseId=id)=>({action,expectedState,caseId,requestId:randomUUID()});
  await post(memberPath,'other',transition('close','OPEN'),403);
  await post(adminPath,'owner',transition('claim','OPEN',legacy),403);
@@ -68,6 +72,12 @@ try{
  assert.equal((await post(memberPath,'member',transition('close','RESOLVED'))).item.state,'CLOSED');
  for(const who of ['p1','p2','p3','p4','p5'])await post(memberPath,who,create(randomUUID()));
  const aggregate=await request(overview,'owner',200);assert.ok(aggregate.membersWithOpenSupport>=5);
+ const continuityId=randomUUID();await post(memberPath,'other',create(continuityId));
+ await post(adminPath,'owner',transition('claim','OPEN',continuityId));
+ const successor=randomUUID();
+ await q('INSERT INTO scc."PlatformOperator"(id,"userId","authorityKind",status,"activatedAt","updatedAt") VALUES($1,$2,\'OWNER\',\'ACTIVE\',now(),now())',[successor,await actorId('p10')]);
+ assert.equal((await list(adminPath,'p10')).items.find(c=>c.id===continuityId).nextAction,null);
+ await post(adminPath,'p10',transition('recover','IN_PROGRESS',continuityId),409);
  const acl=await one(`SELECT has_table_privilege('scc_app_login','scc."SupportCase"','SELECT,INSERT,UPDATE,DELETE') AS cases,
  has_table_privilege('scc_app_login','scc."SupportAccessGrant"','SELECT,INSERT,UPDATE,DELETE') AS grants,
  has_function_privilege('anon','scc.platform_support_case(uuid,uuid,boolean,jsonb)','EXECUTE') AS anon,
@@ -76,5 +86,11 @@ try{
  assert.deepEqual(acl,{cases:false,grants:false,anon:false,auth:false,restricted:2});
  await q('UPDATE scc."PlatformOperator" SET status=\'REVOKED\',"revokedAt"=now(),"updatedAt"=now() WHERE id=$1',[owner]);
  await request(overview,'owner',403);await post(adminPath,'owner',{action:'list'},403);
+ assert.equal((await list(adminPath,'p10')).items.find(c=>c.id===continuityId).nextAction,'recover');
+ const recover=transition('recover','IN_PROGRESS',continuityId);
+ assert.equal((await post(adminPath,'p10',recover)).item.state,'IN_PROGRESS');
+ assert.equal((await post(adminPath,'p10',{action:'receipt',requestId:recover.requestId})).recorded,true);
+ assert.equal((await post(adminPath,'p10',transition('resolve','IN_PROGRESS',continuityId))).item.state,'RESOLVED');
+ assert.equal((await post(adminPath,'p10',transition('close','RESOLVED',continuityId))).item.state,'CLOSED');
  console.log('PASS PA03 actual HTTP/PostgreSQL roster, consent, scoped case lifecycle, retries, grant revocation, cohort suppression and denial');
 }finally{await new Promise(r=>api.close(r));await db.close();await admin.end();}

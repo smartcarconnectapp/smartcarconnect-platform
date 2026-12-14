@@ -15,19 +15,32 @@ BEGIN
  IF scc_auth_private.is_live_session(p_subject,p_session) IS DISTINCT FROM true THEN RETURN '{"status":"denied"}'; END IF;
  IF jsonb_typeof(p_payload) IS DISTINCT FROM 'object' OR jsonb_typeof(p_payload->'action') IS DISTINCT FROM 'string' THEN RETURN '{"status":"invalid"}'; END IF;
  act:=p_payload->>'action';
+ IF act='receipt' THEN
+  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId')) OR jsonb_typeof(p_payload->'requestId') IS DISTINCT FROM 'string' OR (p_payload->>'requestId') !~* uuid_pattern THEN RETURN '{"status":"invalid"}'; END IF;
+  rid:=(p_payload->>'requestId')::uuid;
+  PERFORM pg_advisory_xact_lock(hashtextextended('pa03-request:'||rid::text,0));
+  -- Only the original actor in the same authority context can reconcile a receipt.
+  RETURN jsonb_build_object('status','ready','recorded',EXISTS(SELECT 1 FROM scc."AuditEvent" a WHERE a.id=rid AND a."actorId"=u AND a."platformOperatorId" IS NOT DISTINCT FROM op AND a."entityType"='SupportCase' AND a.action IN ('PA03_SUPPORT_CREATE','PA03_SUPPORT_CLAIM','PA03_SUPPORT_RESOLVE','PA03_SUPPORT_CLOSE','PA03_SUPPORT_RECOVER')));
+ END IF;
  IF act='list' THEN
   IF p_payload<>'{"action":"list"}'::jsonb THEN RETURN '{"status":"invalid"}'; END IF;
   WITH bounded AS (
    SELECT c.id,c.category,c.subject,c.state,c."createdAt",c."updatedAt",
+    CASE WHEN p_admin THEN CASE
+     WHEN c.state='OPEN' AND c."assignedOperatorId" IS NULL THEN 'claim'
+     WHEN c.state IN ('IN_PROGRESS','RESOLVED') AND c."assignedOperatorId"=op THEN CASE WHEN c.state='IN_PROGRESS' THEN 'resolve' ELSE 'close' END
+     WHEN c.state IN ('IN_PROGRESS','RESOLVED') AND scc.a09_operator_role(c."assignedOperatorId") IS DISTINCT FROM 'OWNER' THEN 'recover'
+     ELSE NULL END
+    ELSE CASE WHEN c.state<>'CLOSED' THEN 'close' ELSE NULL END END AS "nextAction",
     row_number() OVER(ORDER BY (c.state IN ('OPEN','IN_PROGRESS')) DESC,c."createdAt" DESC,c.id) AS rn
    FROM (SELECT * FROM scc."SupportCase" s WHERE (p_admin OR s."requesterId"=u)
     AND EXISTS(SELECT 1 FROM scc."AuditEvent" a WHERE a.id=s.id AND a.action='PA03_SUPPORT_CREATE' AND a."actorId"=s."requesterId" AND a."entityType"='SupportCase' AND a."entityRef"=s.id::text AND a."safeMetadata"->'consent'='true'::jsonb)
     ORDER BY (s.state IN ('OPEN','IN_PROGRESS')) DESC,s."createdAt" DESC,s.id LIMIT 101) c
   )
-  SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'category',category,'subject',subject,'state',state,'createdAt',"createdAt",'updatedAt',"updatedAt") ORDER BY rn) FILTER(WHERE rn<=100),'[]'::jsonb),count(*)>100 INTO items,more FROM bounded;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'category',category,'subject',subject,'state',state,'createdAt',"createdAt",'updatedAt',"updatedAt",'nextAction',"nextAction") ORDER BY rn) FILTER(WHERE rn<=100),'[]'::jsonb),count(*)>100 INTO items,more FROM bounded;
   RETURN jsonb_build_object('status','ready','items',items,'truncated',more);
  END IF;
- IF (p_admin AND act NOT IN ('claim','resolve','close')) OR (NOT p_admin AND act NOT IN ('create','close')) THEN RETURN '{"status":"invalid"}'; END IF;
+ IF (p_admin AND act NOT IN ('claim','resolve','close','recover')) OR (NOT p_admin AND act NOT IN ('create','close')) THEN RETURN '{"status":"invalid"}'; END IF;
  IF jsonb_typeof(p_payload->'requestId') IS DISTINCT FROM 'string' OR (p_payload->>'requestId') !~* uuid_pattern THEN RETURN '{"status":"invalid"}'; END IF;
  rid:=(p_payload->>'requestId')::uuid;
  IF act='create' THEN
@@ -65,6 +78,12 @@ BEGIN
    IF act='claim' THEN
     IF case_row.state<>'OPEN' OR case_row."assignedOperatorId" IS NOT NULL THEN RETURN '{"status":"conflict"}'; END IF;
     UPDATE scc."SupportCase" SET state='IN_PROGRESS',"assignedOperatorId"=op,"updatedAt"=now_at WHERE id=cid;
+   ELSIF act='recover' THEN
+    IF case_row.state NOT IN ('IN_PROGRESS','RESOLVED') OR case_row."assignedOperatorId" IS NOT DISTINCT FROM op THEN RETURN '{"status":"conflict"}'; END IF;
+    -- Lock the prior operator before testing the authority boundary; no active owner may be displaced.
+    PERFORM 1 FROM scc."PlatformOperator" WHERE id=case_row."assignedOperatorId" FOR SHARE;
+    IF scc.a09_operator_role(case_row."assignedOperatorId")='OWNER' THEN RETURN '{"status":"conflict"}'; END IF;
+    UPDATE scc."SupportCase" SET "assignedOperatorId"=op,"updatedAt"=now_at WHERE id=cid;
    ELSIF act='resolve' THEN
     IF case_row.state<>'IN_PROGRESS' OR case_row."assignedOperatorId" IS DISTINCT FROM op THEN RETURN '{"status":"conflict"}'; END IF;
     UPDATE scc."SupportCase" SET state='RESOLVED',"resolvedAt"=now_at,"updatedAt"=now_at WHERE id=cid;
@@ -73,7 +92,7 @@ BEGIN
     UPDATE scc."SupportCase" SET state='CLOSED',"closedAt"=now_at,"updatedAt"=now_at WHERE id=cid;
    END IF;
    -- Resolve or close ends the purpose. Only revoke grants of this case/requester; never create or extend one.
-   IF act IN ('resolve','close') THEN
+   IF act IN ('resolve','close','recover') THEN
     UPDATE scc."SupportAccessGrant" SET state='REVOKED',"revokedAt"=now_at,"revokedById"=op,"updatedAt"=now_at
      WHERE "caseId"=cid AND "requesterId"=case_row."requesterId" AND state IN ('PENDING','ACTIVE');
     GET DIAGNOSTICS revoked=ROW_COUNT;

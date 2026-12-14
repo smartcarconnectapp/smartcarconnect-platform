@@ -59,6 +59,6 @@ function RequestStatus({access,refreshRevision=0}:{access:GarageAccess;refreshRe
  <p className="text-sm">การรับคำขอไม่ใช่การลบข้อมูลหรือส่งมอบไฟล์ทันที หน้านี้แสดงเฉพาะสถานะที่บันทึกไว้ ไม่ใช่หลักฐานการส่งมอบข้อมูล</p>
  {!current?<p role="status">กำลังตรวจสอบ…</p>:current.phase==='denied'?<p role="alert">ไม่สามารถเข้าถึงคำขอของบัญชีนี้ได้</p>:current.phase==='error'?<p role="alert">ยังไม่สามารถตรวจสอบสถานะได้</p>:current.data&&<>{group('export','คำขอรับข้อมูล',current.data.exports,current.data.moreExports)}{group('delete','คำขอลบบัญชี',current.data.deletions,current.data.moreDeletions)}</>}
  <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={!current||pending} onClick={()=>setAttempt(x=>x+1)}>ตรวจสอบสถานะล่าสุด</Button>
- {notice&&<p role="status" className="text-sm">{notice}</p>
+ {notice&&<p role="status" className="text-sm">{notice}</p>}
  </section>;
 }

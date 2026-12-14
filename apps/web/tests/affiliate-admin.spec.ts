@@ -6,6 +6,8 @@ test('owner affiliate management links to provider reports, prevents redundant d
  await page.route('**/api/admin/team',r=>r.fulfill({json:{status:'ready',role:'OWNER',members:[]}}));
  await page.route('**/api/catalog/curated',r=>r.fulfill({json:{status:'ready',items:[],categories:[],truncated:false}}));
  await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.route('**/api/admin/member-overview',r=>r.fulfill({json:{status:'ready',counts:{registered:8,enabled:8,newToday:2,new7d:8,new30d:8,activeVehicles:4,withPersonalVehicle:null,withCareRecord:null,withSavedProduct:null},asOf:'2026-12-13T12:00:00Z',minimumCohort:5}}));
+ await page.route('**/api/catalog/offers',r=>r.fulfill({json:{status:'ready',items:[{id:'product-1',title:'Fixture lamp',status:'ACTIVE',revision:1,url:'https://shopee.co.th/product/123/456',variant:'Blue',offers:[{id:'offer-1',seller:'Fixture shop',sellerStatus:'ACTIVE',variantKey:'Blue',availability:'AVAILABLE',observedAt:'2026-12-13T12:00:00Z'}]}]}}));
  const offers=[{id:'offer-1',title:'Fixture lamp',seller:'Fixture shop',variant:'Blue',url:'https://shopee.co.th/product/123/456',availability:'AVAILABLE'},{id:'offer-2',title:'Fixture filter',seller:'Other shop',variant:'Small',url:'https://shopee.co.th/product/222/333',availability:'AVAILABLE'}];
  const links=[{id:'link-1',accountId:'account-1',offerId:'offer-1',shortUrl:'https://s.shopee.co.th/fixtureOnly',status:'DRAFT',title:offers[0].title,seller:offers[0].seller,variant:offers[0].variant,originalUrl:offers[0].url}];
  const actions:string[]=[];const groups:any[]=[],members:any[]=[];
@@ -13,29 +15,38 @@ test('owner affiliate management links to provider reports, prevents redundant d
  if(p.action==='comparisonGroupCreate')groups.push({id:p.requestId,name:p.name,basis:p.basis,variantId:p.variantId,active:true});
  if(p.action==='comparisonMemberDraft')members.push({id:p.requestId,groupId:p.groupId,offerId:p.offerId,evidenceId:p.evidenceId,brand:p.brand,specification:p.specification,active:false,digest:'a'.repeat(64),expiresAt:'2027-01-01T00:00:00Z'});
  if(p.action==='comparisonMemberReview'){const m=members.find(m=>m.id===p.memberId);expect(p.expectedDigest).toBe(m.digest);m.active=true;}
- return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}],offers,links,observations:[],activationEnabled:false,payoutEnabled:false,comparisonGroups:groups,comparisonMembers:members,comparisonVariants:[{id:'variant-1',title:'Synthetic verified vehicle'}],comparisonEvidence:[{offerId:'offer-1',evidenceId:'evidence-1',reference:'https://example.test/public-review'}],demandOpportunities:[{taskKey:'fixture-task',sellerId:'123',itemId:'456',variantId:'789',savedBand:'5–9',reorderBand:null,linkStatus:'MISSING',comparisonStatus:'MISSING'}]}});});
+ return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}],offers,links,observations:[],activationEnabled:false,payoutEnabled:false,comparisonGroups:groups,comparisonMembers:members,comparisonVariants:[{id:'variant-1',title:'Synthetic verified vehicle'}],comparisonEvidence:[{offerId:'offer-1',evidenceId:'evidence-1',reference:'https://example.test/public-review'}],queueEnabled:true,demandOpportunities:[{taskKey:'fixture-task',sellerId:'123',itemId:'456',variantId:'789',savedBand:'5–9',reorderBand:null,linkStatus:'MISSING',comparisonStatus:'MISSING'}]}});});
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
   const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated',session_id:'10000000-0000-4000-8000-000000000001'})).replace(/=/g,'')+'.fixture';
   localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'custom:line'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
  });
  await page.goto('/admin');
- await page.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
+ await expect(page.getByRole('region',{name:'ภาพรวมแพลตฟอร์ม'}).getByText('บัญชีที่ลงทะเบียน')).toBeVisible();
+ await page.setViewportSize({width:390,height:844});
+ const menu=page.getByRole('button',{name:'เมนู',exact:true});await menu.click();await expect(menu).toHaveAttribute('aria-expanded','false');await expect(page.getByRole('navigation',{name:'เมนูหลังบ้าน'})).not.toBeVisible();await menu.click();
+ await page.getByRole('button',{name:'สมาชิกและการเติบโต',exact:true}).click();await expect(page.getByRole('region',{name:'สมาชิกและการเติบโต'}).getByText('ไม่แสดง',{exact:true})).toHaveCount(3);
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.getByRole('button',{name:'ร้านค้าและรายการจำหน่าย',exact:true}).click();
+ await page.getByRole('button',{name:'จัดทำ Affiliate Link',exact:true}).click();
  const panel=page.getByRole('region',{name:'จัดการ Affiliate'});
  await expect(panel.getByRole('link',{name:'ดูรายงานใน Shopee Affiliate Portal'})).toHaveAttribute('href','https://affiliate.shopee.co.th/');
  await expect(panel.getByRole('button',{name:'บันทึกข้อมูลจากรายงาน'})).toHaveCount(0);
  await expect(panel.getByLabel('รหัสคำสั่งซื้อจากผู้ให้บริการ')).toHaveCount(0);
  const select=panel.getByLabel('รายการจำหน่ายสำหรับตรวจสอบ');
  await expect(select.getByRole('option')).toHaveCount(3);
+ await expect(select).toHaveValue('offer-1');
  await panel.getByLabel('ค้นหารายการจำหน่าย').fill('lamp');await expect(select.getByRole('option')).toHaveCount(2);
  await select.selectOption('offer-1');await expect(panel.getByText('รายการนี้มี Affiliate Link ฉบับร่างสำหรับบัญชีที่เลือกแล้ว ไม่ต้องสร้างซ้ำ')).toBeVisible();
  await expect(panel.getByRole('button',{name:'บันทึกลิงก์ฉบับร่าง'})).toBeDisabled();
  await panel.getByLabel('ค้นหาลิงก์ส่วนกลาง').fill('missing');await expect(panel.getByText('ไม่พบลิงก์ตามคำค้น')).toBeVisible();
  await panel.getByLabel('ค้นหาลิงก์ส่วนกลาง').fill('Blue');await expect(panel.getByText('แสดง 1 จาก 1 รายการที่โหลด')).toBeVisible();
  expect(actions).toEqual(['list']);
+ await panel.getByRole('button',{name:'ความต้องการสินค้า',exact:true}).click();
  const demand=panel.getByRole('region',{name:'โอกาสจากความต้องการสินค้า'});
  await expect(demand.getByText(/ผู้บันทึก 5–9/)).toBeVisible();
  await expect(demand.getByText(/ยังขาดทางเลือกที่เข้าเงื่อนไข/)).toBeVisible();
+ await panel.getByRole('button',{name:'สินค้าเปรียบเทียบ',exact:true}).click();
  const groupsPanel=panel.getByRole('region',{name:'จัดกลุ่มสินค้าเปรียบเทียบ'});
  await groupsPanel.getByLabel('ชื่อกลุ่ม').fill('Fixture group');
  await groupsPanel.getByLabel('เกณฑ์เปรียบเทียบ').fill('Same reviewed dimensions');
@@ -76,6 +87,7 @@ test('A11 pinned missing-link task switches safely and submits only the selected
  });
 
  await page.goto('/admin');await page.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
+ await page.getByRole('button',{name:'ความต้องการสินค้า',exact:true}).click();
  const queue=page.getByRole('region',{name:'รายการรอสร้าง Affiliate Link'});
  await expect(queue.getByRole('heading',{name:'รอสร้าง Affiliate Link 2'})).toBeVisible();
  await queue.getByRole('button',{name:'จัดการสินค้า 456'}).click();

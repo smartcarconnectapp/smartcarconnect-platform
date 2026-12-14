@@ -3,6 +3,7 @@ import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
 import {Wallet,Download} from 'lucide-react';
 import type {GarageAccess} from './identity';
+import {ActivityChoices,frequentCategories} from './activity-choices';
 type Total={currency:string;amount:string;count:number};
 type Row={id:string;vehicleId:string;vehicleName:string;occurredAt:string;amount:string;currency:string;kind:string;category:string;categoryName:string;note:string|null;recordedByName?:string|null};
 type Snapshot={status:'ready';vehicleId:string;period:string;scope:'vehicle'|'all';entries:Row[];totals:Total[];byCategory:(Total&{code:string;name:string})[];byVehicle:(Total&{vehicleId:string;vehicleName:string})[];categories:{code:string;name:string}[];count:number;truncated:boolean;cashPerKm:{from:string;to:string;distanceKm:number;cashPerKm:string}|null};
@@ -18,6 +19,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  const seenRevision=useRef(refreshRevision);
  const pending=useRef<Record<string,unknown>|null>(null),seq=useRef(0),lock=useRef(false),abort=useRef<AbortController|null>(null);
  const period=yearMode?month.slice(0,4):month;
+ const choiceScope=JSON.stringify([access.accountId,access.token,vehicleId,fleetUseId,period,scope]),choiceReceipt=useRef('');
  async function call(payload:Record<string,unknown>){
   if(lock.current)return false;
   if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่ออินเทอร์เน็ต');return false;}
@@ -48,11 +50,11 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    const d=await r.json() as Snapshot;
    if(n!==seq.current)return false;
    if(d.status!=='ready'||d.vehicleId!==vehicleId||d.period!==payload.period||d.scope!==payload.scope||!Array.isArray(d.entries)||!Array.isArray(d.totals)||!Array.isArray(d.categories)||!Array.isArray(d.byCategory)||!Array.isArray(d.byVehicle))throw Error('ข้อมูลค่าใช้จ่ายไม่พร้อม');
-   setData(d);return true;
+   choiceReceipt.current=choiceScope;setData(d);return true;
   }catch(e){if(n===seq.current)setError(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่สามารถยืนยันผล');return false;}
   finally{if(n===seq.current){lock.current=false;setBusy(false);}}
  }
- useEffect(()=>{setData(null);setDraft(null);pending.current=null;void call({action:'list',period,scope});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.token,vehicleId,period,scope,fleetUseId]);
+ useEffect(()=>{setData(null);setDraft(null);pending.current=null;void call({action:'list',period,scope});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.accountId,access.token,vehicleId,period,scope,fleetUseId]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  useEffect(()=>{if(seenRevision.current!==refreshRevision&&!draft&&!busy){seenRevision.current=refreshRevision;void call({action:'list',period,scope});}},[refreshRevision,draft,busy,period,scope]);
  function begin(){if(!data||busy||readOnly)return;setDraft({id:crypto.randomUUID(),category:data.categories.find(c=>c.code==='OTHER')?.code??'',amount:'',when:now(),note:'',km:''});setNotice('');setError('');}
@@ -73,6 +75,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
   {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{notice&&<p role="status" className="text-sm text-action-ink">{notice}</p>}
   {!readOnly&&!draft&&<Button className="w-full" disabled={!data||busy} onClick={begin}>+ บันทึกค่าใช้จ่าย</Button>}
   {draft&&<form onSubmit={save} className="space-y-3">
+   <ActivityChoices label="หมวดที่ใช้บ่อยในช่วงที่เลือก" choices={choiceReceipt.current===choiceScope&&data?.vehicleId===vehicleId&&data.period===period&&data.scope===scope?frequentCategories(data.entries,vehicleId,data.categories):[]} disabled={busy||!!pending.current} onChoose={v=>edit('category',v)}/>
    <label className="block">หมวดค่าใช้จ่าย<select className={control} value={draft.category} required disabled={busy||!!pending.current} onChange={e=>edit('category',e.target.value)}>{data?.categories.map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
    <label className="block">ยอดค่าใช้จ่าย (บาท)<input className={control} inputMode="decimal" required value={draft.amount} maxLength={19} disabled={busy||!!pending.current} onChange={e=>edit('amount',e.target.value)}/></label>
    <label className="block">เลขไมล์จริง (กม.) — ไม่บังคับ<input className={control} inputMode="numeric" pattern="[0-9]{1,9}" maxLength={9} value={draft.km} disabled={busy||!!pending.current} onChange={e=>edit('km',e.target.value)}/></label><details><summary className="text-action-ink">รายละเอียดเพิ่มเติม</summary><label className="block mt-3">วันเวลา (ประเทศไทย)<input type="datetime-local" className={control} value={draft.when} disabled={busy||!!pending.current} onChange={e=>edit('when',e.target.value)}/></label><label className="block mt-3">หมายเหตุ<input className={control} value={draft.note} maxLength={240} disabled={busy||!!pending.current} onChange={e=>edit('note',e.target.value)}/></label></details>

@@ -3,6 +3,7 @@ import {BatteryCharging,Fuel,Gauge,History,Pencil} from 'lucide-react';
 import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
+import {ActivityChoices,textChoices} from './activity-choices';
 import {TemporaryEvidencePanel} from './temporary-evidence';
 
 type Kind='odometer'|'fuel'|'charging'|'estimate'|'reset'|'correction';
@@ -24,6 +25,7 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
  useNavigationGuard(!!draft);
  const [evidenceRecord,setEvidenceRecord]=useState<string|null>(null);
  const seenRevision=useRef(refreshRevision);
+ const choiceScope=JSON.stringify([access.accountId,access.token,vehicleId]),choiceReceipt=useRef('');
  const request=useRef<AbortController|null>(null),seq=useRef(0),locked=useRef(false),pendingPayload=useRef<Record<string,unknown>|null>(null);
  async function call(payload:Record<string,unknown>){
   if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่อก่อนตรวจสอบรายการ');return false;}if(locked.current)return false;
@@ -39,14 +41,14 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
    const data=await response.json() as Snapshot;
    if(mine!==seq.current)return false;
    if(data.status!=='ready'||data.vehicleId!==vehicleId||!Array.isArray(data.energy)||!Array.isArray(data.odometer)||!Array.isArray(data.estimates))throw Error('ข้อมูลการใช้งานยังไม่พร้อม');
-   setSnapshot(data);return true;
+   choiceReceipt.current=choiceScope;setSnapshot(data);return true;
   }catch(e){if(mine===seq.current)setError(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่สามารถยืนยันผลรายการ');return false;}
   finally{if(mine===seq.current){locked.current=false;setBusy(false);}}
  }
  useEffect(()=>{
   setSnapshot(null);setDraft(null);setEvidenceRecord(null);pendingPayload.current=null;void call({action:'list'});
   return()=>{++seq.current;request.current?.abort();locked.current=false;};
- },[access.token,vehicleId]);
+ },[access.accountId,access.token,vehicleId]);
  useEffect(()=>{
   const warn=(event:BeforeUnloadEvent)=>{if(pendingPayload.current){event.preventDefault();event.returnValue='';}};
   window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);
@@ -75,6 +77,9 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
  }
  const field=(label:string,key:keyof Draft,options:{required?:boolean;numeric?:boolean;maxLength?:number}={})=><label className="block space-y-1"><span className="text-sm">{label}</span><input className={inputClass} value={String(draft?.[key]??'')} required={options.required} maxLength={options.maxLength??120} inputMode={options.numeric?'decimal':'text'} disabled={busy||!!pendingPayload.current} onChange={e=>change(key,e.target.value)}/></label>;
  const isEnergy=draft?.kind==='fuel'||draft?.kind==='charging';
+ const history=choiceReceipt.current===choiceScope&&snapshot?.vehicleId===vehicleId?snapshot:null;
+ const sameEnergy=history?.energy.filter(x=>x.kind===(draft?.kind==='fuel'?'FUEL':'CHARGING'))??[];
+ const fuelChoices=textChoices(sameEnergy.map(x=>x.fuelType)).filter(x=>Object.hasOwn(fuelTypes,x.value)).map(x=>({...x,label:fuelTypes[x.value]}));
  return <section className="rounded-2xl border border-border bg-surface p-4 space-y-4" aria-label="บันทึกการใช้งานรถ">
   <div><p className="text-xs text-muted-foreground">รถที่เลือก · {vehicleName}</p><h2 className="font-semibold text-lg">{mode==='odometer'?'เลขไมล์':'เติมน้ำมัน / ชาร์จไฟ'}</h2></div>
   {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
@@ -84,6 +89,9 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
    {!readOnly&&!draft&&<><div className="grid grid-cols-2 gap-2">{mode==='energy'&&<><Button disabled={busy} onClick={()=>begin('fuel')}><Fuel size={18}/> เติมน้ำมัน</Button><Button disabled={busy} onClick={()=>begin('charging')}><BatteryCharging size={18}/> ชาร์จไฟ</Button></>}{mode==='odometer'&&<Button className="col-span-2 bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>begin('odometer')}><Gauge size={18}/> บันทึกเลขไมล์</Button>}</div>{mode==='odometer'&&!shared&&!captureEntry&&<details className="text-sm"><summary className="cursor-pointer font-medium text-action-ink">ตัวเลือกเลขไมล์เพิ่มเติม</summary><div className="mt-2 flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>begin('estimate')}>บันทึกค่าประมาณ</Button>{!shared&&<Button disabled={busy} onClick={()=>begin('reset')}>เปลี่ยน / รีเซ็ตมิเตอร์</Button>}</div></details>}</>}
    {draft&&<form onSubmit={save} className="space-y-3 border-t border-border pt-3"><h3 className="font-semibold">{labels[draft.kind]}</h3>
     {isEnergy&&field('ยอดเงิน (บาท)', 'amount',{required:true,numeric:true,maxLength:14})}
+    {draft.kind==='fuel'&&<ActivityChoices label="ชนิดเชื้อเพลิงที่เคยใช้" choices={fuelChoices} disabled={busy||!!pendingPayload.current} onChoose={v=>{if(pendingPayload.current)return;setDraft(d=>d?{...d,fuelType:v,...(v==='CNG'?{quantity:'',unitPrice:''}:{})}:d);setAdvanced(true);}}/>}
+    {isEnergy&&<ActivityChoices label="สถานีที่เคยใช้" choices={textChoices(sameEnergy.map(x=>x.station),120)} disabled={busy||!!pendingPayload.current} onChoose={v=>{change('station',v);setAdvanced(true);}}/>}
+    {draft.kind!=='estimate'&&draft.kind!=='correction'&&history?.latestActual&&<p className="text-xs text-muted-foreground">อ้างอิงเลขไมล์จริงล่าสุด {number(history.latestActual.valueKm)} กม. (ไม่กรอกแทนอัตโนมัติ)</p>}
     {!isEnergy&&field('เลขไมล์ (กม.)','km',{required:true,numeric:true,maxLength:9})}
     {draft.kind==='reset'&&field('เหตุผลที่เปลี่ยนหรือรีเซ็ตมิเตอร์','resetReason',{required:true,maxLength:240})}
     {draft.kind==='estimate'&&<p className="text-xs text-muted-foreground">ต้องมีเลขไมล์จริงก่อน ค่าประมาณไม่ทับข้อมูลจริง</p>}

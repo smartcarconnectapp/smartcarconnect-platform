@@ -547,6 +547,8 @@ model OdometerRecord {
   serviceRecordViaOdometerRecord ServiceRecord[] @relation("ServiceRecord_odometerRecordId")
   vehicleMaintenanceScheduleViaLastOdometerRecord VehicleMaintenanceSchedule[] @relation("VehicleMaintenanceSchedule_lastOdometerRecordId")
   transferOdometerDisclosureViaOdometerRecord TransferOdometerDisclosure[] @relation("TransferOdometerDisclosure_odometerRecordId")
+  expenseObservations Expense[] @relation("Expense_activityOdometer")
+  complianceObservations VehicleDocumentExpiry[] @relation("Compliance_activityOdometer")
   temporaryEvidence Attachment[] @relation("Attachment_odometerEvidence")
   // Native SQL unique constraint: vehicleId + non-null idempotencyKey
   @@unique([id, vehicleId, periodId])
@@ -594,6 +596,8 @@ model Expense {
   vehicleId String @db.Uuid
   periodId String @db.Uuid
   categoryId String @db.Uuid
+  odometerRecordId String? @db.Uuid
+  odometerRecord OdometerRecord? @relation("Expense_activityOdometer", fields: [odometerRecordId, vehicleId, periodId], references: [id, vehicleId, periodId], onDelete: Restrict, onUpdate: Restrict, map: "expense_odometer_scope_fkey")
   occurredAt DateTime @db.Timestamptz(3)
   amount Decimal @db.Decimal(18,2)
   currency String @default("THB") @db.Char(3)
@@ -1120,6 +1124,8 @@ model Attachment {
   evidenceReviewedKm Int?
   evidenceClearedAt DateTime? @db.Timestamptz(3)
   captureVerifiedFact Json?
+  // Nullable legacy intent; native check restricts this to temporary capture evidence.
+  captureActivity String?
   odometerRecord OdometerRecord? @relation("Attachment_odometerEvidence", fields: [odometerRecordId, vehicleId, periodId], references: [id, vehicleId, periodId], onDelete: Restrict, onUpdate: Restrict, map: "Attachment_odometer_evidence_fkey")
   evidenceReviewer AppUser? @relation("Attachment_evidenceReviewerId", fields: [evidenceReviewerId], references: [id], onDelete: Restrict, map: "Attachment_evidenceReviewerId_fkey")
   // Native partial unique index: one open or confirmed evidence per reading.
@@ -1147,6 +1153,8 @@ model VehicleDocumentExpiry {
   type VehicleComplianceType
   expiresOn DateTime? @db.Date
   evidenceAttachmentId String? @db.Uuid
+  odometerRecordId String? @db.Uuid
+  odometerRecord OdometerRecord? @relation("Compliance_activityOdometer", fields: [odometerRecordId, vehicleId, periodId], references: [id, vehicleId, periodId], onDelete: Restrict, onUpdate: Restrict, map: "compliance_odometer_scope_fkey")
   status RecordStatus @default(ACTIVE)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)

@@ -59,13 +59,15 @@ test('clipboard one action, duplicate legacy scope, fallback and uncertain retry
  if(!prior)rows.push({id:p.requestId,url:p.url,title:null,category:null,scope:p.scope,revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:0,lastPurchase:null});
  if(uncertain){uncertain=false;return r.fulfill({status:503,json:{error:'saved_products_unavailable'}});}}
  await r.fulfill({json:{status:'ready',items:rows}});});
- await page.goto('/');const home=page.getByRole('region',{name:'บันทึกสินค้าด่วน'}),quick=home.getByRole('button',{name:'บันทึกสินค้าจากลิงก์ที่คัดลอก'});
+ await page.goto('/');const home=page.getByRole('region',{name:'บันทึกสินค้าด่วน'}),quick=page.locator('footer').getByRole('button',{name:'บันทึกสินค้าจากลิงก์ที่คัดลอก'});
+ await expect(quick).toBeVisible();await expect(home).toHaveCount(0);await expect(page.getByRole('button',{name:'วางลิงก์ด้วยตนเอง'})).toHaveCount(0);
+ await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);const rect=await quick.boundingBox();expect(rect).not.toBeNull();expect(Math.abs(rect!.x+rect!.width/2-180)).toBeLessThan(4);
  const reads=()=>page.evaluate(()=>((window as any).__clipboardFixture).reads);
  const change=(value:string,mode='ok')=>page.evaluate(({value,mode})=>Object.assign((window as any).__clipboardFixture,{value,mode}),{value,mode});
  const later=()=>home.getByRole('button',{name:'ไว้ภายหลัง'}).click();
  expect(await reads()).toBe(0);expect(writes).toHaveLength(0);await quick.click();await expect(home.getByRole('form',{name:'ตั้งชื่อหลังบันทึกสินค้า'})).toBeVisible();expect(writes).toHaveLength(1);expect(writes[0].url).toBe(link);await later();
  await quick.click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(rows).toHaveLength(1);await later();
- await change('ข้อความส่วนตัว https://evil.example/private');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);
+ await change('ข้อความส่วนตัว https://evil.example/private');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);await expect(home.getByLabel('วางลิงก์สินค้า')).toBeVisible();await home.getByRole('button',{name:'ยกเลิก'}).click();await expect(home).toHaveCount(0);
  await change(link+' https://s.lazada.co.th/another');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);
  await change('do not read','denied');await quick.click();await expect(home.getByText(/อ่านลิงก์ที่คัดลอกไม่ได้/)).toBeVisible();await home.getByLabel('วางลิงก์สินค้า').fill(link);await home.getByRole('button',{name:'บันทึกสินค้า',exact:true}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();await later();
  await change('https://s.lazada.co.th/fixtureB');uncertain=true;await quick.click();await expect(home.getByRole('button',{name:'ลองคำขอเดิม'})).toBeVisible();const request=writes.at(-1).requestId;await home.getByRole('button',{name:'ลองคำขอเดิม'}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(writes.at(-1).requestId).toBe(request);expect(rows).toHaveLength(2);await later();

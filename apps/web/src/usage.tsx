@@ -1,4 +1,5 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {readOwnerDraft,keepOwnerDraft,discardOwnerDraft,recoveryEpoch} from './owner-draft-recovery';
 import {BatteryCharging,Fuel,Gauge,History,Pencil} from 'lucide-react';
 import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
@@ -20,35 +21,45 @@ const date=(s:string)=>new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',
 const number=(v:number)=>Number(v).toLocaleString('th-TH',{maximumFractionDigits:4});
 type Draft={id:string;kind:Kind;when:string;amount:string;quantity:string;unitPrice:string;km:string;fuelType:string;fullTank:string;station:string;note:string;resetReason:string;chargingMode:string;correctionOfId?:string};
 const fresh=(kind:Kind,record?:Odo):Draft=>({id:crypto.randomUUID(),kind,when:today(),amount:'',quantity:'',unitPrice:'',km:record?String(record.valueKm):'',fuelType:'',fullTank:'',station:'',note:'',resetReason:'',chargingMode:'',correctionOfId:record?.id});
-export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision=0,mode,readOnly=false,shared=false,captureEntry=false}:{access:GarageAccess;vehicleId:string;vehicleName:string;onSaved?:(id?:string,kind?:'odometer'|'expense')=>void;refreshRevision?:number;mode:'odometer'|'energy';readOnly?:boolean;shared?:boolean;captureEntry?:boolean}){
+export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision=0,mode,readOnly=false,shared=false,captureEntry=false,ownedPeriodId}:{access:GarageAccess;ownedPeriodId?:string;vehicleId:string;vehicleName:string;onSaved?:(id?:string,kind?:'odometer'|'expense')=>void;refreshRevision?:number;mode:'odometer'|'energy';readOnly?:boolean;shared?:boolean;captureEntry?:boolean}){
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[advanced,setAdvanced]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  useNavigationGuard(!!draft);
  const [evidenceRecord,setEvidenceRecord]=useState<string|null>(null);
  const seenRevision=useRef(refreshRevision);
  const choiceScope=JSON.stringify([access.accountId,access.token,vehicleId]),choiceReceipt=useRef('');
  const request=useRef<AbortController|null>(null),seq=useRef(0),locked=useRef(false),pendingPayload=useRef<Record<string,unknown>|null>(null);
+ const recoveryScope=ownedPeriodId&&!shared&&!readOnly&&!captureEntry?{accountId:access.accountId,vehicleId,periodId:ownedPeriodId,kind:mode}:null;
+ const admission=useRef(-1);
+ function retain(d:Draft|null){keepOwnerDraft(recoveryScope,admission.current,d,pendingPayload.current);}
+ function forget(){discardOwnerDraft(recoveryScope);admission.current=recoveryEpoch();}
+ useLayoutEffect(()=>{if(draft)retain(draft);},[draft,busy,error]);
+
  async function call(payload:Record<string,unknown>){
   if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่อก่อนตรวจสอบรายการ');return false;}if(locked.current)return false;
   const mine=++seq.current;request.current?.abort();const ctrl=new AbortController();request.current=ctrl;locked.current=true;setBusy(true);setError('');setNotice('');
+  const timer=setTimeout(()=>ctrl.abort(),15000);
   try{
    const response=await fetch(payload.action==='list'?'/api/usage/list':'/api/usage/record',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:payload}),signal:ctrl.signal,cache:'no-store'});
    if(mine!==seq.current)return false;
    if(!response.ok){
-    if(response.status===401||response.status===403){setSnapshot(null);setDraft(null);pendingPayload.current=null;}
+    if(response.status===401||response.status===403){forget();admission.current=-1;setSnapshot(null);setDraft(null);pendingPayload.current=null;throw Error('ไม่สามารถยืนยันสิทธิ์รถหรือบัญชี กรุณาตรวจสอบการเข้าสู่ระบบ');}
     if(response.status===400){pendingPayload.current=null;throw Error('ตรวจสอบข้อมูล วันที่ หรือยอดเงินและปริมาณอีกครั้ง');}
     throw Error('ยังไม่สามารถยืนยันผล กรุณาตรวจสอบการเชื่อมต่อและลองรายการเดิม');
    }
    const data=await response.json() as Snapshot;
    if(mine!==seq.current)return false;
    if(data.status!=='ready'||data.vehicleId!==vehicleId||!Array.isArray(data.energy)||!Array.isArray(data.odometer)||!Array.isArray(data.estimates))throw Error('ข้อมูลการใช้งานยังไม่พร้อม');
-   choiceReceipt.current=choiceScope;setSnapshot(data);return true;
-  }catch(e){if(mine===seq.current)setError(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่สามารถยืนยันผลรายการ');return false;}
-  finally{if(mine===seq.current){locked.current=false;setBusy(false);}}
+   if(recoveryScope&&data.periodId!==recoveryScope.periodId){forget();admission.current=-1;setDraft(null);pendingPayload.current=null;setSnapshot(null);throw Error('สิทธิ์รถเปลี่ยนแปลง กรุณากลับไปเลือกรถใหม่');}
+   choiceReceipt.current=choiceScope;setSnapshot(data);
+   if(payload.action==='list'&&recoveryScope){admission.current=recoveryEpoch();const recovered=readOwnerDraft<Draft>(recoveryScope);if(recovered){pendingPayload.current=recovered.pending;setDraft(recovered.draft);setNotice(recovered.pending?'ยังไม่ยืนยันผลรายการเดิม กรุณาตรวจสอบ / บันทึกรายการเดิม':'กู้คืนข้อมูลที่ยังไม่ได้ส่งแล้ว กรุณาตรวจสอบก่อนบันทึก');}}
+   return true;
+  }catch(e){if(mine===seq.current)setError(e instanceof Error&&e.name!=='AbortError'&&e.name!=='TypeError'?e.message:payload.action!=='list'?'ยังไม่สามารถยืนยันผลรายการ กรุณาตรวจสอบและลองรายการเดิม':'หมดเวลาตรวจสอบข้อมูล กรุณาลองใหม่');return false;}
+  finally{clearTimeout(timer);if(mine===seq.current){locked.current=false;setBusy(false);}}
  }
  useEffect(()=>{
-  setSnapshot(null);setDraft(null);setEvidenceRecord(null);pendingPayload.current=null;void call({action:'list'});
+  admission.current=-1;setSnapshot(null);setDraft(null);setEvidenceRecord(null);pendingPayload.current=null;void call({action:'list'});
   return()=>{++seq.current;request.current?.abort();locked.current=false;};
- },[access.accountId,access.token,vehicleId]);
+ },[access.accountId,access.token,vehicleId,ownedPeriodId,mode]);
  useEffect(()=>{
   const warn=(event:BeforeUnloadEvent)=>{if(pendingPayload.current){event.preventDefault();event.returnValue='';}};
   window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);
@@ -71,9 +82,9 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
     if(d.kind==='fuel')Object.assign(payload,{fuelType:d.fuelType||null,fullTank:d.fullTank===''?null:d.fullTank==='yes'});
     else payload.chargingMode=d.chargingMode||null;
    }
-   pendingPayload.current=payload;
+   pendingPayload.current=payload;retain(draft);
   }
-  if(await call(payload)){pendingPayload.current=null;setDraft(null);setNotice('บันทึกการใช้งานสำเร็จ');onSaved?.(typeof payload.requestId==='string'?payload.requestId:undefined,payload.action==='fuel'||payload.action==='charging'?'expense':payload.action==='odometer'||payload.action==='reset'||payload.action==='correction'?'odometer':undefined);}
+  if(await call(payload)){forget();pendingPayload.current=null;setDraft(null);setNotice('บันทึกการใช้งานสำเร็จ');onSaved?.(typeof payload.requestId==='string'?payload.requestId:undefined,payload.action==='fuel'||payload.action==='charging'?'expense':payload.action==='odometer'||payload.action==='reset'||payload.action==='correction'?'odometer':undefined);}
  }
  const field=(label:string,key:keyof Draft,options:{required?:boolean;numeric?:boolean;maxLength?:number}={})=><label className="block space-y-1"><span className="text-sm">{label}</span><input className={inputClass} value={String(draft?.[key]??'')} required={options.required} maxLength={options.maxLength??120} inputMode={options.numeric?'decimal':'text'} disabled={busy||!!pendingPayload.current} onChange={e=>change(key,e.target.value)}/></label>;
  const isEnergy=draft?.kind==='fuel'||draft?.kind==='charging';
@@ -105,7 +116,7 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
      {field('เลขไมล์ (กม.)','km',{numeric:true,maxLength:9})}{field('สถานี','station')}{field('หมายเหตุ','note',{maxLength:240})}
     </>}
     <Button className="w-full" type="submit" disabled={busy}>{pendingPayload.current?'ตรวจสอบ / บันทึกรายการเดิม':'บันทึก'}</Button>
-    {!pendingPayload.current&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" type="button" disabled={busy} onClick={()=>setDraft(null)}>ยกเลิก</Button>}
+    {!pendingPayload.current&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" type="button" disabled={busy} onClick={()=>{forget();setDraft(null);}}>ยกเลิก</Button>}
     {pendingPayload.current&&<p className="text-xs text-muted-foreground">ยังไม่ยืนยันผล อย่าเพิ่มรายการใหม่ ให้ลองรายการเดิม หากออกจากหน้านี้ ให้ตรวจประวัติก่อนกรอกใหม่</p>}
    </form>}
    {mode==='energy'&&<><div className="rounded-xl border border-border p-3 space-y-2"><h3 className="font-semibold">อัตราสิ้นเปลือง</h3>{snapshot.metrics?<><div className="grid grid-cols-2 gap-2"><div><p className="text-xs text-muted-foreground">กม./ลิตร</p><p className="text-xl font-bold">{number(snapshot.metrics.kmPerL)}</p></div><div><p className="text-xs text-muted-foreground">ค่าเชื้อเพลิง บาท/กม.</p><p className="text-xl font-bold">{number(snapshot.metrics.fuelCostPerKm)}</p></div></div><p className="text-xs text-muted-foreground">{number(snapshot.metrics.distanceKm)} กม. · {number(snapshot.metrics.litres)} ลิตร · {date(snapshot.metrics.from)} ถึง {date(snapshot.metrics.to)}{snapshot.metrics.derivedQuantity?' · มีปริมาณจากการคำนวณ':''}</p></>:<p className="text-sm text-muted-foreground">ยังมีข้อมูลไม่พอ ต้องมีการเติมเต็มถังสองครั้ง เลขไมล์และปริมาณเชื้อเพลิงครบ ไม่ประมาณค่าที่ขาด</p>}</div>

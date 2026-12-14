@@ -51,12 +51,12 @@ test('verified session keeps account controls out of home and accessible in prof
   await r.fulfill({json:snapshot()});
  });
  let summaryFixture=false,dashboardFixture=false,dashboardWrongPeriod=false;
- const usageRows:Record<string,any[]>={};let firstUsageResponseLost=true;let requestId:string|undefined;
+ const usageRows:Record<string,any[]>={};let firstUsageResponseLost=true;let requestId:string|undefined;let usagePayload:unknown;let usageWrites=0;
  await page.route('**/api/usage/*',async route=>{
   const {vehicleId,details}=route.request().postDataJSON();const entries=usageRows[vehicleId]??(usageRows[vehicleId]=[]);
   if(details.action==='fuel'){
-   if(firstUsageResponseLost){requestId=details.requestId;entries.push({id:requestId,kind:'FUEL',occurredAt:details.occurredAt,amount:Number(details.amount),quantity:null,fuelType:details.fuelType,station:details.station});expect(details.odometerKm).toBeNull();firstUsageResponseLost=false;await route.fulfill({status:503,json:{error:'usage_unavailable'}});return;}
-   expect(details.requestId).toBe(requestId);
+   usageWrites++;if(firstUsageResponseLost){usagePayload=details;requestId=details.requestId;entries.push({id:requestId,kind:'FUEL',occurredAt:details.occurredAt,amount:Number(details.amount),quantity:null,fuelType:details.fuelType,station:details.station});expect(details.odometerKm).toBeNull();firstUsageResponseLost=false;await route.fulfill({status:503,json:{error:'usage_unavailable'}});return;}
+   expect(details.requestId).toBe(requestId);expect(details).toEqual(usagePayload);
   }
   await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,latestActual:summaryFixture&&vehicleId===cars[0]?.id?{valueKm:420000}:null,latestEstimate:null,odometer:[],estimates:[],energy:entries,metrics:null,historyLimit:100}});
  });
@@ -185,6 +185,7 @@ test('verified session keeps account controls out of home and accessible in prof
  await usage.getByRole('button',{name:'บันทึก',exact:true}).click();await expect(usage.getByRole('alert')).toBeVisible();
  await page.getByRole('button',{name:'หน้าหลัก',exact:true}).click();await expect(usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'})).toBeVisible();await expect(menu).toHaveCount(0);
  await repeatAdmission();await expect(usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'})).toBeVisible();
+ await context.setOffline(true);await expect(usage).toHaveCount(0);await context.setOffline(false);await expect(usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'})).toBeVisible();await expect(usage.getByLabel('ยอดเงิน (บาท)')).toHaveValue('500');expect(usageWrites).toBe(1);
  await usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'}).click();await expect(usage.getByText('บันทึกการใช้งานสำเร็จ')).toBeVisible();await expect(usage.getByText('500.00 บาท')).toHaveCount(1);
  await usage.getByRole('button',{name:'เติมน้ำมัน',exact:true}).click();await expect(usage.getByLabel('ยอดเงิน (บาท)')).toHaveValue('');
  await usage.getByRole('group',{name:'ชนิดเชื้อเพลิงที่เคยใช้'}).getByRole('button',{name:'ดีเซล',exact:true}).click();
@@ -194,7 +195,7 @@ test('verified session keeps account controls out of home and accessible in prof
  await usage.getByRole('button',{name:'ชาร์จไฟ',exact:true}).click();await expect(usage.getByRole('group',{name:'สถานีที่เคยใช้'})).toHaveCount(0);await usage.getByRole('button',{name:'ยกเลิก',exact:true}).click();await back();
  await expect(monthCost).toContainText('500.00 บาท');firstExpenseListUnavailable=true;await monthCost.click();const expenses=page.getByRole('region',{name:'บัญชีค่าใช้จ่ายรถ'});await expect(dashboard).toHaveCount(0);
  await expect(expenses.getByText('500.00 บาท',{exact:true})).toHaveCount(2);
- await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย'}).click();await expenses.getByRole('combobox',{name:/^หมวดค่าใช้จ่าย/}).selectOption('CAR_WASH');await expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)').fill('150.25');await expenses.getByLabel('เลขไมล์จริง (กม.) — ไม่บังคับ').fill('420100');await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย',exact:true}).click();await expect(expenses.getByRole('alert')).toBeVisible();await expenses.getByRole('button',{name:'ตรวจสอบ / บันทึกค่าใช้จ่ายเดิม'}).click();await expect(expenses.getByText('650.25 บาท',{exact:true})).toBeVisible();await expect(expenses.getByText('150.25 บาท',{exact:true})).toHaveCount(1);
+ await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย'}).click();await expenses.getByRole('combobox',{name:/^หมวดค่าใช้จ่าย/}).selectOption('CAR_WASH');await expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)').fill('150.25');await expenses.getByLabel('เลขไมล์จริง (กม.) — ไม่บังคับ').fill('420100');await context.setOffline(true);await expect(expenses).toHaveCount(0);await context.setOffline(false);await expect(expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)')).toHaveValue('150.25');expect(expenseRequestId).toBeUndefined();await expect(expenses.getByLabel('เลขไมล์จริง (กม.) — ไม่บังคับ')).toHaveValue('420100');await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย',exact:true}).click();await expect(expenses.getByRole('alert')).toBeVisible();await expenses.getByRole('button',{name:'ตรวจสอบ / บันทึกค่าใช้จ่ายเดิม'}).click();await expect(expenses.getByText('650.25 บาท',{exact:true})).toBeVisible();await expect(expenses.getByText('150.25 บาท',{exact:true})).toHaveCount(1);
  await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย'}).click();await expect(expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)')).toHaveValue('');
  await expenses.getByRole('group',{name:'หมวดที่ใช้บ่อยในช่วงที่เลือก'}).getByRole('button',{name:'ล้างรถ'}).click();await expect(expenses.getByRole('combobox',{name:/^หมวดค่าใช้จ่าย/})).toHaveValue('CAR_WASH');await expenses.getByRole('button',{name:'ยกเลิก',exact:true}).click();await back();
  await go('ซ่อมบำรุง');const services=page.getByRole('region',{name:'ประวัติซ่อมบำรุง'});
@@ -249,7 +250,9 @@ test('verified session keeps account controls out of home and accessible in prof
  await context.setOffline(true);await expect(page.getByText(/ออฟไลน์ — สำรวจหน้าแอปได้/)).toBeVisible();await expect(page.getByLabel('ทะเบียนรถ')).toHaveCount(0);await expect(first).toHaveCount(0);await expect(page.getByRole('button',{name:'ออกจากระบบทุกอุปกรณ์'})).toHaveCount(0);
  await context.setOffline(false);await expect(page.getByRole('region',{name:'ข้อมูลรถ'})).toBeVisible();await expect(page.getByLabel('ทะเบียนรถ')).toHaveCount(0);
  await home();await page.reload();await expect(first).toBeVisible();await expect(menu).toHaveCount(0);
- await first.click();await go('ค่าใช้จ่าย');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();admissionStatus=401;await repeatAdmission();await expect(expenses).toHaveCount(0);await expect(page.getByText(/เซสชันไม่ผ่านการตรวจสอบ/)).toBeVisible();expect(await page.evaluate(()=>sessionStorage.getItem('scc-work-location-v1'))).toBeNull();
+ await first.click();await go('ค่าใช้จ่าย');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย'}).click();await expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)').fill('987.65');admissionStatus=401;await repeatAdmission();await expect(expenses).toHaveCount(0);await expect(page.getByText(/เซสชันไม่ผ่านการตรวจสอบ/)).toBeVisible();expect(await page.evaluate(()=>sessionStorage.getItem('scc-work-location-v1'))).toBeNull();
+ // A later successful admission of the same account must not resurrect a revoked draft.
+ admissionStatus=200;await context.setOffline(true);await context.setOffline(false);await expect(first).toBeVisible();await first.click();await go('ค่าใช้จ่าย');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();await expect(expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)')).toHaveCount(0);
 });
 
 test('curated owner draft retry preserves exact request across page reload; ordinary owner hidden',async({page})=>{

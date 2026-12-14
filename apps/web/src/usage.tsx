@@ -51,7 +51,7 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
    setSnapshot(data);
    if(payload.action==='list'&&recoveryScope){admission.current=recoveryEpoch();const recovered=readOwnerDraft<Draft>(recoveryScope);if(recovered){pendingPayload.current=recovered.pending;setDraft(recovered.draft);setNotice(recovered.pending?'ยังไม่ยืนยันผลรายการเดิม กรุณาตรวจสอบ / บันทึกรายการเดิม':'กู้คืนข้อมูลที่ยังไม่ได้ส่งแล้ว กรุณาตรวจสอบก่อนบันทึก');}}
    return true;
-  }catch(e){if(mine===seq.current)setError(payload.action!=='list'?'ยังไม่สามารถยืนยันผลรายการ กรุณาตรวจสอบและลองรายการเดิม':e instanceof Error&&e.name!=='AbortError'?e.message:'หมดเวลาตรวจสอบข้อมูล กรุณาลองใหม่');return false;}
+  }catch(e){if(mine===seq.current)setError(e instanceof Error&&e.name!=='AbortError'&&e.name!=='TypeError'?e.message:payload.action!=='list'?'ยังไม่สามารถยืนยันผลรายการ กรุณาตรวจสอบและลองรายการเดิม':'หมดเวลาตรวจสอบข้อมูล กรุณาลองใหม่');return false;}
   finally{clearTimeout(timer);if(mine===seq.current){locked.current=false;setBusy(false);}}
  }
  useEffect(()=>{

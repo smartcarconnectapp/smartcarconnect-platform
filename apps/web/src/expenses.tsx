@@ -60,7 +60,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    setData(d);
    if(read&&recoveryScope){admission.current=recoveryEpoch();const recovered=readOwnerDraft<Draft>(recoveryScope);if(recovered&&recovered.view?.month===month&&recovered.view.yearMode===yearMode&&recovered.view.scope===scope){pending.current=recovered.pending;setDraft(recovered.draft);setNotice(recovered.pending?'ยังไม่ยืนยันผลรายการเดิม กรุณาตรวจสอบ / บันทึกรายการเดิม':'กู้คืนข้อมูลที่ยังไม่ได้ส่งแล้ว กรุณาตรวจสอบก่อนบันทึก');}}
    return true;
-  }catch(e){if(n===seq.current)setError(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่สามารถยืนยันผล');return false;}
+  }catch(e){if(n===seq.current)setError(e instanceof Error&&e.name!=='AbortError'&&e.name!=='TypeError'?e.message:payload.action==='list'?'ยังไม่สามารถตรวจสอบข้อมูล กรุณาลองใหม่':'ยังไม่สามารถยืนยันผล กรุณาตรวจสอบและลองรายการเดิม');return false;}
   finally{clearTimeout(timer);if(n===seq.current){lock.current=false;setBusy(false);}}
  }
  useEffect(()=>{admission.current=-1;setData(null);setDraft(null);pending.current=null;void call({action:'list',period,scope});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.token,vehicleId,period,scope,fleetUseId,ownedPeriodId]);

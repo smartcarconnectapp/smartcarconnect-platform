@@ -45,7 +45,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
   try{
    const r=await fetch(action==='list'?'/api/garage':'/api/garage/vehicles/'+action,{method:action==='list'?'GET':'POST',headers:{Authorization:'Bearer '+access.token,...(action==='list'?{}:{'Content-Type':'application/json'})},body:action==='list'?undefined:JSON.stringify({vehicleId:id,details:details??null}),cache:'no-store',signal:ctrl.signal});
    if(seq!==current.current)return false;
-   if(!r.ok){if(r.status===401||r.status===403)setSnapshot(null);throw Error(r.status===400?'ตรวจสอบข้อมูลรถอีกครั้ง':'ไม่สามารถเข้าถึงโรงรถได้ กรุณาตรวจสอบการเชื่อมต่อ');}
+   if(!r.ok){if(r.status===401||r.status===403){clearOwnerDraft();setSnapshot(null);}throw Error(r.status===400?'ตรวจสอบข้อมูลรถอีกครั้ง':'ไม่สามารถเข้าถึงโรงรถได้ กรุณาตรวจสอบการเชื่อมต่อ');}
    const data=await r.json() as Snapshot;if(seq!==current.current)return false;
    if(data.status!=='ready'||!Array.isArray(data.vehicles))throw Error('ข้อมูลโรงรถไม่พร้อม');
    if(action==='list'){

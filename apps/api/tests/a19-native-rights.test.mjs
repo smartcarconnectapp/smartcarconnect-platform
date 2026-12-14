@@ -49,7 +49,12 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   const stagedPrepare=await read('prisma/a19-candidate/account-rights-preparation.sql');
   const marker='-- Additional internal export scope, never bypasses A15 owner/period admission.';
   const stagedBody=s=>s.slice(s.indexOf('BEGIN;\n')+7);
-  const expectedBody=stagedBody(stagedStatus).slice(0,-8)+stagedBody(stagedPrepare.split(marker)[0])+'COMMIT;\n';
+  // Compose the previously qualified fragments with an explicit SQL statement boundary.
+  // The staged status file may have no final newline before COMMIT, so fixed-width slicing
+  // can accidentally concatenate the final GRANT with the next CREATE FUNCTION.
+  const statusBody=stagedBody(stagedStatus).replace(/COMMIT;\\s*$/,'').trimEnd();
+  const preparationBody=stagedBody(stagedPrepare.split(marker)[0]).trimStart();
+  const expectedBody=statusBody+'\\n'+preparationBody+'COMMIT;\\n';
   assert.equal(stagedBody(registered),expectedBody,'registered SQL equals previously qualified active function bodies');
   await client.query(registered);
   await client.query('RESET ROLE');

@@ -1,7 +1,7 @@
-import {useEffect,useRef,useState} from 'react';
+import {useContext,useEffect,useRef,useState} from 'react';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
-import {useNavigationGuard} from './navigation';
+import {useNavigationGuard,NavigationContext} from './navigation';
 type Account={id:string;externalAccountRef:string;status:string;channelAuthorizationStatus:string};
 type Offer={id:string;title:string;seller:string;variant:string;url:string;availability:string};
 type Link={id:string;accountId:string;offerId:string;shortUrl:string;status:string;title:string;seller:string;variant:string;originalUrl:string};
@@ -17,12 +17,13 @@ type Payload=Record<string,unknown>;
 const LOCAL_REVENUE_ENABLED:boolean=false;
 const blank={reportRef:'',orderKey:'',lineKey:'',eventKey:'',orderStatus:'',commissionStatus:'PENDING',amount:'',occurredAt:''};
 const labels={ESTIMATED:'ประมาณการ',PENDING:'รอตรวจสอบ',APPROVED:'อนุมัติโดยผู้ให้บริการ',REVERSED:'กลับรายการ',PAID:'จ่ายแล้ว'};
-export function AffiliateAdmin({access}:{access:GarageAccess}){
+export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;initialOfferId?:string}){
  const [data,setData]=useState<Data|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[pending,setPending]=useState<Payload|null>(null);
- const [tab,setTab]=useState<'links'|'revenue'>('links'),[accountRef,setAccountRef]=useState(''),[accountId,setAccountId]=useState(''),[offerId,setOfferId]=useState(''),[providerUrl,setProviderUrl]=useState(''),[confirmed,setConfirmed]=useState(false),[record,setRecord]=useState(blank),[sourceConfirmed,setSourceConfirmed]=useState(false),[offerQuery,setOfferQuery]=useState(''),[linkQuery,setLinkQuery]=useState('');
+ const [tab,setTab]=useState<'links'|'revenue'>('links'),[accountRef,setAccountRef]=useState(''),[accountId,setAccountId]=useState(''),[offerId,setOfferId]=useState(initialOfferId),[providerUrl,setProviderUrl]=useState(''),[confirmed,setConfirmed]=useState(false),[record,setRecord]=useState(blank),[sourceConfirmed,setSourceConfirmed]=useState(false),[offerQuery,setOfferQuery]=useState(''),[linkQuery,setLinkQuery]=useState('');
  const [taskKey,setTaskKey]=useState(''),[taskUrl,setTaskUrl]=useState(''),[taskTitle,setTaskTitle]=useState(''),[taskSeller,setTaskSeller]=useState(''),[taskConfirmed,setTaskConfirmed]=useState(false);
  function clearTask(key=''){setTaskKey(key);setTaskUrl('');setTaskTitle('');setTaskSeller('');setTaskConfirmed(false);}
  const [groupName,setGroupName]=useState(''),[basis,setBasis]=useState(''),[groupId,setGroupId]=useState(''),[memberOffer,setMemberOffer]=useState(''),[evidenceId,setEvidenceId]=useState(''),[brand,setBrand]=useState(''),[spec,setSpec]=useState(''),[variantId,setVariantId]=useState(''),[editMember,setEditMember]=useState<Member|null>(null);
+ const [section,setSection]=useState<'links'|'tasks'|'compare'>('links');const {canLeave}=useContext(NavigationContext);
  const lock=useRef(false),sequence=useRef(0),ctrl=useRef<AbortController|null>(null);
  const dirty=!!(editMember||groupName||basis||brand||spec||taskUrl||taskTitle||taskSeller||taskConfirmed||accountRef||providerUrl||confirmed||Object.entries(record).some(([k,v])=>v!==blank[k as keyof typeof blank])||sourceConfirmed);
  useNavigationGuard(busy||!!pending||dirty);
@@ -38,6 +39,7 @@ export function AffiliateAdmin({access}:{access:GarageAccess}){
    const d=await r.json();if(n!==sequence.current)return;
    if(d.status!=='ready'||!Array.isArray(d.accounts)||!Array.isArray(d.offers)||!Array.isArray(d.links)||!Array.isArray(d.observations)||d.activationEnabled!==false||d.payoutEnabled!==false)throw Error();
    setData(d);setPending(null);
+   setOfferId(old=>d.offers.some((o:Offer)=>o.id===old)?old:'');
    if(p.action==='taskDraft'||!d.queueEnabled||(taskKey&&!d.tasks?.some((t:Task)=>t.taskKey===taskKey&&t.status==='MISSING')))clearTask();
    setAccountId(old=>d.accounts.some((a:Account)=>a.id===old&&a.status==='DRAFT')?old:d.accounts.find((a:Account)=>a.status==='DRAFT')?.id??'');
    if(p.action==='draftAccount')setAccountRef('');
@@ -67,12 +69,13 @@ export function AffiliateAdmin({access}:{access:GarageAccess}){
  <Button className="admin-secondary" disabled={busy||!!pending} onClick={()=>void call({action:'list'})}>โหลดข้อมูล Affiliate ใหม่</Button>
  {message&&<p role="status">{message}</p>}{pending&&<Button disabled={busy} onClick={()=>void call(pending)}>ลองคำขอเดิม</Button>}
  {data&&<>
- {data.demandOpportunities&&<section aria-label="โอกาสจากความต้องการสินค้า" className="space-y-2 rounded-xl border border-border p-3">
+ <nav aria-label="งาน Commerce" className="flex flex-wrap gap-2">{([['links','ลิงก์ฉบับร่าง'],['tasks','ความต้องการสินค้า'],['compare','สินค้าเปรียบเทียบ']] as const).map(([key,label])=><Button key={key} type="button" className={section===key?'admin-nav-active':'admin-secondary'} aria-pressed={section===key} disabled={busy||!!pending} onClick={()=>{if(section!==key&&canLeave())setSection(key);}}>{label}</Button>)}</nav>
+ {section==='tasks'&&data.queueEnabled===true&&data.demandOpportunities&&<section aria-label="โอกาสจากความต้องการสินค้า" className="space-y-2 rounded-xl border border-border p-3">
  <h3 className="font-semibold">สินค้าที่สมาชิกต้องการ</h3><p className="text-sm">จัดลำดับตามช่วงจำนวนสมาชิกที่บันทึก เมื่อมีสมาชิกอย่างน้อย 5 คน ไม่ใช่ยอดสั่งซื้อหรือรายได้ สถานะทางเลือกกลางไม่ใช่การยืนยันความเหมาะสมกับรถของสมาชิกแต่ละคน</p>
  {!data.demandOpportunities.length&&<p className="text-sm">ยังไม่มีข้อมูลรวมที่เข้าเงื่อนไขและได้รับอนุญาต</p>}
  {data.demandOpportunities.map(o=><article key={o.taskKey} className="rounded-lg border border-border p-2 text-sm"><p className="font-semibold">สินค้า {o.itemId} · ร้าน {o.sellerId} · {o.variantId}</p><p>ผู้บันทึก {o.savedBand} · ผู้กดซื้อซ้ำ {o.reorderBand??'ไม่แสดงเพื่อความเป็นส่วนตัว'}</p><p>Affiliate: {o.linkStatus} · เปรียบเทียบ: {o.comparisonStatus==='CENTRAL_AVAILABLE'?'มีกลุ่มทางเลือกกลาง':o.comparisonStatus==='MISSING'?'ยังขาดทางเลือกที่เข้าเงื่อนไข':'ยังไม่ได้ประเมิน'}</p>{o.linkStatus==='MISSING'&&data.tasks?.some(t=>t.taskKey===o.taskKey&&t.status==='MISSING')&&<Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>clearTask(o.taskKey)}>จัดการลิงก์สินค้า {o.itemId}</Button>}</article>)}
  </section>}
- {data.comparisonGroups&&<section aria-label="จัดกลุ่มสินค้าเปรียบเทียบ" className="space-y-3 rounded-xl border border-border p-3">
+ {section==='compare'&&data.comparisonGroups&&<section aria-label="จัดกลุ่มสินค้าเปรียบเทียบ" className="space-y-3 rounded-xl border border-border p-3">
  <h3 className="font-semibold">จัดกลุ่มสินค้าเปรียบเทียบ</h3><p className="text-sm">กลุ่มสินค้าจากหลักฐานรายการจำหน่ายจริง หากเป็นอะไหล่หรือของเหลวสำหรับรถให้เลือกรุ่นที่ตรวจสอบแล้ว การรับรองกลุ่มไม่ใช่การเปิด Affiliate Link</p>
  <form className="space-y-2" onSubmit={e=>{e.preventDefault();void call({action:'comparisonGroupCreate',requestId:crypto.randomUUID(),name:groupName.trim(),basis:basis.trim(),variantId:variantId||null});}}>
  <label className="block text-sm">ชื่อกลุ่ม<input required maxLength={120} className="admin-input" value={groupName} disabled={blocked} onChange={e=>setGroupName(e.target.value)}/></label>
@@ -90,7 +93,7 @@ export function AffiliateAdmin({access}:{access:GarageAccess}){
  {data.comparisonMembers?.filter(m=>m.groupId===groupId).map(m=><article key={m.id} className="rounded-lg border border-border p-2 space-y-1 text-sm"><p className="font-semibold">{data.offers.find(o=>o.id===m.offerId)?.title??m.offerId} · {m.brand}</p><p>{m.specification}</p><p>{m.active&&Date.parse(m.expiresAt)>Date.now()?'รับรองกลุ่มแล้ว':m.active?'หมดอายุการรับรอง':'ยังไม่เปิดแสดง'} · หมดอายุ {new Date(m.expiresAt).toLocaleDateString('th-TH')}</p><Button type="button" className="admin-secondary" disabled={blocked||!data.comparisonGroups?.some(g=>g.id===m.groupId&&g.active)} onClick={()=>{setEditMember(m);setMemberOffer(m.offerId);setEvidenceId(m.evidenceId??'');setBrand(m.brand);setSpec(m.specification);}}>แก้ไขหลักฐานและคุณสมบัติ</Button>{m.active&&Date.parse(m.expiresAt)>Date.now()?<Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>void call({action:'comparisonMemberDisable',requestId:crypto.randomUUID(),memberId:m.id})}>ปิดสินค้านี้</Button>:<Button type="button" disabled={blocked} onClick={()=>{if(window.confirm('ยืนยันว่าตรวจหลักฐาน ยี่ห้อ คุณสมบัติและเกณฑ์เปรียบเทียบของรายการนี้แล้ว?'))void call({action:'comparisonMemberReview',requestId:crypto.randomUUID(),memberId:m.id,expectedDigest:m.digest,confirmed:true});}}>{m.active?'ต่ออายุการรับรอง':'รับรองสินค้าในกลุ่ม'}</Button>}</article>)}
  {data.comparisonGroups.some(g=>g.id===groupId&&g.active)&&<Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>{if(window.confirm('ปิดกลุ่มเปรียบเทียบนี้?'))void call({action:'comparisonGroupDisable',requestId:crypto.randomUUID(),groupId});}}>ปิดกลุ่มเปรียบเทียบ</Button>}
  </section>}
- <section className="space-y-3 rounded-xl border border-border p-3" aria-label="รายการรอสร้าง Affiliate Link">
+ {section==='tasks'&&<section className="space-y-3 rounded-xl border border-border p-3" aria-label="รายการรอสร้าง Affiliate Link">
  <h3 className="font-semibold">รอสร้าง Affiliate Link {data.queueEnabled===true?<span className="ml-2 rounded-full bg-accent px-3 py-1">{data.missingCount??0}</span>:null}</h3>
  {data.queueEnabled!==true?<p className="text-sm text-muted-foreground">ยังไม่เปิดรายการจากลูกค้า — รอสิทธิ์ช่องทางและการใช้ข้อมูลที่ได้รับอนุญาต</p>:<>
  <p className="text-sm text-muted-foreground">หนึ่งรายการต่อร้าน สินค้า และตัวเลือกที่ตรวจสอบแล้ว</p>
@@ -115,7 +118,8 @@ export function AffiliateAdmin({access}:{access:GarageAccess}){
  <p className="text-xs text-muted-foreground">เก็บเป็นฉบับร่างจนกว่าจะมีหลักฐานและสิทธิ์เปิดใช้งานครบถ้วน</p>
  </form>}
  </>}
- </section>
+ </section>}
+ {section==='links'&&<>
  <form className="space-y-2 rounded-xl border border-border p-3" onSubmit={e=>{e.preventDefault();void call({action:'draftAccount',requestId:crypto.randomUUID(),externalAccountRef:accountRef.trim()});}}>
  <h3 className="font-semibold">บัญชี Shopee Affiliate</h3><label className="block text-sm">ชื่ออ้างอิงบัญชี (ไม่ใช่รหัสผ่านหรือ API Key)<input required maxLength={80} className="admin-input mt-1" value={accountRef} disabled={blocked} onChange={e=>setAccountRef(e.target.value)}/></label>
  <Button disabled={blocked||!accountRef.trim()}>บันทึกบัญชีฉบับร่าง</Button>
@@ -127,6 +131,7 @@ export function AffiliateAdmin({access}:{access:GarageAccess}){
  <h3 className="font-semibold">บันทึกลิงก์จาก Shopee Portal</h3>
  <label className="block text-sm">ค้นหารายการจำหน่าย<input className="admin-input mt-1" value={offerQuery} disabled={blocked} onChange={e=>setOfferQuery(e.target.value)} placeholder="ชื่อสินค้า ร้านค้า ตัวเลือก หรือ URL"/></label>
  <label className="block text-sm">รายการจำหน่ายสำหรับตรวจสอบ<select required className="admin-input mt-1" value={offerId} disabled={blocked} onChange={e=>{setOfferId(e.target.value);setProviderUrl('');setConfirmed(false);}}><option value="">เลือกรายการ</option>{visibleOffers.map(o=><option key={o.id} value={o.id}>{o.title} · {o.seller} · {o.variant}{data.links.some(l=>l.accountId===accountId&&l.offerId===o.id&&l.status==='DRAFT')?' · มีฉบับร่างแล้ว':''}</option>)}</select></label>
+ {initialOfferId&&!data.offers.some(o=>o.id===initialOfferId)&&<p role="status" className="text-sm">รายการที่ส่งต่อมายังไม่พร้อมสร้างลิงก์ ตรวจสอบหลักฐานร้านค้าก่อน</p>}
  {data.offers.length>0&&visibleOffers.length===0&&<p className="text-sm">ไม่พบรายการจำหน่ายตามคำค้น</p>}
  {existingDraft&&<p role="status" className="text-sm">รายการนี้มี Affiliate Link ฉบับร่างสำหรับบัญชีที่เลือกแล้ว ไม่ต้องสร้างซ้ำ</p>}
  {!data.offers.length&&<p className="text-sm">ยังไม่มีรายการจำหน่าย ให้ตรวจร้านและตัวเลือกในเมนูร้านค้าและรายการจำหน่ายก่อน</p>}
@@ -154,6 +159,7 @@ export function AffiliateAdmin({access}:{access:GarageAccess}){
  <h3 className="font-semibold">ประวัติข้อมูลที่บันทึก (ไม่ใช่ยอดรวมรายได้)</h3>
  {data.observations.length===0&&<p className="text-sm">ยังไม่มีข้อมูลรายงานที่บันทึก</p>}
  {data.observations.map(o=><article key={o.id} className="rounded-xl border border-border p-3 text-sm"><p className="font-semibold">{labels[o.status as keyof typeof labels]??o.status} · {o.amount} {o.currency}</p><p className="break-all">คำสั่งซื้อ {o.orderKey} / {o.lineKey}</p><p className="break-all">เหตุการณ์ {o.eventKey} · {o.occurredAt}</p></article>)}
+ </>}
  </>}
  <p className="text-xs text-muted-foreground">แสดงล่าสุดไม่เกิน 200 รายการต่อชุด — รายงานและการจ่ายเงินจริงอยู่ที่ Shopee</p>
  </>}

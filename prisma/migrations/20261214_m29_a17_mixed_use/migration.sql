@@ -999,7 +999,7 @@ CREATE OR REPLACE FUNCTION scc.a14_pending_capture(p_subject uuid,p_session uuid
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
 DECLARE u uuid; pid uuid; fleet_use uuid; owner_review boolean:=false; act text; scope_role text:='PERSONAL'; driver_assignment uuid; aid uuid; a scc."Attachment"%ROWTYPE; fact jsonb; expected jsonb; tid uuid; k text; sz bigint; digest text;
  now_at timestamptz:=date_trunc('milliseconds',clock_timestamp());
- uuid_pattern constant text:='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12};
+ uuid_pattern constant text:='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 BEGIN
  IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied'); END IF;
  SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE' FOR UPDATE;
@@ -1049,7 +1049,7 @@ BEGIN
   RETURN jsonb_build_object('status','ready','targets',scc.a17_capture_targets(a."ownerUserId",p_vehicle,pid,a."driverAssignmentId"));
  END IF;
  IF act='reserve' THEN
-  IF coalesce(p_payload->>'sizeBytes','')!~'^[0-9]{1,6} OR coalesce(p_payload->>'checksum','')!~'^[0-9a-f]{64} THEN RETURN jsonb_build_object('status','invalid'); END IF;
+  IF coalesce(p_payload->>'sizeBytes','')!~'^[0-9]{1,6}$' OR coalesce(p_payload->>'checksum','')!~'^[0-9a-f]{64}$' THEN RETURN jsonb_build_object('status','invalid'); END IF;
   sz:=(p_payload->>'sizeBytes')::bigint;digest:=p_payload->>'checksum';
   IF sz NOT BETWEEN 4 AND 524288 THEN RETURN jsonb_build_object('status','invalid'); END IF;
   IF a.id IS NOT NULL THEN

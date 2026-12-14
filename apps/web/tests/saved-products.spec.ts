@@ -16,12 +16,14 @@ test('save first via share worker, recover request, name and organize compact ro
  if(p.action==='save'){if(first){first=false;rid=p.requestId;rows.push({id:rid,url:p.url,title:null,category:null,scope:p.scope,revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:2,lastPurchase:null});return r.fulfill({status:503,json:{error:'saved_products_unavailable'}});}expect(p.requestId).toBe(rid);}
  if(p.action==='edit'){const i=rows.find(x=>x.id===p.id);expect(i.revision).toBe(p.expectedRevision);Object.assign(i,{title:p.title,category:p.category,scope:p.scope,revision:i.revision+1});}
  if(p.action==='confirmPurchase'){const i=rows.find(x=>x.id===p.id);expect(p.privatePurchasePriceThb).toBe('250.50');i.privatePurchaseHistory=[{id:p.requestId,amountThb:'250.50',occurredAt:'2026-12-14T00:00:00Z'}];i.purchaseCount++;}
- await r.fulfill({json:{status:'ready',items:rows}});});
+ await r.fulfill({json:{status:'ready',items:rows,publicSubmissions:[],autoIntakeEnabled:true,autoIntakeHistoryEnabled:false,autoPublicSubmissions:[]}});});
  await page.goto('/');await expect.poll(()=>page.evaluate(()=>Boolean(navigator.serviceWorker.controller))).toBe(true);
  await page.evaluate(url=>{const f=document.createElement('form');f.method='POST';f.action='/share-product';const input=document.createElement('input');input.name='text';input.value='สินค้าทดสอบ '+url;f.append(input);document.body.append(f);f.submit();},link);
  await expect(page.getByLabel('วางลิงก์สินค้า')).toHaveValue(link);expect(new URL(page.url()).hash).toBe('');
  await page.getByRole('button',{name:'บันทึกสินค้า',exact:true}).click();await page.getByRole('button',{name:'ลองคำขอเดิม'}).click();
  const naming=page.getByRole('form',{name:'ตั้งชื่อหลังบันทึกสินค้า'});await expect(naming).toBeVisible();expect(rows).toHaveLength(1);
+ await expect(page.getByRole('button',{name:'เสนอสินค้าสาธารณะให้ระบบจัดทำลิงก์'})).toHaveCount(0);
+ await expect(page.getByRole('form',{name:'ยืนยันการส่งรายการสาธารณะ'})).toHaveCount(0);
  await naming.getByLabel('ชื่อสินค้า').fill('ไฟฉายทดสอบ');await naming.getByRole('button',{name:'บันทึกชื่อ'}).click();
  const reorder=page.getByRole('link',{name:'ซื้อซ้ำ ไฟฉายทดสอบ'});await expect(reorder).toHaveAttribute('href',link);
  await expect(page.getByText(link,{exact:true})).toHaveCount(0);await expect(page.getByText(/ยืนยันซื้อ 2 ครั้ง/)).toHaveCount(0);await expect(page.getByRole('group',{name:'เลือกประเภทก่อนบันทึก'})).toHaveCount(0);

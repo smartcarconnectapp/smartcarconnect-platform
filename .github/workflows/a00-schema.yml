@@ -262,6 +262,8 @@ jobs:
           psql_ci < prisma/tests/a11-persistent-matching-proposal.sql
           node apps/api/tests/saved-products-driver-integration.mjs
           node apps/api/tests/maintenance-driver-integration.mjs
+          # PA02 corrective functions are installed by canonical Prisma replay above.
+          psql_ci < prisma/pa02-corrective/automatic-public-intake.test.sql
           node apps/api/tests/a11-central-driver-integration.mjs
 
       - name: Rehearse only the A13 migration under restricted owner in separate disposable PostgreSQL
@@ -275,3 +277,9 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: bash prisma/tests/pa02-isolated-rehearsal.sh
+
+      - name: Rehearse PA02 M30A function migration under restricted owner
+        if: github.event_name == 'pull_request' && github.head_ref == 'pa02/automatic-revenue-intake'
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash prisma/tests/pa02-m30a-isolated-rehearsal.sh

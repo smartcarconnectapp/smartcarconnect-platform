@@ -3,7 +3,7 @@
 set -euo pipefail
 test "${GITHUB_ACTIONS:-}" = true
 test "${GITHUB_REF:-}" = refs/heads/pa02/m30-dev-delivery
-test "$(git rev-parse HEAD)" = 'eb18c8830a89f6e3f5c2a51ceab24155032e8820'
+test "$(git rev-parse HEAD)" = '58611c3b61d82b62134d133d4059d2523d97b99e'
 test -n "${PG_CONTAINER:-}"
 db=scc_pa02_rehearsal
 migration=prisma/migrations/20261214_m30_pa02_public_queue
@@ -11,6 +11,7 @@ test -f "$migration/migration.sql"
 tmp="$(mktemp -d)"
 psql_local() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d "$db" "$@"; }
 cleanup() {
+  if test -f "$tmp/corrected-m30.sql"; then cp "$tmp/corrected-m30.sql" "$migration/migration.sql"; fi
   if test -d "$tmp/20261214_m30_pa02_public_queue"; then mv "$tmp/20261214_m30_pa02_public_queue" "$migration"; fi
   docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'ALTER ROLE scc_migration_login NOLOGIN PASSWORD NULL;' >/dev/null
   docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'DROP DATABASE IF EXISTS scc_pa02_rehearsal WITH (FORCE);' >/dev/null
@@ -75,7 +76,15 @@ BEGIN
 END $group$;
 RESET ROLE;
 SQL
-psql_local -c 'ALTER ROLE scc_app_login LOGIN;'
+psql_local -c "ALTER ROLE scc_app_login LOGIN; ALTER ROLE scc_runtime RENAME TO scc_pa02_legacy_fixture; ALTER ROLE scc_migration_login LOGIN PASSWORD 'isolated-pa02-failed-fixture-only';"
+# Reproduce the exact observed failed migration, not a fabricated ledger row.
+cp "$migration/migration.sql" "$tmp/corrected-m30.sql"
+test "$(sha256sum "../proof/$migration/migration.sql" | cut -d ' ' -f1)" = '6864ba721437d93610d0e4df5b14fea9bffa6572c85f60c404f458ae5061bc02'
+cp "../proof/$migration/migration.sql" "$migration/migration.sql"
+if MIGRATION_DATABASE_URL='postgresql://scc_migration_login:isolated-pa02-failed-fixture-only@127.0.0.1:5432/scc_pa02_rehearsal?schema=scc_migration' npx --no-install prisma migrate deploy > "$tmp/expected-failure.log" 2>&1; then echo 'old M30 unexpectedly succeeded'; exit 1; fi
+grep -F 'role "scc_runtime" does not exist' "$tmp/expected-failure.log"
+cp "$tmp/corrected-m30.sql" "$migration/migration.sql"
+psql_local -c 'ALTER ROLE scc_migration_login NOLOGIN PASSWORD NULL;'
 node ../proof/scripts/m30-deliver-dev.mjs isolated
 git diff --exit-code -- prisma/migrations/
-echo 'PASS PA02 exact delivery driver on restricted disposable PostgreSQL'
+echo 'PASS PA02 exact failed-M30 recovery driver on restricted disposable PostgreSQL'

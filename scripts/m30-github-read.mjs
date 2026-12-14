@@ -1,7 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 const root='https://api.github.com/repos/smartcarconnectapp/smartcarconnect-platform';
-const candidate='eb18c8830a89f6e3f5c2a51ceab24155032e8820', priorMain='478bc945be7ee8dae975fd532365dc94a4d2e378';
+const candidate='58611c3b61d82b62134d133d4059d2523d97b99e', priorMain='478bc945be7ee8dae975fd532365dc94a4d2e378';
 const transient=new Set([5,6,7,18,28,52,55,56,92]);
 const retryStatus=new Set([408,429,500,502,503,504]);
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -34,7 +34,7 @@ export async function checkSource(qualified=true){
  const p=await getJson('/pulls/66');
  assert.equal(main.commit.sha,priorMain,'main moved; reconcile before effect');
  assert.equal(p.state,'open');if(qualified){assert.equal(p.draft,true);assert.equal(p.merged,false);}assert.equal(p.base.sha,priorMain);assert.equal(p.head.sha,candidate);assert.equal(p.head.repo.id,1490773785);
- if(qualified)for(const id of [49214416591,49214416609]){
+ if(qualified)for(const id of [49221867162,49221867181]){
   const r=await getJson('/actions/runs/'+id);assert.equal(r.head_sha,candidate);assert.equal(r.conclusion,'success');
  }
  console.log(qualified?'Exact main, PR66 and both qualification runs verified':'Exact main and PR66 verified for isolated rehearsal');
@@ -43,7 +43,7 @@ export async function checkRehearsal(){
  const sha=process.env.GITHUB_SHA;assert(/^[a-f0-9]{40}$/.test(sha||''),'invalid delivery SHA');
  const j=await getJson('/actions/runs?event=push&head_sha='+sha);
  assert(j.workflow_runs.some(x=>x.head_sha===sha&&x.head_branch==='pa02/m30-dev-delivery'&&x.path==='.github/workflows/a00-schema.yml'&&x.conclusion==='success'),'exact repair rehearsal not successful');
- const p=await getJson('/actions/runs/49214416591');assert.equal(p.head_sha,candidate);assert.equal(p.conclusion,'success');
+ const p=await getJson('/actions/runs/49221867162');assert.equal(p.head_sha,candidate);assert.equal(p.conclusion,'success');
  console.log('Exact delivery rehearsal and existing M30 proof verified');
 }
 async function selfTest(){

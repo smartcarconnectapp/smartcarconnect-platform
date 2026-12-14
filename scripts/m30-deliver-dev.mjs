@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import assert from 'node:assert/strict';
 const mode=process.argv[2];assert(['isolated','hosted'].includes(mode),'explicit mode required');
 const hosted=mode==='hosted',ref='dlgqnjsyseshrsetdvte';
-const candidate='eb18c8830a89f6e3f5c2a51ceab24155032e8820',priorMain='478bc945be7ee8dae975fd532365dc94a4d2e378';
+const candidate='58611c3b61d82b62134d133d4059d2523d97b99e',priorMain='478bc945be7ee8dae975fd532365dc94a4d2e378';
 const names=['20261210_initial','20261210_m02_insurance_commerce','20261210_m03_fleet_access','20261210_m04_private_baseline','20261210_m05_lifecycle_analytics','20261210_m06_identity_access','20261210_m07_personal_garage','20261211_m08_personal_usage','20261211_m09_personal_expenses','20261211_m10_personal_services','20261211_m11_personal_maintenance','20261211_m12_personal_service_plan','20261211_m13_a08_parts_catalog','20261211_m14_a09_curated_drafts','20261211_m15_a09_backoffice','20261212_m16_a10_saved_products','20261212_m17_a11_affiliate_admin','20261212_m18_a11_central_matching','20261213_a13_family_sharing','20261213_a14_temporary_evidence','20261213_a14_verification_retention','20261213_a14_z_capture_first','20261213_a15_personal_history','20261213_z_platform_member_overview','20261213_zz_a16_provider_relationship','20261213_zzz_commerce_categories','20261213_zzz_fleet_workspace','20261214_m28_commerce_category_icons','20261214_m29_a17_mixed_use','20261214_m30_pa02_public_queue'];
 const expected=names.map(n=>n+'|'+createHash('sha256').update(readFileSync(join('prisma','migrations',n,'migration.sql'))).digest('hex'));
 const temp=mkdtempSync(join(tmpdir(),'scc-m30-'));
@@ -19,7 +19,7 @@ assert.equal(failureClass('password authentication failed'),'AUTHENTICATION');as
 function run(cmd,args,env=clean,input='',allow=false){
  const p=spawnSync(cmd,args,{env,input,encoding:'utf8',maxBuffer:4*1024*1024});
  if(p.error)throw Error(cmd+' could not execute');
- if(p.status!==0&&!allow){console.error(stage+': '+cmd+' exited '+p.status+' class='+failureClass(p.stderr));if(!hosted)console.error(p.stderr);throw Error(cmd+' failed');}return p;
+ if(p.status!==0&&!allow){console.error(stage+': '+cmd+' exited '+p.status+' class='+failureClass(p.stderr));if(!hosted)console.error(p.stderr);else if(cmd==='npx'){const code=String(p.stderr||'').match(/\bP\d{4}\b/);if(code)console.error('Prisma error code: '+code[0]);}throw Error(cmd+' failed');}return p;
 }
 function pgEnv(u){return {...clean,PGHOST:u.hostname,PGPORT:u.port||'5432',PGDATABASE:u.pathname.slice(1),PGUSER:decodeURIComponent(u.username),PGPASSWORD:decodeURIComponent(u.password),PGCONNECT_TIMEOUT:'10',PGSSLMODE:hosted?'verify-full':'disable',...(hosted?{PGSSLROOTCERT:ca}:{})};}
 function query(u,sql,allow=false){return run('psql',['-X','-qAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=terse'],pgEnv(u),sql,allow);}
@@ -50,12 +50,12 @@ async function testMigrationLogin(){
  console.log('PASS bounded migration authentication refresh, permanent TLS failure and validity fence');
 }
 
-function inventory(count,enumCount=55){
+function inventory(count,enumCount=55,unfinished=0){
  assert.equal(scalar(admin,"SELECT count(*) FROM pg_tables WHERE schemaname='scc'"),String(count));
  assert.equal(scalar(admin,"SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity AND c.relowner='scc_migration_login'::regrole"),String(count));
  assert.equal(scalar(admin,"SELECT count(*) FROM pg_roles r CROSS JOIN pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE r.rolname IN ('anon','authenticated','service_role','scc_runtime','scc_app_login') AND n.nspname IN ('scc','scc_migration') AND c.relkind='r' AND has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')"),'0');
  assert.equal(scalar(admin,"SELECT count(*) FROM pg_roles WHERE rolname IN ('scc_migration_login','scc_app_login') AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls OR rolreplication)"),'2');
- assert.equal(scalar(admin,"SELECT count(*) FROM scc_migration._prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL"),'0');
+ assert.equal(scalar(admin,"SELECT count(*) FROM scc_migration._prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL"),String(unfinished));
  assert.equal(scalar(admin,"SELECT rolcanlogin::int FROM pg_roles WHERE rolname='scc_app_login'"),'1');
  assert.equal(scalar(admin,"SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='scc' AND t.typtype='e' AND t.typowner='scc_migration_login'::regrole"),String(enumCount));
  assert.equal(scalar(admin,"SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.proowner<>'scc_migration_login'::regrole"),'0');
@@ -80,7 +80,14 @@ try{
  }else admin=new URL('postgresql://scc:isolated-ci-only@127.0.0.1:5432/scc_pa02_rehearsal');
  assert.equal(scalar(admin,'SELECT current_user'),hosted?'postgres':'scc');
  assert.deepEqual(history(admin),expected.slice(0,29),'expected exact prior 29-migration ledger');
- inventory(126,57);closed();
+ inventory(126,57,1);closed();
+ const failedName=names[29],failedChecksum='6864ba721437d93610d0e4df5b14fea9bffa6572c85f60c404f458ae5061bc02';
+ assert.equal(scalar(admin,"SELECT count(*) FROM scc_migration._prisma_migrations WHERE migration_name='"+failedName+"' AND checksum='"+failedChecksum+"' AND finished_at IS NULL AND rolled_back_at IS NULL AND applied_steps_count=0"),'1','unexpected failed migration record');
+ assert.equal(scalar(admin,"SELECT count(*) FROM scc_migration._prisma_migrations WHERE migration_name='"+failedName+"'"),'1','unexpected additional M30 history');
+ assert.equal(scalar(admin,"SELECT count(*) FROM pg_roles WHERE rolname='scc_runtime'"),'0','legacy role parity changed');
+ assert.equal(scalar(admin,"SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relname IN ('CommerceListingSubmission','CommerceCentralCategory','CommerceOwnerPushSubscription','CommerceOwnerPushNotice')"),'0','partial M30 objects');
+ assert.equal(scalar(admin,"SELECT count(*) FROM information_schema.columns WHERE table_schema='scc' AND ((table_name='SavedProductEvent' AND column_name='privatePurchasePriceThb') OR (table_name='CommerceComparisonGroup' AND column_name='centralCategoryId'))"),'0','partial M30 columns');
+ assert.equal(scalar(admin,"SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.proname IN ('a11_pa02_public_missing','a11_pa02_owner_push')"),'0','partial M30 functions');
  if(hosted){
   assert.equal(scalar(admin,"SELECT (NOT scc.a11_release_current('A11_PRIVATE_MATCHING') AND NOT scc.a11_release_current('A11_AFFILIATE_HANDOFF'))::int"),'1','affiliate releases must remain disabled before any effect');
   assert.equal(scalar(admin,"SELECT count(*) FROM scc.a11_eligible_links()"),'0','live eligible links are outside approved scope');
@@ -120,8 +127,13 @@ try{
  stage='restricted login';
  await verifyMigrationLogin(()=>query(m,'SELECT current_user',true),()=>assert.equal(scalar(admin,"SELECT (rolcanlogin AND rolvaliduntil>now()+interval '10 minutes' AND rolvaliduntil<=now()+interval '15 minutes')::int FROM pg_roles WHERE rolname='scc_migration_login'"),'1'),ms=>new Promise(resolve=>setTimeout(resolve,ms)),hosted);
  if(hosted)await checkSource();
+ stage='native Prisma failed M30 history reconciliation';prisma(m,['migrate','resolve','--rolled-back',failedName]);
+ assert.equal(scalar(m,"SELECT count(*) FROM scc_migration._prisma_migrations WHERE migration_name='"+failedName+"' AND checksum='"+failedChecksum+"' AND finished_at IS NULL AND rolled_back_at IS NOT NULL AND applied_steps_count=0"),'1','failed attempt not retained as rolled back');
+ assert.deepEqual(history(m),expected.slice(0,29),'prior ledger changed by resolution');
+ inventory(126,57);
  stage='native Prisma M30 migration';prisma(m,['migrate','deploy']);prisma(m,['migrate','status']);
  stage='post-migration verification';assert.deepEqual(history(m),expected,'exact 30-migration ledger');
+ assert.equal(scalar(m,"SELECT count(*) FROM scc_migration._prisma_migrations WHERE migration_name='"+failedName+"' AND checksum='"+failedChecksum+"' AND rolled_back_at IS NOT NULL AND finished_at IS NULL"),'1','failed attempt evidence lost');
  inventory(130,57);assert.equal(scalar(admin,"SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc'"),'65');
  for(const table of ['CommerceListingSubmission','CommerceOwnerPushSubscription','CommerceOwnerPushNotice','CommerceCentralCategory'])assert.equal(scalar(admin,'SELECT count(*) FROM scc."'+table+'"'),'0');
  assert.equal(scalar(admin,'SELECT count(*) FROM scc."SavedProductEvent" WHERE "privatePurchasePriceThb" IS NOT NULL'),'0');

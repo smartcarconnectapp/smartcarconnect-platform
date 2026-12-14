@@ -35,7 +35,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: eb18c8830a89f6e3f5c2a51ceab24155032e8820
+          ref: 58611c3b61d82b62134d133d4059d2523d97b99e
           path: source
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -63,7 +63,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node proof/scripts/m30-github-read.mjs --rehearsal
-      - name: Owner-dispatched exact M30 DEV migration
+      - name: Owner-dispatched exact M30 DEV recovery and migration
         if: github.event_name == 'workflow_dispatch'
         working-directory: source
         env:

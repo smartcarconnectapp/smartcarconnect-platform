@@ -4,7 +4,7 @@ test('owner-only private renewal planning respects office choice and never trans
  const vehicleId='20000000-0000-4000-8000-000000000180';
  const accountId='00000000-0000-4000-8000-000000000003';
  const car={id:vehicleId,periodId:'period-fixture',status:'ACTIVE',make:'Toyota',model:'Fortuner',nickname:null,variant:null,engine:'ดีเซล',vehicleType:'CAR',modelYear:2008};
- let selected:string|null=null,denied=false;
+ let selected:string|null=null,denied=false,ambiguous=false;
  let prohibited=0,writes=0;
  await page.route('**/api/**',r=>{
   if(/insurance|quote|referral|commission|affiliate/.test(new URL(r.request().url()).pathname))prohibited++;
@@ -25,7 +25,7 @@ test('owner-only private renewal planning respects office choice and never trans
  await page.route('**/api/usage/list',r=>r.fulfill({json:{status:'ready',vehicleId,periodId:'period-fixture',latestActual:null,latestEstimate:null,odometer:[],estimates:[],energy:[],metrics:null,historyLimit:100}}));
  await page.route('**/api/maintenance/record',r=>{writes++;return r.fulfill({status:400,json:{error:'unexpected_write'}});});
  const doc=(id:string,type:string,expiresOn:string|null,superseded=false)=>({id,type,expiresOn,effectiveFrom:'2026-01-01',supersedesId:null,superseded,state:expiresOn?'EXPIRING':'UNKNOWN',note:null,provider:null,eventDate:null,taxYear:null,plan:null,insuredAmount:null,deductible:null,coverageNotes:null,outcome:null,payments:[]});
- await page.route('**/api/maintenance/list',r=>denied?r.fulfill({status:403,json:{error:'scope_denied'}}):r.fulfill({json:{status:'ready',vehicleId,periodId:'period-fixture',asOf:'2026-12-14',variantKnown:false,items:[],documents:[doc('v1','VOLUNTARY_INSURANCE','2026-12-21'),doc('v0','VOLUNTARY_INSURANCE','2025-12-21',true),doc('c1','COMPULSORY_INSURANCE',null)],warranties:[],eligible:[]}}));
+ await page.route('**/api/maintenance/list',r=>denied?r.fulfill({status:403,json:{error:'scope_denied'}}):r.fulfill({json:{status:'ready',vehicleId,periodId:'period-fixture',asOf:'2026-12-14',variantKnown:false,items:[],documents:[doc('v1','VOLUNTARY_INSURANCE','2026-12-21'),doc('v0','VOLUNTARY_INSURANCE','2025-12-21',true),doc('c1','COMPULSORY_INSURANCE',null),...(ambiguous?[doc('v2','VOLUNTARY_INSURANCE','2026-12-21')]:[])],warranties:[],eligible:[]}}));
  await page.goto('/');
  await page.getByRole('button',{name:'เลือกรถ Toyota Fortuner',exact:true}).click();
  const menu=page.getByRole('navigation',{name:'เมนูงานรถ'});
@@ -51,6 +51,12 @@ test('owner-only private renewal planning respects office choice and never trans
  await panel.getByRole('button',{name:'เปรียบเทียบข้อมูลด้วยตนเอง'}).click();
  await expect(comparison.getByRole('group',{name:'รายการ A'}).getByLabel('เบี้ยรวม (บาท)')).toHaveValue('');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ ambiguous=true;
+ await page.getByRole('button',{name:'อัปเดตสถานะดูแลรถ'}).click();
+ await panel.getByRole('button',{name:'เตรียมต่ออายุ ประกันภัยสมัครใจ',exact:true}).click();
+ await expect(panel.getByText(/พบหลายรายการที่อาจมีผล/)).toBeVisible();
+ await expect(panel.getByRole('combobox')).toHaveValue('UNKNOWN');
+ await expect(comparison).toHaveCount(0);
  await page.getByRole('button',{name:'กลับเมนูรถ'}).click();
  await menu.getByRole('button',{name:'ภาษีและ พ.ร.บ.',exact:true}).click();
  const compulsory=page.getByRole('region',{name:'เตรียมต่ออายุ พ.ร.บ.'});

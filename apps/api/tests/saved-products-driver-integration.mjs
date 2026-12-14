@@ -26,15 +26,15 @@ try{
  const pull=await post(offers,{action:'pull',vehicleId:'20000000-0000-4000-8000-000000000004',category:'ENGINE_OIL'});assert.equal(pull.status,200);const result=await pull.json();assert.equal(result.releaseReady,false);assert.deepEqual(result.items,[]);
  assert.equal((await post(offers,{action:'pull',vehicleId:'20000000-0000-4000-8000-000000000099',category:'ENGINE_OIL'})).status,403);
  const categoryId='c5500000-0000-4000-8000-000000000071';
- const category={action:'categoryCreate',requestId:categoryId,name:'HTTP fixture category',iconKey:'wrench'};
+ const category={action:'categoryCreate',requestId:categoryId,name:'HTTP fixture category',iconKey:'smartphone'};
  assert.equal((await post(saved,category,'invalid')).status,401);
- for(const response of await Promise.all([post(saved,category),post(saved,category)])){assert.equal(response.status,200);const body=await response.json();assert.equal(body.categories.filter(c=>c.id===categoryId).length,1);}
+ for(const response of await Promise.all([post(saved,category),post(saved,category)])){assert.equal(response.status,200);const body=await response.json();assert.equal(body.categories.filter(c=>c.id===categoryId).length,1);assert.equal(body.categories.find(c=>c.id===categoryId).iconKey,'smartphone');}
  assert.equal((await post(saved,{action:'categoryEdit',id:categoryId,expectedRevision:1,name:'Foreign',iconKey:'car'},'other')).status,403);
  const neutralId='c5500000-0000-4000-8000-000000000072';
  let response=await post(saved,{action:'save',requestId:neutralId,url:'https://shopee.co.th/product/321/655',scope:'UNCLASSIFIED'});assert.equal(response.status,200);assert.equal((await response.json()).items.find(i=>i.id===neutralId).scope,'UNCLASSIFIED');
  const attach={action:'edit',id:neutralId,expectedRevision:1,title:'Neutral fixture',category:'HTTP fixture category',scope:'UNCLASSIFIED'};
  response=await post(saved,attach);assert.equal(response.status,200);assert.equal((await response.json()).items.find(i=>i.id===neutralId).categoryId,categoryId);
- response=await post(saved,{action:'categoryEdit',id:categoryId,expectedRevision:1,name:'HTTP renamed',iconKey:'car'});assert.equal(response.status,200);assert.equal((await response.json()).items.find(i=>i.id===neutralId).category,'HTTP renamed');
+ response=await post(saved,{action:'categoryEdit',id:categoryId,expectedRevision:1,name:'HTTP renamed',iconKey:'headphones'});assert.equal(response.status,200);const renamedCategory=await response.json();assert.equal(renamedCategory.items.find(i=>i.id===neutralId).category,'HTTP renamed');assert.equal(renamedCategory.categories.find(c=>c.id===categoryId).iconKey,'headphones');
  response=await post(saved,{action:'categoryRemove',id:categoryId,expectedRevision:2});assert.equal(response.status,200);const detached=(await response.json()).items.find(i=>i.id===neutralId);assert.equal(detached.categoryId,null);assert.equal(detached.url,'https://shopee.co.th/product/321/655');
  response=await post(saved,{action:'save',requestId:'c5500000-0000-4000-8000-000000000073',url:p.url,scope:'UNCLASSIFIED'});assert.equal(response.status,200);assert.equal((await response.json()).items.filter(i=>i.url===p.url).length,1);
  const owned=(await (await post(saved,{action:'list'})).json()).ownedVehicles;assert.ok(owned.length>0);

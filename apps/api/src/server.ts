@@ -1,5 +1,6 @@
 import type {CaptureService} from './pending-capture.js';
 import {createServer} from 'node:http';
+import {commercePushEndpoint,deliverCommerceNotices,type CommercePushTransport} from './commerce-owner-push.js';
 import type {Identity} from './identity.js';
 import type {EvidenceService} from './temporary-evidence.js';
 import type {AccountIdentity,AccountRequest,DatabaseHealth,GarageAction,GarageResult,IdentifierResult,UsageResult,ExpenseResult,ServiceResult,MaintenanceResult,ProductMatchResult,CuratedResult,BackofficeResult,MemberOverviewResult,SavedResult,AffiliateResult,FamilyResult,LifecycleResult,TransferResult} from './database.js';
@@ -19,7 +20,7 @@ async function readCuratedBody(req:import('node:http').IncomingMessage):Promise<
  const chunks:Buffer[]=[];let size=0;for await(const chunk of req){const b=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);size+=b.length;if(size>16384)return null;chunks.push(b);}
  const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));return data&&typeof data==='object'&&!Array.isArray(data)?data:null;}catch{return null;}
 }
-export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;fleet?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerIntake?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerWrite?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerWorkspace?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;providerLink?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;vehicleTransfer?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;personalHistory?:(subject:string,session:string,periodId:string|null,includeExpenses:boolean)=>Promise<LifecycleResult>;familyGarage?:(subject:string,session:string,payload:unknown)=>Promise<FamilyResult>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;personalUsage?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<UsageResult>;personalExpenses?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ExpenseResult>;personalServices?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ServiceResult>;personalMaintenance?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<MaintenanceResult>;memberOverview?:(subject:string,session:string)=>Promise<MemberOverviewResult>;backoffice?:(subject:string,session:string,payload:unknown)=>Promise<BackofficeResult>;affiliateAdmin?:(subject:string,session:string,payload:unknown)=>Promise<AffiliateResult>;catalogOffers?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;savedProducts?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;curatedProducts?:(subject:string,session:string,payload:unknown)=>Promise<CuratedResult>;productMatches?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ProductMatchResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity,evidence?:EvidenceService,capture?:CaptureService) {
+export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;fleet?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerIntake?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerWrite?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerWorkspace?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;providerLink?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;vehicleTransfer?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;personalHistory?:(subject:string,session:string,periodId:string|null,includeExpenses:boolean)=>Promise<LifecycleResult>;familyGarage?:(subject:string,session:string,payload:unknown)=>Promise<FamilyResult>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;personalUsage?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<UsageResult>;personalExpenses?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ExpenseResult>;personalServices?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ServiceResult>;personalMaintenance?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<MaintenanceResult>;memberOverview?:(subject:string,session:string)=>Promise<MemberOverviewResult>;backoffice?:(subject:string,session:string,payload:unknown)=>Promise<BackofficeResult>;affiliateAdmin?:(subject:string,session:string,payload:unknown)=>Promise<AffiliateResult>;catalogOffers?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;savedProducts?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;curatedProducts?:(subject:string,session:string,payload:unknown)=>Promise<CuratedResult>;productMatches?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ProductMatchResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity,evidence?:EvidenceService,capture?:CaptureService,push?:CommercePushTransport) {
  return createServer(async(req,res)=>{
   res.setHeader('Content-Type','application/json; charset=utf-8');
   res.setHeader('Cache-Control','no-store');
@@ -160,7 +161,21 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
     if(!verified||verified.kind==='unavailable')return send(503,{error:'identity_unavailable'});
     if(verified.kind!=='verified')return send(401,{error:'identity_required'});
     const body=await readCuratedBody(req);if(!body)return send(400,{error:'invalid_affiliate'});
-    // Revenue intake is deferred. Reject stale clients before any database write.
+    // Owner opt-in. Internal claim data never leaves the API.
+    if(['pushStatus','pushRegister','pushRevoke','pushRetry'].includes(String(body.action))){
+      const action=String(body.action);
+      if(Object.keys(body).some(k=>!['action','endpoint'].includes(k)))return send(400,{error:'invalid_push'});
+      const endpoint=body.endpoint===undefined?undefined:commercePushEndpoint(body.endpoint);
+      if((body.endpoint!==undefined&&!endpoint)||(['pushRegister','pushRevoke'].includes(action)&&!endpoint))return send(400,{error:'invalid_push'});
+      if(['pushRegister','pushRetry'].includes(action)&&!push)return send(503,{error:'push_unavailable'});
+      const r=await db.affiliateAdmin?.(verified.subject,verified.sessionId,{action,endpoint,vapidKey:push?.publicKey});
+      if(!r||r.status==='unavailable')return send(503,{error:'push_unavailable'});
+      if(r.status==='denied')return send(403,{error:'push_denied'});
+      if(r.status!=='ready')return send(r.status==='conflict'?409:400,{error:'push_conflict'});
+      if(action==='pushRetry'&&push)await deliverCommerceNotices(push,r,(claimId,result)=>db.affiliateAdmin!(verified.subject,verified.sessionId,{action:'pushOwnerFinish',claimId,result}));
+      return send(200,{status:'ready',available:!!push,publicKey:push?.publicKey??null,registered:(r as {registered?:unknown}).registered===true});
+    }
+    // Reject stale clients before any database write.
     if(!['list','draftAccount','draftLink','retireLink','taskDraft','publicListing','comparisonGroupCreate','comparisonMemberDraft','comparisonMemberEdit','comparisonMemberReview','comparisonMemberDisable','comparisonGroupDisable'].includes(typeof body.action==='string'?body.action:''))return send(400,{error:'invalid_affiliate'});
     const result=await db.affiliateAdmin?.(verified.subject,verified.sessionId,body);
     if(!result||result.status==='unavailable')return send(503,{error:'affiliate_unavailable'});
@@ -186,11 +201,19 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
     if(!verified||verified.kind==='unavailable')return send(503,{error:'identity_unavailable'});
     if(verified.kind!=='verified')return send(401,{error:'identity_required'});
     const body=await readCuratedBody(req);if(!body)return send(400,{error:'invalid_saved_product'});
+    if(['pushClaim','pushFinish','pushOwnerFinish'].includes(String(body.action)))return send(400,{error:'invalid_saved_product'});
     const result=await db.savedProducts?.(verified.subject,verified.sessionId,body);
     if(!result||result.status==='unavailable')return send(503,{error:'saved_products_unavailable'});
     if(result.status==='denied')return send(403,{error:'saved_product_denied'});
     if(result.status==='invalid')return send(400,{error:'invalid_saved_product'});
     if(result.status==='conflict'||result.status==='limit')return send(409,{error:result.status==='limit'?'saved_product_limit':'saved_product_conflict'});
+    if(push&&body.action==='submitPublicListing'&&typeof body.requestId==='string'){
+      const submissionId=body.requestId;
+      const claims=await db.savedProducts?.(verified.subject,verified.sessionId,{action:'pushClaim',submissionId,vapidKey:push.publicKey}).catch(()=>undefined);
+      send(200,result);
+      await deliverCommerceNotices(push,claims,(claimId,outcome)=>db.savedProducts!(verified.subject,verified.sessionId,{action:'pushFinish',submissionId,claimId,result:outcome}));
+      return;
+    }
     return send(200,result);
   }
   if(curatedAction){

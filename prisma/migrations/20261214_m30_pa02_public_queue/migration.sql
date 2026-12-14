@@ -116,6 +116,122 @@ BEGIN
 EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
 END $$;
 
+
+-- Device endpoint is a capability. No direct table grants; no member projection.
+CREATE TABLE scc."CommerceOwnerPushSubscription" (
+ id uuid PRIMARY KEY, "ownerId" uuid NOT NULL REFERENCES scc."AppUser"(id) ON DELETE CASCADE ON UPDATE CASCADE,
+ "sessionId" uuid NOT NULL, endpoint text NOT NULL UNIQUE, "vapidKey" text NOT NULL,
+ "createdAt" timestamptz(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" timestamptz(3) NOT NULL, "expiresAt" timestamptz(3) NOT NULL,
+ CHECK(length(endpoint)<=2048 AND endpoint~'^https://(fcm\.googleapis\.com/fcm/send/|updates\.push\.services\.mozilla\.com/wpush/v2/|web\.push\.apple\.com/)[A-Za-z0-9_:/.-]+$'),
+ CHECK("vapidKey"~'^[A-Za-z0-9_-]{87}$'), CHECK("expiresAt">"updatedAt" AND "expiresAt"<="updatedAt"+interval '90 days')
+);
+CREATE INDEX "CommerceOwnerPushSubscription_ownerId_expiresAt_idx" ON scc."CommerceOwnerPushSubscription"("ownerId","expiresAt");
+CREATE TABLE scc."CommerceOwnerPushNotice" (
+ id uuid PRIMARY KEY, "subscriptionId" uuid NOT NULL REFERENCES scc."CommerceOwnerPushSubscription"(id) ON DELETE CASCADE ON UPDATE CASCADE,
+ "sellerId" text NOT NULL, "itemId" text NOT NULL, status text NOT NULL DEFAULT 'PENDING', attempts integer NOT NULL DEFAULT 0,
+ "claimId" uuid UNIQUE, "nextAttemptAt" timestamptz(3) NOT NULL, "createdAt" timestamptz(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ "expiresAt" timestamptz(3) NOT NULL, "acceptedAt" timestamptz(3),
+ UNIQUE("subscriptionId","sellerId","itemId"), CHECK("sellerId"~'^[1-9][0-9]{0,29}$' AND "itemId"~'^[1-9][0-9]{0,29}$'),
+ CHECK(status IN ('PENDING','ACCEPTED','STOPPED') AND attempts BETWEEN 0 AND 3),
+ CHECK("expiresAt">"createdAt" AND "expiresAt"<="createdAt"+interval '30 days'),
+ CHECK((status='ACCEPTED')=("acceptedAt" IS NOT NULL)), CHECK(status='PENDING' OR "claimId" IS NULL)
+);
+CREATE INDEX "CommerceOwnerPushNotice_status_nextAttemptAt_idx" ON scc."CommerceOwnerPushNotice"(status,"nextAttemptAt");
+CREATE INDEX "CommerceOwnerPushNotice_expiresAt_idx" ON scc."CommerceOwnerPushNotice"("expiresAt");
+ALTER TABLE scc."CommerceOwnerPushSubscription" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE scc."CommerceOwnerPushNotice" ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON scc."CommerceOwnerPushSubscription",scc."CommerceOwnerPushNotice" FROM PUBLIC,anon,authenticated,service_role,scc_runtime,scc_app_login;
+CREATE FUNCTION scc.a11_pa02_public_missing(p_seller text,p_item text) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+ SELECT NOT EXISTS(
+   SELECT 1 FROM scc."Offer" o JOIN scc."Seller" se ON se.id=o."sellerId" AND se."marketplaceId"=o."marketplaceId"
+   JOIN scc."Marketplace" m ON m.id=o."marketplaceId" AND m.code='SHOPEE_TH' AND m.status='ACTIVE'
+   JOIN scc."AffiliateLink" l ON l."offerId"=o.id AND l."marketplaceId"=m.id AND l.status='DRAFT'
+   JOIN scc."AffiliateAccount" a ON a.id=l."accountId" AND a."marketplaceId"=m.id AND a.status='DRAFT' AND a."channelAuthorizationStatus"='UNVERIFIED'
+   WHERE se."externalSellerId"=p_seller AND o."externalItemId"=p_item AND scc.a11_offer_reviewed(o.id)
+   AND EXISTS(SELECT 1 FROM scc."AuditEvent" ev WHERE ev.action='PA02_publicListing' AND ev."entityType"='Offer' AND ev."entityRef"=o.id::text AND ev."safeMetadata"->>'accountId'=a.id::text)
+  )
+$$;
+REVOKE ALL ON FUNCTION scc.a11_pa02_public_missing(text,text) FROM PUBLIC,anon,authenticated,service_role,scc_runtime,scc_app_login;
+
+CREATE FUNCTION scc.a11_pa02_owner_push(p_subject uuid,p_session uuid,p_payload jsonb) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE u uuid; owner_ok boolean; act text:=p_payload->>'action'; ep text:=p_payload->>'endpoint'; vk text:=p_payload->>'vapidKey';
+ submit_id uuid; token_id uuid; sk text; ik text; expiry timestamptz; outcome text;
+ stamp timestamptz:=date_trunc('milliseconds',statement_timestamp()); tasks jsonb;
+BEGIN
+ IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
+ SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE' FOR UPDATE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
+ SELECT EXISTS(SELECT 1 FROM scc."PlatformOperator" WHERE "userId"=u AND "authorityKind"='OWNER' AND status='ACTIVE' AND "revokedAt" IS NULL AND "activatedAt"<=stamp) INTO owner_ok;
+ IF act IN ('pushStatus','pushRegister','pushRevoke','pushRetry','pushOwnerFinish') AND NOT owner_ok THEN RETURN jsonb_build_object('status','denied');END IF;
+ IF act IN ('pushStatus','pushRegister','pushRevoke') THEN
+  IF act<>'pushStatus' AND (ep IS NULL OR length(ep)>2048 OR ep!~'^https://(fcm\.googleapis\.com/fcm/send/|updates\.push\.services\.mozilla\.com/wpush/v2/|web\.push\.apple\.com/)[A-Za-z0-9_:/.-]+$') THEN RETURN jsonb_build_object('status','invalid');END IF;
+  IF act='pushRegister' THEN
+   IF vk IS NULL OR vk!~'^[A-Za-z0-9_-]{87}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
+   DELETE FROM scc."CommerceOwnerPushSubscription" WHERE "ownerId"=u AND "expiresAt"<=stamp;
+   IF EXISTS(SELECT 1 FROM scc."CommerceOwnerPushSubscription" s WHERE s.endpoint=ep AND s."ownerId"<>u) THEN RETURN jsonb_build_object('status','conflict');END IF;
+   IF NOT EXISTS(SELECT 1 FROM scc."CommerceOwnerPushSubscription" s WHERE s.endpoint=ep AND s."ownerId"=u)
+    AND (SELECT count(*) FROM scc."CommerceOwnerPushSubscription" WHERE "ownerId"=u)>=3 THEN RETURN jsonb_build_object('status','conflict');END IF;
+   INSERT INTO scc."CommerceOwnerPushSubscription"(id,"ownerId","sessionId",endpoint,"vapidKey","updatedAt","expiresAt")
+   VALUES(gen_random_uuid(),u,p_session,ep,vk,stamp,stamp+interval '90 days')
+   ON CONFLICT(endpoint) DO UPDATE SET "sessionId"=p_session,"vapidKey"=vk,"updatedAt"=stamp,"expiresAt"=stamp+interval '90 days'
+   WHERE "CommerceOwnerPushSubscription"."ownerId"=u;
+   IF NOT FOUND THEN RETURN jsonb_build_object('status','conflict');END IF;
+  ELSIF act='pushRevoke' THEN DELETE FROM scc."CommerceOwnerPushSubscription" s WHERE s.endpoint=ep AND s."ownerId"=u;END IF;
+  RETURN jsonb_build_object('status','ready','registered',EXISTS(SELECT 1 FROM scc."CommerceOwnerPushSubscription" s WHERE s."ownerId"=u AND s."sessionId"=p_session AND s.endpoint=ep AND s."vapidKey"=vk AND s."expiresAt">stamp));
+ END IF;
+ IF act IN ('pushClaim','pushFinish') THEN
+  IF p_payload->>'submissionId' IS NULL OR (p_payload->>'submissionId')!~*'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
+  submit_id:=(p_payload->>'submissionId')::uuid;
+  SELECT x."sellerId",x."itemId",x."expiresAt" INTO sk,ik,expiry FROM scc."CommerceListingSubmission" x JOIN scc."Consent" c ON c.id=x.id
+  WHERE x.id=submit_id AND c."userId"=u AND c.purpose='COMMERCE_PUBLIC_LISTING' AND c."policyVersion"='PA02_PUBLIC_LISTING_V1' AND c."revokedAt" IS NULL AND c."grantedAt"<=stamp AND x."expiresAt">stamp;
+  IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
+ END IF;
+ IF act IN ('pushFinish','pushOwnerFinish') THEN
+  IF p_payload->>'claimId' IS NULL OR (p_payload->>'claimId')!~*'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
+  token_id:=(p_payload->>'claimId')::uuid;outcome:=p_payload->>'result';
+  IF outcome IS NULL OR outcome NOT IN ('accepted','retry','expired','rejected') THEN RETURN jsonb_build_object('status','invalid');END IF;
+  IF outcome='expired' THEN
+   DELETE FROM scc."CommerceOwnerPushSubscription" s USING scc."CommerceOwnerPushNotice" n WHERE n."subscriptionId"=s.id AND n."claimId"=token_id
+    AND (CASE WHEN act='pushOwnerFinish' THEN s."ownerId"=u ELSE n."sellerId"=sk AND n."itemId"=ik END);
+  ELSE
+   UPDATE scc."CommerceOwnerPushNotice" n SET "claimId"=NULL,status=CASE WHEN outcome='accepted' THEN 'ACCEPTED' WHEN outcome='retry' AND n.attempts<3 THEN 'PENDING' ELSE 'STOPPED' END,
+    "acceptedAt"=CASE WHEN outcome='accepted' THEN stamp ELSE NULL END,"nextAttemptAt"=stamp+interval '5 minutes'
+   FROM scc."CommerceOwnerPushSubscription" s WHERE s.id=n."subscriptionId" AND n."claimId"=token_id AND n.status='PENDING'
+    AND (CASE WHEN act='pushOwnerFinish' THEN s."ownerId"=u ELSE n."sellerId"=sk AND n."itemId"=ik END);
+  END IF;
+  RETURN jsonb_build_object('status','ready');
+ END IF;
+ IF act NOT IN ('pushClaim','pushRetry') OR vk IS NULL OR vk!~'^[A-Za-z0-9_-]{87}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
+ DELETE FROM scc."CommerceOwnerPushNotice" WHERE "expiresAt"<=stamp;
+ IF act='pushClaim' AND scc.a11_pa02_public_missing(sk,ik) THEN
+  INSERT INTO scc."CommerceOwnerPushNotice"(id,"subscriptionId","sellerId","itemId","nextAttemptAt","createdAt","expiresAt")
+  SELECT gen_random_uuid(),s.id,sk,ik,stamp,stamp,expiry
+  FROM scc."CommerceOwnerPushSubscription" s JOIN scc."AppUser" a ON a.id=s."ownerId" AND a.status='ACTIVE'
+  JOIN scc."PlatformOperator" o ON o."userId"=a.id AND o."authorityKind"='OWNER' AND o.status='ACTIVE' AND o."revokedAt" IS NULL AND o."activatedAt"<=stamp
+  WHERE s."expiresAt">stamp AND s."vapidKey"=vk AND coalesce(scc_auth_private.is_live_session(a."authSubject",s."sessionId"),false)
+  ON CONFLICT("subscriptionId","sellerId","itemId") DO NOTHING;
+ END IF;
+ WITH due AS (
+  SELECT n.id,s.endpoint FROM scc."CommerceOwnerPushNotice" n JOIN scc."CommerceOwnerPushSubscription" s ON s.id=n."subscriptionId"
+  JOIN scc."AppUser" a ON a.id=s."ownerId" AND a.status='ACTIVE'
+  JOIN scc."PlatformOperator" o ON o."userId"=a.id AND o."authorityKind"='OWNER' AND o.status='ACTIVE' AND o."revokedAt" IS NULL AND o."activatedAt"<=stamp
+  WHERE n.status='PENDING' AND n.attempts<3 AND n."nextAttemptAt"<=stamp AND n."expiresAt">stamp AND s."expiresAt">stamp AND s."vapidKey"=vk
+   AND coalesce(scc_auth_private.is_live_session(a."authSubject",s."sessionId"),false)
+   AND (CASE WHEN act='pushRetry' THEN s."ownerId"=u ELSE n."sellerId"=sk AND n."itemId"=ik END)
+   AND scc.a11_pa02_public_missing(n."sellerId",n."itemId")
+   AND EXISTS(SELECT 1 FROM scc."CommerceListingSubmission" x JOIN scc."Consent" c ON c.id=x.id JOIN scc."AppUser" member ON member.id=c."userId" AND member.status='ACTIVE'
+    WHERE x."sellerId"=n."sellerId" AND x."itemId"=n."itemId" AND x."expiresAt">stamp AND c.purpose='COMMERCE_PUBLIC_LISTING' AND c."policyVersion"='PA02_PUBLIC_LISTING_V1' AND c."revokedAt" IS NULL AND c."grantedAt"<=stamp)
+  ORDER BY n."nextAttemptAt",n.id LIMIT 3 FOR UPDATE OF n SKIP LOCKED
+ ), claimed AS (
+  UPDATE scc."CommerceOwnerPushNotice" n SET "claimId"=gen_random_uuid(),attempts=n.attempts+1,"nextAttemptAt"=stamp+interval '1 minute'
+  FROM due d WHERE n.id=d.id RETURNING n."claimId",d.endpoint
+ )
+ SELECT coalesce(jsonb_agg(jsonb_build_object('claimId',"claimId",'endpoint',endpoint)),'[]'::jsonb) INTO tasks FROM claimed;
+ RETURN jsonb_build_object('status','ready','pushTasks',tasks);
+END $$;
+REVOKE ALL ON FUNCTION scc.a11_pa02_owner_push(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role,scc_runtime,scc_app_login;
 CREATE OR REPLACE FUNCTION scc.a11_central_admin(p_subject uuid,p_session uuid,p_payload jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE u uuid; op uuid; act text; r jsonb; rid uuid; gid uuid; oid uuid; mid uuid; evidence uuid; chosen_variant uuid;
@@ -129,6 +245,10 @@ BEGIN
  IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
  SELECT id INTO op FROM scc."PlatformOperator" WHERE "userId"=u AND "authorityKind"='OWNER' AND status='ACTIVE' AND "revokedAt" IS NULL AND "activatedAt"<=now_at FOR UPDATE;
  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
+ IF p_payload->>'action' IN ('pushStatus','pushRegister','pushRevoke','pushRetry','pushOwnerFinish') THEN
+  r:=scc.a11_pa02_owner_push(p_subject,p_session,p_payload);
+  RETURN r||jsonb_build_object('accounts','[]'::jsonb,'offers','[]'::jsonb,'links','[]'::jsonb,'observations','[]'::jsonb,'activationEnabled',false,'payoutEnabled',false);
+ END IF;
  IF jsonb_typeof(p_payload) IS DISTINCT FROM 'object' OR jsonb_typeof(p_payload->'action') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status','invalid');END IF;
  act:=p_payload->>'action';
  IF act='publicListing' THEN
@@ -307,14 +427,7 @@ BEGIN
   WHERE c.purpose='COMMERCE_PUBLIC_LISTING' AND c."policyVersion"='PA02_PUBLIC_LISTING_V1' AND c."revokedAt" IS NULL AND c."grantedAt"<=now_at AND x."expiresAt">now_at
   GROUP BY x."sellerId",x."itemId"
  ), classified AS (
-  SELECT s.*, CASE WHEN EXISTS(
-   SELECT 1 FROM scc."Offer" o JOIN scc."Seller" se ON se.id=o."sellerId" AND se."marketplaceId"=o."marketplaceId"
-   JOIN scc."Marketplace" m ON m.id=o."marketplaceId" AND m.code='SHOPEE_TH' AND m.status='ACTIVE'
-   JOIN scc."AffiliateLink" l ON l."offerId"=o.id AND l."marketplaceId"=m.id AND l.status='DRAFT'
-   JOIN scc."AffiliateAccount" a ON a.id=l."accountId" AND a."marketplaceId"=m.id AND a.status='DRAFT' AND a."channelAuthorizationStatus"='UNVERIFIED'
-   WHERE se."externalSellerId"=s.seller_key AND o."externalItemId"=s.item_key AND scc.a11_offer_reviewed(o.id)
-   AND EXISTS(SELECT 1 FROM scc."AuditEvent" ev WHERE ev.action='PA02_publicListing' AND ev."entityType"='Offer' AND ev."entityRef"=o.id::text AND ev."safeMetadata"->>'accountId'=a.id::text)
-  ) THEN 'UNDER_REVIEW' ELSE 'MISSING' END task_state
+  SELECT s.*, CASE WHEN scc.a11_pa02_public_missing(s.seller_key,s.item_key) THEN 'MISSING' ELSE 'UNDER_REVIEW' END task_state
   FROM submitted s
  )
  SELECT (SELECT count(*) FROM classified c WHERE c.task_state='MISSING'),
@@ -339,6 +452,10 @@ BEGIN
  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
  IF p_payload IS NULL OR jsonb_typeof(p_payload)<>'object' OR jsonb_typeof(p_payload->'action') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status','invalid');END IF;
  act:=p_payload->>'action';
+
+ IF act IN ('pushClaim','pushFinish') THEN
+  RETURN scc.a11_pa02_owner_push(p_subject,p_session,p_payload)||jsonb_build_object('items','[]'::jsonb);
+ END IF;
  -- A voluntary public listing suggestion is not a bookmark transfer. No private bookmark is read for this action.
  IF act='submitPublicListing' THEN
   IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) AS payload_key(key_name) WHERE payload_key.key_name NOT IN ('action','requestId','sellerId','itemId','consentVersion','confirmed'))

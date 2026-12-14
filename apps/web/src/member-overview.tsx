@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react';
 import {Button} from './components/ui/button';
+import {CommerceOwnerPush} from './commerce-owner-push';
 import type {GarageAccess} from './identity';
 const core=[['registered','บัญชีที่ลงทะเบียน'],['enabled','บัญชีสถานะใช้งาน'],['newToday','สมาชิกใหม่วันนี้'],['new7d','สมาชิกใหม่ 7 วัน'],['new30d','สมาชิกใหม่ 30 วัน'],['activeVehicles','รถสถานะใช้งาน']] as const;
 const adoption=[['withPersonalVehicle','สมาชิกที่มีรถในโรงรถส่วนตัว'],['withCareRecord','สมาชิกที่มีบันทึกการดูแลรถ'],['withSavedProduct','สมาชิกที่บันทึกสินค้า']] as const;
@@ -33,7 +34,7 @@ export function MemberOverview({access,mode='overview',onGrowth,onCommerce}:{acc
  const adoptionSection=<><div className="grid gap-3 sm:grid-cols-3">{adoption.map(tile)}</div><p className="text-xs text-muted-foreground">ไม่แสดงกลุ่มหรือส่วนที่เหลือน้อยกว่า 5 บัญชี เพื่อรักษาความเป็นส่วนตัว ไม่มีรายละเอียดรถหรือรายการของสมาชิก</p></>;
  return <section aria-label={title} className="admin-panel space-y-4">
  <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs text-action-ink">บริหารแพลตฟอร์ม</p><h2 className="text-xl font-bold">{title}</h2><p className="text-sm text-muted-foreground">ข้อมูลรวมจากบัญชีและรายการจริง ไม่แสดงข้อมูลรายบุคคล</p></div><Button className="admin-secondary" disabled={phase==='loading'} onClick={()=>setRefresh(x=>x+1)}>โหลดข้อมูลใหม่</Button></div>
- {mode==='overview'&&<section aria-label="งานเร่งด่วน Affiliate" className="space-y-2 rounded-xl border border-border bg-accent p-3"><h3 className="font-bold">รอสร้าง Affiliate Link</h3><div aria-live="polite" className="space-y-1 text-sm"><p>รายการที่ส่งโดยสมัครใจ: <strong>{queue?.submittedCount??'ยังไม่พร้อม'}</strong></p><p>รายการสาธารณะ: <strong>{queue?.publicCount??'ยังไม่พร้อม'}</strong></p><p>ความต้องการรวมที่ได้รับอนุญาต: <strong>{queue?.privateCount??'ยังไม่เปิด / ไม่พร้อม'}</strong></p></div><Button onClick={onCommerce}>จัดการงานเร่งด่วน</Button><p className="text-xs text-muted-foreground">อัปเดตเมื่อเปิดหน้านี้ ไม่ใช่การแจ้งเตือนนอกแอป</p></section>}
+ {mode==='overview'&&<section aria-label="งานเร่งด่วน Affiliate" className="space-y-2 rounded-xl border border-border bg-accent p-3"><h3 className="font-bold">รอสร้าง Affiliate Link</h3><div aria-live="polite" className="space-y-1 text-sm"><p>รายการที่ส่งโดยสมัครใจ: <strong>{queue?.submittedCount??'ยังไม่พร้อม'}</strong></p><p>รายการสาธารณะ: <strong>{queue?.publicCount??'ยังไม่พร้อม'}</strong></p><p>ความต้องการรวมที่ได้รับอนุญาต: <strong>{queue?.privateCount??'ยังไม่เปิด / ไม่พร้อม'}</strong></p></div><Button onClick={onCommerce}>จัดการงานเร่งด่วน</Button><p className="text-xs text-muted-foreground">อัปเดตเมื่อเปิดหน้านี้</p><CommerceOwnerPush access={access}/></section>}
  {phase==='loading'&&<p role="status">กำลังโหลดข้อมูล</p>}
  {phase==='denied'&&<p role="status">ไม่มีสิทธิ์ดูภาพรวมแพลตฟอร์ม</p>}
  {phase==='error'&&<p role="status">ยังไม่สามารถโหลดข้อมูลได้ กรุณาลองใหม่</p>}

@@ -10,7 +10,8 @@ assert.equal(process.env.MIGRATION_DATABASE_URL,'postgresql://scc:isolated-ci-on
 const admin=new pg.Pool({connectionString:'postgresql://scc:isolated-ci-only@127.0.0.1:5432/scc'});
 const db=createDatabase({DATABASE_URL:url});
 const actors=Object.fromEntries(['vehicle','personal','owner'].map((n,i)=>[n,{subject:'00000000-0000-4000-8000-000000000'+(111+i),sessionId:'10000000-0000-4000-8000-000000000'+(111+i)}]));
-const api=createApi(db,'isolated-m18',{verify:async h=>{const a=actors[h?.replace('Bearer ','')];return a?{kind:'verified',...a,providers:['google']}:{kind:'unauthorized'};},config:()=>null});
+const pushCalls=[];const pushKey='B'+'A'.repeat(86);const pushTransport={publicKey:pushKey,send:async endpoint=>{pushCalls.push(endpoint);return 'accepted';}};
+const api=createApi(db,'isolated-m18',{verify:async h=>{const a=actors[h?.replace('Bearer ','')];return a?{kind:'verified',...a,providers:['google']}:{kind:'unauthorized'};},config:()=>null},undefined,undefined,pushTransport);
 const q=async(sql,args=[])=>admin.query(sql,args);
 const one=async(sql,args=[])=> (await q(sql,args)).rows[0];
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -225,12 +226,20 @@ try{
  assert.ok(!JSON.stringify(exportResult).includes('matchProofDigest'));
  assert.equal(Number((await one('SELECT count(*) n FROM scc."CommissionEvent"')).n),0);
  // First-item explicit public submission, no private matching or handoff. Distinct listing, not member count.
+ const endpoint='https://fcm.googleapis.com/fcm/send/fixture-pa02';
+ await post(aff,{action:'pushRegister',endpoint},'personal',403);
+ await post(aff,{action:'pushRegister',endpoint:'https://example.invalid/x'},'owner',400);
+ const registered=await post(aff,{action:'pushRegister',endpoint});assert.equal(registered.registered,true);assert.ok(!JSON.stringify(registered).includes(endpoint));
+ await post(saved,{action:'pushClaim',submissionId:randomUUID()},'vehicle',400);
  const suggestion={action:'submitPublicListing',requestId:randomUUID(),sellerId:'654321001',itemId:'654321002',consentVersion:'PA02_PUBLIC_LISTING_V1',confirmed:true};
  await post(saved,{...suggestion,confirmed:false},'vehicle',400);
  await post(saved,{...suggestion,url:urls.vehicle},'vehicle',400);
  assert.equal((await list()).submittedMissingCount,0);
  const submit=await post(saved,suggestion,'vehicle');
  assert.equal(submit.publicSubmissions.length,1);
+ assert.ok(!JSON.stringify(submit).includes('pushTasks')&&!JSON.stringify(submit).includes(endpoint));
+ for(let i=0;i<40&&pushCalls.length===0;i++)await new Promise(r=>setTimeout(r,25));
+ assert.deepEqual(pushCalls,[endpoint]);
  assert.equal((await post(saved,suggestion,'vehicle')).publicSubmissions.length,1);
  await post(saved,{...suggestion,requestId:randomUUID()},'vehicle',409);
  await post(saved,suggestion,'personal',409);
@@ -240,6 +249,10 @@ try{
  assert.deepEqual(firstItem.submittedTasks,[{sellerId:'654321001',itemId:'654321002',listingUrl:'https://shopee.co.th/product/654321001/654321002',status:'MISSING'}]);
  const otherSuggestion={...suggestion,requestId:randomUUID()};
  await post(saved,otherSuggestion,'personal');assert.equal((await list()).submittedMissingCount,1);
+ assert.deepEqual(pushCalls,[endpoint]);
+ await post(aff,{action:'pushRevoke',endpoint},'personal',403);
+ assert.equal((await post(aff,{action:'pushRevoke',endpoint})).registered,false);
+ assert.equal(Number((await one('SELECT count(*) n FROM scc."CommerceOwnerPushSubscription"')).n),0);
  await post(saved,{action:'withdrawPublicListing',id:suggestion.requestId},'vehicle');assert.equal((await list()).submittedMissingCount,1);
  await post(saved,suggestion,'vehicle',409);
  const expired={...suggestion,requestId:randomUUID(),itemId:'654321003'};

@@ -169,3 +169,6 @@ ALTER FUNCTION scc.a17_assignment_owned_context() OWNER TO scc_migration_login;
 -- PA02: restricted owner parity for explicit member public submission and consent.
 ALTER TABLE scc."Consent" OWNER TO scc_migration_login;
 ALTER TABLE scc."CommerceListingSubmission" OWNER TO scc_migration_login;
+
+ALTER TABLE scc."CommerceOwnerPushSubscription" OWNER TO scc_migration_login;
+ALTER TABLE scc."CommerceOwnerPushNotice" OWNER TO scc_migration_login;

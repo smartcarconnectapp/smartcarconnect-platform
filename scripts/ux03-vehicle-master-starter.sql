@@ -35,7 +35,7 @@ INSERT INTO ux03_vehicle_names VALUES
 ('mazda','Mazda','mazda2','Mazda2','https://www.mazda.co.th/en/owner-manual'),
 ('mazda','Mazda','cx-3','CX-3','https://www.mazda.co.th/en/owner-manual'),
 ('mazda','Mazda','cx-30','CX-30','https://www.mazda.co.th/en/owner-manual'),
-('mazda','Mazda','bt-50','BT-50','https://www.mazda.co.th/en/owner-manual'),
+('mazda','Mazda','bt-50','BT-50','https://www.mazda.co.th/en/cars/new-mazda-bt50/spec'),
 ('nissan','Nissan','almera','Almera','https://en.nissan.co.th/vehicles/all-models.html'),
 ('nissan','Nissan','navara','Navara','https://en.nissan.co.th/vehicles/all-models.html'),
 ('nissan','Nissan','kicks','Kicks','https://en.nissan.co.th/vehicles/all-models.html'),
@@ -56,7 +56,7 @@ INSERT INTO ux03_vehicle_names VALUES
 ('suzuki','Suzuki','e-vitara','e Vitara','https://www.suzuki.co.th/services/usermanual'),
 ('byd','BYD','atto-3','Atto 3','https://www.byd.com/en-th/index'),
 ('byd','BYD','dolphin','Dolphin','https://www.byd.com/en-th/index'),
-('byd','BYD','seal','Seal','https://www.byd.com/en-th/index'),
+('byd','BYD','seal','Seal','https://www.byd.com/en-th/car/seal'),
 ('byd','BYD','sealion-6','Sealion 6','https://www.byd.com/en-th/index'),
 ('byd','BYD','sealion-7','Sealion 7','https://www.byd.com/en-th/index'),
 ('byd','BYD','m6','M6','https://www.byd.com/en-th/index');

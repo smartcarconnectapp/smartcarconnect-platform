@@ -1,4 +1,5 @@
-import {PendingCapturePanel,type CaptureTargetKind} from './pending-capture';
+import {PendingCapturePanel,type CaptureTargetKind,type CaptureWork} from './pending-capture';
+import {ActivityWorkspaceMenu} from './activity-workspace-menu';
 import {FamilyPanel} from './family';
 import {VehicleConnections,PartnerWorkspace} from './partner-ecosystem';
 import {OwnerIntakeInbox} from './partner-intake';
@@ -34,6 +35,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[blocking,setBlocking]=useState(false),[form,setForm]=useState<{id:string;editing:boolean;details:Details}|null>(null),[retry,setRetry]=useState(0),[privateForm,setPrivateForm]=useState<{id:string;registration:string;vin:string}|null>(null);
  const [chosen,setChosen]=useState<string|null>(null),[work,setWork]=useState<Work|null>(null);
  const {canLeave}=useContext(NavigationContext);
+ const [latestActualKm,setLatestActualKm]=useState<number|null>(null);
  // A cancellable list read cannot lose an unsaved record. Keep all writes and private operations guarded.
  useNavigationGuard(blocking||!!form||!!privateForm);
  const scrollTop=()=>window.scrollTo(0,0);
@@ -81,6 +83,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
   finally{if(seq===current.current){pending.current=false;setBusy(false);setBlocking(false);}}
  }
  const selected=snapshot?.vehicles.find(v=>v.id===chosen&&v.id===snapshot.selectedVehicleId&&v.status==='ACTIVE');
+ useEffect(()=>{setLatestActualKm(null);if(!selected||work||!navigator.onLine)return;const c=new AbortController();const vehicleId=selected.id,periodId=selected.periodId;void (async()=>{try{const r=await fetch('/api/usage/list',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{action:'list'}}),cache:'no-store',signal:c.signal});if(!r.ok)return;const d=await r.json(),km=d.latestActual?.valueKm;if(!c.signal.aborted&&d.status==='ready'&&d.vehicleId===vehicleId&&d.periodId===periodId&&typeof km==='number'&&Number.isFinite(km)&&km>=0)setLatestActualKm(km);}catch{/* Unknown is not zero. */}})();return()=>c.abort();},[access.token,selected?.id,selected?.periodId,work,usageRevision,expenseRevision]);
  function remember(v:Vehicle,w:Work|null){rememberWorkLocation({accountId:access.accountId,vehicleId:v.id,periodId:v.periodId,work:w});}
  async function choose(v:Vehicle){if(!canLeave()||pending.current)return;if(snapshot?.selectedVehicleId!==v.id&&!await call('select',v.id))return;remember(v,null);setChosen(v.id);setWork(null);scrollTop();}
  function back(){if(!canLeave())return;if(captureReview){return;}if(work&&selected){remember(selected,null);setWork(null);}else{clearWorkLocation();setChosen(null);}scrollTop();}
@@ -136,7 +139,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
    {morePage==='archive'&&<><h2 className="font-semibold">รถที่เก็บเข้าคลัง</h2>{snapshot.vehicles.filter(v=>v.status==='ARCHIVED').map(v=><article key={v.id} className="rounded-xl border border-border bg-surface p-4"><h3 className="font-semibold">{carTitle(v)}</h3><Button disabled={busy} onClick={()=>void call('restore',v.id)}><RotateCcw size={16}/> นำกลับมาใช้</Button></article>)}{!snapshot.vehicles.some(v=>v.status==='ARCHIVED')&&<p className="text-sm text-muted-foreground">ไม่มีรถที่เก็บเข้าคลัง</p>}</>}
   </section>}
   {selected&&!form&&!privateForm&&<div key={selected.id} className="space-y-3">
-   <PendingCapturePanel key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} onReviewChange={setCaptureReview} renderEntry={(w,saved)=>{
+   <PendingCapturePanel key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} activity={work&&(['odometer','energy','expense','service','tax','insurance'] as string[]).includes(work)?work as CaptureWork:null} onReviewChange={setCaptureReview} renderEntry={(w,saved)=>{
     const props={access,vehicleId:selected.id,vehicleName:selected.nickname||carTitle(selected),captureEntry:true};
     const notify=(kind:CaptureTargetKind,id?:string)=>{if(id)saved(kind,id);};
     if(w==='odometer'||w==='energy')return <UsagePanel mode={w} refreshRevision={usageRevision} onSaved={(id,kind)=>{setExpenseRevision(n=>n+1);if(kind)notify(kind,id);}} {...props}/>;
@@ -145,7 +148,8 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
     return <MaintenancePanel mode={w} refreshRevision={usageRevision+expenseRevision} onSaved={id=>{setExpenseRevision(n=>n+1);notify('compliance',id);}} {...props}/>;
    }}/>
    {!captureReview&&<>
-   {!work&&<nav aria-label="เมนูงานรถ" className="grid grid-cols-3 gap-2">{workMenu.map(({id,label,Icon})=><button key={id} type="button" onClick={()=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}} className="flex min-h-28 min-w-0 flex-col items-center justify-center gap-2 rounded-2xl border border-border bg-surface px-2 py-3 text-center focus-visible:outline-2 focus-visible:outline-offset-2"><span className="grid size-11 place-items-center rounded-xl bg-accent text-action-ink"><Icon size={24}/></span><span className="text-sm font-medium leading-snug">{label}</span></button>)}</nav>}
+   {!work&&<ActivityWorkspaceMenu actions={workMenu} latestActualKm={latestActualKm} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
+
    {(work==='odometer'||work==='energy')&&<UsagePanel key={work} mode={work} refreshRevision={usageRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='expense'&&<ExpensePanel onSaved={()=>setServiceRevision(n=>n+1)} refreshRevision={expenseRevision} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='service'&&<ServicePanel refreshRevision={serviceRevision} onSaved={()=>{setExpenseRevision(n=>n+1);setUsageRevision(n=>n+1);}} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}

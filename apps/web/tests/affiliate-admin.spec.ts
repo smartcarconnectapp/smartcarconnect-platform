@@ -24,10 +24,13 @@ test('owner affiliate management links to provider reports, prevents redundant d
  await page.goto('/admin');
  await expect(page.getByRole('region',{name:'ภาพรวมแพลตฟอร์ม'}).getByText('บัญชีที่ลงทะเบียน')).toBeVisible();
  await page.setViewportSize({width:390,height:844});
- const menu=page.getByRole('button',{name:'เมนู',exact:true});await menu.click();await expect(menu).toHaveAttribute('aria-expanded','false');await expect(page.getByRole('navigation',{name:'เมนูหลังบ้าน'})).not.toBeVisible();await menu.click();
+ const menu=page.getByRole('button',{name:'เมนู',exact:true}),nav=page.getByRole('navigation',{name:'เมนูหลังบ้าน'});await expect(menu).toHaveAttribute('aria-expanded','false');await expect(nav).not.toBeVisible();await menu.click();await expect(menu).toHaveAttribute('aria-expanded','true');await expect(nav.getByRole('button')).toHaveCount(6);
+ await expect.poll(()=>nav.evaluate(n=>n.scrollWidth<=n.clientWidth&&Array.from(n.querySelectorAll('button')).every(b=>b.getBoundingClientRect().width<=n.getBoundingClientRect().width&&b.scrollWidth<=b.clientWidth))).toBe(true);
+ await nav.getByRole('button',{name:'จัดการทีมงาน',exact:true}).focus();await page.keyboard.press('Escape');await expect(menu).toBeFocused();await expect(nav).not.toBeVisible();await menu.click();
  await page.getByRole('button',{name:'สมาชิกและการเติบโต',exact:true}).click();await expect(page.getByRole('region',{name:'สมาชิกและการเติบโต'}).getByText('ไม่แสดง',{exact:true})).toHaveCount(3);
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
- await page.getByRole('button',{name:'ร้านค้าและรายการจำหน่าย',exact:true}).click();
+ await expect(menu).toHaveAttribute('aria-expanded','false');await expect(nav).not.toBeVisible();await expect(menu).toBeFocused();await page.setViewportSize({width:1280,height:800});await expect(nav).toBeVisible();await expect(nav.getByRole('button',{name:'สมาชิกและการเติบโต',exact:true})).toHaveAttribute('aria-current','page');await page.setViewportSize({width:390,height:844});await expect(nav).not.toBeVisible();await menu.click();
+ await page.getByRole('button',{name:'ร้านค้าและรายการจำหน่าย',exact:true}).click();await expect(nav).not.toBeVisible();
  await page.getByRole('button',{name:'จัดทำ Affiliate Link',exact:true}).click();
  const panel=page.getByRole('region',{name:'จัดการ Affiliate'});
  await expect(panel.getByRole('link',{name:'ดูรายงานใน Shopee Affiliate Portal'})).toHaveAttribute('href','https://affiliate.shopee.co.th/');
@@ -86,7 +89,7 @@ test('A11 pinned missing-link task switches safely and submits only the selected
   localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'custom:line'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
  });
 
- await page.goto('/admin');await page.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
+ await page.goto('/admin');const menu=page.getByRole('button',{name:'เมนู',exact:true});const nav=page.locator('#platform-navigation');await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();if(await menu.isVisible())await menu.click();await nav.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
  await page.getByRole('button',{name:'ความต้องการสินค้า',exact:true}).click();
  const queue=page.getByRole('region',{name:'รายการรอสร้าง Affiliate Link'});
  await expect(queue.getByRole('heading',{name:'รอสร้าง Affiliate Link 2'})).toBeVisible();

@@ -19,7 +19,7 @@ function SearchChoice({label,value,selectedId,choices,disabled,onText,onChoice}:
   <label htmlFor={id} className="block text-sm font-medium">{label}</label>
   <input id={id} className={field} value={selected?.name??value} placeholder={'ค้นหาหรือพิมพ์'+label} maxLength={120} disabled={disabled} onFocus={()=>setExpanded(true)} onChange={e=>{onText(e.target.value);setExpanded(true);}} onKeyDown={e=>{if(e.key==='Escape')setExpanded(false);}} autoComplete="off"/>
   {selectedId&&!selected&&<p className="text-xs text-muted-foreground">รายการเดิมไม่เปิดใช้งานแล้ว — เลือกใหม่เมื่อจำเป็น</p>}
-  {expanded&&!selectedId&&shown.length>0&&<div role="group" aria-label={'ตัวเลือก'+label} className="max-h-52 overflow-y-auto rounded-xl border border-border bg-surface divide-y divide-border">{shown.map(c=><button key={c.id} type="button" disabled={disabled} className="min-h-11 w-full px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-2" onClick={()=>{onChoice(c);setExpanded(false);}}}>{c.name}</button>)}</div>}
+  {expanded&&!selectedId&&shown.length>0&&<div role="group" aria-label={'ตัวเลือก'+label} className="max-h-52 overflow-y-auto rounded-xl border border-border bg-surface divide-y divide-border">{shown.map(c=><button key={c.id} type="button" disabled={disabled} className="min-h-11 w-full px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-2" onClick={()=>{onChoice(c);setExpanded(false);}}>{c.name}</button>)}</div>}
   {!selectedId&&value&&choices.length>0&&expanded&&<p className="text-xs text-muted-foreground">เลือกชื่อจากรายการ หรือใช้ชื่อที่พิมพ์เองได้</p>}
  </div>;
 }

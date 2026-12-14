@@ -7,11 +7,15 @@ type Offer={id:string;title:string;seller:string;variant:string;url:string;avail
 type Link={id:string;accountId:string;offerId:string;shortUrl:string;status:string;title:string;seller:string;variant:string;originalUrl:string};
 type Observation={id:string;accountId:string;orderKey:string;lineKey:string;eventKey:string;status:string;amount:string;currency:string;occurredAt:string};
 type Task={taskKey:string;accountId:string;channelRef:string;sellerId:string;itemId:string;variantId:string;listingUrl:string;status:'MISSING'|'UNDER_REVIEW'|'BLOCKED'};
-type Group={id:string;name:string;basis:string;variantId:string|null;active:boolean};
+type CentralCategory={id:string;name:string;parentId:string|null};
+type Group={centralCategoryId?:string|null;id:string;name:string;basis:string;variantId:string|null;active:boolean};
 type Member={id:string;groupId:string;offerId:string;evidenceId?:string;brand:string;specification:string;active:boolean;digest:string;expiresAt:string};
 type Opportunity={taskKey:string;sellerId:string;itemId:string;variantId:string;savedBand:string;reorderBand:string|null;linkStatus:string;comparisonStatus?:string};
 type ReviewEvidence={offerId:string;evidenceId:string;reference:string};
-type Data={comparisonVariants?:{id:string;title:string}[];comparisonGroups?:Group[];comparisonMembers?:Member[];demandOpportunities?:Opportunity[];comparisonEvidence?:ReviewEvidence[];queueEnabled?:boolean;missingCount?:number;tasks?:Task[];status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
+type PublicTask={accountId:string;offerId:string;title:string;sellerName:string;sellerId:string;itemId:string;variantId:string;listingUrl:string;status:'MISSING'|'UNDER_REVIEW'|'BLOCKED';queuedAt:string};
+const emptyPublic={accountId:'',sellerId:'',itemId:'',variantId:'',publicTitle:'',sellerName:'',providerUrl:'',confirmed:false};
+type SubmittedTask={sellerId:string;itemId:string;listingUrl:string;status:'MISSING'|'UNDER_REVIEW'};
+type Data={centralCategories?:CentralCategory[];submittedTasks?:SubmittedTask[];submittedMissingCount?:number;publicTasks?:PublicTask[];publicMissingCount?:number;publicQueueAvailable?:boolean;comparisonVariants?:{id:string;title:string}[];comparisonGroups?:Group[];comparisonMembers?:Member[];demandOpportunities?:Opportunity[];comparisonEvidence?:ReviewEvidence[];queueEnabled?:boolean;missingCount?:number;tasks?:Task[];status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
 type Payload=Record<string,unknown>;
 // Local revenue collection is retained as dormant source; Shopee is the reporting authority for this release.
 const LOCAL_REVENUE_ENABLED:boolean=false;
@@ -20,12 +24,14 @@ const labels={ESTIMATED:'ประมาณการ',PENDING:'รอตรว�
 export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;initialOfferId?:string}){
  const [data,setData]=useState<Data|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[pending,setPending]=useState<Payload|null>(null);
  const [tab,setTab]=useState<'links'|'revenue'>('links'),[accountRef,setAccountRef]=useState(''),[accountId,setAccountId]=useState(''),[offerId,setOfferId]=useState(initialOfferId),[providerUrl,setProviderUrl]=useState(''),[confirmed,setConfirmed]=useState(false),[record,setRecord]=useState(blank),[sourceConfirmed,setSourceConfirmed]=useState(false),[offerQuery,setOfferQuery]=useState(''),[linkQuery,setLinkQuery]=useState('');
+ const [publicForm,setPublicForm]=useState<typeof emptyPublic|null>(null);
  const [taskKey,setTaskKey]=useState(''),[taskUrl,setTaskUrl]=useState(''),[taskTitle,setTaskTitle]=useState(''),[taskSeller,setTaskSeller]=useState(''),[taskConfirmed,setTaskConfirmed]=useState(false);
  function clearTask(key=''){setTaskKey(key);setTaskUrl('');setTaskTitle('');setTaskSeller('');setTaskConfirmed(false);}
  const [groupName,setGroupName]=useState(''),[basis,setBasis]=useState(''),[groupId,setGroupId]=useState(''),[memberOffer,setMemberOffer]=useState(''),[evidenceId,setEvidenceId]=useState(''),[brand,setBrand]=useState(''),[spec,setSpec]=useState(''),[variantId,setVariantId]=useState(''),[editMember,setEditMember]=useState<Member|null>(null);
+ const [centralName,setCentralName]=useState(''),[centralParent,setCentralParent]=useState('');
  const [section,setSection]=useState<'links'|'tasks'|'compare'>('links');const {canLeave}=useContext(NavigationContext);
  const lock=useRef(false),sequence=useRef(0),ctrl=useRef<AbortController|null>(null);
- const dirty=!!(editMember||groupName||basis||brand||spec||taskUrl||taskTitle||taskSeller||taskConfirmed||accountRef||providerUrl||confirmed||Object.entries(record).some(([k,v])=>v!==blank[k as keyof typeof blank])||sourceConfirmed);
+ const dirty=!!(centralName||publicForm||editMember||groupName||basis||brand||spec||taskUrl||taskTitle||taskSeller||taskConfirmed||accountRef||providerUrl||confirmed||Object.entries(record).some(([k,v])=>v!==blank[k as keyof typeof blank])||sourceConfirmed);
  useNavigationGuard(busy||!!pending||dirty);
  async function call(p:Payload){
   if(lock.current)return;lock.current=true;setBusy(true);setMessage('');if(p.action!=='list')setPending(p);
@@ -34,7 +40,7 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
    const r=await fetch('/api/admin/affiliate',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify(p),cache:'no-store',signal:c.signal});
    if(n!==sequence.current)return;
    if(!r.ok){
-    if([400,401,403,409].includes(r.status)){setPending(null);if(r.status===401||r.status===403){setData(null);clearTask();setEditMember(null);setGroupId('');setGroupName('');setBasis('');setVariantId('');setMemberOffer('');setEvidenceId('');setBrand('');setSpec('');setAccountId('');setOfferId('');setAccountRef('');setProviderUrl('');setConfirmed(false);setRecord(blank);setSourceConfirmed(false);}setMessage(r.status===409?'ข้อมูลขัดแย้งหรือหลักฐานร้านค้าไม่พร้อม กรุณาตรวจรายการใหม่':r.status===400?'ข้อมูลไม่ถูกต้องหรือยังไม่มีหลักฐานที่จำเป็น':'ไม่ได้รับสิทธิ์');return;}throw Error();
+    if([400,401,403,409].includes(r.status)){setPending(null);if(r.status===401||r.status===403){setData(null);setPublicForm(null);clearTask();setEditMember(null);setGroupId('');setGroupName('');setBasis('');setVariantId('');setMemberOffer('');setEvidenceId('');setBrand('');setSpec('');setAccountId('');setOfferId('');setAccountRef('');setProviderUrl('');setConfirmed(false);setRecord(blank);setSourceConfirmed(false);}setMessage(r.status===409?'ข้อมูลขัดแย้งหรือหลักฐานร้านค้าไม่พร้อม กรุณาตรวจรายการใหม่':r.status===400?'ข้อมูลไม่ถูกต้องหรือยังไม่มีหลักฐานที่จำเป็น':'ไม่ได้รับสิทธิ์');return;}throw Error();
    }
    const d=await r.json();if(n!==sequence.current)return;
    if(d.status!=='ready'||!Array.isArray(d.accounts)||!Array.isArray(d.offers)||!Array.isArray(d.links)||!Array.isArray(d.observations)||d.activationEnabled!==false||d.payoutEnabled!==false)throw Error();
@@ -42,9 +48,11 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
    setOfferId(old=>d.offers.some((o:Offer)=>o.id===old)?old:'');
    if(p.action==='taskDraft'||!d.queueEnabled||(taskKey&&!d.tasks?.some((t:Task)=>t.taskKey===taskKey&&t.status==='MISSING')))clearTask();
    setAccountId(old=>d.accounts.some((a:Account)=>a.id===old&&a.status==='DRAFT')?old:d.accounts.find((a:Account)=>a.status==='DRAFT')?.id??'');
+   if(p.action==='publicListing'){setPublicForm(null);setMessage('บันทึกรายการกลางแล้ว — ลิงก์ยังไม่เปิดใช้งาน');}
    if(p.action==='draftAccount')setAccountRef('');
    if(p.action==='draftLink'){setProviderUrl('');setConfirmed(false);}
    if(p.action==='recordObservation'){setRecord(blank);setSourceConfirmed(false);}
+   if(p.action==='centralCategoryCreate'){setCentralName('');setCentralParent('');}
    if(p.action==='comparisonGroupCreate'){setGroupName('');setBasis('');setVariantId('');setGroupId(String(p.requestId));}
    if(p.action==='comparisonMemberDraft'||p.action==='comparisonMemberEdit'){setEditMember(null);setBrand('');setSpec('');setEvidenceId('');setMemberOffer('');}
    if(p.action==='taskDraft')setMessage('บันทึกลิงก์ฉบับร่างแล้ว — รอตรวจสอบก่อนใช้จริง');
@@ -69,6 +77,32 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  <Button className="admin-secondary" disabled={busy||!!pending} onClick={()=>void call({action:'list'})}>โหลดข้อมูล Affiliate ใหม่</Button>
  {message&&<p role="status">{message}</p>}{pending&&<Button disabled={busy} onClick={()=>void call(pending)}>ลองคำขอเดิม</Button>}
  {data&&<>
+ <section aria-label="งาน Affiliate เร่งด่วน" className="space-y-3 rounded-xl border border-border bg-accent p-3">
+ <h3 className="text-lg font-bold">รอสร้าง Affiliate Link</h3>
+ <p aria-live="polite" className="font-semibold">{data.publicQueueAvailable===true&&Number.isSafeInteger(data.publicMissingCount)?'รายการสาธารณะรอจัดทำ '+data.publicMissingCount+' รายการ':data.publicQueueAvailable===false?'ยังไม่มีบัญชีฉบับร่างสำหรับจัดการ':'ยังไม่พร้อมแสดงคิวสาธารณะ'}</p>
+ <p aria-live="polite" className="font-semibold">รายการที่ส่งโดยสมัครใจรอจัดทำ: {Number.isSafeInteger(data.submittedMissingCount)?data.submittedMissingCount:'ยังไม่พร้อม'}</p>
+ <p className="text-xs">รับเฉพาะรายการสาธารณะที่ผู้ส่งยินยอม ไม่แสดงผู้ส่งหรือข้อมูลส่วนตัว ต้องตรวจสอบตัวเลือกและสิทธิ์ร้านค้าก่อนจัดทำลิงก์</p>
+ {(data.submittedTasks??[]).map(t=><article key={'submitted:'+t.sellerId+':'+t.itemId} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
+ <p className="font-semibold">ร้าน {t.sellerId} · สินค้า {t.itemId}</p><p>{t.status==='MISSING'?'รอจัดทำ Affiliate Link':'มีฉบับร่างรอตรวจสอบ (ไม่ยืนยันตัวเลือกของผู้ส่ง)'}</p>
+ <a href={t.listingUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิดรายการสาธารณะ</a>
+ {t.status==='MISSING'&&<Button type="button" className="admin-secondary" disabled={blocked||!!publicForm||data.publicQueueAvailable!==true} onClick={()=>setPublicForm({...emptyPublic,accountId:data.accounts.find(x=>x.status==='DRAFT'&&x.channelAuthorizationStatus==='UNVERIFIED')?.id??'',sellerId:t.sellerId,itemId:t.itemId})}>ตรวจสอบและจัดทำลิงก์</Button>}
+ {t.status==='MISSING'&&data.publicQueueAvailable!==true&&<p className="text-xs">ตั้งค่าบัญชีฉบับร่างก่อนจัดทำลิงก์</p>}
+ </article>)}
+ <p className="text-xs">งานจากหน้าร้านสาธารณะที่เจ้าของตรวจสอบเอง ไม่ใช่รายการส่วนตัวของสมาชิก</p>
+ {data.publicQueueAvailable===true&&<Button type="button" disabled={blocked||!!publicForm} onClick={()=>setPublicForm({...emptyPublic,accountId:data.accounts.find(x=>x.status==='DRAFT'&&x.channelAuthorizationStatus==='UNVERIFIED')?.id??''})}>เพิ่มรายการสาธารณะ</Button>}
+ {(data.publicTasks??[]).map(t=><article key={t.accountId+':'+t.offerId} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
+ <p className="font-semibold break-words">{t.title} · {t.sellerName}</p><p>ตัวเลือก {t.variantId} · {t.status==='MISSING'?'รอสร้างลิงก์':t.status==='UNDER_REVIEW'?'รอตรวจสอบ':'ต้องตรวจหลักฐาน'}</p>
+ <a href={t.listingUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิดหน้าร้านสาธารณะ</a>
+ {t.status==='MISSING'&&<Button type="button" className="admin-secondary" disabled={blocked||!!publicForm} onClick={()=>setPublicForm({accountId:t.accountId,sellerId:t.sellerId,itemId:t.itemId,variantId:t.variantId,publicTitle:t.title,sellerName:t.sellerName,providerUrl:'',confirmed:false})}>จัดทำลิงก์รายการนี้</Button>}
+ </article>)}
+ {publicForm&&<form aria-label="จัดทำรายการสาธารณะ" className="space-y-2 rounded-lg bg-surface p-3" onSubmit={e=>{e.preventDefault();if(!blocked&&publicForm.confirmed)void call({action:'publicListing',requestId:crypto.randomUUID(),...publicForm});}}>
+ <label className="block text-sm">บัญชีสำหรับรายการสาธารณะ<select required className="admin-input" disabled={blocked} value={publicForm.accountId} onChange={e=>setPublicForm({...publicForm,accountId:e.target.value,confirmed:false})}>{data.accounts.filter(x=>x.status==='DRAFT'&&x.channelAuthorizationStatus==='UNVERIFIED').map(x=><option key={x.id} value={x.id}>{x.externalAccountRef}</option>)}</select></label>
+ {([['sellerId','รหัสร้านค้า'],['itemId','รหัสสินค้า'],['variantId','รหัสตัวเลือก (SINGLE_VERIFIED หากยืนยันว่ามีตัวเลือกเดียว)'],['publicTitle','ชื่อสินค้าสาธารณะ'],['sellerName','ชื่อร้านค้าสาธารณะ'],['providerUrl','Affiliate Link ที่สร้างแล้ว (ไม่บังคับ)']] as const).map(([key,label])=><label key={key} className="block text-sm">{label}<input required={key!=='providerUrl'} className="admin-input" maxLength={key==='providerUrl'?250:key==='publicTitle'||key==='sellerName'?160:30} disabled={blocked} value={publicForm[key]} onChange={e=>setPublicForm({...publicForm,[key]:e.target.value.trimStart(),confirmed:false})}/></label>)}
+ <a href="https://affiliate.shopee.co.th/" target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิด Shopee Affiliate เพื่อสร้างลิงก์</a>
+ <label className="flex gap-2 text-sm"><input type="checkbox" checked={publicForm.confirmed} disabled={blocked} onChange={e=>setPublicForm({...publicForm,confirmed:e.target.checked})}/>ตรวจสอบหน้าร้านสาธารณะ ร้าน สินค้า ตัวเลือก และบัญชีแล้ว ไม่ใช่ข้อมูลส่วนตัวของสมาชิก</label>
+ <div className="flex flex-wrap gap-2"><Button disabled={blocked||!publicForm.confirmed}>บันทึกรายการ / ลิงก์ฉบับร่าง</Button><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>setPublicForm(null)}>ยกเลิก</Button></div>
+ </form>}
+ </section>
  <nav aria-label="งาน Commerce" className="flex flex-wrap gap-2">{([['links','ลิงก์ฉบับร่าง'],['tasks','ความต้องการสินค้า'],['compare','สินค้าเปรียบเทียบ']] as const).map(([key,label])=><Button key={key} type="button" className={section===key?'admin-nav-active':'admin-secondary'} aria-pressed={section===key} disabled={busy||!!pending} onClick={()=>{if(section!==key&&canLeave())setSection(key);}}>{label}</Button>)}</nav>
  {section==='tasks'&&data.queueEnabled===true&&data.demandOpportunities&&<section aria-label="โอกาสจากความต้องการสินค้า" className="space-y-2 rounded-xl border border-border p-3">
  <h3 className="font-semibold">สินค้าที่สมาชิกต้องการ</h3><p className="text-sm">จัดลำดับตามช่วงจำนวนสมาชิกที่บันทึก เมื่อมีสมาชิกอย่างน้อย 5 คน ไม่ใช่ยอดสั่งซื้อหรือรายได้ สถานะทางเลือกกลางไม่ใช่การยืนยันความเหมาะสมกับรถของสมาชิกแต่ละคน</p>
@@ -77,12 +111,18 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  </section>}
  {section==='compare'&&data.comparisonGroups&&<section aria-label="จัดกลุ่มสินค้าเปรียบเทียบ" className="space-y-3 rounded-xl border border-border p-3">
  <h3 className="font-semibold">จัดกลุ่มสินค้าเปรียบเทียบ</h3><p className="text-sm">กลุ่มสินค้าจากหลักฐานรายการจำหน่ายจริง หากเป็นอะไหล่หรือของเหลวสำหรับรถให้เลือกรุ่นที่ตรวจสอบแล้ว การรับรองกลุ่มไม่ใช่การเปิด Affiliate Link</p>
+ {data.centralCategories&&<details className="rounded-lg border border-border p-2"><summary className="cursor-pointer font-semibold">หมวดหมู่สินค้ากลาง (แยกจากหมวดส่วนตัว)</summary>
+ <form className="space-y-2" onSubmit={e=>{e.preventDefault();void call({action:'centralCategoryCreate',requestId:crypto.randomUUID(),name:centralName.trim(),parentId:centralParent||null});}}>
+ <label className="block text-sm">ชื่อหมวดกลาง<input required className="admin-input" maxLength={80} value={centralName} disabled={blocked} onChange={e=>setCentralName(e.target.value)}/></label>
+ <label className="block text-sm">หมวดหลัก<select className="admin-input" value={centralParent} disabled={blocked} onChange={e=>setCentralParent(e.target.value)}><option value="">สร้างหมวดหลัก</option>{data.centralCategories.filter(c=>!c.parentId).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+ <Button disabled={blocked||!centralName.trim()}>สร้างหมวดกลาง</Button></form></details>}
  <form className="space-y-2" onSubmit={e=>{e.preventDefault();void call({action:'comparisonGroupCreate',requestId:crypto.randomUUID(),name:groupName.trim(),basis:basis.trim(),variantId:variantId||null});}}>
  <label className="block text-sm">ชื่อกลุ่ม<input required maxLength={120} className="admin-input" value={groupName} disabled={blocked} onChange={e=>setGroupName(e.target.value)}/></label>
  <label className="block text-sm">เกณฑ์เปรียบเทียบ<input required maxLength={500} className="admin-input" value={basis} disabled={blocked} onChange={e=>setBasis(e.target.value)}/></label>
  <label className="block text-sm">รุ่นรถสำหรับกลุ่ม<select className="admin-input" value={variantId} disabled={blocked} onChange={e=>setVariantId(e.target.value)}><option value="">สินค้าทั่วไป (ไม่อ้างความเข้ากันได้กับรถ)</option>{data.comparisonVariants?.map(v=><option key={v.id} value={v.id}>{v.title}</option>)}</select></label>
  <Button disabled={blocked||!groupName.trim()||!basis.trim()}>สร้างกลุ่มเปรียบเทียบ</Button></form>
  <label className="block text-sm">กลุ่มที่จัดการ<select className="admin-input" value={groupId} disabled={blocked} onChange={e=>{setGroupId(e.target.value);setEditMember(null);setMemberOffer('');setEvidenceId('');setBrand('');setSpec('');}}><option value="">เลือกกลุ่ม</option>{data.comparisonGroups.map(g=><option key={g.id} value={g.id}>{g.name}{g.active?'':' (ปิด)'}</option>)}</select></label>
+ {data.centralCategories&&data.comparisonGroups.some(g=>g.id===groupId&&g.active)&&<label className="block text-sm">หมวดกลางของกลุ่ม<select className="admin-input" disabled={blocked} value={data.comparisonGroups.find(g=>g.id===groupId)?.centralCategoryId??''} onChange={e=>void call({action:'centralGroupCategory',requestId:crypto.randomUUID(),groupId,categoryId:e.target.value||null,expectedCategoryId:data.comparisonGroups?.find(g=>g.id===groupId)?.centralCategoryId??null})}><option value="">ยังไม่จัดหมวดกลาง</option>{data.centralCategories.map(c=><option key={c.id} value={c.id}>{c.parentId?data.centralCategories?.find(x=>x.id===c.parentId)?.name+' / ':''}{c.name}</option>)}</select></label>}
  {data.comparisonGroups.some(g=>g.id===groupId&&g.active)&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();void call({action:editMember?'comparisonMemberEdit':'comparisonMemberDraft',requestId:crypto.randomUUID(),groupId,offerId:memberOffer,evidenceId,brand:brand.trim(),specification:spec.trim(),...(editMember?{memberId:editMember.id,expectedDigest:editMember.digest}:{})});}}>
  <label className="block text-sm">สินค้าในกลุ่ม<select required className="admin-input" value={memberOffer} disabled={blocked||!!editMember} onChange={e=>{setMemberOffer(e.target.value);setEvidenceId('');}}><option value="">เลือกรายการที่มีหลักฐาน</option>{data.offers.filter(o=>data.comparisonEvidence?.some(x=>x.offerId===o.id)).map(o=><option key={o.id} value={o.id}>{o.title} · {o.seller} · {o.variant}</option>)}</select></label>
  <label className="block text-sm">หลักฐานที่ตรวจสอบแล้ว<select required className="admin-input" value={evidenceId} disabled={blocked} onChange={e=>setEvidenceId(e.target.value)}><option value="">เลือกหลักฐาน</option>{data.comparisonEvidence?.filter(x=>x.offerId===memberOffer).map(x=><option key={x.evidenceId} value={x.evidenceId}>{x.reference}</option>)}</select></label>

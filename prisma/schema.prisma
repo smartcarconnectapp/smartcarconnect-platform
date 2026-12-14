@@ -192,6 +192,7 @@ model AppUser {
   userPreferenceViaUser UserPreference? @relation("UserPreference_userId")
   savedProducts SavedProduct[]
   savedProductCategories SavedProductCategory[]
+  commercePushSubscriptions CommerceOwnerPushSubscription[]
   consentViaUser Consent[] @relation("Consent_userId")
   garageViaCreatedBy Garage[] @relation("Garage_createdById")
   garageMembershipViaUser GarageMembership[] @relation("GarageMembership_userId")
@@ -257,6 +258,7 @@ model Consent {
   user AppUser @relation("Consent_userId", fields: [userId], references: [id], onDelete: Restrict)
   @@index([userId, purpose, grantedAt])
   insuranceReferralViaConsent InsuranceReferral[] @relation("InsuranceReferral_consentId")
+  commerceListingSubmission CommerceListingSubmission?
   @@unique([id, userId], map: "consent_id_user_key")
   @@schema("scc")
 }
@@ -2986,6 +2988,7 @@ model SavedProductEvent {
   savedProductId String @db.Uuid
   kind String
   occurredAt DateTime @default(now()) @db.Timestamptz(3)
+  privatePurchasePriceThb Decimal? @db.Decimal(12,2)
   savedProduct SavedProduct @relation(fields: [savedProductId], references: [id], onDelete: Cascade)
   @@index([savedProductId, kind, occurredAt])
   @@schema("scc")
@@ -3093,6 +3096,9 @@ model CommerceComparisonGroup {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   vehicleVariant VehicleVariant? @relation(fields: [vehicleVariantId], references: [id], onDelete: Restrict)
   members CommerceComparableOffer[]
+  centralCategoryId String? @db.Uuid
+  centralCategory CommerceCentralCategory? @relation(fields: [centralCategoryId], references: [id], onDelete: Restrict)
+  @@index([centralCategoryId])
   @@schema("scc")
 }
 
@@ -3144,5 +3150,67 @@ model FleetVehicleUse {
   @@index([garageId, vehicleId, periodId], map: "FleetVehicleUse_garage_vehicle_period_idx")
   @@index([ownerUserId, vehicleId], map: "FleetVehicleUse_owner_vehicle_idx")
   assignments FleetDriverAssignment[]
+  @@schema("scc")
+}
+
+// Explicit public listing suggestion, independent of private saved products.
+model CommerceListingSubmission {
+  id String @id @db.Uuid
+  sellerId String
+  itemId String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  consent Consent @relation(fields: [id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  @@index([sellerId, itemId, expiresAt])
+  @@index([expiresAt])
+  @@schema("scc")
+}
+
+
+// Owner-selected browser devices; provider session is a revocation fence.
+model CommerceOwnerPushSubscription {
+  id String @id @default(uuid()) @db.Uuid
+  ownerId String @db.Uuid
+  sessionId String @db.Uuid
+  endpoint String @unique
+  vapidKey String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  owner AppUser @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  notices CommerceOwnerPushNotice[]
+  @@index([ownerId, expiresAt])
+  @@schema("scc")
+}
+
+model CommerceOwnerPushNotice {
+  id String @id @default(uuid()) @db.Uuid
+  subscriptionId String @db.Uuid
+  sellerId String
+  itemId String
+  status String @default("PENDING")
+  attempts Int @default(0)
+  claimId String? @unique @db.Uuid
+  nextAttemptAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  acceptedAt DateTime? @db.Timestamptz(3)
+  subscription CommerceOwnerPushSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  @@unique([subscriptionId, sellerId, itemId])
+  @@index([status, nextAttemptAt])
+  @@index([expiresAt])
+  @@schema("scc")
+}
+
+model CommerceCentralCategory {
+  id String @id @default(uuid()) @db.Uuid
+  name String
+  normalizedName String
+  parentId String? @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  parent CommerceCentralCategory? @relation("CommerceCategoryHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children CommerceCentralCategory[] @relation("CommerceCategoryHierarchy")
+  groups CommerceComparisonGroup[]
+  @@index([parentId])
   @@schema("scc")
 }

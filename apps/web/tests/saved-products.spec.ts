@@ -233,3 +233,56 @@ test('persistent category contract: empty category, icon, assignment, rename, de
  await page.reload();await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'}).locator('svg.lucide-headphones')).toBeVisible();
 });
+
+
+test('UX08 private discovery uses owner-confirmed purchases, combined current-vehicle filters and no writes',async({page})=>{
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'saved-fixture',providers:['google']}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000101',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+
+ const base={scope:'UNCLASSIFIED',revision:1,category:'ดูแลรถ',purchaseCount:0,lastPurchase:null,clickCount:0};
+ const item=(id:string,title:string,createdAt:string,vehiclePeriodId:string|null,purchaseCount:number,lastPurchase:string|null,clickCount:number,category='ดูแลรถ')=>({...base,id,title,createdAt,vehiclePeriodId,purchaseCount,lastPurchase,clickCount,category,url:'https://shopee.co.th/product/123/'+id});
+ const rows=[
+  item('101','Café click only','2026-12-14T00:00:00Z','period-a',0,null,99),
+  item('102','น้ำมันเครื่อง','2026-12-10T00:00:00Z','period-a',4,'2026-12-11T00:00:00Z',1),
+  item('103','กรองน้ำมัน','2026-12-12T00:00:00Z','period-b',1,'2026-12-13T00:00:00Z',2),
+  item('104','ไฟฉาย','2026-12-13T00:00:00Z',null,0,null,3,'ของใช้')
+ ];
+ let vehicles=[{periodId:'period-a',title:'รถ A'},{periodId:'period-b',title:'รถ B'}];
+ const calls:any[]=[];
+ await page.route('**/api/saved-products',async r=>{calls.push(r.request().postDataJSON());await r.fulfill({json:{status:'ready',items:rows,ownedVehicles:vehicles,categories:[]}});});
+ await page.goto('/');await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ const panel=page.getByRole('region',{name:'สินค้าที่บันทึก',exact:true});
+ const links=panel.getByRole('link',{name:/^ซื้อซ้ำ /});
+ const names=()=>links.evaluateAll(es=>es.map(e=>e.getAttribute('aria-label')));
+ const order=panel.getByLabel('จัดเรียงสินค้าที่บันทึก');
+ const vehicle=panel.getByLabel('กรองสินค้าตามรถ');
+ const category=panel.getByLabel('หมวดหมู่สินค้า');
+ const query=panel.getByLabel('ค้นหาสินค้าที่บันทึก');
+ await expect(links).toHaveCount(4);
+ expect(await names()).toEqual(['ซื้อซ้ำ Café click only','ซื้อซ้ำ ไฟฉาย','ซื้อซ้ำ กรองน้ำมัน','ซื้อซ้ำ น้ำมันเครื่อง']);
+ const requestsBefore=calls.length;
+ await order.selectOption('frequent');
+ expect(await names()).toEqual(['ซื้อซ้ำ น้ำมันเครื่อง','ซื้อซ้ำ กรองน้ำมัน','ซื้อซ้ำ Café click only','ซื้อซ้ำ ไฟฉาย']);
+ await order.selectOption('lastPurchase');
+ expect(await names()).toEqual(['ซื้อซ้ำ กรองน้ำมัน','ซื้อซ้ำ น้ำมันเครื่อง','ซื้อซ้ำ Café click only','ซื้อซ้ำ ไฟฉาย']);
+ await vehicle.selectOption('vehicle:period-a');await category.selectOption('category:ดูแลรถ');await expect(links).toHaveCount(2);
+ await query.fill('CAFE\u0301');await expect(links).toHaveCount(1);await expect(links.first()).toHaveAttribute('aria-label','ซื้อซ้ำ Café click only');
+ await category.selectOption('category:ของใช้');await expect(links).toHaveCount(0);await expect(panel.getByText('ไม่พบสินค้าที่ตรงกับตัวกรอง',{exact:true})).toBeVisible();
+ await panel.getByRole('button',{name:'ล้างตัวกรองและการจัดเรียง'}).click();await expect(links).toHaveCount(4);await expect(order).toHaveValue('recent');
+ expect(calls).toHaveLength(requestsBefore);expect(calls.every(c=>c.action==='list')).toBe(true);
+ await vehicle.selectOption('vehicle:period-b');await expect(links).toHaveCount(1);
+ vehicles=vehicles.filter(v=>v.periodId!=='period-b');rows[2].vehiclePeriodId=null;
+ await panel.getByRole('button',{name:'จัดการข้อมูล'}).click();await panel.getByRole('button',{name:'โหลดใหม่'}).click();
+ await expect(panel.getByText('รถที่เลือกไม่อยู่ในรายการที่มีสิทธิ์ปัจจุบัน กรุณาเลือกใหม่')).toBeVisible();await expect(links).toHaveCount(0);
+ await panel.getByRole('button',{name:'ล้างตัวกรองและการจัดเรียง'}).click();await expect(links).toHaveCount(4);
+ expect(calls.every(c=>c.action==='list')).toBe(true);
+ await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});

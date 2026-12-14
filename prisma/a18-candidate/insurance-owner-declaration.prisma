@@ -1,0 +1,27 @@
+// A18 schema fragment — NOT the active Prisma schema. Integrate only after coordinated predecessors.
+// Add reverse relations to AppUser, Vehicle, VehicleOwnershipPeriod, VehicleDocumentExpiry
+// when composing the canonical schema. Native SQL adds insurance-only/choice/revision checks,
+// RLS and restricted function access. No new commercial lead, consent or revenue table.
+model InsuranceOfficeDeclaration {
+  id String @id @default(uuid()) @db.Uuid
+  actorId String @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  type VehicleComplianceType
+  expiryId String? @db.Uuid
+  choice String
+  contextDigest String @db.Char(64)
+  revision Int @default(1)
+  lastRequestId String @unique @db.Uuid
+  lastRequestDigest String @db.Char(64)
+  confirmedAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  actor AppUser @relation("InsuranceOfficeDeclaration_actor", fields: [actorId], references: [id], onDelete: Restrict)
+  vehicle Vehicle @relation("InsuranceOfficeDeclaration_vehicle", fields: [vehicleId], references: [id], onDelete: Restrict)
+  period VehicleOwnershipPeriod @relation("InsuranceOfficeDeclaration_period", fields: [periodId, vehicleId], references: [id, vehicleId], onDelete: Restrict, onUpdate: Restrict)
+  expiry VehicleDocumentExpiry? @relation("InsuranceOfficeDeclaration_expiry", fields: [expiryId, vehicleId, periodId, type], references: [id, vehicleId, periodId, type], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([actorId, vehicleId, periodId, type], map: "insurance_office_declaration_scope_key")
+  @@index([vehicleId, periodId, type])
+  @@schema("scc")
+}

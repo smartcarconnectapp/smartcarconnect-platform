@@ -26,7 +26,7 @@ function memberOverview(r:unknown):MemberOverviewResult{
 }
 export type BackofficeResult={status:'ready';role:'OWNER'|'ADMIN'|'STAFF';members:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export type AffiliateResult={status:'ready';accounts:unknown[];offers:unknown[];links:unknown[];observations:unknown[];activationEnabled:false;payoutEnabled:false;queueEnabled?:boolean;missingCount?:number;tasks?:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
-export type SavedResult={status:'ready';items:unknown[];reorder?:{originalUrl:string;effectiveUrl:string;source:'ORIGINAL'|'AFFILIATE';disclosure:string|null}}|{status:'invalid'|'denied'|'conflict'|'limit'|'unavailable'};
+export type SavedResult={status:'ready';items:unknown[];autoListingNoticeIds?:string[];autoIntakeDeferred?:boolean;reorder?:{originalUrl:string;effectiveUrl:string;source:'ORIGINAL'|'AFFILIATE';disclosure:string|null}}|{status:'invalid'|'denied'|'conflict'|'limit'|'unavailable'};
 export type CuratedResult={status:'ready';items:unknown[];categories:unknown[];truncated:boolean}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export type ProductMatchResult={status:'ready';vehicleId:string;periodId:string;category:string;variantKnown:boolean;matches:unknown[];requirements:unknown[];truncated:boolean}|{status:'invalid'|'denied'|'unavailable'};
 export type MaintenanceResult={status:'ready';vehicleId:string;periodId:string;items:unknown[];documents:unknown[];warranties:unknown[];eligible:unknown[];asOf:string;variantKnown:boolean}|{status:'invalid'|'denied'|'unavailable'};

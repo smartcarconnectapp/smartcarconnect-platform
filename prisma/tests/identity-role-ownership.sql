@@ -174,3 +174,8 @@ ALTER TABLE scc."CommerceOwnerPushSubscription" OWNER TO scc_migration_login;
 ALTER TABLE scc."CommerceOwnerPushNotice" OWNER TO scc_migration_login;
 
 ALTER TABLE scc."CommerceCentralCategory" OWNER TO scc_migration_login;
+
+-- M30A helpers are installed by native Prisma replay and exercised under actual DEV-equivalent owner.
+ALTER FUNCTION scc.pa02_auto_intake_active(uuid,timestamptz) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.pa02_listing_permission(uuid,text,timestamptz,timestamptz) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.pa02_auto_capture(uuid,text,timestamptz,boolean) OWNER TO scc_migration_login;

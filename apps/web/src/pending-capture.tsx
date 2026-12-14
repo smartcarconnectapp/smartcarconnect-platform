@@ -14,7 +14,7 @@ const label=(f:Fact)=>coreLabel(f)+(f.payments?.length?' · ยอดที่�
 const workOptions=[['odometer','เลขไมล์'],['energy','เติมน้ำมัน / ชาร์จไฟ'],['expense','ค่าใช้จ่าย'],['service','ซ่อมบำรุง'],['tax','ภาษี / พ.ร.บ. / ตรวจสภาพ'],['insurance','ประกันภัย']] as const;
 const workLabel=(work:CaptureWork)=>workOptions.find(([k])=>k===work)?.[1]??'';
 function fits(f:Fact,w:CaptureWork){if(w==='odometer')return f.kind==='odometer';if(w==='energy')return f.kind==='expense'&&['FUEL','CHARGING'].includes(f.type??'');if(w==='expense')return f.kind==='expense'&&!['FUEL','CHARGING'].includes(f.type??'');if(w==='service')return f.kind==='service';return f.kind==='compliance'&&(w==='insurance'?f.value==='VOLUNTARY_INSURANCE':f.value!=='VOLUNTARY_INSURANCE');}
-export function PendingCapturePanel({access,vehicleId,onReviewChange,renderEntry,fleetMode,fleetUseId,ownerReviewUseId,activity}:{access:GarageAccess;vehicleId:string;onReviewChange:(open:boolean)=>void;renderEntry:(work:CaptureWork,onSaved:(kind:CaptureTargetKind,id:string)=>void)=>ReactNode;fleetMode?:'driver'|'reviewer';fleetUseId?:string;ownerReviewUseId?:string;activity?:CaptureWork|null}){
+export function PendingCapturePanel({access,vehicleId,onReviewChange,renderEntry,fleetMode,fleetUseId,ownerReviewUseId,activity,showEmptyInbox=false}:{access:GarageAccess;vehicleId:string;onReviewChange:(open:boolean)=>void;renderEntry:(work:CaptureWork,onSaved:(kind:CaptureTargetKind,id:string)=>void)=>ReactNode;fleetMode?:'driver'|'reviewer';fleetUseId?:string;ownerReviewUseId?:string;activity?:CaptureWork|null;showEmptyInbox?:boolean}){
  const {canLeave}=useContext(NavigationContext);const driver=fleetMode==='driver',reviewer=fleetMode==='reviewer';
  const allowedActivity=(work:CaptureWork)=>workOptions.some(([k])=>k===work)&&(!fleetMode||!['tax','insurance'].includes(work));
  const canCapture=!reviewer&&(activity===undefined||(activity!==null&&allowedActivity(activity)));
@@ -64,7 +64,7 @@ export function PendingCapturePanel({access,vehicleId,onReviewChange,renderEntry
  const available=entryWork?targets.filter(f=>fits(f,entryWork)): [];
  const fact=saved?available.find(f=>f.kind===saved.kind&&f.id===saved.id):available.find(f=>f.kind+':'+f.id===chosen);
  const pending=items.filter(x=>!['REMOVED','CONFIRMED_CLEARED'].includes(x.state));
- if(activity===null&&!reviewer&&ready&&!pending.length&&!open&&!busy&&!unsent&&!message&&!selected)return null;
+ if(activity===null&&!showEmptyInbox&&!reviewer&&ready&&!pending.length&&!open&&!busy&&!unsent&&!message&&!selected)return null;
  return <section aria-label="ถ่ายภาพไว้ก่อน" className="rounded-2xl border border-border bg-surface p-3 space-y-2">
  {canCapture&&<div className="flex flex-wrap gap-2"><Button type="button" disabled={!ready||busy||unsent||!!selected} onClick={()=>{if(canLeave())camera.current?.click();}}><Camera size={16}/> {activity?`ถ่ายภาพ · ${workLabel(activity)}`:'ถ่ายภาพไว้ก่อน'}</Button><Button type="button" disabled={!ready||busy||unsent||!!selected} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(canLeave())gallery.current?.click();}}><ImageIcon size={16}/> เลือกภาพ</Button></div>}
  <input ref={camera} type="file" accept="image/jpeg,image/png" capture="environment" className="hidden" aria-label="ถ่ายภาพไว้ก่อนจากกล้อง" onChange={capture}/><input ref={gallery} type="file" accept="image/jpeg,image/png" className="hidden" aria-label="เลือกภาพไว้ก่อน" onChange={capture}/>

@@ -6,7 +6,7 @@ import {FleetWorkspace} from './fleet-workspace';
 import {LifecycleHistory} from './lifecycle-history';
 import {VehicleTransferPanel,ReceivedVehicleHistory} from './vehicle-transfer';
 import {useContext,useEffect,useRef,useState} from 'react';
-import {CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck,Ellipsis} from 'lucide-react';
+import {CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck} from 'lucide-react';
 import {NavigationContext,useNavigationGuard,readWorkLocation,rememberWorkLocation,clearWorkLocation} from './navigation';
 import {Button} from './components/ui/button';
 import {UsagePanel} from './usage';
@@ -28,18 +28,19 @@ type Work=typeof workMenu[number]['id'];
 type MorePage='menu'|'history'|'transfer'|'fleet'|'partner'|'intake'|'archive';
 const knownFuel=(v:Vehicle)=>{const engine=v.engine??'';return /(?:ดีเซล|\bdiesel\b)/i.test(engine)?'ดีเซล':/(?:เบนซิน|\bgasoline\b|\bpetrol\b)/i.test(engine)?'เบนซิน':null;};
 const carTitle=(v:Vehicle)=>[v.catalogMake??v.make,v.catalogModel??v.model].filter(Boolean).join(' ')||v.nickname||'รถของฉัน';
-export function GaragePanel({access}:{access:GarageAccess}){
- const [captureReview,setCaptureReview]=useState(false),[morePage,setMorePage]=useState<MorePage|null>(null);
+export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{access:GarageAccess;moreMode?:boolean;onExitMore?:()=>void;onOpenProfile?:()=>void}){
+ const [captureReview,setCaptureReview]=useState(false),[morePage,setMorePage]=useState<MorePage|null>(moreMode?'menu':null);
  const [expenseRevision,setExpenseRevision]=useState(0),[serviceRevision,setServiceRevision]=useState(0),[usageRevision,setUsageRevision]=useState(0);
- const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[form,setForm]=useState<{id:string;editing:boolean;details:Details}|null>(null),[retry,setRetry]=useState(0),[privateForm,setPrivateForm]=useState<{id:string;registration:string;vin:string}|null>(null);
+ const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[blocking,setBlocking]=useState(false),[form,setForm]=useState<{id:string;editing:boolean;details:Details}|null>(null),[retry,setRetry]=useState(0),[privateForm,setPrivateForm]=useState<{id:string;registration:string;vin:string}|null>(null);
  const [chosen,setChosen]=useState<string|null>(null),[work,setWork]=useState<Work|null>(null);
  const {canLeave}=useContext(NavigationContext);
- useNavigationGuard(busy||!!form||!!privateForm);
+ // A cancellable list read cannot lose an unsaved record. Keep all writes and private operations guarded.
+ useNavigationGuard(blocking||!!form||!!privateForm);
  const scrollTop=()=>window.scrollTo(0,0);
- function openMore(page:MorePage|null){if(canLeave()){setMorePage(page);scrollTop();}}
+ function openMore(page:MorePage|null){if(canLeave()){if(page===null&&onExitMore){onExitMore();return;}setMorePage(page);scrollTop();}}
  const current=useRef(0),request=useRef<AbortController|null>(null),pending=useRef(false);
  async function call(action:string,id?:string,details?:unknown){
-  const seq=++current.current;request.current?.abort();const ctrl=new AbortController();request.current=ctrl;setBusy(true);setMessage('');pending.current=true;
+  const seq=++current.current;request.current?.abort();const ctrl=new AbortController();request.current=ctrl;setBusy(true);setBlocking(action!=='list');setMessage('');pending.current=true;
   try{
    const r=await fetch(action==='list'?'/api/garage':'/api/garage/vehicles/'+action,{method:action==='list'?'GET':'POST',headers:{Authorization:'Bearer '+access.token,...(action==='list'?{}:{'Content-Type':'application/json'})},body:action==='list'?undefined:JSON.stringify({vehicleId:id,details:details??null}),cache:'no-store',signal:ctrl.signal});
    if(seq!==current.current)return false;
@@ -47,14 +48,14 @@ export function GaragePanel({access}:{access:GarageAccess}){
    const data=await r.json() as Snapshot;if(seq!==current.current)return false;
    if(data.status!=='ready'||!Array.isArray(data.vehicles))throw Error('ข้อมูลโรงรถไม่พร้อม');
    if(action==='list'){
-    const remembered=readWorkLocation(access.accountId);
+    const remembered=moreMode?null:readWorkLocation(access.accountId);
     const match=remembered&&data.vehicles.find(v=>v.id===remembered.vehicleId&&v.periodId===remembered.periodId&&v.id===data.selectedVehicleId&&v.status==='ACTIVE');
     if(match&&remembered&&(remembered.work===null||workMenu.some(w=>w.id===remembered.work))){setChosen(match.id);setWork(remembered.work as Work|null);}
     else{clearWorkLocation();setChosen(null);setWork(null);}
    }
    setSnapshot(data);return true;
   }catch(e){if(seq===current.current)setMessage(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่สามารถตรวจสอบผล กรุณาลองใหม่');return false;}
-  finally{if(seq===current.current){pending.current=false;setBusy(false);}}
+  finally{if(seq===current.current){pending.current=false;setBusy(false);setBlocking(false);}}
  }
  useEffect(()=>{setSnapshot(null);setPrivateForm(null);void call('list');return()=>{++current.current;request.current?.abort();pending.current=false;};},[access.token,retry]);
  const create=()=>setForm({id:crypto.randomUUID(),editing:false,details:{...empty}});
@@ -67,7 +68,7 @@ export function GaragePanel({access}:{access:GarageAccess}){
  }
  async function privateCall(action:'read'|'write',id:string,details?:{registration:string;vin:string}){
   if(pending.current||!navigator.onLine)return;
-  const seq=++current.current;request.current?.abort();const ctrl=new AbortController();request.current=ctrl;pending.current=true;setBusy(true);setMessage('');
+  const seq=++current.current;request.current?.abort();const ctrl=new AbortController();request.current=ctrl;pending.current=true;setBusy(true);setBlocking(true);setMessage('');
   try{
    const r=await fetch('/api/garage/identifiers/'+action,{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId:id,details:details??null}),cache:'no-store',signal:ctrl.signal});
    if(seq!==current.current)return;
@@ -77,7 +78,7 @@ export function GaragePanel({access}:{access:GarageAccess}){
    if(action==='read')setPrivateForm({id,registration:j.registration??'',vin:j.vin??''});
    else{setPrivateForm(null);setMessage('บันทึกข้อมูลส่วนตัวแล้ว');}
   }catch(e){if(seq===current.current)setMessage(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่สามารถตรวจสอบผล กรุณาลองใหม่');}
-  finally{if(seq===current.current){pending.current=false;setBusy(false);}}
+  finally{if(seq===current.current){pending.current=false;setBusy(false);setBlocking(false);}}
  }
  const selected=snapshot?.vehicles.find(v=>v.id===chosen&&v.id===snapshot.selectedVehicleId&&v.status==='ACTIVE');
  function remember(v:Vehicle,w:Work|null){rememberWorkLocation({accountId:access.accountId,vehicleId:v.id,periodId:v.periodId,work:w});}
@@ -119,12 +120,12 @@ export function GaragePanel({access}:{access:GarageAccess}){
       {personal.map(v=>renderOwnedCard(v.id))}
      </div>;
     }}
-    renderOwnedCard={renderOwnedCard} onAddVehicle={create}
-    renderMore={()=> <section aria-label="เครื่องมืออื่น ๆ" className="border-t border-border pt-4"><button type="button" onClick={()=>openMore('menu')} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-action-ink focus-visible:outline-2 focus-visible:outline-offset-2"><Ellipsis size={22} className="shrink-0"/><span className="min-w-0 flex-1 font-semibold">เพิ่มเติม</span><ChevronRight size={18} className="shrink-0"/></button></section>}/>
+    renderOwnedCard={renderOwnedCard} onAddVehicle={create}/>
   </>}
   {snapshot&&!selected&&!form&&!privateForm&&morePage!==null&&<section aria-label="เมนูเพิ่มเติม" className="space-y-4">
    <div className="flex items-center gap-3"><button type="button" aria-label={morePage==='menu'?'กลับรายการรถ':'กลับเมนูเพิ่มเติม'} onClick={()=>openMore(morePage==='menu'?null:'menu')} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-action-ink"><ArrowLeft size={22}/></button><h1 className="min-w-0 text-xl font-bold">เพิ่มเติม</h1></div>
    {morePage==='menu'&&<div className="space-y-5">
+    {onOpenProfile&&<section aria-label="บัญชีและการตั้งค่า" className="space-y-2"><h2 className="px-1 text-sm font-semibold text-muted-foreground">บัญชีและการตั้งค่า</h2><div className="rounded-2xl border border-border bg-surface"><button type="button" onClick={()=>{if(canLeave())onOpenProfile();}} className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-action-ink focus-visible:outline-2 focus-visible:outline-offset-2"><span className="min-w-0 flex-1">โปรไฟล์และบัญชีของฉัน</span><ChevronRight size={17} className="shrink-0"/></button></div></section>}
     {([{title:'การจัดการรถ',items:[{id:'history',label:'ประวัติการครอบครอง'},{id:'transfer',label:'ส่งต่อรถ / รับรถ'},...(snapshot.vehicles.some(v=>v.status==='ARCHIVED')?[{id:'archive',label:'รถที่เก็บเข้าคลัง'}]:[])]},{title:'บริษัทและสถานบริการ',items:[{id:'fleet',label:'รถบริษัทและพนักงานขับรถ'},{id:'partner',label:'สถานบริการและผู้ดูแลรถ'},{id:'intake',label:'รับข้อมูลรถจากสถานบริการ'}]}] as {title:string;items:{id:MorePage;label:string}[] }[]).map(group=><section key={group.title} aria-label={group.title} className="space-y-2"><h2 className="px-1 text-sm font-semibold text-muted-foreground">{group.title}</h2><div className="divide-y divide-border rounded-2xl border border-border bg-surface">{group.items.map(item=><button key={item.id} type="button" onClick={()=>openMore(item.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-action-ink focus-visible:outline-2 focus-visible:outline-offset-2"><span className="min-w-0 flex-1">{item.label}</span><ChevronRight size={17} className="shrink-0"/></button>)}</div></section>)}
    </div>}
    {morePage==='history'&&<LifecycleHistory key={access.accountId} access={access}/>}

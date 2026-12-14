@@ -16,13 +16,15 @@ test('PA03 owner partner roster and explicitly submitted support lifecycle',asyn
 
  const stamp='2026-12-14T06:00:00Z';
  const row={id:'a3300000-0000-4000-8000-000000000001',category:'ACCOUNT',subject:'Synthetic support request',state:'OPEN',createdAt:stamp,updatedAt:stamp};
- let denied=false;
+ let denied=false,loseClaimResponse=true;
  await page.route('**/api/admin/partner-overview',r=>r.fulfill({status:denied?403:200,json:denied?{error:'support_denied'}:{status:'ready',asOf:stamp,minimumCohort:5,partners:[{kind:'SERVICE_PROVIDER',name:'Synthetic garage',state:'ACTIVE',verification:'VERIFIED',insuranceKind:null},{kind:'FLEET_ORGANIZATION',name:'Synthetic fleet',state:'DRAFT',verification:null,insuranceKind:null}],truncated:false,membersWithOpenSupport:null}}));
  await page.route('**/api/admin/support-cases',r=>{
   const p=r.request().postDataJSON();
+  if(p.action==='receipt')return r.fulfill({json:{status:'ready',recorded:row.state==='IN_PROGRESS'}});
   if(p.action==='list')return r.fulfill({json:{status:'ready',items:[{...row,nextAction:row.state==='OPEN'?'claim':row.state==='IN_PROGRESS'?'resolve':row.state==='RESOLVED'?'close':null}],truncated:false}});
   expect(p.caseId).toBe(row.id);expect(p.expectedState).toBe(row.state);expect(typeof p.requestId).toBe('string');
   row.state=p.action==='claim'?'IN_PROGRESS':p.action==='resolve'?'RESOLVED':'CLOSED';
+  if(p.action==='claim'&&loseClaimResponse){loseClaimResponse=false;return r.abort();}
   return r.fulfill({json:{status:'ready',item:row}});
  });
  await page.goto('/admin');
@@ -39,7 +41,16 @@ test('PA03 owner partner roster and explicitly submitted support lifecycle',asyn
  await open('คำขอช่วยเหลือ');
  const support=page.getByRole('region',{name:'จัดการคำขอช่วยเหลือ'});
  await expect(support.getByText(row.subject)).toBeVisible();
- for(const [action,label] of [['รับเรื่อง','กำลังดำเนินการ'],['แก้ไขแล้ว','แก้ไขแล้ว'],['ปิดเรื่อง','ปิดเรื่อง']]){
+ page.once('dialog',d=>d.accept());await support.getByRole('button',{name:'รับเรื่อง',exact:true}).click();
+ await expect(support.getByText('ยังยืนยันผลไม่ได้ ตรวจสอบหลักฐานคำขอเดิมก่อนส่งซ้ำ')).toBeVisible();
+ const stored=await page.evaluate(()=>sessionStorage.getItem('scc-support-pending-v1:workspace-fixture:owner'));
+ expect(stored).not.toBeNull();expect(stored).not.toContain(row.subject);expect(JSON.parse(stored!).action).toBe('claim');
+ await page.reload();await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();await open('คำขอช่วยเหลือ');
+ await support.getByRole('button',{name:'ตรวจสอบคำขอเดิม'}).click();
+ await expect(support.getByText('ยืนยันจากระบบแล้วว่าคำขอเดิมถูกบันทึก')).toBeVisible();
+ await expect(support.getByText('บัญชีและการเข้าสู่ระบบ · กำลังดำเนินการ')).toBeVisible();
+ expect(await page.evaluate(()=>sessionStorage.getItem('scc-support-pending-v1:workspace-fixture:owner'))).toBeNull();
+ for(const [action,label] of [['แก้ไขแล้ว','แก้ไขแล้ว'],['ปิดเรื่อง','ปิดเรื่อง']]){
   page.once('dialog',d=>d.accept());await support.getByRole('button',{name:action,exact:true}).click();
   await expect(support.getByText(new RegExp('บัญชีและการเข้าสู่ระบบ · '+label))).toBeVisible();
  }

@@ -125,7 +125,7 @@ test('verified session keeps account controls out of home and accessible in prof
  const first=page.getByRole('button',{name:'เลือกรถ Toyota Fortuner',exact:true});
  const second=page.getByRole('button',{name:'เลือกรถ รถคันที่สอง',exact:true});
  const menu=page.getByRole('navigation',{name:'เมนูงานรถ'});
- const go=async(label:string)=>{await menu.getByRole('button',{name:label,exact:true}).click();};
+ const go=async(label:string)=>{if(['ข้อมูลรถ','ประวัติที่ได้รับ','ผู้ที่เชื่อมโยงกับรถ'].includes(label)&&!await menu.locator('details').evaluate(el=>(el as HTMLDetailsElement).open))await menu.getByText('ข้อมูลและการจัดการรถ',{exact:true}).click();await menu.getByRole('button',{name:label==='เลขไมล์'?'เลขไมล์ล่าสุดและประวัติเลขไมล์':label,exact:true}).click();};
  const back=async()=>{await page.getByRole('button',{name:'กลับเมนูรถ'}).click();await expect(menu).toBeVisible();};
  const home=async()=>{await page.getByRole('button',{name:'หน้าหลัก',exact:true}).click();await expect(first).toBeVisible();};
  summaryFixture=true;await home();
@@ -134,7 +134,7 @@ test('verified session keeps account controls out of home and accessible in prof
  summaryFixture=false;
  await expect(menu).toHaveCount(0);
  await expect(page.getByRole('region',{name:'บันทึกการใช้งานรถ'})).toHaveCount(0);
- await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('button')).toHaveCount(11);await expect(menu.getByRole('button',{name:'ผู้ที่เชื่อมโยงกับรถ'})).toBeVisible();
+ await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('region',{name:'บันทึกประจำวัน'}).getByRole('button')).toHaveCount(2);await expect(menu.getByRole('region',{name:'ดูแลและบำรุงรักษา'}).getByRole('button')).toHaveCount(3);await expect(menu.getByRole('region',{name:'เอกสารและความคุ้มครอง'}).getByRole('button')).toHaveCount(2);await expect(menu.locator('details')).not.toHaveAttribute('open','');await expect(menu.getByRole('button',{name:'เลขไมล์ล่าสุดและประวัติเลขไมล์'})).toBeVisible();
 
  const received=page.getByRole('region',{name:'ประวัติที่ได้รับจากเจ้าของเดิม'});
  await page.route('**/api/lifecycle/transfer',async r=>{const p=r.request().postDataJSON();expect(p.action).toBe('received');expect(p.vehicleId).toBe(cars[0].id);await r.fulfill({json:{status:'ready',vehicleId:p.vehicleId,received:[{id:'received-fixture',acceptedAt:'2026-01-01T00:00:00Z',snapshot:{vehicle:{make:'Toyota',model:'Fortuner'},facts:[{id:'odo-fixture',kind:'odometer',when:'2025-12-01T00:00:00Z',km:419000}]}}]}});});

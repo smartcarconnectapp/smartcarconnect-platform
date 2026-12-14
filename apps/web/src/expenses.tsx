@@ -4,7 +4,7 @@ import {Button} from './components/ui/button';
 import {Wallet,Download} from 'lucide-react';
 import type {GarageAccess} from './identity';
 type Total={currency:string;amount:string;count:number};
-type Row={id:string;vehicleId:string;vehicleName:string;occurredAt:string;amount:string;currency:string;kind:string;category:string;categoryName:string;note:string|null};
+type Row={id:string;vehicleId:string;vehicleName:string;occurredAt:string;amount:string;currency:string;kind:string;category:string;categoryName:string;note:string|null;recordedByName?:string|null};
 type Snapshot={status:'ready';vehicleId:string;period:string;scope:'vehicle'|'all';entries:Row[];totals:Total[];byCategory:(Total&{code:string;name:string})[];byVehicle:(Total&{vehicleId:string;vehicleName:string})[];categories:{code:string;name:string}[];count:number;truncated:boolean;cashPerKm:{from:string;to:string;distanceKm:number;cashPerKm:string}|null};
 type Draft={id:string;category:string;amount:string;when:string;note:string};
 const date=(s:string)=>new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',dateStyle:'medium',timeStyle:'short'}).format(new Date(s));
@@ -92,7 +92,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    <div className="rounded-xl border border-border p-3 text-sm"><p className="font-medium">ยอดจ่ายที่บันทึกต่อกิโลเมตร</p>{data.cashPerKm?<><p className="font-bold">{money(data.cashPerKm.cashPerKm)} บาท/กม.</p><p>{date(data.cashPerKm.from)} – {date(data.cashPerKm.to)} · {data.cashPerKm.distanceKm} กม.</p></>:<p className="text-muted-foreground">ยังไม่มีช่วงเลขไมล์จริงที่เพียงพอ</p>}<p className="text-xs text-muted-foreground">ไม่ใช่ต้นทุนการครอบครอง (TCO) ยังไม่มีข้อมูลแยกเงินต้น ดอกเบี้ย และค่าเสื่อมเพียงพอ</p></div>
    <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">ประวัติค่าใช้จ่าย</h3>{!shared&&<Button disabled={busy||data.truncated} onClick={download}><Download size={16}/> CSV</Button>}</div>
    {data.truncated&&<p role="status" className="text-sm">แสดงล่าสุด 2,000 รายการ ยอดสรุปรวมทั้งช่วง เลือกช่วงเดือนเพื่อส่งออกครบถ้วน</p>}
-   {data.entries.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีค่าใช้จ่าย</p>:data.entries.map(e=><div key={e.id} className="rounded-xl border border-border p-3"><div className="flex justify-between gap-2"><span>{e.categoryName}</span><b>{money(e.amount)} {e.currency==='THB'?'บาท':e.currency}</b></div><p className="text-xs text-muted-foreground">{e.vehicleName} · {date(e.occurredAt)}</p>{e.note&&<p className="text-sm break-words">{e.note}</p>}</div>)}
+   {data.entries.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีค่าใช้จ่าย</p>:data.entries.map(e=><div key={e.id} className="rounded-xl border border-border p-3"><div className="flex justify-between gap-2"><span>{e.categoryName}</span><b>{money(e.amount)} {e.currency==='THB'?'บาท':e.currency}</b></div><p className="text-xs text-muted-foreground">{e.vehicleName} · {date(e.occurredAt)}</p>{e.recordedByName&&<p className="text-xs text-muted-foreground">บันทึกโดย {e.recordedByName}</p>}{e.note&&<p className="text-sm break-words">{e.note}</p>}</div>)}
   </>}
  </section>;
 }

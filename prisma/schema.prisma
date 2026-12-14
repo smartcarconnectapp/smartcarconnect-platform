@@ -553,9 +553,6 @@ model OdometerRecord {
   @@index([vehicleId, periodId, occurredAt])
   driverAssignmentId String? @db.Uuid
   driverAssignment FleetDriverAssignment? @relation("OdometerRecord_driverAssignmentId", fields: [driverAssignmentId], references: [id], onDelete: Restrict, map: "OdometerRecord_driverAssignmentId_fkey")
-  fleetUseId String? @db.Uuid
-  fleetUse FleetVehicleUse? @relation(fields: [fleetUseId, vehicleId, periodId], references: [id, vehicleId, periodId], onDelete: Restrict, map: "OdometerRecord_fleetUse_scope_fkey")
-  @@index([fleetUseId, periodId], map: "OdometerRecord_fleetUse_period_idx")
   @@schema("scc")
 }
 // D04
@@ -624,9 +621,6 @@ model Expense {
   driverAssignmentId String? @db.Uuid
   driverAssignment FleetDriverAssignment? @relation("Expense_driverAssignmentId", fields: [driverAssignmentId], references: [id], onDelete: Restrict, map: "Expense_driverAssignmentId_fkey")
   @@unique([id, kind], map: "expense_id_kind_key")
-  fleetUseId String? @db.Uuid
-  fleetUse FleetVehicleUse? @relation(fields: [fleetUseId, vehicleId, periodId], references: [id, vehicleId, periodId], onDelete: Restrict, map: "Expense_fleetUse_scope_fkey")
-  @@index([fleetUseId, periodId], map: "Expense_fleetUse_period_idx")
   @@schema("scc")
 }
 // D06
@@ -964,9 +958,6 @@ model ServiceRecord {
   @@unique([id, vehicleId, periodId])
   @@index([vehicleId, periodId, performedAt])
   careOutcomeViaServiceRecord CareOutcome[] @relation("CareOutcome_serviceRecordId")
-  fleetUseId String? @db.Uuid
-  fleetUse FleetVehicleUse? @relation(fields: [fleetUseId, vehicleId, periodId], references: [id, vehicleId, periodId], onDelete: Restrict, map: "ServiceRecord_fleetUse_scope_fkey")
-  @@index([fleetUseId, periodId], map: "ServiceRecord_fleetUse_period_idx")
   @@schema("scc")
 }
 // D07
@@ -2770,7 +2761,6 @@ model FleetDriverAssignment {
   ownedPeriodGarageId String? @db.Uuid
   fleetUse FleetVehicleUse? @relation(fields: [fleetUseId, garageId, vehicleId, periodId], references: [id, garageId, vehicleId, periodId], onDelete: Restrict, map: "fk_fda_mixed_use")
   // Native conditional FK preserves company-owned period ownership.
-  @@unique([id, fleetUseId], map: "FleetDriverAssignment_id_fleetUseId_key")
   @@schema("scc")
 }
 
@@ -3154,8 +3144,5 @@ model FleetVehicleUse {
   @@index([garageId, vehicleId, periodId], map: "FleetVehicleUse_garage_vehicle_period_idx")
   @@index([ownerUserId, vehicleId], map: "FleetVehicleUse_owner_vehicle_idx")
   assignments FleetDriverAssignment[]
-  expenses Expense[]
-  odometerRecords OdometerRecord[]
-  serviceRecords ServiceRecord[]
   @@schema("scc")
 }

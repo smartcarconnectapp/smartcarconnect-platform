@@ -115,20 +115,10 @@ UPDATE scc."FleetDriverAssignment" SET "ownedPeriodGarageId"="garageId";
 ALTER TABLE scc."FleetDriverAssignment" DROP CONSTRAINT fk_fda_vehicle_period_org,
  ADD CONSTRAINT fk_fda_owned_period FOREIGN KEY ("periodId","vehicleId","ownedPeriodGarageId") REFERENCES scc."VehicleOwnershipPeriod"(id,"vehicleId","garageId") ON DELETE RESTRICT,
  ADD CONSTRAINT fk_fda_mixed_use FOREIGN KEY ("fleetUseId","garageId","vehicleId","periodId") REFERENCES scc."FleetVehicleUse"(id,"garageId","vehicleId","periodId") ON DELETE RESTRICT ON UPDATE CASCADE,
- ADD CONSTRAINT a17_assignment_context CHECK (("fleetUseId" IS NULL AND "ownedPeriodGarageId" IS NOT NULL AND "ownedPeriodGarageId"="garageId") OR ("fleetUseId" IS NOT NULL AND "ownedPeriodGarageId" IS NULL)),
- ADD CONSTRAINT "FleetDriverAssignment_id_fleetUseId_key" UNIQUE(id,"fleetUseId");
-ALTER TABLE scc."Expense" ADD COLUMN "fleetUseId" uuid,
- ADD CONSTRAINT "Expense_fleetUse_scope_fkey" FOREIGN KEY ("fleetUseId","vehicleId","periodId") REFERENCES scc."FleetVehicleUse"(id,"vehicleId","periodId") ON DELETE RESTRICT ON UPDATE CASCADE,
- ADD CONSTRAINT "Expense_assignment_use_fkey" FOREIGN KEY ("driverAssignmentId","fleetUseId") REFERENCES scc."FleetDriverAssignment"(id,"fleetUseId") ON DELETE RESTRICT;
-CREATE INDEX "Expense_fleetUse_period_idx" ON scc."Expense"("fleetUseId","periodId");
-ALTER TABLE scc."OdometerRecord" ADD COLUMN "fleetUseId" uuid,
- ADD CONSTRAINT "OdometerRecord_fleetUse_scope_fkey" FOREIGN KEY ("fleetUseId","vehicleId","periodId") REFERENCES scc."FleetVehicleUse"(id,"vehicleId","periodId") ON DELETE RESTRICT ON UPDATE CASCADE,
- ADD CONSTRAINT "OdometerRecord_assignment_use_fkey" FOREIGN KEY ("driverAssignmentId","fleetUseId") REFERENCES scc."FleetDriverAssignment"(id,"fleetUseId") ON DELETE RESTRICT;
-CREATE INDEX "OdometerRecord_fleetUse_period_idx" ON scc."OdometerRecord"("fleetUseId","periodId");
-ALTER TABLE scc."ServiceRecord" ADD COLUMN "fleetUseId" uuid,
- ADD CONSTRAINT "ServiceRecord_fleetUse_scope_fkey" FOREIGN KEY ("fleetUseId","vehicleId","periodId") REFERENCES scc."FleetVehicleUse"(id,"vehicleId","periodId") ON DELETE RESTRICT ON UPDATE CASCADE,
- ADD CONSTRAINT "ServiceRecord_assignment_use_fkey" FOREIGN KEY ("driverAssignmentId","fleetUseId") REFERENCES scc."FleetDriverAssignment"(id,"fleetUseId") ON DELETE RESTRICT;
-CREATE INDEX "ServiceRecord_fleetUse_period_idx" ON scc."ServiceRecord"("fleetUseId","periodId");
+ ADD CONSTRAINT a17_assignment_context CHECK (("fleetUseId" IS NULL AND "ownedPeriodGarageId" IS NOT NULL AND "ownedPeriodGarageId"="garageId") OR ("fleetUseId" IS NOT NULL AND "ownedPeriodGarageId" IS NULL));
+
+
+
 
 CREATE FUNCTION scc.a17_mixed_record_scope(p_user uuid,p_vehicle uuid,p_use uuid)
 RETURNS TABLE(garage_id uuid,period_id uuid,started_at timestamptz,fleet_role text,assignment_id uuid,assignment_end timestamptz)
@@ -355,9 +345,10 @@ BEGIN
  IF p_payload IS NULL OR jsonb_typeof(p_payload)<>'object' THEN RETURN jsonb_build_object('status','invalid'); END IF;
  IF scope_role='VIEWER' AND p_payload->>'action' IS DISTINCT FROM 'list' THEN RETURN jsonb_build_object('status','denied'); END IF;
  op:=p_payload->>'action';
- IF fleet_use IS NOT NULL AND op='list' THEN RETURN jsonb_build_object('status','denied');END IF;
+ 
  IF scope_role='DRIVER' AND op IS DISTINCT FROM 'odometer' AND op IS DISTINCT FROM 'fuel' AND op IS DISTINCT FROM 'charging' THEN RETURN jsonb_build_object('status','denied'); END IF;
  IF scope_role LIKE 'FLEET_%' AND NOT (scope_role='FLEET_OWNER' AND op IN ('list','odometer','fuel','charging') OR scope_role='FLEET_FLEET_MANAGER' AND op='odometer') THEN RETURN jsonb_build_object('status','denied'); END IF;
+ IF fleet_use IS NOT NULL AND op='list' AND NOT EXISTS(SELECT 1 FROM scc."FleetVehicleUse" x WHERE x.id=fleet_use AND x."ownerUserId"=u) THEN RETURN jsonb_build_object('status','denied');END IF;
  IF scope_role<>'OWNER' AND op IN ('correction','reset','estimate') THEN RETURN jsonb_build_object('status','denied'); END IF;
  IF op IS NULL OR op NOT IN ('list','odometer','correction','reset','estimate','fuel','charging') THEN RETURN jsonb_build_object('status','invalid'); END IF;
  fields:=CASE op WHEN 'list' THEN ARRAY['action']
@@ -430,10 +421,10 @@ BEGIN
          EXISTS(SELECT 1 FROM scc."UsageEstimate" WHERE id=event_id) INTO has_expense,has_odo,has_estimate;
   IF has_expense OR has_odo OR has_estimate THEN
    IF op IN ('fuel','charging') AND has_expense AND NOT has_estimate AND EXISTS(
-    SELECT 1 FROM scc."Expense" WHERE id=event_id AND "vehicleId"=p_vehicle AND "periodId"=pid AND "recordedById"=u AND "driverAssignmentId" IS NOT DISTINCT FROM driver_assignment AND "fleetUseId" IS NOT DISTINCT FROM fleet_use AND "idempotencyKey"=idem AND "kind"=event_kind AND status='ACTIVE')
+    SELECT 1 FROM scc."Expense" WHERE id=event_id AND "vehicleId"=p_vehicle AND "periodId"=pid AND "recordedById"=u AND "driverAssignmentId" IS NOT DISTINCT FROM driver_assignment AND "idempotencyKey"=idem AND "kind"=event_kind AND status='ACTIVE')
     AND (n IS NULL OR EXISTS(SELECT 1 FROM scc."OdometerRecord" WHERE id=event_id AND "vehicleId"=p_vehicle AND "periodId"=pid AND "idempotencyKey"=idem)) THEN is_retry:=true;
    ELSIF op IN ('odometer','reset','correction') AND has_odo AND NOT has_expense AND NOT has_estimate AND EXISTS(
-    SELECT 1 FROM scc."OdometerRecord" WHERE id=event_id AND "vehicleId"=p_vehicle AND "periodId"=pid AND "recordedById"=u AND "driverAssignmentId" IS NOT DISTINCT FROM driver_assignment AND "fleetUseId" IS NOT DISTINCT FROM fleet_use AND "idempotencyKey"=idem) THEN is_retry:=true;
+    SELECT 1 FROM scc."OdometerRecord" WHERE id=event_id AND "vehicleId"=p_vehicle AND "periodId"=pid AND "recordedById"=u AND "driverAssignmentId" IS NOT DISTINCT FROM driver_assignment AND "idempotencyKey"=idem) THEN is_retry:=true;
    ELSIF op='estimate' AND has_estimate AND NOT has_odo AND NOT has_expense AND EXISTS(
     SELECT 1 FROM scc."UsageEstimate" WHERE id=event_id AND "vehicleId"=p_vehicle AND "periodId"=pid AND "estimatedAt"=when_at AND "estimatedKm"=n AND method='OWNER_ESTIMATE') THEN is_retry:=true;
    ELSE RETURN jsonb_build_object('status','invalid'); END IF;
@@ -451,15 +442,15 @@ BEGIN
     VALUES(event_id,p_vehicle,pid,baseline,when_at,n,'OWNER_ESTIMATE','1',statement_timestamp());
    ELSE
     IF n IS NOT NULL THEN
-     INSERT INTO scc."OdometerRecord"(id,"vehicleId","periodId","occurredAt","valueKm",source,"recordedById","correctionOfId","idempotencyKey","resetReason","updatedAt","driverAssignmentId","fleetUseId")
-     VALUES(event_id,p_vehicle,pid,when_at,n,'MANUAL',u,target,idem,reset_reason,statement_timestamp(),driver_assignment,fleet_use);
+     INSERT INTO scc."OdometerRecord"(id,"vehicleId","periodId","occurredAt","valueKm",source,"recordedById","correctionOfId","idempotencyKey","resetReason","updatedAt","driverAssignmentId")
+     VALUES(event_id,p_vehicle,pid,when_at,n,'MANUAL',u,target,idem,reset_reason,statement_timestamp(),driver_assignment);
      odo_id:=event_id;
     END IF;
     IF op IN ('fuel','charging') THEN
      SELECT id INTO cat FROM scc."ExpenseCategory" WHERE code=event_kind::text AND status='ACTIVE';
      IF cat IS NULL THEN RAISE EXCEPTION 'energy category unavailable'; END IF;
-     INSERT INTO scc."Expense"(id,"vehicleId","periodId","categoryId","occurredAt",amount,currency,kind,note,"recordedById","idempotencyKey","updatedAt","driverAssignmentId","fleetUseId")
-     VALUES(event_id,p_vehicle,pid,cat,when_at,amt,'THB',event_kind,note,u,idem,statement_timestamp(),driver_assignment,fleet_use);
+     INSERT INTO scc."Expense"(id,"vehicleId","periodId","categoryId","occurredAt",amount,currency,kind,note,"recordedById","idempotencyKey","updatedAt","driverAssignmentId")
+     VALUES(event_id,p_vehicle,pid,cat,when_at,amt,'THB',event_kind,note,u,idem,statement_timestamp(),driver_assignment);
      IF op='fuel' THEN
       INSERT INTO scc."FuelRecord"(id,"vehicleId","periodId","expenseId","odometerRecordId","fuelType",litres,"unitPrice","fullTank",station,"quantitySource","updatedAt")
       VALUES(gen_random_uuid(),p_vehicle,pid,event_id,odo_id,fuel_type,qty,price,full_tank,station,quantity_source,statement_timestamp());
@@ -474,7 +465,7 @@ BEGIN
    END IF;
   END IF;
  END IF;
- IF fleet_use IS NOT NULL OR scope_role IN ('DRIVER','FLEET_FLEET_MANAGER') THEN
+ IF scope_role IN ('DRIVER','FLEET_FLEET_MANAGER') OR (fleet_use IS NOT NULL AND NOT EXISTS(SELECT 1 FROM scc."FleetVehicleUse" x WHERE x.id=fleet_use AND x."ownerUserId"=u)) THEN
   RETURN jsonb_build_object('status','ready','vehicleId',p_vehicle,'periodId',pid,'latestActual',NULL,'latestEstimate',NULL,'odometer','[]'::jsonb,'estimates','[]'::jsonb,'energy','[]'::jsonb,'metrics',NULL,'replayed',is_retry,'historyLimit',0);
  END IF;
  -- Keep corrections as append-only history. Follow each chain to its latest valid leaf.
@@ -487,7 +478,7 @@ BEGIN
  ), fuel_events AS (
   SELECT e.id,e."occurredAt",e.amount,f."fuelType",f.litres,f."fullTank",f."quantitySource",o."valueKm" km
   FROM scc."Expense" e JOIN scc."FuelRecord" f ON f."expenseId"=e.id LEFT JOIN effective o ON o.root_id=f."odometerRecordId"
-  WHERE e."vehicleId"=p_vehicle AND e."periodId"=pid AND e.status='ACTIVE' AND e."fleetUseId" IS NULL AND e.currency='THB'
+  WHERE e."vehicleId"=p_vehicle AND e."periodId"=pid AND e.status='ACTIVE' AND e.currency='THB'
  ), fulls AS (
   SELECT *,row_number() OVER(ORDER BY "occurredAt" DESC,id DESC) rn FROM fuel_events WHERE "fullTank" IS TRUE
  ), span AS (
@@ -522,7 +513,7 @@ BEGIN
  SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x."occurredAt" DESC,x.id DESC),'[]'::jsonb) INTO energy FROM (
   SELECT e.id,e."occurredAt",e.amount,e.currency,e.kind,e.note,coalesce(f.litres,c."kWh") quantity,coalesce(f."unitPrice",c."unitPrice") "unitPrice",f."fuelType",f."fullTank",coalesce(f.station,c.station) station,coalesce(f."quantitySource",c."quantitySource") "quantitySource",c."chargingMode",coalesce(f."odometerRecordId",c."odometerRecordId") "odometerRecordId"
   FROM scc."Expense" e LEFT JOIN scc."FuelRecord" f ON f."expenseId"=e.id LEFT JOIN scc."ChargingRecord" c ON c."expenseId"=e.id
-  WHERE e."vehicleId"=p_vehicle AND e."periodId"=pid AND e.status='ACTIVE' AND e."fleetUseId" IS NULL AND e.kind IN ('FUEL','CHARGING') ORDER BY e."occurredAt" DESC,e.id DESC LIMIT 100
+  WHERE e."vehicleId"=p_vehicle AND e."periodId"=pid AND e.status='ACTIVE' AND e.kind IN ('FUEL','CHARGING') ORDER BY e."occurredAt" DESC,e.id DESC LIMIT 100
  ) x;
  RETURN jsonb_build_object('status','ready','vehicleId',p_vehicle,'periodId',pid,'latestActual',latest_actual,'latestEstimate',latest_estimate,'odometer',history,'estimates',estimates,'energy',energy,'metrics',metrics,'replayed',is_retry,'historyLimit',100);
 END $fn$;
@@ -578,11 +569,11 @@ BEGIN
   idem:='a04:'||event_id::text||':'||encode(sha256(convert_to(jsonb_build_object('vehicle',p_vehicle,'period',pid,'at',when_at,'amount',amt,'category',category_code,'note',note_text)::text,'UTF8')),'hex');
   SELECT * INTO old_exp FROM scc."Expense" WHERE id=event_id;
   IF FOUND THEN
-   IF old_exp."vehicleId"<>p_vehicle OR old_exp."periodId"<>pid OR old_exp."recordedById"<>u OR old_exp."driverAssignmentId" IS DISTINCT FROM driver_assignment OR old_exp."fleetUseId" IS DISTINCT FROM fleet_use OR old_exp."idempotencyKey" IS DISTINCT FROM idem OR old_exp.kind<>'GENERAL' OR old_exp.status<>'ACTIVE' THEN RETURN jsonb_build_object('status','invalid'); END IF;
+   IF old_exp."vehicleId"<>p_vehicle OR old_exp."periodId"<>pid OR old_exp."recordedById"<>u OR old_exp."driverAssignmentId" IS DISTINCT FROM driver_assignment OR old_exp."idempotencyKey" IS DISTINCT FROM idem OR old_exp.kind<>'GENERAL' OR old_exp.status<>'ACTIVE' THEN RETURN jsonb_build_object('status','invalid'); END IF;
    replayed:=true;
   ELSE
    BEGIN
-    INSERT INTO scc."Expense"(id,"vehicleId","periodId","categoryId","occurredAt",amount,currency,kind,note,"recordedById","idempotencyKey","updatedAt","driverAssignmentId","fleetUseId") VALUES(event_id,p_vehicle,pid,cat,when_at,amt,'THB','GENERAL',note_text,u,idem,statement_timestamp(),driver_assignment,fleet_use);
+    INSERT INTO scc."Expense"(id,"vehicleId","periodId","categoryId","occurredAt",amount,currency,kind,note,"recordedById","idempotencyKey","updatedAt","driverAssignmentId") VALUES(event_id,p_vehicle,pid,cat,when_at,amt,'THB','GENERAL',note_text,u,idem,statement_timestamp(),driver_assignment);
     SET CONSTRAINTS scc.expense_detail_required IMMEDIATE;
     SET CONSTRAINTS scc.expense_detail_required DEFERRED;
    EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','invalid'); END;
@@ -594,11 +585,12 @@ BEGIN
  END IF;
  -- Scope through original ownership periods, never through current vehicle assignment alone.
  WITH eligible AS MATERIALIZED (
-  SELECT e.id,e."vehicleId" AS vehicle_id,e."periodId" AS period_id,e."occurredAt" AS at,e.amount,e.currency,e.kind,e.note,c.code,c.name,
-   CASE WHEN v."garageId"=g OR (e."fleetUseId" IS NOT NULL AND scope_role IN ('FLEET_OWNER','FLEET_FINANCE') AND scc.a17_use_current(e."fleetUseId",g,e."vehicleId",e."periodId")) THEN coalesce(nullif(v.nickname,''),nullif(concat_ws(' ',v."enteredMake",v."enteredModel"),''),'รถยนต์') ELSE 'รถในประวัติการครอบครอง' END AS vehicle_name
+  SELECT e.id,e."vehicleId" AS vehicle_id,e."periodId" AS period_id,e."occurredAt" AS at,e.amount,e.currency,e.kind,CASE WHEN scope_role IN ('FLEET_OWNER','FLEET_FINANCE') AND p."garageId"<>g THEN NULL ELSE e.note END AS note,c.code,c.name,
+   CASE WHEN e."recordedById"=u THEN 'ฉัน' WHEN scope_role IN ('OWNER','FLEET_OWNER','FLEET_FINANCE') THEN coalesce(nullif(btrim((SELECT au."displayName" FROM scc."AppUser" au WHERE au.id=e."recordedById")),''),CASE WHEN e."driverAssignmentId" IS NOT NULL THEN 'พนักงานขับรถ' ELSE 'ผู้บันทึกไม่ระบุชื่อ' END) ELSE NULL END AS recorder_name,
+   CASE WHEN v."garageId"=g OR (scope_role IN ('FLEET_OWNER','FLEET_FINANCE') AND EXISTS(SELECT 1 FROM scc."FleetVehicleUse" x WHERE x."garageId"=g AND x."vehicleId"=e."vehicleId" AND x."periodId"=e."periodId" AND scc.a17_use_current(x.id,g,x."vehicleId",x."periodId"))) THEN coalesce(nullif(v.nickname,''),nullif(concat_ws(' ',v."enteredMake",v."enteredModel"),''),'รถยนต์') ELSE 'รถในประวัติการครอบครอง' END AS vehicle_name
   FROM scc."Expense" e JOIN scc."VehicleOwnershipPeriod" p ON p.id=e."periodId" AND p."vehicleId"=e."vehicleId"
   JOIN scc."Vehicle" v ON v.id=e."vehicleId" JOIN scc."ExpenseCategory" c ON c.id=e."categoryId"
-  WHERE ((fleet_use IS NULL AND p."garageId"=g AND e."fleetUseId" IS NULL AND (scope_role IN ('OWNER','FLEET_OWNER','FLEET_FINANCE') OR p.id=pid)) OR (scope_role IN ('FLEET_OWNER','FLEET_FINANCE') AND EXISTS(SELECT 1 FROM scc."FleetVehicleUse" x WHERE x.id=e."fleetUseId" AND x."garageId"=g)) OR (fleet_use IS NOT NULL AND scope_role IN ('FLEET_OWNER','FLEET_FINANCE') AND e."fleetUseId" IS NULL AND p."garageId"=g)) AND (scope_text='all' OR e."vehicleId"=p_vehicle) AND e.status='ACTIVE' AND e."occurredAt">=first_at AND e."occurredAt"<end_at
+  WHERE ((p."garageId"=g AND (scope_role IN ('OWNER','FLEET_OWNER','FLEET_FINANCE') OR p.id=pid)) OR (scope_role IN ('FLEET_OWNER','FLEET_FINANCE') AND EXISTS(SELECT 1 FROM scc."FleetVehicleUse" x WHERE x."garageId"=g AND x."vehicleId"=e."vehicleId" AND x."periodId"=e."periodId" AND scc.a17_use_current(x.id,g,x."vehicleId",x."periodId")))) AND (scope_text='all' OR e."vehicleId"=p_vehicle) AND e.status='ACTIVE' AND e."occurredAt">=first_at AND e."occurredAt"<end_at
  ), ledger AS (SELECT * FROM eligible ORDER BY at DESC,id DESC LIMIT 2000),
  by_cat AS (SELECT code,name,currency,sum(amount) AS amount,count(*) AS n FROM eligible GROUP BY code,name,currency),
  by_car AS (SELECT vehicle_id,vehicle_name,currency,sum(amount) AS amount,count(*) AS n FROM eligible GROUP BY vehicle_id,vehicle_name,currency),
@@ -609,7 +601,7 @@ BEGIN
  WHERE scope_text='vehicle' AND o."vehicleId"=p_vehicle AND o."periodId"=pid AND o."occurredAt">=first_at AND o."occurredAt"<end_at AND o.source<>'CALCULATED' AND o."verificationStatus"<>'REJECTED' AND NOT EXISTS(SELECT 1 FROM scc."OdometerRecord" c WHERE c."correctionOfId"=o.id)
  ), bounds AS (SELECT (SELECT at FROM actual ORDER BY at,km LIMIT 1) AS lo,(SELECT at FROM actual ORDER BY at DESC,km DESC LIMIT 1) AS hi,(SELECT km FROM actual ORDER BY at,km LIMIT 1) AS lo_km,(SELECT km FROM actual ORDER BY at DESC,km DESC LIMIT 1) AS hi_km),
  metric AS (
- SELECT CASE WHEN fleet_use IS NULL AND b.hi>b.lo AND b.hi_km>b.lo_km AND NOT EXISTS(SELECT 1 FROM actual WHERE at>b.lo AND at<=b.hi AND reset_reason IS NOT NULL)
+ SELECT CASE WHEN b.hi>b.lo AND b.hi_km>b.lo_km AND NOT EXISTS(SELECT 1 FROM actual WHERE at>b.lo AND at<=b.hi AND reset_reason IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM actual GROUP BY at HAVING count(DISTINCT km)>1)
  AND NOT EXISTS(SELECT 1 FROM (SELECT km,lag(km) OVER(ORDER BY at,km) previous_km FROM actual) readings WHERE km<previous_km)
  AND NOT EXISTS(SELECT 1 FROM eligible WHERE period_id=pid AND at>b.lo AND at<=b.hi AND currency<>'THB')
@@ -617,7 +609,7 @@ BEGIN
  )
  SELECT jsonb_build_object('status','ready','vehicleId',p_vehicle,'periodId',pid,'period',period_text,'scope',scope_text,'replayed',replayed,'categories',categories,
  'count',(SELECT count(*) FROM eligible),'truncated',(SELECT count(*)>2000 FROM eligible),
- 'entries',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'vehicleId',vehicle_id,'vehicleName',vehicle_name,'occurredAt',at,'amount',amount::text,'currency',currency,'kind',kind,'category',code,'categoryName',name,'note',note) ORDER BY at DESC,id DESC) FROM ledger),'[]'::jsonb),
+ 'entries',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'vehicleId',vehicle_id,'vehicleName',vehicle_name,'occurredAt',at,'amount',amount::text,'currency',currency,'kind',kind,'category',code,'categoryName',name,'note',note,'recordedByName',recorder_name) ORDER BY at DESC,id DESC) FROM ledger),'[]'::jsonb),
  'totals',coalesce((SELECT jsonb_agg(jsonb_build_object('currency',currency,'amount',amount::text,'count',n) ORDER BY currency) FROM by_currency),'[]'::jsonb),
  'byCategory',coalesce((SELECT jsonb_agg(jsonb_build_object('code',code,'name',name,'currency',currency,'amount',amount::text,'count',n) ORDER BY currency,amount DESC,code) FROM by_cat),'[]'::jsonb),
  'byVehicle',coalesce((SELECT jsonb_agg(jsonb_build_object('vehicleId',vehicle_id,'vehicleName',vehicle_name,'currency',currency,'amount',amount::text,'count',n) ORDER BY currency,amount DESC,vehicle_id) FROM by_car),'[]'::jsonb),
@@ -677,12 +669,13 @@ BEGIN
   IF scope_role<>'DRIVER' OR p_payload IS DISTINCT FROM '{"action":"eligiblePayments"}'::jsonb THEN RETURN jsonb_build_object('status','denied'); END IF;
   SELECT coalesce(jsonb_agg(jsonb_build_object('id',e.id,'amount',e.amount::text,'category',e.name,'paidAt',e."occurredAt") ORDER BY e."occurredAt" DESC,e.id),'[]'::jsonb) INTO eligible
   FROM (SELECT ex.*,c.name FROM scc."Expense" ex JOIN scc."ExpenseCategory" c ON c.id=ex."categoryId"
-   WHERE ex."vehicleId"=p_vehicle AND ex."periodId"=pid AND ex."recordedById"=u AND ex."driverAssignmentId"=driver_assignment AND ex."fleetUseId" IS NOT DISTINCT FROM fleet_use AND ex."occurredAt">=started AND (assignment_end IS NULL OR ex."occurredAt"<assignment_end)
+   WHERE ex."vehicleId"=p_vehicle AND ex."periodId"=pid AND ex."recordedById"=u AND ex."driverAssignmentId"=driver_assignment AND ex."occurredAt">=started AND (assignment_end IS NULL OR ex."occurredAt"<assignment_end)
    AND ex.kind='GENERAL' AND ex.status='ACTIVE' AND ex.currency='THB' AND c.code IN ('MAINTENANCE','REPAIR_PARTS','LABOR')
    ORDER BY ex."occurredAt" DESC,ex.id LIMIT 100) e;
   RETURN jsonb_build_object('status','ready','vehicleId',p_vehicle,'periodId',pid,'entries','[]'::jsonb,'eligible',eligible,'tasks','[]'::jsonb,'historyLimit',0);
  END IF;
  IF scope_role LIKE 'FLEET_%' AND NOT (scope_role='FLEET_OWNER' AND op IN ('list','record') OR scope_role='FLEET_FLEET_MANAGER' AND op='record') THEN RETURN jsonb_build_object('status','denied'); END IF;
+ IF fleet_use IS NOT NULL AND op='list' AND NOT EXISTS(SELECT 1 FROM scc."FleetVehicleUse" x WHERE x.id=fleet_use AND x."ownerUserId"=u) THEN RETURN jsonb_build_object('status','denied');END IF;
  IF scope_role='FLEET_FLEET_MANAGER' AND (coalesce(p_payload->'payments','[]'::jsonb)<>'[]'::jsonb OR p_payload ? 'noPayment' OR p_payload ? 'warranties') THEN RETURN jsonb_build_object('status','denied'); END IF;
  IF scope_role NOT IN ('OWNER','FLEET_OWNER') AND op='record' AND coalesce(p_payload->'warranties','[]'::jsonb)<>'[]'::jsonb THEN RETURN jsonb_build_object('status','denied'); END IF;
  IF op IS NULL OR op NOT IN ('list','record') OR EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k<>ALL(CASE WHEN op='list' THEN ARRAY['action'] ELSE ARRAY['action','requestId','performedAt','workType','provider','summary','odometerKm','lines','payments','warranties','tasks','noPayment'] END)) THEN RETURN jsonb_build_object('status','invalid');END IF;
@@ -702,7 +695,7 @@ BEGIN
   idem:='a05:'||event_id::text||':'||CASE WHEN p_link IS NOT NULL THEN p_link::text||':' ELSE '' END||encode(sha256(convert_to(p_payload::text,'UTF8')),'hex');
   SELECT * INTO old_service FROM scc."ServiceRecord" WHERE id=event_id;
   IF FOUND THEN
-   IF old_service."vehicleId"<>p_vehicle OR old_service."periodId"<>pid OR old_service."recordedById"<>u OR old_service."driverAssignmentId" IS DISTINCT FROM driver_assignment OR old_service."fleetUseId" IS DISTINCT FROM fleet_use OR old_service."idempotencyKey" IS DISTINCT FROM idem OR old_service.status<>'ACTIVE' THEN RETURN jsonb_build_object('status','invalid');END IF;
+   IF old_service."vehicleId"<>p_vehicle OR old_service."periodId"<>pid OR old_service."recordedById"<>u OR old_service."driverAssignmentId" IS DISTINCT FROM driver_assignment OR old_service."idempotencyKey" IS DISTINCT FROM idem OR old_service.status<>'ACTIVE' THEN RETURN jsonb_build_object('status','invalid');END IF;
    replayed:=true;
   ELSE
    -- The subtransaction rolls back every service/line/payment/odometer effect on any invalid child.
@@ -713,8 +706,8 @@ BEGIN
      odoprobe:=scc.personal_usage(p_subject,p_session,p_vehicle,jsonb_build_object('action','odometer','requestId',odo::text,'occurredAt',p_payload->>'performedAt','odometerKm',p_payload->>'odometerKm')||CASE WHEN fleet_use IS NOT NULL THEN jsonb_build_object('fleetUseId',fleet_use) ELSE '{}'::jsonb END);
      IF odoprobe->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'odometer denied' USING ERRCODE='22023';END IF;
     END IF;
-    INSERT INTO scc."ServiceRecord"(id,"vehicleId","periodId","performedAt","workType","providerSnapshot","providerLocationId","paymentState",summary,"odometerRecordId","recordedById","idempotencyKey","updatedAt","driverAssignmentId","fleetUseId")
-    VALUES(event_id,p_vehicle,pid,when_at,work_text,shop,provider_location,payment_state,summary_text,odo,u,idem,statement_timestamp(),driver_assignment,fleet_use);
+    INSERT INTO scc."ServiceRecord"(id,"vehicleId","periodId","performedAt","workType","providerSnapshot","providerLocationId","paymentState",summary,"odometerRecordId","recordedById","idempotencyKey","updatedAt","driverAssignmentId")
+    VALUES(event_id,p_vehicle,pid,when_at,work_text,shop,provider_location,payment_state,summary_text,odo,u,idem,statement_timestamp(),driver_assignment);
     FOR line IN SELECT value FROM jsonb_array_elements(lines) LOOP
      IF jsonb_typeof(line)<>'object' THEN RAISE EXCEPTION 'line shape' USING ERRCODE='22023';END IF;
      IF EXISTS(SELECT 1 FROM jsonb_each(line) j WHERE j.key<>ALL(ARRAY['id','type','description','brand','code','quantity','unitCost']) OR jsonb_typeof(j.value) NOT IN ('string','null') OR length(j.value#>>'{}')>240 OR (j.value#>>'{}')~'[[:cntrl:]]') OR coalesce(line->>'id','')!~*uuid_pattern OR coalesce(line->>'type','') NOT IN ('PART','LABOR','OTHER') OR nullif(btrim(line->>'description'),'') IS NULL THEN RAISE EXCEPTION 'invalid line' USING ERRCODE='22023';END IF;
@@ -738,7 +731,7 @@ BEGIN
      IF payment->>'mode'='existing' THEN
       IF payment ? 'amount' OR payment ? 'category' OR payment ? 'paidAt' THEN RAISE EXCEPTION 'existing payment cannot be modified' USING ERRCODE='22023';END IF;
       SELECT e.* INTO old_exp FROM scc."Expense" e JOIN scc."ExpenseCategory" c ON c.id=e."categoryId"
-      WHERE e.id=expense_id AND e."vehicleId"=p_vehicle AND e."periodId"=pid AND e."recordedById"=u AND e."fleetUseId" IS NOT DISTINCT FROM fleet_use AND (scope_role<>'DRIVER' OR (e."driverAssignmentId"=driver_assignment AND e."occurredAt">=started AND (assignment_end IS NULL OR e."occurredAt"<assignment_end))) AND e.kind='GENERAL' AND e.status='ACTIVE' AND e.currency='THB' AND c.code IN ('MAINTENANCE','REPAIR_PARTS','LABOR') FOR UPDATE OF e;
+      WHERE e.id=expense_id AND e."vehicleId"=p_vehicle AND e."periodId"=pid AND e."recordedById"=u AND (scope_role<>'DRIVER' OR (e."driverAssignmentId"=driver_assignment AND e."occurredAt">=started AND (assignment_end IS NULL OR e."occurredAt"<assignment_end))) AND e.kind='GENERAL' AND e.status='ACTIVE' AND e.currency='THB' AND c.code IN ('MAINTENANCE','REPAIR_PARTS','LABOR') FOR UPDATE OF e;
       IF NOT FOUND THEN RAISE EXCEPTION 'payment ineligible' USING ERRCODE='22023';END IF;
       -- Explicit selection only. Retain identity, date, category, money and original provenance.
       UPDATE scc."Expense" SET kind='SERVICE',"updatedAt"=statement_timestamp() WHERE id=expense_id;
@@ -749,8 +742,8 @@ BEGIN
       IF (scope_role='DRIVER' OR scope_role LIKE 'FLEET_%') AND (paid_at<started OR (assignment_end IS NOT NULL AND paid_at>=assignment_end)) THEN RAISE EXCEPTION 'payment outside assignment' USING ERRCODE='22023';END IF;
       SELECT id INTO cat FROM scc."ExpenseCategory" WHERE code=payment->>'category' AND status='ACTIVE';
       IF NOT FOUND THEN RAISE EXCEPTION 'category missing' USING ERRCODE='22023';END IF;
-      INSERT INTO scc."Expense"(id,"vehicleId","periodId","categoryId","occurredAt",amount,currency,kind,note,"recordedById","idempotencyKey","updatedAt","driverAssignmentId","fleetUseId")
-      VALUES(expense_id,p_vehicle,pid,cat,paid_at,amount,'THB','SERVICE',work_text,u,'a05:payment:'||expense_id::text,statement_timestamp(),driver_assignment,fleet_use);
+      INSERT INTO scc."Expense"(id,"vehicleId","periodId","categoryId","occurredAt",amount,currency,kind,note,"recordedById","idempotencyKey","updatedAt","driverAssignmentId")
+      VALUES(expense_id,p_vehicle,pid,cat,paid_at,amount,'THB','SERVICE',work_text,u,'a05:payment:'||expense_id::text,statement_timestamp(),driver_assignment);
      ELSE RAISE EXCEPTION 'invalid payment mode' USING ERRCODE='22023';END IF;
      INSERT INTO scc."ServiceExpenseLink"(id,"vehicleId","periodId","serviceRecordId","expenseId","updatedAt") VALUES(gen_random_uuid(),p_vehicle,pid,event_id,expense_id,statement_timestamp());
     END LOOP;
@@ -779,7 +772,7 @@ BEGIN
    EXCEPTION WHEN invalid_parameter_value OR invalid_text_representation OR datetime_field_overflow OR invalid_datetime_format OR numeric_value_out_of_range OR unique_violation OR foreign_key_violation OR check_violation THEN RETURN jsonb_build_object('status','invalid');END;
   END IF;
  END IF;
- IF scope_role IN ('DRIVER','FLEET_FLEET_MANAGER') THEN
+ IF scope_role IN ('DRIVER','FLEET_FLEET_MANAGER') OR (fleet_use IS NOT NULL AND NOT EXISTS(SELECT 1 FROM scc."FleetVehicleUse" x WHERE x.id=fleet_use AND x."ownerUserId"=u)) THEN
   RETURN jsonb_build_object('status','ready','vehicleId',p_vehicle,'periodId',pid,'recordId',event_id,'entries','[]'::jsonb,'eligible','[]'::jsonb,'tasks','[]'::jsonb,'replayed',replayed,'historyLimit',0);
  END IF;
  IF p_link IS NOT NULL THEN
@@ -792,9 +785,9 @@ BEGIN
  'payments',coalesce((SELECT jsonb_agg(jsonb_build_object('id',e.id,'amount',e.amount::text,'currency',e.currency,'paidAt',e."occurredAt",'category',c.name) ORDER BY e."occurredAt",e.id) FROM scc."ServiceExpenseLink" x JOIN scc."Expense" e ON e.id=x."expenseId" JOIN scc."ExpenseCategory" c ON c.id=e."categoryId" WHERE x."serviceRecordId"=s.id AND e.status='ACTIVE'),'[]'::jsonb),
  'warranties',CASE WHEN scope_role NOT IN ('OWNER','FLEET_OWNER') THEN '[]'::jsonb ELSE coalesce((SELECT jsonb_agg(jsonb_build_object('id',w.id,'lineId',w."serviceLineId",'startsOn',w."startsOn",'endsOn',w."endsOn",'terms',w.terms,'providerRef',w."providerRef") ORDER BY w.id) FROM scc."Warranty" w WHERE w."serviceRecordId"=s.id OR EXISTS(SELECT 1 FROM scc."ServiceLine" l WHERE l.id=w."serviceLineId" AND l."serviceRecordId"=s.id)),'[]'::jsonb) END,
  'tasks',coalesce((SELECT jsonb_agg(t.name ORDER BY t.code) FROM scc."ServiceTaskCompletion" x JOIN scc."MaintenanceTask" t ON t.id=x."taskId" WHERE x."serviceRecordId"=s.id),'[]'::jsonb)) ORDER BY s."performedAt" DESC,s.id DESC),'[]'::jsonb)
- INTO entries FROM (SELECT sr.* FROM scc."ServiceRecord" sr WHERE sr."vehicleId"=p_vehicle AND sr."periodId"=pid AND (sr."fleetUseId" IS NOT DISTINCT FROM fleet_use OR (fleet_use IS NULL AND scope_role='OWNER')) AND sr.status='ACTIVE' ORDER BY sr."performedAt" DESC,sr.id DESC LIMIT 100) s;
+ INTO entries FROM (SELECT sr.* FROM scc."ServiceRecord" sr WHERE sr."vehicleId"=p_vehicle AND sr."periodId"=pid  AND sr.status='ACTIVE' ORDER BY sr."performedAt" DESC,sr.id DESC LIMIT 100) s;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',e.id,'amount',e.amount::text,'category',e.name,'paidAt',e."occurredAt",'note',e.note) ORDER BY e."occurredAt" DESC,e.id),'[]'::jsonb) INTO eligible
- FROM (SELECT ex.*,c.name FROM scc."Expense" ex JOIN scc."ExpenseCategory" c ON c.id=ex."categoryId" WHERE ex."vehicleId"=p_vehicle AND ex."periodId"=pid AND ex."recordedById"=u AND ex."fleetUseId" IS NOT DISTINCT FROM fleet_use AND ex.kind='GENERAL' AND ex.status='ACTIVE' AND ex.currency='THB' AND c.code IN ('MAINTENANCE','REPAIR_PARTS','LABOR') ORDER BY ex."occurredAt" DESC,ex.id LIMIT 100) e;
+ FROM (SELECT ex.*,c.name FROM scc."Expense" ex JOIN scc."ExpenseCategory" c ON c.id=ex."categoryId" WHERE ex."vehicleId"=p_vehicle AND ex."periodId"=pid AND ex."recordedById"=u AND ex.kind='GENERAL' AND ex.status='ACTIVE' AND ex.currency='THB' AND c.code IN ('MAINTENANCE','REPAIR_PARTS','LABOR') ORDER BY ex."occurredAt" DESC,ex.id LIMIT 100) e;
  SELECT coalesce(jsonb_agg(jsonb_build_object('code',code,'name',name) ORDER BY code),'[]'::jsonb) INTO task_list FROM scc."MaintenanceTask" WHERE status='ACTIVE' AND code IN ('ENGINE_OIL','OIL_FILTER','AIR_FILTER','TIRE_ROTATION','BRAKE_SERVICE','BATTERY_REPLACEMENT');
  RETURN jsonb_build_object('status','ready','vehicleId',p_vehicle,'periodId',pid,'entries',entries,'eligible',eligible,'tasks',task_list,'replayed',replayed,'historyLimit',100);
 END $fn$;
@@ -894,7 +887,7 @@ BEGIN
     IF p_payload->>'existingExpenseId' IS NOT NULL THEN
      IF amount_text IS NOT NULL OR p_payload->>'paidOn' IS NOT NULL OR coalesce(p_payload->>'existingExpenseId','')!~*uuid_pattern OR category_code IS NULL THEN RAISE EXCEPTION 'invalid adoption' USING ERRCODE='22023';END IF;
      payment_id:=(p_payload->>'existingExpenseId')::uuid;
-     SELECT e.* INTO existing_payment FROM scc."Expense" e JOIN scc."ExpenseCategory" c ON c.id=e."categoryId" WHERE e.id=payment_id AND e."vehicleId"=p_vehicle AND e."periodId"=pid AND e."recordedById"=u AND e."fleetUseId" IS NULL AND e.status='ACTIVE' AND e.kind='GENERAL' AND e.currency='THB' AND c.code=category_code FOR UPDATE OF e;
+     SELECT e.* INTO existing_payment FROM scc."Expense" e JOIN scc."ExpenseCategory" c ON c.id=e."categoryId" WHERE e.id=payment_id AND e."vehicleId"=p_vehicle AND e."periodId"=pid AND e."recordedById"=u AND e.status='ACTIVE' AND e.kind='GENERAL' AND e.currency='THB' AND c.code=category_code FOR UPDATE OF e;
      IF NOT FOUND THEN RAISE EXCEPTION 'ineligible adoption' USING ERRCODE='22023';END IF;
      UPDATE scc."Expense" SET kind='COMPLIANCE',"updatedAt"=statement_timestamp() WHERE id=payment_id;
      INSERT INTO scc."VehicleComplianceExpense"(id,"vehicleId","periodId","expiryId","expenseId","updatedAt") VALUES(gen_random_uuid(),p_vehicle,pid,doc_id,payment_id,statement_timestamp());
@@ -964,23 +957,8 @@ BEGIN
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',d.id,'type',d.type,'expiresOn',d."expiresOn",'effectiveFrom',d."effectiveFrom",'supersedesId',d."supersedesId",'superseded',EXISTS(SELECT 1 FROM scc."VehicleDocumentExpiry" n WHERE n."supersedesId"=d.id),'note',d.note,'state',CASE WHEN d."expiresOn"<today THEN 'EXPIRED' WHEN d."effectiveFrom">today THEN 'FUTURE' WHEN d."expiresOn" IS NULL THEN 'UNKNOWN' WHEN d."expiresOn"<=today+30 THEN 'EXPIRING' ELSE 'CURRENT' END,'provider',coalesce(t."officeName",i."providerNameSnapshot",x."stationName"),'eventDate',coalesce(t."paidOn",x."inspectedOn"),'taxYear',t."taxYear",'plan',i."planName",'insuredAmount',i."insuredAmount"::text,'deductible',i.deductible::text,'coverageNotes',i."coverageNotes",'outcome',x.outcome,'payments',coalesce((SELECT jsonb_agg(jsonb_build_object('amount',e.amount::text,'paidOn',(e."occurredAt" AT TIME ZONE 'Asia/Bangkok')::date,'currency',e.currency)) FROM scc."VehicleComplianceExpense" ce JOIN scc."Expense" e ON e.id=ce."expenseId" WHERE ce."expiryId"=d.id AND e.status='ACTIVE'),'[]'::jsonb)) ORDER BY d."createdAt" DESC,d.id),'[]'::jsonb) INTO doc_rows
  FROM (SELECT * FROM scc."VehicleDocumentExpiry" WHERE "vehicleId"=p_vehicle AND "periodId"=pid AND status='ACTIVE' ORDER BY "createdAt" DESC,id LIMIT 200) d LEFT JOIN scc."VehicleTaxRecord" t ON t."expiryId"=d.id LEFT JOIN scc."VehicleInsurancePolicy" i ON i."expiryId"=d.id LEFT JOIN scc."VehicleInspectionRecord" x ON x."expiryId"=d.id;
  SELECT coalesce(jsonb_agg(jsonb_build_object('work',s."workType",'endsOn',w."endsOn",'startsOn',w."startsOn",'terms',w.terms,'line',l.description) ORDER BY w."endsOn" NULLS LAST),'[]'::jsonb) INTO warranty_rows FROM scc."Warranty" w LEFT JOIN scc."ServiceLine" l ON l.id=w."serviceLineId" JOIN scc."ServiceRecord" s ON s.id=coalesce(w."serviceRecordId",l."serviceRecordId") WHERE s."vehicleId"=p_vehicle AND s."periodId"=pid AND s.status='ACTIVE';
- SELECT coalesce(jsonb_agg(jsonb_build_object('id',e.id,'category',e.code,'name',e.name,'amount',e.amount::text,'paidOn',(e."occurredAt" AT TIME ZONE 'Asia/Bangkok')::date,'note',e.note) ORDER BY e."occurredAt" DESC,e.id),'[]'::jsonb) INTO eligible FROM (SELECT ex.*,c.code,c.name FROM scc."Expense" ex JOIN scc."ExpenseCategory" c ON c.id=ex."categoryId" WHERE ex."vehicleId"=p_vehicle AND ex."periodId"=pid AND ex."recordedById"=u AND ex."fleetUseId" IS NULL AND ex.kind='GENERAL' AND ex.status='ACTIVE' AND ex.currency='THB' AND c.code IN ('VEHICLE_TAX','COMPULSORY_INSURANCE','VOLUNTARY_INSURANCE','INSPECTION') ORDER BY ex."occurredAt" DESC,ex.id LIMIT 100) e;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('id',e.id,'category',e.code,'name',e.name,'amount',e.amount::text,'paidOn',(e."occurredAt" AT TIME ZONE 'Asia/Bangkok')::date,'note',e.note) ORDER BY e."occurredAt" DESC,e.id),'[]'::jsonb) INTO eligible FROM (SELECT ex.*,c.code,c.name FROM scc."Expense" ex JOIN scc."ExpenseCategory" c ON c.id=ex."categoryId" WHERE ex."vehicleId"=p_vehicle AND ex."periodId"=pid AND ex."recordedById"=u AND ex.kind='GENERAL' AND ex.status='ACTIVE' AND ex.currency='THB' AND c.code IN ('VEHICLE_TAX','COMPULSORY_INSURANCE','VOLUNTARY_INSURANCE','INSPECTION') ORDER BY ex."occurredAt" DESC,ex.id LIMIT 100) e;
  RETURN jsonb_build_object('status','ready','vehicleId',p_vehicle,'periodId',pid,'asOf',today,'variantKnown',variant_id IS NOT NULL,'items',items,'documents',doc_rows,'warranties',warranty_rows,'eligible',eligible,'replayed',replayed);
 END $fn$;
 
--- MATCH SIMPLE foreign keys skip nulls. Check attribution even for a legacy caller that omits it.
-CREATE FUNCTION scc.a17_fact_context_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $guard$
-DECLARE assigned_use uuid;
-BEGIN
- IF TG_OP='UPDATE' AND NEW."fleetUseId" IS DISTINCT FROM OLD."fleetUseId" THEN RAISE EXCEPTION 'immutable fleet cost context' USING ERRCODE='23514';END IF;
- IF NEW."driverAssignmentId" IS NOT NULL THEN
-  SELECT d."fleetUseId" INTO assigned_use FROM scc."FleetDriverAssignment" d WHERE d.id=NEW."driverAssignmentId";
-  IF NOT FOUND OR assigned_use IS DISTINCT FROM NEW."fleetUseId" THEN RAISE EXCEPTION 'assignment use mismatch' USING ERRCODE='23514';END IF;
- END IF;
- RETURN NEW;
-END $guard$;
-REVOKE ALL ON FUNCTION scc.a17_fact_context_guard() FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
-CREATE TRIGGER a17_fact_context_guard BEFORE INSERT OR UPDATE ON scc."Expense" FOR EACH ROW EXECUTE FUNCTION scc.a17_fact_context_guard();
-CREATE TRIGGER a17_fact_context_guard BEFORE INSERT OR UPDATE ON scc."OdometerRecord" FOR EACH ROW EXECUTE FUNCTION scc.a17_fact_context_guard();
-CREATE TRIGGER a17_fact_context_guard BEFORE INSERT OR UPDATE ON scc."ServiceRecord" FOR EACH ROW EXECUTE FUNCTION scc.a17_fact_context_guard();
 COMMIT;

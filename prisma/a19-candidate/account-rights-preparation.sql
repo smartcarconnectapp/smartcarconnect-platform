@@ -62,4 +62,29 @@ DO $acl$ DECLARE r text; BEGIN
  END LOOP;
 END $acl$;
 GRANT EXECUTE ON FUNCTION scc.a19_account_rights_prepare(uuid,uuid,text,uuid) TO scc_app_login;
+-- Additional internal export scope, never bypasses A15 owner/period admission.
+CREATE FUNCTION scc.a19_account_vehicle_rights_prepare(p_subject uuid,p_session uuid,p_request uuid,p_period uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
+DECLARE u uuid; st scc."RequestState"; h jsonb;
+BEGIN
+ IF scc_auth_private.is_live_session(p_subject,p_session) IS DISTINCT FROM true THEN RETURN jsonb_build_object('status','denied'); END IF;
+ SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE' FOR SHARE;
+ IF NOT FOUND OR scc_auth_private.is_live_session(p_subject,p_session) IS DISTINCT FROM true THEN RETURN jsonb_build_object('status','denied'); END IF;
+ SELECT state INTO st FROM scc."ExportRequest" WHERE id=p_request AND "userId"=u AND scope='ACCOUNT' FOR SHARE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','denied'); END IF;
+ IF st<>'PENDING' THEN RETURN jsonb_build_object('status','conflict'); END IF;
+ h:=scc.a15_personal_history(p_subject,p_session,p_period,true);
+ IF h->>'status' IN ('denied','limit') THEN RETURN jsonb_build_object('status',h->>'status'); END IF;
+ IF h->>'status' IS DISTINCT FROM 'ready' THEN RETURN jsonb_build_object('status','unavailable'); END IF;
+ RETURN jsonb_build_object('status','prepared','requestId',p_request,'completeness','PARTIAL','released',false,'completed',false,'history',h);
+END $fn$;
+REVOKE ALL ON FUNCTION scc.a19_account_vehicle_rights_prepare(uuid,uuid,uuid,uuid) FROM PUBLIC;
+DO $acl$ DECLARE r text; BEGIN
+ FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime','scc_app_login'] LOOP
+ IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN
+ EXECUTE format('REVOKE ALL ON FUNCTION scc.a19_account_vehicle_rights_prepare(uuid,uuid,uuid,uuid) FROM %I',r);
+ END IF;
+ END LOOP;
+END $acl$;
+GRANT EXECUTE ON FUNCTION scc.a19_account_vehicle_rights_prepare(uuid,uuid,uuid,uuid) TO scc_app_login;
 COMMIT;

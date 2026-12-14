@@ -5,6 +5,7 @@ import {clearWorkLocation,NavigationContext} from './navigation';
 import {clearAdminReturn,clearWorkspaceChoice} from './admin-return';
 import {Button} from './components/ui/button';
 import {AccountRequestStatus} from './account-request-status';
+import {PrivacyNotice} from './privacy-notice';
 type Provider='google'|'custom:line'|'facebook';
 const choices:{id:Provider;name:string}[]=[{id:'google',name:'Google'},{id:'custom:line',name:'LINE'},{id:'facebook',name:'Facebook'}];
 type Config={url:string;publishableKey:string;providers:Provider[];manualLinking:boolean};
@@ -168,6 +169,7 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
    {choices.map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={!ready||busy||!config?.providers.includes(x.id)} onClick={()=>void login(x.id)}>เข้าสู่ระบบด้วย {x.name}</Button>)}
    <p className="text-xs text-muted-foreground">สำรวจแอปแบบผู้เยี่ยมชมได้โดยไม่ต้องสมัคร ยังไม่บันทึกข้อมูลส่วนตัว</p><p className="text-xs text-muted-foreground">หากเข้าใช้ไม่ได้ ให้กู้คืนบัญชีที่ผู้ให้บริการเดิม หรือใช้บัญชีที่เคยเชื่อมไว้</p>
   </>}
+  <PrivacyNotice/>
   {(phase==='unavailable'||phase==='guest')&&<button type="button" className="text-sm font-medium text-action-ink underline" onClick={()=>setRetry(n=>n+1)}>ตรวจสอบระบบสมาชิกอีกครั้ง</button>}
   {notice&&<p className="text-sm text-muted-foreground" aria-live="polite">{notice}</p>}
  </section>;

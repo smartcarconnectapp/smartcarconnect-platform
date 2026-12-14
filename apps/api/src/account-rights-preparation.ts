@@ -70,6 +70,27 @@ export async function handleAccountRightsPreparation(method:string|undefined,aut
   if(!obj(b)||Object.keys(b).length!==2||(b.kind!=='export'&&b.kind!=='delete')||typeof b.requestId!=='string'||!uuid.test(b.requestId))return {code:400,body:{error:'invalid_request'}};
   const r=await dep.prepare(v.subject,v.sessionId,b.kind,b.requestId);
   const code=r.status==='prepared'?200:r.status==='invalid'?400:r.status==='denied'?403:r.status==='conflict'?409:503;
-  return {code,body:code===200?r:{error:'request_'+r.status}};
+  // Public preflight must not return the internal personal-data preparation payload.
+  if(r.status==='prepared')return {code:200,body:r.kind==='export'?{status:'prepared',kind:r.kind,requestId:r.requestId,completeness:'PARTIAL',released:false,completed:false}:{status:'prepared',kind:r.kind,requestId:r.requestId,reviewRequired:true,executionAllowed:false,completed:false}};
+  return {code,body:{error:'request_'+r.status}};
  }catch{return {code:503,body:{error:'preparation_unavailable'}};}
+}
+
+// Internal candidate only; no HTTP route for these records. Reuse A15 canonical projection.
+export function createAccountVehicleRightsPreparation(pool:Pick<Pool,'query'>){
+ return async(subject:string,session:string,requestId:string,periodId:string|null)=>{
+  if(!uuid.test(subject)||!uuid.test(session))return {status:'denied'} as const;
+  if(!uuid.test(requestId)||(periodId!==null&&!uuid.test(periodId)))return {status:'invalid'} as const;
+  try{
+   const {rows}=await pool.query('SELECT scc.a19_account_vehicle_rights_prepare($1::uuid,$2::uuid,$3::uuid,$4::uuid) AS result',[subject,session,requestId,periodId]);
+   const r:unknown=rows[0]?.result;if(!obj(r))return {status:'unavailable'} as const;
+   if(r.status==='denied'||r.status==='conflict'||r.status==='limit')return {status:r.status};
+   if(r.status!=='prepared'||r.requestId!==requestId.toLowerCase()||r.completeness!=='PARTIAL'||r.released!==false||r.completed!==false||!obj(r.history))return {status:'unavailable'} as const;
+   const h=r.history;const fields:Record<string,Check>=periodId===null?{id,vehicleId:id,label:str,startedAt:stamp,endedAt:optionalStamp}:{id,kind:v=>['odometer','service','expense'].includes(String(v)),when:stamp,detail:str,km:v=>v===null||Number.isSafeInteger(v),amount:nil,currency:nil,superseded:v=>typeof v==='boolean'};
+   const list=periodId===null?h.periods:h.rows;
+   if(h.status!=='ready'||(periodId!==null&&h.periodId!==periodId.toLowerCase())||!Array.isArray(list)||list.length>(periodId===null?1000:3000))return {status:'unavailable'} as const;
+   const safe=list.map(v=>project(v,fields));if(safe.some(v=>v===null))return {status:'unavailable'} as const;
+   return {status:'prepared',requestId:r.requestId,completeness:'PARTIAL',released:false,completed:false,history:periodId===null?{periods:safe}:{periodId:periodId.toLowerCase(),rows:safe}} as const;
+  }catch{return {status:'unavailable'} as const;}
+ };
 }

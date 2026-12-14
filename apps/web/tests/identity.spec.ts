@@ -414,6 +414,7 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:'garage-fixture',selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
  await page.route('**/api/family',r=>r.fulfill({json:{status:'ready',incoming:[],outgoing:[],shared:[]}}));
  await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
+ await page.route('**/api/partners/workspace',r=>r.fulfill({json:{status:'ready',workspaces:[]}}));
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
   const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
@@ -523,15 +524,22 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await expect(entry.getByRole('button',{name:'ตรวจสอบและส่งรายการเดิม'})).toBeVisible();
  expect(records[2]).toMatchObject({vehicleId:car,details:{action:'record',workType:'เชื่อมรายการเดิม',payments:[{mode:'existing',id:paymentId}]}});
  await page.reload();
- await page.getByRole('button',{name:'เพิ่มเติม',exact:true}).click();
- await page.getByRole('button',{name:'รถบริษัทและพนักงานขับรถ',exact:true}).click();
- await expect(box.getByText('Fleet car',{exact:true})).toBeVisible();
+ await expect(page.getByRole('combobox',{name:'พื้นที่ใช้งาน',exact:true})).toHaveValue('fleet:'+org);
+ await expect(box.getByRole('button',{name:'เลือกรถบริษัท Fleet car',exact:true})).toBeVisible();
+ await expect(box.getByRole('button',{name:'บันทึกการใช้งานรถ',exact:true})).toHaveCount(0);
+ await box.getByRole('button',{name:'เลือกรถบริษัท Fleet car',exact:true}).click();
+ await expect(box.getByRole('button',{name:'สมาชิก',exact:true})).toHaveCount(0);
  await box.getByRole('button',{name:'บันทึกการใช้งานรถ'}).click();
  await expect(entry.getByRole('button',{name:'ตรวจสอบและส่งรายการเดิม'})).toBeVisible();
  await entry.getByRole('button',{name:'ตรวจสอบและส่งรายการเดิม'}).click();
  await expect(entry.getByText('บันทึกข้อมูลรถบริษัทสำเร็จ')).toBeVisible();
  expect(records[3]).toEqual(records[2]);
  expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('scc-fleet-pending-v1:')))).toEqual([]);
+ await entry.getByRole('button',{name:'กลับรายการรถบริษัท',exact:true}).click();
+ await page.getByRole('combobox',{name:'พื้นที่ใช้งาน',exact:true}).selectOption('personal');
+ await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
+ await page.getByRole('combobox',{name:'พื้นที่ใช้งาน',exact:true}).selectOption('fleet:'+org);
+ await expect(box.getByRole('button',{name:'เลือกรถบริษัท Fleet car',exact:true})).toBeVisible();
 
  await page.setViewportSize({width:360,height:780});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

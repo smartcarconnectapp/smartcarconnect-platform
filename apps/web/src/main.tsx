@@ -48,7 +48,7 @@ function App(){
  function enterPersonal(){if(!garageAccess||!sessionKey||!canLeave())return;choosePersonal(garageAccess);setPersonalOverride(sessionKey);setEntry(e=>e&&e.session===sessionKey?{...e,state:'personal'}:{session:sessionKey,state:'personal'});}
  function enterAdmin(){if(!garageAccess||!activeEntry?.role||!canLeave())return;clearWorkspaceChoice();window.location.assign('/admin');}
  const selectWorkspace=!!garageAccess&&(!activeEntry||activeEntry.state==='checking'||activeEntry.state==='choice'||activeEntry.state==='error');
- const front=useFrontOffice(garageAccess,!adminPath&&!selectWorkspace);
+ const front=useFrontOffice(garageAccess,!adminPath&&!selectWorkspace,canLeave);
  function switchFront(c:FrontContext){if(!canLeave())return;clearWorkLocation();setHomeRevision(n=>n+1);front.choose(c);window.scrollTo(0,0);}
 
  const priorAccount=useRef<string|null>(null);

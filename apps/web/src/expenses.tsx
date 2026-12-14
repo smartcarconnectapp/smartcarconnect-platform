@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {readOwnerDraft,keepOwnerDraft,discardOwnerDraft,recoveryEpoch} from './owner-draft-recovery';
+import {readOwnerDraft,keepOwnerDraft,discardOwnerDraft,recoveryEpoch,clearOwnerDraft} from './owner-draft-recovery';
 import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
 import {Wallet,Download} from 'lucide-react';
@@ -27,7 +27,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  function forget(){discardOwnerDraft(recoveryScope);admission.current=recoveryEpoch();}
  useLayoutEffect(()=>{if(draft)retain(draft);},[draft,busy,error,month,yearMode,scope]);
  const choiceScope=JSON.stringify([access.accountId,access.token,vehicleId,fleetUseId,period,scope]),choiceReceipt=useRef('');
- async function call(payload:Record<string,unknown>){
+ async function call(payload:Record<string,unknown>,retry=false){
   if(lock.current)return false;
   if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่ออินเทอร์เน็ต');return false;}
   lock.current=true;const n=++seq.current;const ctrl=new AbortController();abort.current=ctrl;setBusy(true);setError('');setNotice('');
@@ -50,15 +50,15 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    }
    if(n!==seq.current)return false;
    if(!r.ok){
-    if(r.status===401||r.status===403){forget();admission.current=-1;setData(null);setDraft(null);pending.current=null;throw Error(r.status===401?'เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง (401)':'ไม่สามารถเข้าถึงบัญชีค่าใช้จ่ายของรถนี้ (403)');}
-    if(r.status===400){pending.current=null;throw Error(read?'ช่วงเวลาหรือขอบเขตไม่ถูกต้อง (400)':'ตรวจสอบหมวด วันที่ และยอดเงิน');}
+    if(r.status===401||r.status===403){if(recoveryScope)clearOwnerDraft();else forget();admission.current=-1;setData(null);setDraft(null);pending.current=null;throw Error(r.status===401?'เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง (401)':'ไม่สามารถเข้าถึงบัญชีค่าใช้จ่ายของรถนี้ (403)');}
+    if(r.status===400){if(!read&&!retry)pending.current=null;throw Error(retry?'ยังไม่สามารถยืนยันผลรายการเดิม กรุณาตรวจสอบประวัติ':read?'ช่วงเวลาหรือขอบเขตไม่ถูกต้อง (400)':'ตรวจสอบหมวด วันที่ และยอดเงิน');}
     if(read){let reason='บริการตอบกลับไม่สำเร็จ';try{const body=await r.json();if(body?.error==='identity_unavailable')reason='ระบบยืนยันตัวตนไม่พร้อม';else if(body?.error==='expenses_unavailable')reason='ระบบอ่านบัญชีค่าใช้จ่ายไม่พร้อม';}catch{}throw Error(reason+' ('+r.status+') กรุณากดอัปเดตค่าใช้จ่าย');}
     throw Error('ยังไม่สามารถยืนยันผล กรุณาตรวจสอบและลองรายการเดิม');
    }
    const d=await r.json() as Snapshot;
    if(n!==seq.current)return false;
    if(d.status!=='ready'||d.vehicleId!==vehicleId||d.period!==payload.period||d.scope!==payload.scope||!Array.isArray(d.entries)||!Array.isArray(d.totals)||!Array.isArray(d.categories)||!Array.isArray(d.byCategory)||!Array.isArray(d.byVehicle))throw Error('ข้อมูลค่าใช้จ่ายไม่พร้อม');
-   if(recoveryScope&&d.periodId!==recoveryScope.periodId){forget();admission.current=-1;setDraft(null);pending.current=null;setData(null);throw Error('สิทธิ์รถเปลี่ยนแปลง กรุณากลับไปเลือกรถใหม่');}
+   if(recoveryScope&&d.periodId!==recoveryScope.periodId){if(recoveryScope)clearOwnerDraft();else forget();admission.current=-1;setDraft(null);pending.current=null;setData(null);throw Error('สิทธิ์รถเปลี่ยนแปลง กรุณากลับไปเลือกรถใหม่');}
    choiceReceipt.current=choiceScope;setData(d);
    if(read&&recoveryScope){admission.current=recoveryEpoch();const recovered=readOwnerDraft<Draft>(recoveryScope);if(recovered&&recovered.view?.month===month&&recovered.view.yearMode===yearMode&&recovered.view.scope===scope){pending.current=recovered.pending;setDraft(recovered.draft);setNotice(recovered.pending?'ยังไม่ยืนยันผลรายการเดิม กรุณาตรวจสอบ / บันทึกรายการเดิม':'กู้คืนข้อมูลที่ยังไม่ได้ส่งแล้ว กรุณาตรวจสอบก่อนบันทึก');}}
    return true;
@@ -73,9 +73,9 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  useEffect(()=>{if(captureEntry&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin();}},[captureEntry,data,busy,draft]);
  function edit(k:keyof Draft,v:string){if(!pending.current)setDraft(d=>d?{...d,[k]:v}:d);}
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current||readOnly||!navigator.onLine){setError('กรุณาเชื่อมต่อก่อนบันทึก');return;}
-  if(!pending.current){const when=new Date(draft.when+':00+07:00');if(!Number.isFinite(when.valueOf())){setError('ตรวจสอบวันเวลา');return;}
+  const retry=!!pending.current;if(!pending.current){const when=new Date(draft.when+':00+07:00');if(!Number.isFinite(when.valueOf())){setError('ตรวจสอบวันเวลา');return;}
   pending.current={action:'record',period,scope,requestId:draft.id,category:draft.category,amount:draft.amount.trim(),occurredAt:when.toISOString(),note:draft.note.trim()||null,...(draft.km.trim()?{odometerKm:draft.km.trim()}:{})};retain(draft);}
-  if(await call(pending.current)){const id=draft.id;forget();pending.current=null;setDraft(null);setNotice('บันทึกค่าใช้จ่ายสำเร็จ (หากวันที่อยู่นอกช่วงที่เลือก ให้เปลี่ยนช่วงเวลา)');onSaved?.(id);}
+  if(await call(pending.current,retry)){const id=draft.id;forget();pending.current=null;setDraft(null);setNotice('บันทึกค่าใช้จ่ายสำเร็จ (หากวันที่อยู่นอกช่วงที่เลือก ให้เปลี่ยนช่วงเวลา)');onSaved?.(id);}
  }
  function download(){if(!data||data.truncated||busy||data.period!==period||data.scope!==scope)return;
   const rows=[['วันที่ (ไทย)','รถ','หมวด','ชนิด','ยอดเงิน','สกุลเงิน','หมายเหตุ','รหัสรายการ'],...data.entries.map(e=>[date(e.occurredAt),e.vehicleName,e.categoryName,e.kind,e.amount,e.currency,e.note??'',e.id])];

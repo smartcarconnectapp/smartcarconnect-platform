@@ -9,7 +9,9 @@ function expire(){slot=null;clearTimeout(timer);}
 export function clearOwnerDraft(){expire();epoch++;}
 export function admitOwnerDraftAccount(accountId:string){if(admittedAccount!==accountId){clearOwnerDraft();admittedAccount=accountId;}}
 export function recoveryEpoch(){return epoch;}
-export function readOwnerDraft<D>(scope:Scope|null){if(slot&&slot.expires<=Date.now())expire();return scope&&slot&&matches(slot.scope,scope)?{draft:slot.draft as D,pending:slot.pending,view:slot.view}:null;}
+// The slot may outlive the visible form during identity re-admission.
+export function hasOwnerDraft(){if(slot&&slot.expires<=Date.now())expire();return slot!==null;}
+export function readOwnerDraft<D>(scope:Scope|null){if(slot&&slot.expires<=Date.now())expire();if(scope&&slot&&slot.scope.accountId===scope.accountId&&slot.scope.vehicleId===scope.vehicleId&&slot.scope.periodId!==scope.periodId)expire();return scope&&slot&&matches(slot.scope,scope)?{draft:slot.draft as D,pending:slot.pending,view:slot.view}:null;}
 export function discardOwnerDraft(scope:Scope|null){if(scope&&slot&&matches(slot.scope,scope))expire();}
 export function keepOwnerDraft(scope:Scope|null,admission:number,draft:unknown,pending:Payload|null,view?:Recovery['view']){
  if(!scope||scope.accountId!==admittedAccount||admission!==epoch||!draft)return;

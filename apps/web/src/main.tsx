@@ -11,6 +11,7 @@ import {AdminWorkspace,AdminEntryShortcut,discoverWorkspaceRole,roleName,type Ro
 import {clearAdminReturn,clearWorkspaceChoice,personalChosen,choosePersonal,workspaceSession} from './admin-return';
 import {NavigationContext,clearWorkLocation} from './navigation';
 import {registerPwa} from './pwa';
+import {hasOwnerDraft} from './owner-draft-recovery';
 import {InstallApp} from './install-app';
 import './style.css';
 const GaragePanel=React.lazy(()=>import('./garage').then(m=>({default:m.GaragePanel})));
@@ -68,7 +69,7 @@ function App(){
    setUpdateNotice('กรุณาเชื่อมต่อและรอให้ตรวจสอบบัญชีเสร็จก่อนอัปเดต');return false;
   }
   if(sharedUrl||sharedError){setUpdateNotice('กรุณาจัดการรายการที่แชร์ก่อนอัปเดต');return false;}
-  if(!canLeave()){setUpdateNotice('กรุณาบันทึกหรือยกเลิกรายการเดิมก่อนอัปเดต');return false;}
+  if(hasOwnerDraft()||!canLeave()){setUpdateNotice('กรุณาบันทึกหรือยกเลิกรายการเดิมก่อนอัปเดต');return false;}
   setUpdateNotice('');return true;
  };
  useEffect(()=>registerPwa(worker=>{setWaiting(worker);},()=>{

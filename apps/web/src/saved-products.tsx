@@ -97,6 +97,10 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    if(payload.action==='list'&&pending){
     let confirmed=false;
     if(pending.action==='save')confirmed=finishSave(d.items,pending);
+    if(pending.action==='edit'&&typeof pending.url==='string'){
+     confirmed=d.items.some((i:Item)=>i.id===pending.id&&i.revision===Number(pending.expectedRevision)+1&&i.url===pending.url&&i.title===(String(pending.title??'').trim()||null)&&categoryKey(i.category)===categoryKey(String(pending.category??''))&&i.scope===pending.scope);
+     if(confirmed){setEdit(null);setNaming(null);setComparison(null);setSelectedCategory(null);setMessage('แก้ไขแล้ว');}
+    }
     if(pending.action==='categoryCreate')confirmed=!!serverCategories?.some(c=>c.id===pending.requestId&&c.name===pending.name&&c.iconKey===pending.iconKey);
     if(pending.action==='categoryEdit')confirmed=!!serverCategories?.some(c=>c.id===pending.id&&c.name===pending.name&&c.iconKey===pending.iconKey&&c.revision===Number(pending.expectedRevision)+1);
     if(pending.action==='categoryRemove')confirmed=serverCategories!==null&&!serverCategories.some(c=>c.id===pending.id);
@@ -105,7 +109,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    }
    clearPending();
    if(String(payload.action).startsWith('category')){setCategoryDraft(null);setSelectedCategory(null);setMessage('จัดการหมวดหมู่แล้ว');}
-   if(payload.action==='edit'||payload.action==='vehicleAssociation'){setSelectedCategory(null);setEdit(null);setNaming(null);setMessage('แก้ไขแล้ว');}
+   if(payload.action==='edit'||payload.action==='vehicleAssociation'){setComparison(null);setSelectedCategory(null);setEdit(null);setNaming(null);setMessage('แก้ไขแล้ว');}
    if(payload.action==='remove'){setEdit(null);setNaming(null);}
    if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
    if(payload.action==='confirmPurchase')setMessage('บันทึกการยืนยันซื้อแล้ว');
@@ -118,6 +122,19 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  // Keep the same account-scoped component mounted when moving between Home and Saved.
  useEffect(()=>{if(retained?.accountId===access.accountId)setMessage('มีคำขอก่อนหน้าที่ยังต้องตรวจผล');return()=>{generation.current++;controller.current?.abort();lock.current=false;clipboardLock.current=false;};},[access.accountId]);
  useEffect(()=>{if(!compact&&retained?.accountId!==access.accountId)void call({action:'list'});},[access.accountId,compact]);
+ async function readEditLink(){
+  if(lock.current||clipboardLock.current||pending||!edit)return;
+  clipboardLock.current=true;setReading(true);setMessage('');
+  const n=generation.current,account=access.accountId,itemId=edit.id;
+  try{
+   if(!navigator.clipboard?.readText)throw Error('unsupported');
+   const next=copiedProductUrl(await navigator.clipboard.readText());
+   if(n!==generation.current||latest.current.accountId!==account)return;
+   if(!next){setMessage('ไม่พบลิงก์ Shopee หรือ Lazada เพียงรายการเดียว กรุณาวางลิงก์เอง');return;}
+   setEdit(current=>current?.id===itemId?{...current,url:next}:current);
+  }catch{if(n===generation.current)setMessage('อ่านลิงก์ที่คัดลอกไม่ได้ กรุณาวางลิงก์เอง');}
+  finally{clipboardLock.current=false;setReading(false);}
+ }
  async function quickCapture(){
   if(lock.current||clipboardLock.current||pending||edit||naming||categoryDraft||url.trim()||(compact&&!canLeave()))return;
   clipboardLock.current=true;setReading(true);setMessage('');
@@ -241,9 +258,12 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
      {i.compareAvailable===true&&<button type="button" aria-label={'เปรียบเทียบ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!edit||!!naming||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>viewComparison(i)}><ArrowLeftRight size={18} aria-hidden="true"/></button>}
      <button type="button" aria-label={'แก้ไข '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!naming||!!edit||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>setEdit(i)}><Pencil size={18} aria-hidden="true"/></button>
     </div>
-    {edit?.id===i.id&&<form className="space-y-2 border-t border-border p-3" onSubmit={e=>{e.preventDefault();void call({action:'edit',id:i.id,expectedRevision:edit.revision,title:edit.title??'',category:edit.category??'',scope:edit.scope});}}>
+    {edit?.id===i.id&&<form className="space-y-2 border-t border-border p-3" onSubmit={e=>{e.preventDefault();if(blocked||clipboardLock.current)return;const next=edit.url.trim();if(next!==i.url&&(!next||copiedProductUrl(next)!==next)){setMessage('กรุณาระบุลิงก์ Shopee หรือ Lazada ที่ถูกต้อง');return;}void call({action:'edit',id:i.id,expectedRevision:edit.revision,title:edit.title??'',category:edit.category??'',scope:edit.scope,...(next!==i.url?{url:next}:{})});}}>
      <label className="block text-sm">ชื่อสินค้า<input disabled={blocked} className={control} maxLength={160} value={edit.title??''} onChange={e=>setEdit({...edit,title:e.target.value})}/></label>
      <CategoryPicker label="เลือกหมวดหมู่ที่แนะนำ" customLabel="หมวดหมู่ (ไม่บังคับ)" disabled={blocked} value={edit.category??''} options={[...suggestions.values()]} onChange={category=>setEdit({...edit,category})}/>
+     <label className="block text-sm">ลิงก์สินค้า<input type="text" inputMode="url" autoComplete="off" spellCheck={false} required maxLength={2000} disabled={blocked} className={control} value={edit.url} onChange={e=>setEdit({...edit,url:e.target.value})}/></label>
+     <Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>void readEditLink()}>ใช้ลิงก์ที่คัดลอก</Button>
+     {edit.url.trim()!==i.url&&<p className="text-xs text-muted-foreground">เปลี่ยนเฉพาะลิงก์ของสินค้าเดิม ประวัติและหมวดหมู่ยังอยู่ ลิงก์ Affiliate เดิมจะไม่ถูกใช้กับลิงก์ใหม่จนกว่าจะตรวจสอบได้</p>}
      <div className="flex flex-wrap gap-2"><Button disabled={blocked}>บันทึกการแก้ไข</Button><Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>setEdit(null)}>ยกเลิก</Button></div>
      {ownedVehicles.length>0&&<label className="block text-sm">ผูกกับรถ (ไม่บังคับ)<select className={control} value={i.vehiclePeriodId??''} disabled={blocked||edit.title!==i.title||edit.category!==i.category} onChange={e=>{void call({action:'vehicleAssociation',id:i.id,expectedRevision:i.revision,periodId:e.target.value||null});}}><option value="">ไม่ผูกกับรถ</option>{ownedVehicles.map(v=><option key={v.periodId} value={v.periodId}>{v.title}</option>)}</select></label>}
      <details className="text-sm"><summary className="min-h-11 cursor-pointer py-3">ตัวเลือกเพิ่มเติม</summary><div className="flex flex-wrap items-center gap-2">

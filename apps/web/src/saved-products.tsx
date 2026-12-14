@@ -2,7 +2,7 @@ import {useContext,useEffect,useRef,useState} from 'react';
 import type {MouseEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {QuickProductSaveAction} from './quick-product-save-action';
-import {ClipboardPlus,Package,Car,House,Wrench,PawPrint,ShoppingBag,Shirt,Utensils,Monitor,Pencil,ArrowLeftRight,Bike,Smartphone,Headphones,Plug,Sprout,HeartPulse,Dumbbell,NotebookPen,Baby} from 'lucide-react';
+import {ClipboardPlus,Package,Car,House,Wrench,PawPrint,ShoppingBag,Shirt,Utensils,Monitor,Pencil,ArrowLeftRight,Bike,Smartphone,Headphones,Plug,Sprout,HeartPulse,Dumbbell,NotebookPen,Baby,Search,X,ArrowDownUp} from 'lucide-react';
 import {copiedProductUrl} from './clipboard-product';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
@@ -252,8 +252,6 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  const vehicleOptions=ownedVehicles.filter(v=>typeof v?.periodId==='string'&&typeof v.title==='string');
  const missingVehicle=vehicleFilter!==null&&!vehicleOptions.some(v=>v.periodId===vehicleFilter);
  const visible=items.filter(i=>!missingVehicle&&(vehicleFilter===null||i.vehiclePeriodId===vehicleFilter)&&(activeCategory===null||categoryKey(i.category)===activeCategory)&&[i.title,i.category].some(x=>categoryKey(x).includes(term))).sort((a,b)=>savedOrder(a,b,order));
- const filtered=!!term||activeCategory!==null||vehicleFilter!==null;
- const resetDiscovery=()=>{setQuery('');setSelectedCategory(null);setVehicleFilter(null);setOrder('recent');};
  const suggestions=new Map(commonCategories.map(label=>[categoryKey(label),label]));for(const [key,label] of groups)suggestions.set(key,label);
  const blocked=busy||reading||!!pending;
  function saveLink(original:string){
@@ -304,15 +302,21 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   </form>}
   {!compact&&comparison&&<section aria-label="เปรียบเทียบสินค้า" className="space-y-3 rounded-xl border border-border bg-surface p-3"><div className="flex items-center justify-between gap-2"><h2 className="font-semibold">เปรียบเทียบสินค้า — {comparison.data.group}</h2><button type="button" className="min-h-11 shrink-0 px-2 text-action-ink" disabled={blocked} onClick={()=>setComparison(null)}>ปิด</button></div><p className="text-sm">{comparison.data.basis}</p><div className="rounded-lg border border-border p-3"><p className="text-xs text-action-ink">สินค้าเดิม</p><p className="font-semibold">{comparison.data.original.title}</p><p className="text-sm">{comparison.data.original.brand} · {comparison.data.original.specification}</p></div>{comparison.data.alternatives.map(a=><article key={a.offerId} className="space-y-1 rounded-lg border border-border p-3"><p className="font-semibold">{a.title}</p><p className="text-sm">{a.brand} · {a.specification}</p><Button type="button" disabled={blocked||!a.offerId} onClick={()=>a.offerId&&openAlternative(comparison.itemId,a.offerId)}>เลือกสินค้านี้</Button></article>)}<p className="text-xs">ตรวจสอบราคาและรายละเอียดล่าสุดที่ร้านค้า แพลตฟอร์มอาจได้รับค่าคอมมิชชันจากลิงก์</p></section>}
   {!compact&&<>
-    <div className="space-y-2" aria-label="ค้นหาและจัดเรียงสินค้า">
-     <input className={control} aria-label="ค้นหาสินค้าที่บันทึก" disabled={blocked||!!edit} placeholder="ค้นหาชื่อหรือหมวดหมู่สินค้า" value={query} onChange={e=>setQuery(e.target.value)}/>
-     <div className="grid grid-cols-2 gap-2">
-      <label className="min-w-0 text-xs">หมวดหมู่<select className={control+' min-w-0 text-sm'} aria-label="หมวดหมู่สินค้า" value={activeCategory===null?'all':'category:'+activeCategory} disabled={blocked||!!edit} onChange={e=>setSelectedCategory(e.target.value==='all'?null:e.target.value.slice(9))}><option value="all">ทุกหมวดหมู่</option><option value="category:">ยังไม่จัดหมวดหมู่</option>{categories.map(([key,label])=><option key={key} value={'category:'+key}>{label}</option>)}</select></label>
-      <label className="min-w-0 text-xs">รถ<select className={control+' min-w-0 text-sm'} aria-label="กรองสินค้าตามรถ" value={vehicleFilter===null?'all':'vehicle:'+vehicleFilter} disabled={blocked||!!edit} onChange={e=>setVehicleFilter(e.target.value==='all'?null:e.target.value.slice(8))}><option value="all">รถทั้งหมด / สินค้าทั่วไป</option>{missingVehicle&&<option value={'vehicle:'+vehicleFilter} disabled>รถที่เลือกไม่พร้อมใช้งาน</option>}{vehicleOptions.map(v=><option key={v.periodId} value={'vehicle:'+v.periodId}>{v.title}</option>)}</select></label>
+    <div className="space-y-1.5" aria-label="ค้นหาและจัดเรียงสินค้า">
+     <div className="relative flex items-center">
+      <Search size={19} className="pointer-events-none absolute left-3 text-muted-foreground" aria-hidden="true"/>
+      <input className="min-h-11 w-full rounded-full border border-border bg-surface py-2 pl-10 pr-12 text-base" aria-label="ค้นหาสินค้าที่บันทึก" disabled={blocked||!!edit} placeholder="ค้นหาสินค้า" value={query} onChange={e=>setQuery(e.target.value)}/>
+      {query&&<button type="button" aria-label="ล้างคำค้น" disabled={blocked||!!edit} className="absolute right-0 inline-flex h-11 w-11 items-center justify-center rounded-full text-action-ink" onClick={()=>setQuery('')}><X size={18} aria-hidden="true"/></button>}
      </div>
-     <label className="block text-xs">จัดเรียง<select className={control+' text-sm'} aria-label="จัดเรียงสินค้าที่บันทึก" disabled={blocked||!!edit} value={order} onChange={e=>setOrder(e.target.value as SavedOrder)}><option value="recent">บันทึกล่าสุด</option><option value="frequent">ซื้อบ่อย (ยืนยันซื้อ)</option><option value="lastPurchase">ซื้อล่าสุด (ยืนยันซื้อ)</option></select></label>
-     {order!=='recent'&&<p className="text-xs text-muted-foreground">เรียงจากประวัติที่คุณยืนยันว่าซื้อจริง ไม่ใช่จำนวนครั้งที่กดลิงก์หรือยอดจากร้านค้า</p>}
-     <div className="flex flex-wrap items-center justify-between gap-2">{loaded&&<span className="text-xs text-muted-foreground" aria-live="polite">แสดง {visible.length} จาก {items.length} รายการ</span>}{(filtered||order!=='recent')&&<button type="button" disabled={blocked||!!edit} className="min-h-11 text-sm text-action-ink underline" onClick={resetDiscovery}>ล้างตัวกรองและการจัดเรียง</button>}</div>
+     <div className="flex min-w-0 gap-2">
+      <select className="min-h-11 min-w-0 flex-1 rounded-full border border-border bg-surface px-3 text-sm text-action-ink" aria-label="หมวดหมู่สินค้า" value={activeCategory===null?'all':'category:'+activeCategory} disabled={blocked||!!edit} onChange={e=>setSelectedCategory(e.target.value==='all'?null:e.target.value.slice(9))}><option value="all">ทุกหมวดหมู่</option><option value="category:">ยังไม่จัดหมวดหมู่</option>{categories.map(([key,label])=><option key={key} value={'category:'+key}>{label}</option>)}</select>
+      <select className="min-h-11 min-w-0 flex-1 rounded-full border border-border bg-surface px-3 text-sm text-action-ink" aria-label="กรองสินค้าตามรถ" value={vehicleFilter===null?'all':'vehicle:'+vehicleFilter} disabled={blocked||!!edit} onChange={e=>setVehicleFilter(e.target.value==='all'?null:e.target.value.slice(8))}><option value="all">รถทั้งหมด</option>{missingVehicle&&<option value={'vehicle:'+vehicleFilter} disabled>รถที่เลือกไม่พร้อมใช้งาน</option>}{vehicleOptions.map(v=><option key={v.periodId} value={'vehicle:'+v.periodId}>{v.title}</option>)}</select>
+     </div>
+     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2">
+      {loaded&&<span className="text-xs text-muted-foreground" aria-live="polite">{visible.length} / {items.length} รายการ</span>}
+      <div className="ml-auto flex min-w-0 max-w-full items-center gap-1 text-action-ink"><ArrowDownUp size={16} className="shrink-0" aria-hidden="true"/><select className="min-h-11 min-w-0 max-w-full bg-transparent text-sm font-medium" aria-label="จัดเรียงสินค้าที่บันทึก" disabled={blocked||!!edit} value={order} onChange={e=>setOrder(e.target.value as SavedOrder)}><option value="recent">บันทึกล่าสุด</option><option value="frequent">ซื้อบ่อย (ยืนยันซื้อ)</option><option value="lastPurchase">ซื้อล่าสุด (ยืนยันซื้อ)</option></select></div>
+     </div>
+     {order!=='recent'&&<p className="text-xs text-muted-foreground">เรียงจากรายการที่ยืนยันว่าซื้อจริง ไม่ใช่จำนวนครั้งที่กดลิงก์</p>}
      {missingVehicle&&<p className="text-xs text-muted-foreground">รถที่เลือกไม่อยู่ในรายการที่มีสิทธิ์ปัจจุบัน กรุณาเลือกใหม่</p>}
     </div>
    {persistentCategories!==null&&<><button type="button" aria-expanded={manageCategories} disabled={blocked||!!edit||!!naming||!!categoryDraft} className="min-h-11 text-sm text-action-ink underline" onClick={()=>setManageCategories(!manageCategories)}>จัดการหมวดหมู่</button>

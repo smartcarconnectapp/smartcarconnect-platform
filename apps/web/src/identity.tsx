@@ -4,6 +4,7 @@ import {createClient,type SupabaseClient,type Session} from '@supabase/supabase-
 import {clearWorkLocation,NavigationContext} from './navigation';
 import {clearAdminReturn,clearWorkspaceChoice} from './admin-return';
 import {Button} from './components/ui/button';
+import {clearOwnerDraft,admitOwnerDraftAccount} from './owner-draft-recovery';
 type Provider='google'|'custom:line'|'facebook';
 const choices:{id:Provider;name:string}[]=[{id:'google',name:'Google'},{id:'custom:line',name:'LINE'},{id:'facebook',name:'Facebook'}];
 type Config={url:string;publishableKey:string;providers:Provider[];manualLinking:boolean};
@@ -68,23 +69,25 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
    const same=!!session&&admitted?.token===session.access_token&&navigator.onLine;
    if(!same){admitted=null;setProfile(null);setLinked([]);onGarageAccess?.(null);}
    if(!navigator.onLine){setPhase('offline');return;}
-   if(!session){clearWorkLocation();setPhase('guest');return;}
+   if(!session){clearOwnerDraft();clearWorkLocation();setPhase('guest');return;}
    if(!same)setPhase('verifying');
    // Re-admit every distinct auth event; a same-token check keeps the previously
    // admitted view mounted. All business requests still use verified server scope.
    checkingToken=session.access_token;controller=new AbortController();
+   const checkController=controller;const timer=setTimeout(()=>checkController.abort(),15000);
    const deny=(p:Phase)=>{admitted=null;setProfile(null);setLinked([]);onGarageAccess?.(null);setPhase(p);};
    void fetch('/api/identity/session',{method:'POST',headers:{Authorization:'Bearer '+session.access_token},cache:'no-store',signal:controller.signal}).then(async r=>{
     if(!active||seq!==version.current)return;
-    if(!r.ok){if(r.status===401||r.status===403)clearWorkLocation();deny(r.status===401?'guest':'unavailable');if(r.status===401)setNotice('เซสชันไม่ผ่านการตรวจสอบ กรุณาเข้าสู่ระบบอีกครั้ง');return;}
+    if(!r.ok){if(r.status===401||r.status===403){clearOwnerDraft();clearWorkLocation();}deny(r.status===401?'guest':'unavailable');if(r.status===401)setNotice('เซสชันไม่ผ่านการตรวจสอบ กรุณาเข้าสู่ระบบอีกครั้ง');return;}
     const j=await r.json();
     if(!active||seq!==version.current)return;
     if(j.status!=='active'||typeof j.accountId!=='string'||!Array.isArray(j.providers)){deny('unavailable');return;}
     const next={accountId:j.accountId,token:session.access_token};
+    admitOwnerDraftAccount(next.accountId);
     if(admitted&&admitted.accountId!==next.accountId)clearWorkLocation();
     const unchanged=admitted?.accountId===next.accountId&&admitted?.token===next.token;
     admitted=next;setProfile(ownProfile(session,next.accountId));setLinked(j.providers.filter((p:unknown)=>choices.some(x=>x.id===p)));setPhase('verified');if(!unchanged)onGarageAccess?.(next);
-   }).catch(()=>{if(active&&seq===version.current)deny(navigator.onLine?'unavailable':'offline');}).finally(()=>{if(seq===version.current)checkingToken=null;});
+   }).catch(()=>{if(active&&seq===version.current)deny(navigator.onLine?'unavailable':'offline');}).finally(()=>{clearTimeout(timer);if(seq===version.current)checkingToken=null;});
   }
   const offline=()=>{++version.current;controller?.abort();checkingToken=null;admitted=null;setProfile(null);setLinked([]);onGarageAccess?.(null);setPhase('offline');};
   const online=()=>setRetry(n=>n+1);
@@ -118,7 +121,7 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
   if(!window.confirm(scope==='global'?'ออกจากระบบทุกอุปกรณ์หรือไม่?':switchAccount?'ออกจากบัญชีนี้ในเบราว์เซอร์เพื่อเลือกบัญชีอื่นหรือไม่? อุปกรณ์อื่นยังใช้งานได้':'ออกจากระบบเฉพาะเซสชันของเบราว์เซอร์นี้หรือไม่?'))return;
   setBusy(true);setNotice('');
   try{
-   clearAdminReturn();clearWorkspaceChoice();
+   clearOwnerDraft();clearAdminReturn();clearWorkspaceChoice();
    const {error}=await client.current.auth.signOut({scope});
    if(error)throw error;
    clearWorkLocation();setProfile(null);setLinked([]);onGarageAccess?.(null);setPhase('guest');

@@ -3,8 +3,8 @@ import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
 const categories=[['ENGINE_OIL','น้ำมันเครื่อง'],['OIL_FILTER','ไส้กรองน้ำมันเครื่อง'],['DRAIN_WASHER','แหวนรองน็อตถ่ายน้ำมัน'],['AIR_FILTER','ไส้กรองอากาศ'],['CABIN_FILTER','ไส้กรองแอร์'],['FUEL_FILTER','ไส้กรองเชื้อเพลิง'],['TRANSMISSION_FLUID','น้ำมันเกียร์'],['DIFFERENTIAL_FLUID','น้ำมันเฟืองท้าย'],['COOLANT','น้ำยาหล่อเย็น'],['BATTERY','แบตเตอรี่'],['WIPER','ใบปัดน้ำฝน'],['BRAKE_PAD','ผ้าเบรก']];
 type Result={status:'ready';releaseReady:boolean;variantKnown:boolean;items:{id:string;title:string;seller:string;variant:string;url:string;observedAt:string}[]};
-export function CuratedOffers({access,vehicleId}:{access:GarageAccess;vehicleId:string}){
- const [category,setCategory]=useState('ENGINE_OIL'),[data,setData]=useState<Result|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
+export function CuratedOffers({access,vehicleId,initialCategory='ENGINE_OIL'}:{access:GarageAccess;vehicleId:string;initialCategory?:string}){
+ const [category,setCategory]=useState(categories.some(([code])=>code===initialCategory)?initialCategory:'ENGINE_OIL'),[data,setData]=useState<Result|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const ctrl=useRef<AbortController|null>(null);
  useEffect(()=>()=>ctrl.current?.abort(),[access.accountId,vehicleId]);
  async function search(){

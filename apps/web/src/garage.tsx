@@ -14,6 +14,7 @@ import {ExpensePanel} from './expenses';
 import {ServicePanel} from './services';
 import {MaintenancePanel} from './maintenance';
 import {VehicleSummary} from './vehicle-summary';
+import {SmartVehicleDashboard} from './smart-vehicle-dashboard';
 import {CuratedOffers} from './curated-offers';
 import type {GarageAccess} from './identity';
 type Details={nickname:string;make:string;model:string;variant:string;engine:string;transmission:string;drivetrain:string;makeId:string;modelId:string;variantId:string;vehicleType:string;modelYear:string};
@@ -145,6 +146,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
     return <MaintenancePanel mode={w} refreshRevision={usageRevision+expenseRevision} onSaved={id=>{setExpenseRevision(n=>n+1);notify('compliance',id);}} {...props}/>;
    }}/>
    {!captureReview&&<>
+   {!work&&<SmartVehicleDashboard key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} periodId={selected.periodId} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
    {!work&&<nav aria-label="เมนูงานรถ" className="grid grid-cols-3 gap-2">{workMenu.map(({id,label,Icon})=><button key={id} type="button" onClick={()=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}} className="flex min-h-28 min-w-0 flex-col items-center justify-center gap-2 rounded-2xl border border-border bg-surface px-2 py-3 text-center focus-visible:outline-2 focus-visible:outline-offset-2"><span className="grid size-11 place-items-center rounded-xl bg-accent text-action-ink"><Icon size={24}/></span><span className="text-sm font-medium leading-snug">{label}</span></button>)}</nav>}
    {(work==='odometer'||work==='energy')&&<UsagePanel key={work} mode={work} refreshRevision={usageRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='expense'&&<ExpensePanel onSaved={()=>setServiceRevision(n=>n+1)} refreshRevision={expenseRevision} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}

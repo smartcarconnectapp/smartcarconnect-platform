@@ -12,6 +12,7 @@ test('owner affiliate management links to provider reports, prevents redundant d
  const links=[{id:'link-1',accountId:'account-1',offerId:'offer-1',shortUrl:'https://s.shopee.co.th/fixtureOnly',status:'DRAFT',title:offers[0].title,seller:offers[0].seller,variant:offers[0].variant,originalUrl:offers[0].url}];
  const actions:string[]=[];const groups:any[]=[],members:any[]=[];
  await page.route('**/api/admin/affiliate',r=>{const p=r.request().postDataJSON();actions.push(p.action);
+ if(p.action==='pushStatus')return r.fulfill({json:{status:'ready',available:false,registered:false,publicKey:null}});
  if(p.action==='comparisonGroupCreate')groups.push({id:p.requestId,name:p.name,basis:p.basis,variantId:p.variantId,active:true});
  if(p.action==='comparisonMemberDraft')members.push({id:p.requestId,groupId:p.groupId,offerId:p.offerId,evidenceId:p.evidenceId,brand:p.brand,specification:p.specification,active:false,digest:'a'.repeat(64),expiresAt:'2027-01-01T00:00:00Z'});
  if(p.action==='comparisonMemberReview'){const m=members.find(m=>m.id===p.memberId);expect(p.expectedDigest).toBe(m.digest);m.active=true;}
@@ -23,6 +24,7 @@ test('owner affiliate management links to provider reports, prevents redundant d
  });
  await page.goto('/admin');
  await expect(page.getByRole('region',{name:'ภาพรวมแพลตฟอร์ม'}).getByText('บัญชีที่ลงทะเบียน')).toBeVisible();
+ await expect(page.getByRole('button',{name:'เปิดแจ้งเตือน',exact:true})).toBeDisabled();
  await page.setViewportSize({width:390,height:844});
  const menu=page.getByRole('button',{name:'เมนู',exact:true}),nav=page.getByRole('navigation',{name:'เมนูหลังบ้าน'});await expect(menu).toHaveAttribute('aria-expanded','false');await expect(nav).not.toBeVisible();await menu.click();await expect(menu).toHaveAttribute('aria-expanded','true');await expect(nav.getByRole('button')).toHaveCount(6);
  await expect.poll(()=>nav.evaluate(n=>n.scrollWidth<=n.clientWidth&&Array.from(n.querySelectorAll('button')).every(b=>b.getBoundingClientRect().width<=n.getBoundingClientRect().width&&b.scrollWidth<=b.clientWidth))).toBe(true);
@@ -44,7 +46,7 @@ test('owner affiliate management links to provider reports, prevents redundant d
  await expect(panel.getByRole('button',{name:'บันทึกลิงก์ฉบับร่าง'})).toBeDisabled();
  await panel.getByLabel('ค้นหาลิงก์ส่วนกลาง').fill('missing');await expect(panel.getByText('ไม่พบลิงก์ตามคำค้น')).toBeVisible();
  await panel.getByLabel('ค้นหาลิงก์ส่วนกลาง').fill('Blue');await expect(panel.getByText('แสดง 1 จาก 1 รายการที่โหลด')).toBeVisible();
- expect(actions.filter(x=>x!=='list')).toEqual([]);
+ expect(actions.filter(x=>x!=='list'&&x!=='pushStatus')).toEqual([]);
  await panel.getByRole('button',{name:'ความต้องการสินค้า',exact:true}).click();
  const demand=panel.getByRole('region',{name:'โอกาสจากความต้องการสินค้า'});
  await expect(demand.getByText(/ผู้บันทึก 5–9/)).toBeVisible();
@@ -63,7 +65,7 @@ test('owner affiliate management links to provider reports, prevents redundant d
  page.once('dialog',d=>d.accept());await groupsPanel.getByRole('button',{name:'รับรองสินค้าในกลุ่ม'}).click();
  await expect(groupsPanel.getByText(/รับรองกลุ่มแล้ว/)).toBeVisible();
  expect(groups[0].variantId).toBe('variant-1');
- expect(actions.filter(x=>x!=='list')).toEqual(['comparisonGroupCreate','comparisonMemberDraft','comparisonMemberReview']);
+ expect(actions.filter(x=>x!=='list'&&x!=='pushStatus')).toEqual(['comparisonGroupCreate','comparisonMemberDraft','comparisonMemberReview']);
 });
 
 

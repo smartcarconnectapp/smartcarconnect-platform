@@ -15,7 +15,8 @@ function readCategories(value:unknown):SavedCategory[]|null {if(!Array.isArray(v
 type OwnedVehicle={periodId:string;title:string};
 type Comparable={title:string;brand:string;specification:string;offerId?:string};
 type Comparison={group:string;basis:string;original:Comparable;alternatives:Comparable[]};
-type Item={compareAvailable?:boolean;vehiclePeriodId?:string|null;categoryId?:string|null;id:string;url:string;title:string|null;category:string|null;scope:Scope;revision:number;createdAt:string;clickCount:number;purchaseCount:number;lastPurchase:string|null;affiliateAvailable?:boolean};
+type PrivatePrice={id:string;amountThb:string;occurredAt:string};
+type Item={privatePurchaseHistory?:PrivatePrice[];compareAvailable?:boolean;vehiclePeriodId?:string|null;categoryId?:string|null;id:string;url:string;title:string|null;category:string|null;scope:Scope;revision:number;createdAt:string;clickCount:number;purchaseCount:number;lastPurchase:string|null;affiliateAvailable?:boolean};
 type PublicSubmission={id:string;listingUrl:string;expiresAt:string};
 function exactPublicListing(value:string):{sellerId:string;itemId:string;url:string}|null{
  try{const u=new URL(value.trim());if(u.protocol!=='https:'||!['shopee.co.th','www.shopee.co.th'].includes(u.hostname)||u.username||u.password||u.port)return null;
@@ -67,6 +68,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  const [items,setItems]=useState<Item[]>([]),[url,setUrl]=useState(initialUrl||(retained?.accountId===access.accountId&&retained.payload.action==='save'?String(retained.payload.url):'')),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(()=>retained?.accountId===access.accountId?retained.payload:null);
  const [publicSubmissions,setPublicSubmissions]=useState<PublicSubmission[]|null>(null),[publicSuggestion,setPublicSuggestion]=useState<{url:string;confirmed:boolean}|null>(null),[recentPublicUrl,setRecentPublicUrl]=useState<string|null>(null);
  const [reading,setReading]=useState(false),[manual,setManual]=useState(false);
+ const [purchasePrice,setPurchasePrice]=useState('');
  const [selectedCategory,setSelectedCategory]=useState<string|null>(null),[naming,setNaming]=useState<Item|null>(null),[showTools,setShowTools]=useState(false);
  const [persistentCategories,setPersistentCategories]=useState<SavedCategory[]|null>(null),[manageCategories,setManageCategories]=useState(false),[categoryDraft,setCategoryDraft]=useState<CategoryDraft|null>(null);
  const [ownedVehicles,setOwnedVehicles]=useState<OwnedVehicle[]>([]),[comparison,setComparison]=useState<{itemId:string;data:Comparison}|null>(null);
@@ -108,12 +110,14 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     let confirmed=false;
     if(pending.action==='save')confirmed=finishSave(d.items,pending);
     if(pending.action==='submitPublicListing')confirmed=!!serverSubmissions?.some(x=>x.id===pending.requestId);
+    if(pending.action==='confirmPurchase'&&pending.privatePurchasePriceThb!==undefined)confirmed=d.items.some((i:Item)=>i.id===pending.id&&i.privatePurchaseHistory?.some(h=>h.id===pending.requestId&&Number(h.amountThb)===Number(pending.privatePurchasePriceThb)));
     if(pending.action==='withdrawPublicListing')confirmed=serverSubmissions!==null&&!serverSubmissions.some(x=>x.id===pending.id);
     if(confirmed&&(pending.action==='submitPublicListing'||pending.action==='withdrawPublicListing')){setPublicSuggestion(null);setRecentPublicUrl(null);setMessage('ตรวจสอบคำขอสาธารณะแล้ว');}
     if(pending.action==='categoryCreate')confirmed=!!serverCategories?.some(c=>c.id===pending.requestId&&c.name===pending.name&&c.iconKey===pending.iconKey);
     if(pending.action==='categoryEdit')confirmed=!!serverCategories?.some(c=>c.id===pending.id&&c.name===pending.name&&c.iconKey===pending.iconKey&&c.revision===Number(pending.expectedRevision)+1);
     if(pending.action==='categoryRemove')confirmed=serverCategories!==null&&!serverCategories.some(c=>c.id===pending.id);
     if(!confirmed){setMessage('ยังยืนยันคำขอก่อนหน้าไม่ได้ กรุณาลองคำขอเดิม');return false;}
+    if(pending.action==='confirmPurchase'&&confirmed){setPurchasePrice('');setEdit(null);setMessage('ตรวจสอบการบันทึกการซื้อแล้ว');}
     if(String(pending.action).startsWith('category')){setCategoryDraft(null);setSelectedCategory(null);setMessage('จัดการหมวดหมู่แล้ว');}
    }
    clearPending();
@@ -123,7 +127,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
    if(payload.action==='submitPublicListing'){setPublicSuggestion(null);setRecentPublicUrl(null);setMessage('ส่งคำขอจากลิงก์สาธารณะแล้ว ไม่ได้เปลี่ยนลิงก์ส่วนตัว');}
    if(payload.action==='withdrawPublicListing')setMessage('ถอนคำขอแล้ว');
-   if(payload.action==='confirmPurchase')setMessage('บันทึกการยืนยันซื้อแล้ว');
+   if(payload.action==='confirmPurchase'){setPurchasePrice('');setEdit(null);setMessage('บันทึกการยืนยันซื้อแล้ว');}
    if(payload.action==='click')onResolved?.(d.reorder);
    if(payload.action==='compare'||payload.action==='compareOpen')onResolved?.(d.comparison);
    return true;
@@ -266,7 +270,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     <div className="flex min-w-0 items-center gap-1 px-2">
      <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} aria-label={'ซื้อซ้ำ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} onClick={e=>reorder(e,i)} className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-lg py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep"><Icon size={20} strokeWidth={1.75} className="shrink-0 text-action-ink" aria-hidden="true"/><span className="min-w-0 flex-1 truncate font-medium" title={i.title??undefined}>{i.title?.trim()||'กรุณาตั้งชื่อสินค้า'}</span><span className="shrink-0 text-action-ink font-semibold">ซื้อซ้ำ</span></a>
      {i.compareAvailable===true&&<button type="button" aria-label={'เปรียบเทียบ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!edit||!!naming||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>viewComparison(i)}><ArrowLeftRight size={18} aria-hidden="true"/></button>}
-     <button type="button" aria-label={'แก้ไข '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!naming||!!edit||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>setEdit(i)}><Pencil size={18} aria-hidden="true"/></button>
+     <button type="button" aria-label={'แก้ไข '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!naming||!!edit||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>{setPurchasePrice('');setEdit(i);}}><Pencil size={18} aria-hidden="true"/></button>
     </div>
     {edit?.id===i.id&&<form className="space-y-2 border-t border-border p-3" onSubmit={e=>{e.preventDefault();void call({action:'edit',id:i.id,expectedRevision:edit.revision,title:edit.title??'',category:edit.category??'',scope:edit.scope});}}>
      <label className="block text-sm">ชื่อสินค้า<input disabled={blocked} className={control} maxLength={160} value={edit.title??''} onChange={e=>setEdit({...edit,title:e.target.value})}/></label>
@@ -275,7 +279,10 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
      {ownedVehicles.length>0&&<label className="block text-sm">ผูกกับรถ (ไม่บังคับ)<select className={control} value={i.vehiclePeriodId??''} disabled={blocked||edit.title!==i.title||edit.category!==i.category} onChange={e=>{void call({action:'vehicleAssociation',id:i.id,expectedRevision:i.revision,periodId:e.target.value||null});}}><option value="">ไม่ผูกกับรถ</option>{ownedVehicles.map(v=><option key={v.periodId} value={v.periodId}>{v.title}</option>)}</select></label>}
      <details className="text-sm"><summary className="min-h-11 cursor-pointer py-3">ตัวเลือกเพิ่มเติม</summary><div className="flex flex-wrap items-center gap-2">
       <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} onClick={e=>reorder(e,i,true)} className="min-h-11 py-3 text-action-ink underline">เปิดลิงก์ต้นฉบับ</a>
-      <Button type="button" disabled={blocked} onClick={()=>{if(window.confirm('ยืนยันว่าซื้อสินค้านี้แล้วจริงหรือไม่?'))void call({action:'confirmPurchase',id:i.id,requestId:crypto.randomUUID()});}}>ซื้อแล้ว</Button>
+      <div className="w-full space-y-2"><label className="block text-sm">ราคาที่ซื้อจริง (บาท ไม่บังคับ)<input inputMode="decimal" className={control} maxLength={13} disabled={blocked} value={purchasePrice} onChange={e=>setPurchasePrice(e.target.value)} placeholder="เช่น 250.00"/></label>
+      <Button type="button" disabled={blocked||!!purchasePrice&&!/^(0|[1-9][0-9]{0,9})([.][0-9]{1,2})?$/.test(purchasePrice)} onClick={()=>{if(window.confirm('ยืนยันว่าซื้อสินค้านี้แล้วจริงหรือไม่?'))void call({action:'confirmPurchase',id:i.id,requestId:crypto.randomUUID(),...(purchasePrice?{privatePurchasePriceThb:purchasePrice}:{})});}}>ซื้อแล้ว</Button>
+      <p className="text-xs text-muted-foreground">ประวัติส่วนตัวเท่านั้น ไม่ใช่ราคาปัจจุบันหรือรายการค่าใช้จ่ายรถ</p>
+      {!!i.privatePurchaseHistory?.length&&<ul aria-label="ประวัติราคาที่ซื้อส่วนตัว" className="space-y-1">{i.privatePurchaseHistory.slice(0,20).map(h=><li key={h.id}>{new Date(h.occurredAt).toLocaleDateString('th-TH')} · {Number(h.amountThb).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2})} บาท</li>)}</ul>}</div>
       <Button type="button" disabled={blocked} onClick={()=>{if(window.confirm('ลบรายการนี้และประวัติซื้อซ้ำส่วนตัวหรือไม่?'))void call({action:'remove',id:i.id,expectedRevision:i.revision});}}>ลบสินค้า</Button>
      </div></details>
     </form>}

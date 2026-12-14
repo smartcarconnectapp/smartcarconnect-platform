@@ -2988,6 +2988,7 @@ model SavedProductEvent {
   savedProductId String @db.Uuid
   kind String
   occurredAt DateTime @default(now()) @db.Timestamptz(3)
+  privatePurchasePriceThb Decimal? @db.Decimal(12,2)
   savedProduct SavedProduct @relation(fields: [savedProductId], references: [id], onDelete: Cascade)
   @@index([savedProductId, kind, occurredAt])
   @@schema("scc")

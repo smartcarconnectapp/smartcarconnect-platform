@@ -225,6 +225,17 @@ try{
  assert.equal(exportResult.items.find(i=>i.id===ids.vehicle).originalUrl,urls.vehicle);
  assert.ok(!JSON.stringify(exportResult).includes('matchProofDigest'));
  assert.equal(Number((await one('SELECT count(*) n FROM scc."CommissionEvent"')).n),0);
+ // Optional private purchase history, no shared price or expense.
+ const privatePurchase={action:'confirmPurchase',id:ids.vehicle,requestId:randomUUID(),privatePurchasePriceThb:'250.50'};
+ await post(saved,{...privatePurchase,privatePurchasePriceThb:'-1'},'vehicle',400);
+ await post(saved,privatePurchase,'personal',403);
+ let priced=await post(saved,privatePurchase,'vehicle');
+ assert.equal(priced.items.find(i=>i.id===ids.vehicle).privatePurchaseHistory[0].amountThb,'250.50');
+ await post(saved,privatePurchase,'vehicle');
+ await post(saved,{...privatePurchase,privatePurchasePriceThb:'251.00'},'vehicle',409);
+ assert.equal((await post(saved,{action:'export'},'vehicle')).items.find(i=>i.id===ids.vehicle).privatePurchaseHistory.length,1);
+ assert.ok(!(await post(saved,{action:'list'},'personal')).items.some(i=>i.privatePurchaseHistory?.length));
+ assert.ok(!JSON.stringify(await list()).includes('privatePurchaseHistory'));
  // First-item explicit public submission, no private matching or handoff. Distinct listing, not member count.
  const endpoint='https://fcm.googleapis.com/fcm/send/fixture-pa02';
  await post(aff,{action:'pushRegister',endpoint},'personal',403);

@@ -13,7 +13,10 @@ CREATE INDEX "CommerceListingSubmission_expiresAt_idx" ON scc."CommerceListingSu
 ALTER TABLE scc."CommerceListingSubmission" ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON scc."CommerceListingSubmission" FROM PUBLIC,anon,authenticated,service_role,scc_runtime,scc_app_login;
 
--- PA02 additive native writer and privacy prerequisite. No data seed, release or model changes.
+-- Private member-entered purchase confirmation amount, not shared price or expense.
+ALTER TABLE scc."SavedProductEvent" ADD COLUMN "privatePurchasePriceThb" decimal(12,2);
+ALTER TABLE scc."SavedProductEvent" ADD CONSTRAINT pa02_private_purchase_price CHECK ("privatePurchasePriceThb" IS NULL OR (kind='PURCHASE_CONFIRMED' AND "privatePurchasePriceThb">=0));
+-- PA02 additive native writer and privacy prerequisite.
 CREATE OR REPLACE FUNCTION scc.a11_tasks()
 RETURNS TABLE(task_key text,account_id uuid,channel_ref text,seller text,item text,variant text,listing text,task_status text)
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
@@ -462,6 +465,7 @@ CREATE OR REPLACE FUNCTION scc.a11_saved_products(p_subject uuid,p_session uuid,
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE u uuid; act text; target uuid; rid uuid; expected int; label text; icon text; k text;
  c scc."SavedProductCategory"%ROWTYPE; r jsonb; categories jsonb; enriched jsonb; vehicles jsonb; chosen_period uuid; bookmark scc."SavedProduct"%ROWTYPE; comparison jsonb; selected_offer uuid; destination text;
+ purchase_amount numeric(12,2); purchase_event scc."SavedProductEvent"%ROWTYPE;
  submission_id uuid; submitted_seller text; submitted_item text; submissions jsonb; prior_consent scc."Consent"%ROWTYPE;
  now_at timestamptz:=date_trunc('milliseconds',statement_timestamp());
 BEGIN
@@ -521,6 +525,20 @@ BEGIN
    comparison:=jsonb_build_object('destination',destination,'disclosure','แพลตฟอร์มอาจได้รับค่าคอมมิชชันจากลิงก์นี้');
   ELSIF p_payload?'offerId' THEN RETURN jsonb_build_object('status','invalid');END IF;
   r:=scc.commerce_saved_products_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
+ ELSIF act='confirmPurchase' THEN
+  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) AS fields(k) WHERE fields.k NOT IN ('action','id','requestId','privatePurchasePriceThb'))
+   OR EXISTS(SELECT 1 FROM unnest(ARRAY['id','requestId']) AS fields(k) WHERE jsonb_typeof(p_payload->fields.k) IS DISTINCT FROM 'string' OR (p_payload->>fields.k)!~*'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') THEN RETURN jsonb_build_object('status','invalid');END IF;
+  target:=(p_payload->>'id')::uuid;rid:=(p_payload->>'requestId')::uuid;
+  IF NOT EXISTS(SELECT 1 FROM scc."SavedProduct" WHERE id=target AND "userId"=u) THEN RETURN jsonb_build_object('status','denied');END IF;
+  IF p_payload?'privatePurchasePriceThb' AND p_payload->'privatePurchasePriceThb'<>'null'::jsonb THEN
+   IF jsonb_typeof(p_payload->'privatePurchasePriceThb') IS DISTINCT FROM 'string' OR (p_payload->>'privatePurchasePriceThb')!~'^(0|[1-9][0-9]{0,9})([.][0-9]{1,2})?$' THEN RETURN jsonb_build_object('status','invalid');END IF;
+   purchase_amount:=(p_payload->>'privatePurchasePriceThb')::numeric(12,2);
+  END IF;
+  SELECT * INTO purchase_event FROM scc."SavedProductEvent" WHERE id=rid;
+  IF FOUND AND (purchase_event."savedProductId"<>target OR purchase_event.kind<>'PURCHASE_CONFIRMED' OR purchase_event."privatePurchasePriceThb" IS DISTINCT FROM purchase_amount) THEN RETURN jsonb_build_object('status','conflict');END IF;
+  r:=scc.commerce_saved_products_m18(p_subject,p_session,p_payload-'privatePurchasePriceThb');
+  IF r->>'status' IS DISTINCT FROM 'ready' THEN RETURN r;END IF;
+  UPDATE scc."SavedProductEvent" SET "privatePurchasePriceThb"=purchase_amount WHERE id=rid AND "savedProductId"=target AND kind='PURCHASE_CONFIRMED';
  ELSIF act='vehicleAssociation' THEN
   IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) key WHERE key NOT IN ('action','id','expectedRevision','periodId'))
    OR jsonb_typeof(p_payload->'id') IS DISTINCT FROM 'string' OR (p_payload->>'id') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
@@ -605,7 +623,7 @@ BEGIN
  FROM scc."VehicleOwnershipPeriod" op JOIN scc."Vehicle" v ON v.id=op."vehicleId" AND v."garageId"=op."garageId" AND v.status='ACTIVE'
  JOIN scc."Garage" g ON g.id=op."garageId" AND g.kind='PERSONAL' AND g."createdById"=u
  JOIN scc."GarageMembership" gm ON gm."garageId"=g.id AND gm."userId"=u AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL WHERE op."endedAt" IS NULL;
- SELECT coalesce(jsonb_agg(x.item||jsonb_build_object('categoryId',p."categoryId",'compareAvailable',CASE WHEN act='export' THEN false ELSE scc.commerce_compare_options(p.id,u,p_subject,p_session) IS NOT NULL END,'vehiclePeriodId',CASE WHEN act='export' OR EXISTS(SELECT 1 FROM jsonb_array_elements(vehicles) a WHERE a->>'periodId'=p."vehiclePeriodId"::text) THEN p."vehiclePeriodId" ELSE NULL END) ORDER BY x.ord),'[]'::jsonb)
+ SELECT coalesce(jsonb_agg(x.item||jsonb_build_object('categoryId',p."categoryId",'privatePurchaseHistory',coalesce((SELECT jsonb_agg(jsonb_build_object('id',h.id,'amountThb',h."privatePurchasePriceThb"::text,'occurredAt',h."occurredAt") ORDER BY h."occurredAt" DESC,h.id) FROM (SELECT e.id,e."privatePurchasePriceThb",e."occurredAt" FROM scc."SavedProductEvent" e WHERE e."savedProductId"=p.id AND e.kind='PURCHASE_CONFIRMED' AND e."privatePurchasePriceThb" IS NOT NULL ORDER BY e."occurredAt" DESC,e.id LIMIT CASE WHEN act='export' THEN NULL ELSE 20 END) h),'[]'::jsonb),'compareAvailable',CASE WHEN act='export' THEN false ELSE scc.commerce_compare_options(p.id,u,p_subject,p_session) IS NOT NULL END,'vehiclePeriodId',CASE WHEN act='export' OR EXISTS(SELECT 1 FROM jsonb_array_elements(vehicles) a WHERE a->>'periodId'=p."vehiclePeriodId"::text) THEN p."vehiclePeriodId" ELSE NULL END) ORDER BY x.ord),'[]'::jsonb)
  INTO enriched FROM jsonb_array_elements(r->'items') WITH ORDINALITY x(item,ord)
  JOIN scc."SavedProduct" p ON p.id=(x.item->>'id')::uuid AND p."userId"=u;
  -- Remove expired identifiers when the member returns; expired requests never appear in any queue.

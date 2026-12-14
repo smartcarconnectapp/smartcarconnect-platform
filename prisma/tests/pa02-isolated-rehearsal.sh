@@ -9,6 +9,8 @@ test -f "$migration/migration.sql"
 tmp="$(mktemp -d)"
 psql_local() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d "$db" "$@"; }
 cleanup() {
+  # Restore the cluster fixture role name even on failure; no live endpoint is used.
+  docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c "DO \$restore\$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='scc_pa02_legacy_fixture') THEN ALTER ROLE scc_pa02_legacy_fixture RENAME TO scc_runtime; END IF; END \$restore\$;" >/dev/null
   if test -d "$tmp/20261214_m30_pa02_public_queue"; then mv "$tmp/20261214_m30_pa02_public_queue" "$migration"; fi
   docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'ALTER ROLE scc_migration_login NOLOGIN PASSWORD NULL;' >/dev/null
   docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'DROP DATABASE IF EXISTS scc_pa02_rehearsal WITH (FORCE);' >/dev/null
@@ -66,6 +68,9 @@ BEGIN
  IF scc.a11_central_admin('00000000-0000-4000-8000-000000000301','10000000-0000-4000-8000-000000000301','{"action":"comparisonGroupCreate","requestId":"80000000-0000-4000-8000-000000000301","name":"Legacy reviewed grouping","basis":"Fixture specification","variantId":null}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'fixture group'; END IF;
 END $group$;
 RESET ROLE;
+-- The full native suite exercises the legacy-role-present case. Mirror actual DEV here.
+ALTER ROLE scc_runtime RENAME TO scc_pa02_legacy_fixture;
+DO $absence$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='scc_runtime') THEN RAISE EXCEPTION 'legacy role must be absent during M30'; END IF; END $absence$;
 ALTER ROLE scc_migration_login LOGIN PASSWORD 'isolated-pa02-rehearsal-only';
 SQL
 snapshot() {
@@ -111,4 +116,4 @@ END $verify$;
 RESET ROLE;
 SQL
 git diff --exit-code -- prisma/migrations/
-echo 'PASS PA02 isolated M29-to-M30 restricted-owner Prisma rehearsal; prior checksums, synthetic canonical facts, 130 RLS tables, ACL and role cleanup preserved'
+echo 'PASS PA02 isolated M29-to-M30 restricted-owner Prisma rehearsal; legacy role absent, prior checksums, synthetic canonical facts, 130 RLS tables, ACL and role cleanup preserved'

@@ -11,7 +11,7 @@ CREATE TABLE scc."CommerceListingSubmission" (
 CREATE INDEX "CommerceListingSubmission_sellerId_itemId_expiresAt_idx" ON scc."CommerceListingSubmission"("sellerId","itemId","expiresAt");
 CREATE INDEX "CommerceListingSubmission_expiresAt_idx" ON scc."CommerceListingSubmission"("expiresAt");
 ALTER TABLE scc."CommerceListingSubmission" ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON scc."CommerceListingSubmission" FROM PUBLIC,anon,authenticated,service_role,scc_runtime,scc_app_login;
+REVOKE ALL ON scc."CommerceListingSubmission" FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 
 -- Private member-entered purchase confirmation amount, not shared price or expense.
 ALTER TABLE scc."SavedProductEvent" ADD COLUMN "privatePurchasePriceThb" decimal(12,2);
@@ -25,7 +25,7 @@ CREATE TABLE scc."CommerceCentralCategory" (
 CREATE INDEX "CommerceCentralCategory_parentId_idx" ON scc."CommerceCentralCategory"("parentId");
 CREATE UNIQUE INDEX pa02_central_category_sibling_key ON scc."CommerceCentralCategory"("parentId","normalizedName") NULLS NOT DISTINCT;
 ALTER TABLE scc."CommerceCentralCategory" ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON scc."CommerceCentralCategory" FROM PUBLIC,anon,authenticated,service_role,scc_runtime,scc_app_login;
+REVOKE ALL ON scc."CommerceCentralCategory" FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 ALTER TABLE scc."CommerceComparisonGroup" ADD COLUMN "centralCategoryId" uuid REFERENCES scc."CommerceCentralCategory"(id) ON DELETE RESTRICT ON UPDATE CASCADE;
 CREATE INDEX "CommerceComparisonGroup_centralCategoryId_idx" ON scc."CommerceComparisonGroup"("centralCategoryId");
 -- PA02 additive native writer and privacy prerequisite.
@@ -155,7 +155,7 @@ CREATE INDEX "CommerceOwnerPushNotice_status_nextAttemptAt_idx" ON scc."Commerce
 CREATE INDEX "CommerceOwnerPushNotice_expiresAt_idx" ON scc."CommerceOwnerPushNotice"("expiresAt");
 ALTER TABLE scc."CommerceOwnerPushSubscription" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE scc."CommerceOwnerPushNotice" ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON scc."CommerceOwnerPushSubscription",scc."CommerceOwnerPushNotice" FROM PUBLIC,anon,authenticated,service_role,scc_runtime,scc_app_login;
+REVOKE ALL ON scc."CommerceOwnerPushSubscription",scc."CommerceOwnerPushNotice" FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 CREATE FUNCTION scc.a11_pa02_public_missing(p_seller text,p_item text) RETURNS boolean
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  SELECT NOT EXISTS(
@@ -167,7 +167,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
    AND EXISTS(SELECT 1 FROM scc."AuditEvent" ev WHERE ev.action='PA02_publicListing' AND ev."entityType"='Offer' AND ev."entityRef"=o.id::text AND ev."safeMetadata"->>'accountId'=a.id::text)
   )
 $$;
-REVOKE ALL ON FUNCTION scc.a11_pa02_public_missing(text,text) FROM PUBLIC,anon,authenticated,service_role,scc_runtime,scc_app_login;
+REVOKE ALL ON FUNCTION scc.a11_pa02_public_missing(text,text) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 
 CREATE FUNCTION scc.a11_pa02_owner_push(p_subject uuid,p_session uuid,p_payload jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
@@ -263,7 +263,7 @@ BEGIN
  SELECT coalesce(jsonb_agg(jsonb_build_object('claimId',"claimId",'endpoint',endpoint)),'[]'::jsonb) INTO tasks FROM claimed;
  RETURN jsonb_build_object('status','ready','pushTasks',tasks);
 END $$;
-REVOKE ALL ON FUNCTION scc.a11_pa02_owner_push(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role,scc_runtime,scc_app_login;
+REVOKE ALL ON FUNCTION scc.a11_pa02_owner_push(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 CREATE OR REPLACE FUNCTION scc.a11_central_admin(p_subject uuid,p_session uuid,p_payload jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE u uuid; op uuid; act text; r jsonb; rid uuid; gid uuid; oid uuid; mid uuid; evidence uuid; chosen_variant uuid;
@@ -679,5 +679,15 @@ BEGIN
  RETURN jsonb_set(r,'{items}',enriched)||jsonb_build_object('publicSubmissions',submissions,'categories',categories,'ownedVehicles',vehicles)||CASE WHEN act IN ('compare','compareOpen') THEN jsonb_build_object('comparison',comparison) ELSE '{}'::jsonb END;
 EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
 END $$;
+
+-- Legacy scc_runtime exists in disposable/older installations but is absent in current DEV.
+-- Deny it when present; never create the obsolete role or expand the active ACL.
+DO $pa02_legacy_acl$
+BEGIN
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='scc_runtime') THEN
+  EXECUTE 'REVOKE ALL ON scc."CommerceListingSubmission",scc."CommerceCentralCategory",scc."CommerceOwnerPushSubscription",scc."CommerceOwnerPushNotice" FROM scc_runtime';
+  EXECUTE 'REVOKE ALL ON FUNCTION scc.a11_pa02_public_missing(text,text),scc.a11_pa02_owner_push(uuid,uuid,jsonb) FROM scc_runtime';
+ END IF;
+END $pa02_legacy_acl$;
 
 COMMIT;

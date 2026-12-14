@@ -6,9 +6,9 @@ import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
 import {NavigationContext,useNavigationGuard} from './navigation';
 type Scope='VEHICLE'|'PERSONAL'|'UNCLASSIFIED';
-const categoryIcons={package:Package,car:Car,house:House,wrench:Wrench,pet:PawPrint,shopping:ShoppingBag,shirt:Shirt,food:Utensils,monitor:Monitor};
+const categoryIcons={package:Package,car:Car,bike:Bike,monitor:Monitor,smartphone:Smartphone,headphones:Headphones,plug:Plug,house:House,sprout:Sprout,wrench:Wrench,shirt:Shirt,shopping:ShoppingBag,food:Utensils,heart:HeartPulse,pet:PawPrint,dumbbell:Dumbbell,notebook:NotebookPen,baby:Baby,generic:Package};
 type IconKey=keyof typeof categoryIcons;
-const iconLabels:Record<IconKey,string>={package:'อัตโนมัติ (ตามหมวดหมู่)',car:'รถยนต์',house:'บ้าน',wrench:'เครื่องมือ',pet:'สัตว์เลี้ยง',shopping:'ช้อปปิ้ง',shirt:'เสื้อผ้า',food:'อาหาร',monitor:'อิเล็กทรอนิกส์'};
+const iconLabels:Record<IconKey,string>={package:'อัตโนมัติ (ตามหมวดหมู่)',car:'รถยนต์',bike:'รถสองล้อ',monitor:'คอมพิวเตอร์',smartphone:'โทรศัพท์มือถือ',headphones:'เครื่องเสียง',plug:'เครื่องใช้ไฟฟ้า',house:'บ้าน',sprout:'การเกษตร',wrench:'เครื่องมือ',shirt:'เสื้อผ้า',shopping:'ช้อปปิ้ง',food:'อาหาร',heart:'สุขภาพ',pet:'สัตว์เลี้ยง',dumbbell:'กีฬา',notebook:'สำนักงาน',baby:'แม่และเด็ก',generic:'ทั่วไป (กล่อง)'};
 type SavedCategory={id:string;name:string;iconKey:IconKey;revision:number};
 type CategoryDraft={id?:string;name:string;iconKey:IconKey;revision?:number};
 function readCategories(value:unknown):SavedCategory[]|null {if(!Array.isArray(value))return null;return value.every(c=>c&&typeof c.id==='string'&&typeof c.name==='string'&&Object.prototype.hasOwnProperty.call(categoryIcons,c.iconKey)&&Number.isInteger(c.revision)&&c.revision>0)?value:null;}
@@ -36,8 +36,8 @@ const categoryPresets:[string,typeof Package][]=[
 ];
 const commonCategories=categoryPresets.map(([name])=>name);
 const presetIcons=new Map(categoryPresets.map(([name,Icon])=>[categoryKey(name),Icon]));
-// The existing native package value is the automatic visual default. Keep all
-// explicit non-default icon keys and the existing DB/API allowlist unchanged.
+// Preserve the legacy package key as automatic; all other keys are explicit
+// stored choices, including generic for the box icon.
 const defaultCategoryIcon=(name:string|null)=>presetIcons.get(categoryKey(name))??new Map([['เกษตร',Sprout],['อุปกรณ์อิเล็กทรอนิกส์',Monitor],['ของใช้ส่วนตัว',ShoppingBag]]).get(categoryKey(name))??Package;
 const displayCategoryIcon=(name:string|null,key:IconKey)=>key==='package'?defaultCategoryIcon(name):categoryIcons[key];
 // Choose an existing or recommended category first; free text is an explicit alternative.
@@ -228,7 +228,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
      {persistentCategories.map(c=>{const Icon=displayCategoryIcon(c.name,c.iconKey);return <div key={c.id} className="flex min-w-0 items-center gap-2"><Icon size={20} className="shrink-0 text-action-ink" aria-hidden="true"/><span className="min-w-0 flex-1 truncate text-sm">{c.name}</span><button type="button" className="min-h-11 px-2 text-sm text-action-ink" disabled={blocked||!!categoryDraft||!!edit||!!naming} aria-label={'แก้ไขหมวดหมู่ '+c.name} onClick={()=>setCategoryDraft({...c})}>แก้ไข</button></div>})}
      {categoryDraft&&<form aria-label="ข้อมูลหมวดหมู่" className="space-y-2" onSubmit={e=>{e.preventDefault();const name=categoryDraft.name.trim();if(!name)return;void call(categoryDraft.id?{action:'categoryEdit',id:categoryDraft.id,expectedRevision:categoryDraft.revision,name,iconKey:categoryDraft.iconKey}:{action:'categoryCreate',requestId:crypto.randomUUID(),name,iconKey:categoryDraft.iconKey});}}>
       <CategoryPicker label="เลือกชื่อหมวดหมู่" customLabel="ชื่อหมวดหมู่" required disabled={blocked} value={categoryDraft.name} options={[...suggestions.values()].filter(name=>!persistentCategories.some(c=>c.id!==categoryDraft.id&&categoryKey(c.name)===categoryKey(name)))} onChange={name=>setCategoryDraft({...categoryDraft,name})}/>
-      <fieldset disabled={blocked}><legend className="text-sm">เลือกไอคอน</legend><div className="grid grid-cols-5 gap-1">{(Object.keys(categoryIcons) as IconKey[]).map(key=>{const Icon=displayCategoryIcon(categoryDraft.name,key);return <button key={key} type="button" aria-label={iconLabels[key]} aria-pressed={categoryDraft.iconKey===key} className={'flex min-h-11 items-center justify-center rounded-lg border '+(categoryDraft.iconKey===key?'border-primary bg-accent text-action-ink':'border-border text-action-ink')} onClick={()=>setCategoryDraft({...categoryDraft,iconKey:key})}><Icon size={20} aria-hidden="true"/></button>})}</div></fieldset>
+      <fieldset disabled={blocked}><legend className="text-sm">เลือกไอคอน</legend><div className="grid grid-cols-5 gap-1">{(Object.keys(categoryIcons) as IconKey[]).map(key=>{const Icon=displayCategoryIcon(categoryDraft.name,key);return <button key={key} type="button" aria-label={iconLabels[key]} aria-pressed={categoryDraft.iconKey===key} className={'flex min-h-11 flex-col items-center justify-center rounded-lg border '+(categoryDraft.iconKey===key?'border-primary bg-accent text-action-ink':'border-border text-action-ink')} onClick={()=>setCategoryDraft({...categoryDraft,iconKey:key})}><Icon size={20} aria-hidden="true"/>{key==='package'&&<span className="text-[10px] leading-tight">อัตโนมัติ</span>}</button>})}</div></fieldset>
       <div className="flex flex-wrap gap-2"><Button disabled={blocked||!categoryDraft.name.trim()}>บันทึกหมวดหมู่</Button><Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>setCategoryDraft(null)}>ยกเลิก</Button>{categoryDraft.id&&<Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(window.confirm('ลบหมวดหมู่นี้? สินค้าจะยังอยู่ในรายการทั้งหมด'))void call({action:'categoryRemove',id:categoryDraft.id,expectedRevision:categoryDraft.revision});}}>ลบหมวดหมู่</Button>}</div>
      </form>}
     </section>}

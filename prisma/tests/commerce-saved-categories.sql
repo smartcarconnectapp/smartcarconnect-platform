@@ -6,7 +6,7 @@ DO $t$
 DECLARE u uuid:='00000000-0000-4000-8000-000000000151';s uuid:='10000000-0000-4000-8000-000000000151';
  v uuid:='00000000-0000-4000-8000-000000000152';t uuid:='10000000-0000-4000-8000-000000000152';
  cid text:='c5500000-0000-4000-8000-000000000001';bid text:='c5500000-0000-4000-8000-000000000002';
- r jsonb; p jsonb; q jsonb; period uuid; car uuid:='c5500000-0000-4000-8000-000000000080'; url text:='https://shopee.co.th/product/123/456';
+ r jsonb; p jsonb; q jsonb; icon_name text; next_icon text; icon_id uuid; icon_revision int; period uuid; car uuid:='c5500000-0000-4000-8000-000000000080'; url text:='https://shopee.co.th/product/123/456';
 BEGIN
  IF scc.identity_admit(u,s)->>'status' IS DISTINCT FROM 'active' OR scc.identity_admit(v,t)->>'status' IS DISTINCT FROM 'active' THEN RAISE EXCEPTION 'fixture admission';END IF;
  p:=jsonb_build_object('action','categoryCreate','requestId',cid,'name','Oil','iconKey','car');
@@ -17,6 +17,18 @@ BEGIN
  IF scc.a11_saved_products(u,s,p||'{"name":"Different"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'changed replay';END IF;
  IF scc.a11_saved_products(u,s,p||'{"requestId":"c5500000-0000-4000-8000-000000000005","name":" oil "}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'normalized duplicate';END IF;
  IF scc.a11_saved_products(u,s,p||'{"requestId":"c5500000-0000-4000-8000-000000000006","iconKey":"invalid"}')->>'status' IS DISTINCT FROM 'invalid' THEN RAISE EXCEPTION 'invalid icon';END IF;
+ FOREACH icon_name IN ARRAY ARRAY['bike','smartphone','headphones','plug','sprout','heart','dumbbell','notebook','baby','generic'] LOOP
+  icon_id:=gen_random_uuid(); next_icon:=CASE WHEN icon_name='generic' THEN 'smartphone' ELSE 'generic' END;
+  q:=jsonb_build_object('action','categoryCreate','requestId',icon_id,'name','Icon '||icon_name,'iconKey',icon_name);
+  r:=scc.a11_saved_products(u,s,q);
+  IF r->>'status' IS DISTINCT FROM 'ready' OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'categories') x WHERE x->>'id'=icon_id::text AND x->>'iconKey'=icon_name) THEN RAISE EXCEPTION 'expanded icon create/readback: %',icon_name;END IF;
+  q:=jsonb_build_object('action','categoryEdit','id',icon_id,'expectedRevision',1,'name','Icon '||icon_name,'iconKey',next_icon);
+  IF scc.a11_saved_products(v,t,q)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'foreign expanded icon edit';END IF;
+  r:=scc.a11_saved_products(u,s,q);
+  IF r->>'status' IS DISTINCT FROM 'ready' OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'categories') x WHERE x->>'id'=icon_id::text AND x->>'iconKey'=next_icon) THEN RAISE EXCEPTION 'expanded icon edit';END IF;
+  SELECT (x->>'revision')::int INTO STRICT icon_revision FROM jsonb_array_elements(r->'categories') x WHERE x->>'id'=icon_id::text;
+  IF scc.a11_saved_products(u,s,jsonb_build_object('action','categoryRemove','id',icon_id,'expectedRevision',icon_revision))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'expanded icon cleanup';END IF;
+ END LOOP;
  IF scc.a11_saved_products(v,t,p)->>'status' IS DISTINCT FROM 'conflict' OR scc.a11_saved_products(u,t,p)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'foreign create';END IF;
  IF jsonb_array_length(scc.a11_saved_products(v,t,'{"action":"list"}')->'categories')<>0 THEN RAISE EXCEPTION 'private list';END IF;
  r:=scc.a11_saved_products(u,s,jsonb_build_object('action','save','requestId',bid,'url',url,'scope','UNCLASSIFIED'));

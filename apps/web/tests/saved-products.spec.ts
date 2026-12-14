@@ -190,6 +190,11 @@ test('persistent category contract: empty category, icon, assignment, rename, de
  await preset.selectOption('category:คอมพิวเตอร์และอุปกรณ์ไอที');
  await expect(auto).toHaveAttribute('aria-pressed','true');
  await expect(auto.locator('svg.lucide-monitor')).toBeVisible();
+ await expect(form.getByRole('button',{name:'โทรศัพท์มือถือ',exact:true})).toBeVisible();
+ await expect(form.getByRole('button',{name:'การเกษตร',exact:true})).toBeVisible();
+ await expect(form.getByRole('button',{name:'สุขภาพ',exact:true})).toBeVisible();
+ await expect(form.getByRole('button',{name:'ทั่วไป (กล่อง)',exact:true})).toBeVisible();
+ await expect(form.locator('fieldset button')).toHaveCount(19);
  await preset.selectOption('category:โทรศัพท์และอุปกรณ์มือถือ');
  await expect(auto.locator('svg.lucide-smartphone')).toBeVisible();
  await expect(form.getByLabel('ชื่อหมวดหมู่',{exact:true})).toHaveCount(0);
@@ -203,8 +208,10 @@ test('persistent category contract: empty category, icon, assignment, rename, de
  await expect(row.locator('svg.lucide-smartphone')).toBeVisible();
  await panel.getByRole('button',{name:'แก้ไขหมวดหมู่ โทรศัพท์และอุปกรณ์มือถือ'}).click();
  form=panel.getByRole('form',{name:'ข้อมูลหมวดหมู่'});
- await form.getByRole('button',{name:'ช้อปปิ้ง',exact:true}).click();
+ await form.getByRole('button',{name:'เครื่องเสียง',exact:true}).click();
  await form.getByRole('button',{name:'บันทึกหมวดหมู่'}).click();
- await expect(row.locator('svg.lucide-shopping-bag')).toBeVisible();
- expect(categories[0].iconKey).toBe('shopping');
+ await expect(row.locator('svg.lucide-headphones')).toBeVisible();
+ expect(categories[0].iconKey).toBe('headphones');
+ await page.reload();await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'}).locator('svg.lucide-headphones')).toBeVisible();
 });

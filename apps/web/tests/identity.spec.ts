@@ -221,13 +221,15 @@ test('curated owner draft retry preserves exact request across page reload; ordi
  await expect(page.getByText('บัญชีที่เชื่อมต่อ:',{exact:false})).toBeVisible();await expect(page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toHaveCount(0);
  await page.goto('/admin');await expect(page.getByText('ยังไม่ได้รับสิทธิ์หลังบ้าน')).toBeVisible();
  admitted=true;await page.getByRole('button',{name:'ตรวจสอบสิทธิ์อีกครั้ง'}).click();
- await page.getByRole('button',{name:'จัดการทีมงาน'}).click();
+ const nav=page.locator('#platform-navigation'),menu=page.getByRole('button',{name:'เมนู',exact:true});
+ const openNav=async()=>{await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();if(await menu.isVisible()&&await menu.getAttribute('aria-expanded')==='false')await menu.click();await expect(nav).toBeVisible();};
+ await openNav();await page.getByRole('button',{name:'จัดการทีมงาน'}).click();
  await page.getByLabel('Account ID พนักงาน').fill('00000000-0000-4000-8000-000000000099');
  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'เพิ่มทีมงาน'}).click();
  await expect(page.getByText('พนักงานจัดทำฉบับร่าง · ใช้งาน')).toBeVisible();
  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'ยกเลิกสิทธิ์',exact:true}).click();
  await expect(page.getByText('พนักงานจัดทำฉบับร่าง · ยกเลิกสิทธิ์แล้ว')).toBeVisible();
- await page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true}).click();await page.getByRole('button',{name:'เพิ่มสินค้า'}).click();
+ await openNav();await page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true}).click();await page.getByRole('button',{name:'เพิ่มสินค้า'}).click();
  for(const [label,value] of [['ชื่อสินค้า','Synthetic wiper'],['URL รายการจำหน่ายจริง','https://example.test/item'],['ตัวเลือกสินค้า (หรือไม่มีตัวเลือก)','Synthetic variant'],['รถ/รุ่นปี/สเปกที่ต้องตรวจสอบ','Synthetic fitment'],['URL หลักฐานอ้างอิง','https://example.test/evidence'],['ที่มาและสิทธิ์การใช้ข้อมูล/รูปภาพ','Synthetic only']])await page.getByLabel(label,{exact:true}).fill(value);
  await page.getByRole('button',{name:'บันทึกฉบับร่าง'}).click();await expect(page.getByRole('button',{name:'ลองอีกครั้งด้วยรายการเดิม'})).toBeVisible();
  await page.reload();
@@ -235,8 +237,7 @@ test('curated owner draft retry preserves exact request across page reload; ordi
  await expect(page.getByText('Synthetic wiper',{exact:true})).toHaveCount(1);expect(items.length).toBe(1);
  await expect(page.getByText('ฉบับร่าง — รอตรวจหลักฐาน')).toBeVisible();
  await page.goto('/');await expect(page.getByRole('region',{name:'เลือกพื้นที่ใช้งาน'})).toBeVisible();await page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม',exact:true}).click();await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
- const nav=page.getByRole('navigation',{name:'เมนูหลังบ้าน'});
- await expect(nav.getByRole('button',{name:'ภาพรวมแพลตฟอร์ม'})).toHaveAttribute('aria-current','page');
+ await openNav();await expect(nav.getByRole('button',{name:'ภาพรวมแพลตฟอร์ม'})).toHaveAttribute('aria-current','page');
  const overview=page.getByRole('region',{name:'ภาพรวมแพลตฟอร์ม'});
  await expect(overview.getByText('บัญชีที่ลงทะเบียน',{exact:true})).toBeVisible();
  await expect(overview.getByText('สมาชิกใหม่วันนี้',{exact:true}).locator('..')).toContainText('2');
@@ -257,7 +258,7 @@ test('curated owner draft retry preserves exact request across page reload; ordi
  await catalog.getByLabel('กรองสถานะ').selectOption('RETIRED');await expect(catalog.getByText('ไม่พบสินค้าตามตัวกรอง')).toBeVisible();
  await catalog.getByLabel('กรองสถานะ').selectOption('ALL');
  await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
- await nav.getByRole('button',{name:'จัดการทีมงาน'}).click();await expect(nav.getByRole('button',{name:'จัดการทีมงาน'})).toHaveAttribute('aria-current','page');
+ await openNav();await nav.getByRole('button',{name:'จัดการทีมงาน'}).click();await openNav();await expect(nav.getByRole('button',{name:'จัดการทีมงาน'})).toHaveAttribute('aria-current','page');
  await expect(page.getByRole('region',{name:'จัดการทีมงาน'})).toBeVisible();
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.setViewportSize({width:1280,height:800});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

@@ -130,8 +130,29 @@ test('verified session keeps account controls out of home and accessible in prof
  await page.getByLabel('รุ่น',{exact:true}).fill('Fort');await page.getByRole('button',{name:'Fortuner',exact:true}).click();
  await expect(page.getByRole('region',{name:'ข้อมูลจากรุ่นย่อยที่เลือก'})).toHaveCount(0);
  await page.getByLabel('ปีรถ (พ.ศ. หรือ ค.ศ.)').fill('2551');
- await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
- await expect(page.getByRole('heading',{name:'Toyota Fortuner'})).toBeVisible();expect(cars[0]).toMatchObject({makeId:'make-toyota',modelId:'model-fortuner',variantId:null,modelYear:2008,engine:''});
+ // UX12: actual waiting SW activation cannot discard this unsaved form, including
+ // controllerchange caused by a separate client rather than this tab's consent.
+ const {readFileSync,writeFileSync}=await import('node:fs');const swFile='dist/sw.js',originalSw=readFileSync(swFile,'utf8');
+ try{
+  await expect.poll(()=>page.evaluate(()=>Boolean(navigator.serviceWorker.controller))).toBe(true);
+  expect(await page.getByLabel('ยี่ห้อ',{exact:true}).evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+  await page.evaluate(()=>{document.documentElement.dataset.ux12CurrentPage='dirty';});
+  writeFileSync(swFile,originalSw+'\n// UX12 isolated dirty form update '+Date.now()+'\n');
+  await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update();});
+  const update=page.getByRole('button',{name:'อัปเดตแอป',exact:true});await expect(update).toBeVisible({timeout:15000});
+  await update.click();await expect(page.getByText('กรุณาบันทึกหรือยกเลิกรายการเดิมก่อนอัปเดต')).toBeVisible();
+  expect(await page.evaluate(async()=>Boolean((await navigator.serviceWorker.ready).waiting))).toBe(true);
+  await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;reg.waiting?.postMessage({type:'ACTIVATE_UPDATE'});});
+  await expect(page.getByText('พร้อมเปิดเวอร์ชันใหม่ในหน้านี้เมื่อคุณสะดวก')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-ux12-current-page','dirty');
+  await expect(page.getByLabel('ยี่ห้อ',{exact:true})).toHaveValue('Toyota');await expect(page.getByLabel('รุ่น',{exact:true})).toHaveValue('Fortuner');
+  await update.click();await expect(page.getByText('กรุณาบันทึกหรือยกเลิกรายการเดิมก่อนอัปเดต')).toBeVisible();
+  await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
+  await expect(page.getByRole('heading',{name:'Toyota Fortuner'})).toBeVisible();
+  const reloaded=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()});await update.click();await reloaded;
+  await expect(page.getByRole('heading',{name:'Toyota Fortuner'})).toBeVisible();
+  await expect(page.locator('html')).not.toHaveAttribute('data-ux12-current-page','dirty');
+ }finally{writeFileSync(swFile,originalSw);}expect(cars[0]).toMatchObject({makeId:'make-toyota',modelId:'model-fortuner',variantId:null,modelYear:2008,engine:''});
  await page.getByRole('button',{name:'เพิ่มรถ'}).click();await page.getByText('ตั้งชื่อรถ / ข้อมูลเพิ่มเติม (ไม่บังคับ)',{exact:true}).click();await page.getByLabel('ชื่อรถ').fill('รถคันที่สอง');await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
  await expect(page.getByRole('heading',{name:'รถคันที่สอง'})).toBeVisible();
  const first=page.getByRole('button',{name:'เลือกรถ Toyota Fortuner',exact:true});
@@ -360,6 +381,17 @@ test('unified login discovers roles, offers choice, preserves personal session a
  await page.reload();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
  await page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true}).click();await page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true}).click();await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true}).click();await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
+ // The personal workspace selector is not active on /admin. A clean admin
+ // page must still be able to accept a real waiting worker without leaving its role.
+ const {readFileSync,writeFileSync}=await import('node:fs');const swFile='dist/sw.js',originalSw=readFileSync(swFile,'utf8');
+ try{
+  await expect.poll(()=>page.evaluate(()=>Boolean(navigator.serviceWorker.controller))).toBe(true);
+  writeFileSync(swFile,originalSw+'\n// UX12 admin update fixture '+Date.now()+'\n');
+  await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update();});
+  const update=page.getByRole('button',{name:'อัปเดตแอป',exact:true});await expect(update).toBeVisible({timeout:15000});
+  const navigation=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()});await update.click();await navigation;
+  await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();await expect(update).toHaveCount(0);
+ }finally{writeFileSync(swFile,originalSw);}
  await page.getByRole('button',{name:'กลับ User App'}).click();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
  await page.evaluate(()=>localStorage.setItem('fixture-session','10000000-0000-4000-8000-000000000002'));await page.reload();await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม'})).toBeVisible();
  for(const [r,label] of [['ADMIN','ผู้ดูแลสินค้า'],['STAFF','พนักงานจัดทำฉบับร่าง']]){

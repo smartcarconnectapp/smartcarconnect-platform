@@ -52,9 +52,9 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   // Compose the previously qualified fragments with an explicit SQL statement boundary.
   // The staged status file may have no final newline before COMMIT, so fixed-width slicing
   // can accidentally concatenate the final GRANT with the next CREATE FUNCTION.
-  const statusBody=stagedBody(stagedStatus).replace(/COMMIT;\\s*$/,'').trimEnd();
+  const statusBody=stagedBody(stagedStatus).replace(/COMMIT;\s*$/,'').trimEnd();
   const preparationBody=stagedBody(stagedPrepare.split(marker)[0]).trimStart();
-  const expectedBody=statusBody+'\\n'+preparationBody+'COMMIT;\\n';
+  const expectedBody=statusBody+'\n'+preparationBody+'COMMIT;\n';
   assert.equal(stagedBody(registered),expectedBody,'registered SQL equals previously qualified active function bodies');
   await client.query(registered);
   await client.query('RESET ROLE');

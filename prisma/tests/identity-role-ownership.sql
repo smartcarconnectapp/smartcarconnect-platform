@@ -165,3 +165,7 @@ ALTER FUNCTION scc.a17_mixed_vehicle_use(uuid,uuid,jsonb) OWNER TO scc_migration
 
 ALTER FUNCTION scc.a17_mixed_record_scope(uuid,uuid,uuid) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a17_assignment_owned_context() OWNER TO scc_migration_login;
+
+-- PA02: restricted owner parity for explicit member public submission and consent.
+ALTER TABLE scc."Consent" OWNER TO scc_migration_login;
+ALTER TABLE scc."CommerceListingSubmission" OWNER TO scc_migration_login;

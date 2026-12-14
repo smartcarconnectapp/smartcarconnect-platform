@@ -257,6 +257,7 @@ model Consent {
   user AppUser @relation("Consent_userId", fields: [userId], references: [id], onDelete: Restrict)
   @@index([userId, purpose, grantedAt])
   insuranceReferralViaConsent InsuranceReferral[] @relation("InsuranceReferral_consentId")
+  commerceListingSubmission CommerceListingSubmission?
   @@unique([id, userId], map: "consent_id_user_key")
   @@schema("scc")
 }
@@ -3144,5 +3145,18 @@ model FleetVehicleUse {
   @@index([garageId, vehicleId, periodId], map: "FleetVehicleUse_garage_vehicle_period_idx")
   @@index([ownerUserId, vehicleId], map: "FleetVehicleUse_owner_vehicle_idx")
   assignments FleetDriverAssignment[]
+  @@schema("scc")
+}
+
+// Explicit public listing suggestion, independent of private saved products.
+model CommerceListingSubmission {
+  id String @id @db.Uuid
+  sellerId String
+  itemId String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  consent Consent @relation(fields: [id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  @@index([sellerId, itemId, expiresAt])
+  @@index([expiresAt])
   @@schema("scc")
 }

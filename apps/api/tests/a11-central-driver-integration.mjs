@@ -224,6 +224,30 @@ try{
  assert.equal(exportResult.items.find(i=>i.id===ids.vehicle).originalUrl,urls.vehicle);
  assert.ok(!JSON.stringify(exportResult).includes('matchProofDigest'));
  assert.equal(Number((await one('SELECT count(*) n FROM scc."CommissionEvent"')).n),0);
+ // First-item explicit public submission, no private matching or handoff. Distinct listing, not member count.
+ const suggestion={action:'submitPublicListing',requestId:randomUUID(),sellerId:'654321001',itemId:'654321002',consentVersion:'PA02_PUBLIC_LISTING_V1',confirmed:true};
+ await post(saved,{...suggestion,confirmed:false},'vehicle',400);
+ await post(saved,{...suggestion,url:urls.vehicle},'vehicle',400);
+ assert.equal((await list()).submittedMissingCount,0);
+ const submit=await post(saved,suggestion,'vehicle');
+ assert.equal(submit.publicSubmissions.length,1);
+ assert.equal((await post(saved,suggestion,'vehicle')).publicSubmissions.length,1);
+ await post(saved,{...suggestion,requestId:randomUUID()},'vehicle',409);
+ await post(saved,suggestion,'personal',409);
+ await post(saved,{action:'withdrawPublicListing',id:suggestion.requestId},'personal',403);
+ assert.deepEqual((await post(saved,{action:'list'},'personal')).publicSubmissions,[]);
+ let firstItem=await list();assert.equal(firstItem.queueEnabled,false);assert.equal(firstItem.missingCount,0);assert.equal(firstItem.submittedMissingCount,1);
+ assert.deepEqual(firstItem.submittedTasks,[{sellerId:'654321001',itemId:'654321002',listingUrl:'https://shopee.co.th/product/654321001/654321002',status:'MISSING'}]);
+ const otherSuggestion={...suggestion,requestId:randomUUID()};
+ await post(saved,otherSuggestion,'personal');assert.equal((await list()).submittedMissingCount,1);
+ await post(saved,{action:'withdrawPublicListing',id:suggestion.requestId},'vehicle');assert.equal((await list()).submittedMissingCount,1);
+ await post(saved,suggestion,'vehicle',409);
+ const expired={...suggestion,requestId:randomUUID(),itemId:'654321003'};
+ await post(saved,expired,'vehicle');
+ await q('UPDATE scc."CommerceListingSubmission" SET "createdAt"=now()-interval \'2 days\',"expiresAt"=now()-interval \'1 day\' WHERE id=$1',[expired.requestId]);
+ assert.equal((await list()).submittedMissingCount,1);
+ assert.equal(Number((await one('SELECT count(*) n FROM scc."CommerceListingSubmission" WHERE id=$1',[expired.requestId])).n),0);
+ const acl=await one('SELECT has_table_privilege(\'scc_app_login\',\'scc."CommerceListingSubmission"\',\'SELECT,INSERT,UPDATE,DELETE\') direct');assert.equal(acl.direct,false);
  // Independent public manual queue with gates still closed to member-derived matching.
  const draftRef='pa02-ci-public';let manual=await post(aff,{action:'draftAccount',requestId:randomUUID(),externalAccountRef:draftRef});
  const draftId=manual.accounts.find(a=>a.externalAccountRef===draftRef).id;
@@ -232,7 +256,9 @@ try{
  manual=await post(aff,intake);assert.equal(manual.publicMissingCount,1);assert.equal(manual.publicTasks[0].status,'MISSING');const manualOffer=manual.publicTasks[0].offerId;
  manual=await post(aff,intake);assert.equal(manual.publicMissingCount,1);assert.equal(manual.publicTasks[0].offerId,manualOffer);
  const manualLink={...intake,requestId:randomUUID(),providerUrl:'https://s.shopee.co.th/fixture_pa02_public'};
- manual=await post(aff,manualLink);assert.equal(manual.publicMissingCount,0);assert.equal(manual.publicTasks[0].status,'UNDER_REVIEW');assert.equal(manual.links.find(l=>l.offerId===manualOffer).status,'DRAFT');assert.equal(manual.activationEnabled,false);
+ manual=await post(aff,manualLink);assert.equal(manual.publicMissingCount,0);assert.equal(manual.publicTasks[0].status,'UNDER_REVIEW');assert.equal(manual.submittedMissingCount,0);assert.equal(manual.submittedTasks[0].status,'UNDER_REVIEW');assert.equal(manual.links.find(l=>l.offerId===manualOffer).status,'DRAFT');assert.equal(manual.activationEnabled,false);
  await post(aff,{...manualLink,requestId:randomUUID(),providerUrl:'https://s.shopee.co.th/fixture_pa02_conflict'},'owner',409);
+ await post(saved,{action:'withdrawPublicListing',id:otherSuggestion.requestId},'personal');assert.deepEqual((await list()).submittedTasks,[]);assert.equal((await list()).publicTasks[0].status,'UNDER_REVIEW');
+ console.log('PA02 explicit first-item public submission, no private transfer, revocation, dedup, expiry and draft-only owner workflow PASS (synthetic only)');
  console.log('A11 M18 actual HTTP + PostgreSQL two-event flow, role isolation, rollback, retry, draft gating, fresh resolution and revocation PASS (synthetic only)');
 }finally{if(api.listening)await new Promise(r=>api.close(r));await db.close();await admin.end();}

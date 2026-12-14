@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile,readdir} from 'node:fs/promises';
 import {Client} from 'pg';
+import {createServer} from 'node:http';
+import {createAccountRightsService,handleAccountRightsRoute} from '../dist/account-rights-route.js';
 import {createAccountRequestStatus,createAccountRequestCancel,handleAccountRequestStatus,handleAccountRequestCancel} from '../dist/account-request-status.js';
 import {createAccountRightsPreparation,createAccountVehicleRightsPreparation,handleAccountRightsPreparation} from '../dist/account-rights-preparation.js';
 
@@ -67,6 +69,31 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   const withdraw=async(requestId)=>handleAccountRequestCancel('POST','Bearer a',{verify,cancel,readBody:async()=>({kind:'delete',requestId})});
   assert.equal((await withdraw(d)).code,200);assert.equal((await withdraw(d)).code,200);assert.equal((await request('delete',d)).code,409);
   assert.equal((await status(b,sb)).exports[0].id,other);assert.equal((await status(a,sa)).exports[0].state,'PENDING');
+  // Actual HTTP adapter wired to the same restricted connection inside the disposable transaction.
+  const service=createAccountRightsService(client);
+  const readBody=async req=>{
+   if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']??''))return null;
+   let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>16384)return null;chunks.push(chunk);}
+   try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return null;}
+  };
+  const server=createServer(async(req,res)=>{
+   if(!await handleAccountRightsRoute(req,res,{verify},service,readBody)){res.writeHead(404);res.end();}
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const url='http://127.0.0.1:'+server.address().port+'/api/identity/requests/';
+  const send=async(path,kind,requestId,token='Bearer a')=>fetch(url+path,{method:'POST',headers:{Authorization:token,'Content-Type':'application/json'},body:JSON.stringify({kind,requestId})});
+  try{
+   const list=await fetch(url+'status',{headers:{Authorization:'Bearer a'}});
+   assert.equal(list.status,200);assert.equal(list.headers.get('cache-control'),'no-store');assert.deepEqual((await list.json()).exports.map(x=>x.id),[e]);
+   assert.equal((await fetch(url+'status')).status,401);
+   assert.equal((await fetch(url+'prepare',{headers:{Authorization:'Bearer a'}})).status,405);
+   assert.equal((await send('prepare','export',other)).status,403);
+   const prepared=await send('prepare','export',e);assert.equal(prepared.status,200);assert.equal(prepared.headers.get('cache-control'),'no-store');const result=await prepared.json();assert.equal(result.completeness,'PARTIAL');assert.equal('data' in result,false);
+   assert.equal((await send('cancel','delete',d)).status,200);
+   assert.equal((await send('prepare','delete',d)).status,409);
+   assert.equal((await fetch(url+'internal-history')).status,404);
+   assert.equal((await fetch(url+'cancel',{method:'POST',headers:{Authorization:'Bearer a','Content-Type':'application/json'},body:'{'})).status,400);
+  }finally{await new Promise(resolve=>server.close(resolve));}
   await client.query('ROLLBACK');
   const empty=await client.query('SELECT (SELECT count(*) FROM auth.users)::int AS users,(SELECT count(*) FROM scc."ExportRequest")::int AS exports,(SELECT count(*) FROM scc."DeletionRequest")::int AS deletions');
   assert.deepEqual(empty.rows[0],{users:0,exports:0,deletions:0});

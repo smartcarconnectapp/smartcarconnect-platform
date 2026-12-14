@@ -101,7 +101,7 @@ test('verified session keeps account controls out of home and accessible in prof
  await expect(page.getByRole('heading',{name:'ยังไม่มีรถในโรงรถ'})).toBeVisible();
  await expect(page.getByRole('button',{name:'ออกจากระบบทุกอุปกรณ์'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'เข้าสู่ระบบด้วย Google'})).toHaveCount(0);
- await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
+ await page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true}).click();await page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true}).click();
  await expect(page.getByRole('heading',{name:'โปรไฟล์ของฉัน'})).toBeVisible();
  await expect(page.getByText('บัญชีที่เชื่อมต่อ: Facebook')).toBeVisible();
  await expect(page.getByRole('button',{name:'เชื่อมบัญชี LINE'})).toBeVisible();
@@ -113,7 +113,7 @@ test('verified session keeps account controls out of home and accessible in prof
  await expect(page.getByRole('button',{name:'เชื่อมบัญชี LINE'})).toHaveCount(0);
  await page.reload();
  await expect(page.getByRole('heading',{name:'ยังไม่มีรถในโรงรถ'})).toBeVisible();
- await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
+ await page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true}).click();await page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true}).click();
  await expect(page.getByText('บัญชีที่เชื่อมต่อ: Facebook')).toBeVisible();
  await page.getByRole('button',{name:'กลับหน้าหลัก'}).click();
  await page.getByRole('button',{name:'เพิ่มรถ'}).click();
@@ -216,7 +216,7 @@ test('curated owner draft retry preserves exact request across page reload; ordi
  await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
  await expect.poll(()=>teamCalls).toBeGreaterThan(0);
  await expect(page.getByRole('region',{name:'เลือกพื้นที่ใช้งาน'})).toHaveCount(0);
- await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
+ await page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true}).click();await page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true}).click();
  await expect(page.getByRole('heading',{name:'โปรไฟล์ของฉัน',exact:true})).toBeVisible();
  await expect(page.getByText('บัญชีที่เชื่อมต่อ:',{exact:false})).toBeVisible();await expect(page.getByRole('button',{name:'คลังสินค้าคัดสรร',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toHaveCount(0);
  await page.goto('/admin');await expect(page.getByText('ยังไม่ได้รับสิทธิ์หลังบ้าน')).toBeVisible();
@@ -283,7 +283,7 @@ test('unified login discovers roles, offers choice, preserves personal session a
  await expect(page.getByRole('button',{name:'เพิ่มสินค้า',exact:true})).toHaveCount(0);
  await selector.getByRole('button',{name:'ดูแลรถส่วนตัว'}).click();await expect(selector).toHaveCount(0);
  await page.reload();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
- await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toBeVisible();
+ await page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true}).click();await page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true}).click();await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true}).click();await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'กลับ User App'}).click();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
  await page.evaluate(()=>localStorage.setItem('fixture-session','10000000-0000-4000-8000-000000000002'));await page.reload();await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม'})).toBeVisible();
@@ -325,7 +325,7 @@ test('profile displays admitted account and switch signs out locally then reques
  await page.goto('/');
  await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
  await expect(page.getByText('recipient@example.test')).toHaveCount(0);
- await page.getByRole('button',{name:'โปรไฟล์',exact:true}).click();
+ await page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true}).click();await page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true}).click();
  await expect(page.getByText('Family Recipient',{exact:true})).toBeVisible();
  await expect(page.getByText('recipient@example.test',{exact:true})).toBeVisible();
  await expect(page.getByText('รหัสสมาชิกลงท้าย 7810f')).toBeVisible();
@@ -369,11 +369,14 @@ test('A16 owner reviews proposed service history and explicitly chooses existing
  await page.goto('/');
  await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'รับข้อมูลรถจากสถานบริการ',exact:true})).toHaveCount(0);
- const moreTab=page.locator('footer').getByRole('button',{name:'เพิ่มเติม',exact:true});
+ const moreTab=page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true});
+ await expect(page.locator('footer').getByRole('button')).toHaveCount(2);
+ await expect(page.locator('footer').getByRole('button',{name:'สินค้าที่บันทึก',exact:true})).toBeVisible();
  await expect(moreTab).toBeVisible();
  await expect(page.getByRole('region',{name:'โรงรถส่วนตัว'}).getByRole('button',{name:'เพิ่มเติม',exact:true})).toHaveCount(0);
  await moreTab.click();
- await expect(moreTab).toHaveAttribute('aria-current','page');
+ await expect(moreTab).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'หน้าหลัก',exact:true})).not.toHaveAttribute('aria-current','page');
  await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toHaveCount(0);
  await expect(page.getByRole('region',{name:'โรงรถครอบครัว',exact:true})).toHaveCount(0);

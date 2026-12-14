@@ -2,8 +2,8 @@
 BEGIN;
 CREATE FUNCTION scc.platform_support_case(p_subject uuid,p_session uuid,p_admin boolean,p_payload jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
-DECLARE u uuid; op uuid; act text; rid uuid; cid uuid; cat text; title text; digest text; prior scc."AuditEvent"%ROWTYPE; c scc."SupportCase"%ROWTYPE; items jsonb; more boolean; revoked integer:=0; now_at timestamptz:=date_trunc('milliseconds',statement_timestamp());
-DECLARE uuid_pattern constant text:='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
+DECLARE u uuid; op uuid; act text; rid uuid; cid uuid; cat text; title text; digest text; prior scc."AuditEvent"%ROWTYPE; case_row scc."SupportCase"%ROWTYPE; items jsonb; more boolean; revoked integer:=0; now_at timestamptz:=date_trunc('milliseconds',statement_timestamp());
+ uuid_pattern constant text:='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 BEGIN
  IF p_admin IS NULL OR scc_auth_private.is_live_session(p_subject,p_session) IS DISTINCT FROM true THEN RETURN '{"status":"denied"}'; END IF;
  SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE' FOR SHARE;
@@ -47,35 +47,35 @@ BEGIN
  PERFORM pg_advisory_xact_lock(hashtextextended('pa03-request:'||rid::text,0));
  IF act='create' THEN PERFORM pg_advisory_xact_lock(hashtextextended('pa03-requester:'||u::text,0)); END IF;
  digest:=encode(sha256(convert_to(p_payload::text,'UTF8')),'hex');
- SELECT * INTO c FROM scc."SupportCase" WHERE id=cid FOR UPDATE;
- IF act<>'create' AND (c.id IS NULL OR (NOT p_admin AND c."requesterId"<>u) OR NOT EXISTS(
-   SELECT 1 FROM scc."AuditEvent" a WHERE a.id=c.id AND a.action='PA03_SUPPORT_CREATE' AND a."actorId"=c."requesterId" AND a."entityType"='SupportCase' AND a."entityRef"=c.id::text AND a."safeMetadata"->'consent'='true'::jsonb)) THEN RETURN '{"status":"denied"}'; END IF;
+ SELECT * INTO case_row FROM scc."SupportCase" WHERE id=cid FOR UPDATE;
+ IF act<>'create' AND (case_row.id IS NULL OR (NOT p_admin AND case_row."requesterId"<>u) OR NOT EXISTS(
+   SELECT 1 FROM scc."AuditEvent" a WHERE a.id=case_row.id AND a.action='PA03_SUPPORT_CREATE' AND a."actorId"=case_row."requesterId" AND a."entityType"='SupportCase' AND a."entityRef"=case_row.id::text AND a."safeMetadata"->'consent'='true'::jsonb)) THEN RETURN '{"status":"denied"}'; END IF;
  SELECT * INTO prior FROM scc."AuditEvent" WHERE id=rid;
  IF FOUND THEN
   IF prior."actorId" IS DISTINCT FROM u OR prior."platformOperatorId" IS DISTINCT FROM op OR prior.action IS DISTINCT FROM 'PA03_SUPPORT_'||upper(act)
-   OR prior."entityType" IS DISTINCT FROM 'SupportCase' OR prior."entityRef" IS DISTINCT FROM cid::text OR prior."safeMetadata"->>'digest' IS DISTINCT FROM digest OR c.id IS NULL
-   OR (NOT p_admin AND c."requesterId"<>u) THEN RETURN '{"status":"conflict"}'; END IF;
+   OR prior."entityType" IS DISTINCT FROM 'SupportCase' OR prior."entityRef" IS DISTINCT FROM cid::text OR prior."safeMetadata"->>'digest' IS DISTINCT FROM digest OR case_row.id IS NULL
+   OR (NOT p_admin AND case_row."requesterId"<>u) THEN RETURN '{"status":"conflict"}'; END IF;
  ELSE
   IF act='create' THEN
-   IF c.id IS NOT NULL THEN RETURN '{"status":"conflict"}'; END IF;
+   IF case_row.id IS NOT NULL THEN RETURN '{"status":"conflict"}'; END IF;
    IF (SELECT count(*) FROM scc."SupportCase" WHERE "requesterId"=u AND state IN ('OPEN','IN_PROGRESS'))>=5 THEN RETURN '{"status":"limit"}'; END IF;
    INSERT INTO scc."SupportCase"(id,"requesterId",subject,category,"updatedAt") VALUES(cid,u,title,cat,now_at);
   ELSE
-   IF c.state::text IS DISTINCT FROM p_payload->>'expectedState' THEN RETURN '{"status":"conflict"}'; END IF;
+   IF case_row.state::text IS DISTINCT FROM p_payload->>'expectedState' THEN RETURN '{"status":"conflict"}'; END IF;
    IF act='claim' THEN
-    IF c.state<>'OPEN' OR c."assignedOperatorId" IS NOT NULL THEN RETURN '{"status":"conflict"}'; END IF;
+    IF case_row.state<>'OPEN' OR case_row."assignedOperatorId" IS NOT NULL THEN RETURN '{"status":"conflict"}'; END IF;
     UPDATE scc."SupportCase" SET state='IN_PROGRESS',"assignedOperatorId"=op,"updatedAt"=now_at WHERE id=cid;
    ELSIF act='resolve' THEN
-    IF c.state<>'IN_PROGRESS' OR c."assignedOperatorId" IS DISTINCT FROM op THEN RETURN '{"status":"conflict"}'; END IF;
+    IF case_row.state<>'IN_PROGRESS' OR case_row."assignedOperatorId" IS DISTINCT FROM op THEN RETURN '{"status":"conflict"}'; END IF;
     UPDATE scc."SupportCase" SET state='RESOLVED',"resolvedAt"=now_at,"updatedAt"=now_at WHERE id=cid;
    ELSE
-    IF c.state='CLOSED' OR (p_admin AND (c.state<>'RESOLVED' OR c."assignedOperatorId" IS DISTINCT FROM op)) THEN RETURN '{"status":"conflict"}'; END IF;
+    IF case_row.state='CLOSED' OR (p_admin AND (case_row.state<>'RESOLVED' OR case_row."assignedOperatorId" IS DISTINCT FROM op)) THEN RETURN '{"status":"conflict"}'; END IF;
     UPDATE scc."SupportCase" SET state='CLOSED',"closedAt"=now_at,"updatedAt"=now_at WHERE id=cid;
    END IF;
    -- Resolve or close ends the purpose. Only revoke grants of this case/requester; never create or extend one.
    IF act IN ('resolve','close') THEN
     UPDATE scc."SupportAccessGrant" SET state='REVOKED',"revokedAt"=now_at,"revokedById"=op,"updatedAt"=now_at
-     WHERE "caseId"=cid AND "requesterId"=c."requesterId" AND state IN ('PENDING','ACTIVE');
+     WHERE "caseId"=cid AND "requesterId"=case_row."requesterId" AND state IN ('PENDING','ACTIVE');
     GET DIAGNOSTICS revoked=ROW_COUNT;
    END IF;
   END IF;
@@ -83,8 +83,8 @@ BEGIN
    VALUES(rid,u,op,'PA03_SUPPORT_'||upper(act),'SupportCase',cid::text,now_at,rid::text,
     jsonb_build_object('digest',digest,'revokedGrants',revoked)||CASE WHEN act='create' THEN '{"consent":true}'::jsonb ELSE '{}'::jsonb END,now_at);
  END IF;
- SELECT * INTO c FROM scc."SupportCase" WHERE id=cid;
- RETURN jsonb_build_object('status','ready','item',jsonb_build_object('id',c.id,'category',c.category,'subject',c.subject,'state',c.state,'createdAt',c."createdAt",'updatedAt',c."updatedAt"));
+ SELECT * INTO case_row FROM scc."SupportCase" WHERE id=cid;
+ RETURN jsonb_build_object('status','ready','item',jsonb_build_object('id',case_row.id,'category',case_row.category,'subject',case_row.subject,'state',case_row.state,'createdAt',case_row."createdAt",'updatedAt',case_row."updatedAt"));
 END $fn$;
 REVOKE ALL ON FUNCTION scc.platform_support_case(uuid,uuid,boolean,jsonb) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 DO $acl$ BEGIN IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='scc_runtime') THEN EXECUTE 'REVOKE ALL ON FUNCTION scc.platform_support_case(uuid,uuid,boolean,jsonb) FROM scc_runtime'; END IF; END $acl$;

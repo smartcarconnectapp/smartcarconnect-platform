@@ -1,5 +1,7 @@
 import {useState} from 'react';
 import {Button} from './components/ui/button';
+import type {GarageAccess} from './identity';
+import {InsuranceOwnerDeclaration} from './insurance-owner-declaration';
 
 type InsuranceType='COMPULSORY_INSURANCE'|'VOLUNTARY_INSURANCE';
 type DocumentFact={type:string;expiresOn:string|null;effectiveFrom:string|null;superseded:boolean;state:string};
@@ -46,7 +48,19 @@ function ManualComparison(){
  </section>;
 }
 
-export function InsuranceRenewalPlanning({type,asOf,documents}:{type:InsuranceType;asOf:string;documents:DocumentFact[]}){
+// The authenticated owner context is supplied by the existing vehicle workspace
+// after coordinated native registration; never infer it from document facts.
+type OwnerContext={access:GarageAccess;vehicleId:string};
+function PrivateComparisonEntry(){
+ const [compare,setCompare]=useState(false);
+ return <section className="space-y-2"><p className="text-sm">ใช้ข้อมูลที่บันทึกไว้เพื่อเตรียมตัวต่ออายุและสอบถามสำนักงานด้วยตนเอง</p>
+ {!compare?<Button type="button" className="w-full" onClick={()=>setCompare(true)}>เปรียบเทียบข้อมูลด้วยตนเอง</Button>:<ManualComparison/>}
+ <p className="text-xs text-muted-foreground">ข้อมูลเปรียบเทียบเป็นของคุณ ไม่ใช่ข้อมูลรายได้ของสำนักงานหรือการเสนอขายของแพลตฟอร์ม</p></section>;
+}
+export function InsuranceRenewalPlanning({type,asOf,documents,ownerContext}:{type:InsuranceType;asOf:string;documents:DocumentFact[];ownerContext?:OwnerContext}){
+ return <RenewalPlanning key={JSON.stringify([ownerContext?.access.accountId??null,ownerContext?.access.token??null,ownerContext?.vehicleId??null,type,asOf,documents.map(d=>[d.type,d.expiresOn,d.effectiveFrom,d.superseded,d.state])])} type={type} asOf={asOf} documents={documents} ownerContext={ownerContext}/>;
+}
+function RenewalPlanning({type,asOf,documents,ownerContext}:{type:InsuranceType;asOf:string;documents:DocumentFact[];ownerContext?:OwnerContext}){
  const [opened,setOpened]=useState(false),[office,setOffice]=useState<Office>('UNKNOWN'),[compare,setCompare]=useState(false);
  const label=type==='COMPULSORY_INSURANCE'?'พ.ร.บ.':'ประกันภัยสมัครใจ';
  function reset(){setOffice('UNKNOWN');setCompare(false);setOpened(false);}
@@ -55,6 +69,7 @@ export function InsuranceRenewalPlanning({type,asOf,documents}:{type:InsuranceTy
    <h4 className="font-semibold">เตรียมต่ออายุ {label}</h4>
    <p className="text-sm">{renewalSummary(type,asOf,documents)}</p>
    <p className="text-xs text-muted-foreground">ใช้วันตามข้อมูลที่บันทึกไว้ ไม่ใช่การยืนยันความคุ้มครองจริง หากข้อมูลไม่ตรงให้แก้ไขในประวัติรถ</p>
+   {ownerContext?<InsuranceOwnerDeclaration access={ownerContext.access} vehicleId={ownerContext.vehicleId} type={type} renderPrivatePlanning={contextKey=><PrivateComparisonEntry key={contextKey}/>}/>:<>
    <label className="block text-sm">คุณมีสำนักงานประกันภัยที่ดูแล {label} อยู่แล้วหรือไม่?
     <select className={control} value={office} onChange={e=>{setOffice(e.target.value as Office);setCompare(false);}}>
      <option value="UNKNOWN">ยังไม่ระบุ / ไม่แน่ใจ</option><option value="EXISTING">มีผู้ดูแลอยู่แล้ว</option><option value="NONE">ยืนยันว่าไม่มีผู้ดูแล</option>
@@ -65,7 +80,8 @@ export function InsuranceRenewalPlanning({type,asOf,documents}:{type:InsuranceTy
     <p className="text-xs text-muted-foreground">ขณะนี้ยังไม่มีบริการขอใบเสนอราคา ส่งต่อข้อมูล หรือเสนอประกันภัยผ่านระบบ</p>
     {!compare?<Button type="button" className="w-full" onClick={()=>setCompare(true)}>เปรียบเทียบข้อมูลด้วยตนเอง</Button>:<ManualComparison/>}
    </>}
-   <p className="text-xs text-muted-foreground">คำตอบนี้ใช้เฉพาะการเตรียมตัวบนหน้าจอ ไม่ใช่การยินยอมส่งข้อมูลหรือการสมัครบริการ</p>
+   <p className="text-xs text-muted-foreground">คำตอบนี้ใช้เฉพาะการเตรียมตัวบนหน้าจอ ไม่ใช่การยินยอมส่งข้อมูลหรือการสมัครบริการ</p></>}
+   <p className="text-xs text-muted-foreground">การให้ผู้ดูแลใช้ประวัติรถเป็นสิทธิ์แยกต่างหากที่เจ้าของกำหนดในระบบผู้ที่เชื่อมโยงกับรถ ไม่ได้เปิดสิทธิ์จากหน้านี้</p>
    <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={reset}>ปิดการเตรียมต่ออายุ</Button>
   </>}
  </section>;

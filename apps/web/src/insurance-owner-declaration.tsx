@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import type {GarageAccess} from './identity';
 import {Button} from './components/ui/button';
 import {useNavigationGuard} from './navigation';
@@ -22,10 +22,11 @@ function snapshot(x:unknown,vehicle:string,kind:Kind):x is Snapshot{
 }
 // Owner-only surface; mount in existing renewal planning after native registration.
 // Remount when identity, selected vehicle or insurance type changes.
-export function InsuranceOwnerDeclaration(props:{access:GarageAccess;vehicleId:string;type:Kind}){
+type Props={access:GarageAccess;vehicleId:string;type:Kind;renderPrivatePlanning?:(contextKey:string)=>ReactNode};
+export function InsuranceOwnerDeclaration(props:Props){
  return <Declaration key={JSON.stringify([props.access.accountId,props.access.token,props.vehicleId,props.type])} {...props}/>;
 }
-function Declaration({access,vehicleId,type}:{access:GarageAccess;vehicleId:string;type:Kind}){
+function Declaration({access,vehicleId,type,renderPrivatePlanning}:Props){
  const [data,setData]=useState<Snapshot|null>(null),[value,setValue]=useState<Choice>('UNKNOWN'),[phase,setPhase]=useState<'loading'|'ready'|'denied'|'error'>('loading'),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[pending,setPending]=useState<Command|null>(null);
  const active=useRef(true),controller=useRef<AbortController|null>(null),lock=useRef(false);
  useNavigationGuard(busy||!!pending||(!!data&&value!==data.choice));
@@ -57,6 +58,7 @@ function Declaration({access,vehicleId,type}:{access:GarageAccess;vehicleId:stri
    <label className="block text-sm">สถานะที่คุณยืนยัน<select className="block w-full rounded-xl border border-border bg-surface px-3 py-2" disabled={busy||!!pending} value={value} onChange={e=>{if(isChoice(e.target.value))setValue(e.target.value);}}>{Object.entries(labels).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select></label>
    <Button disabled={busy||!!pending} className="w-full" onClick={()=>void call({action:'record',type,requestId:crypto.randomUUID(),periodId:data.periodId,contextToken:data.contextToken,revision:data.revision,choice:value})}>บันทึกคำยืนยันส่วนตัว</Button>
    {data.choice==='EXISTING'?<p className="text-sm">ติดต่อสำนักงานที่ดูแลอยู่แล้วเมื่อต้องต่ออายุ ระบบจะไม่แนะนำให้เปลี่ยน</p>:data.choice==='NONE'&&data.privatePlanningReady?<p className="text-sm">คุณสามารถเตรียมข้อมูลต่ออายุด้วยตนเองได้ ยังไม่มีการส่งต่อหรือเสนอขาย</p>:data.choice==='NONE'?<p className="text-sm">ยังไม่พร้อมสำหรับการเตรียมต่ออายุจากข้อมูลปัจจุบัน โปรดตรวจสอบวันหมดอายุและความสัมพันธ์เดิม</p>:null}
+   {!busy&&!pending&&value===data.choice&&!data.stale&&data.privatePlanningReady&&data.choice==='NONE'&&data.officeLink==='ABSENT'&&renderPrivatePlanning?.(data.periodId+':'+data.contextToken+':'+data.revision)}
    {data.confirmedAt&&!data.stale&&<p className="text-xs text-muted-foreground">คำตอบที่บันทึก: {labels[data.choice]}</p>}
    {pending&&<Button disabled={busy} onClick={()=>void call(pending)}>ลองยืนยันคำขอเดิม</Button>}
    <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy||!!pending} onClick={()=>void call({action:'read',type})}>ตรวจสอบข้อมูลล่าสุด</Button>

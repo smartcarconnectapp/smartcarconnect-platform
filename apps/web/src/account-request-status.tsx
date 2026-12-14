@@ -1,4 +1,5 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
+import {useNavigationGuard} from './navigation';
 import type {GarageAccess} from './identity';
 import {Button} from './components/ui/button';
 const labels={PENDING:'รับคำขอแล้ว',PROCESSING:'กำลังดำเนินการ',COMPLETED:'ระบบบันทึกว่าเสร็จสิ้น',FAILED:'ดำเนินการไม่สำเร็จ',CANCELLED:'ยกเลิกแล้ว'} as const;
@@ -13,8 +14,14 @@ function valid(v:unknown):v is Snapshot{
  return r.status==='ready'&&validItems(r.exports)&&validItems(r.deletions)&&typeof r.moreExports==='boolean'&&typeof r.moreDeletions==='boolean';
 }
 function format(v:string){return new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Bangkok'}).format(new Date(v));}
-export function AccountRequestStatus({access,refreshRevision=0}:{access:GarageAccess;refreshRevision?:number}){
- const [attempt,setAttempt]=useState(0);
+export function AccountRequestStatus(props:{access:GarageAccess;refreshRevision?:number}){
+ return <RequestStatus key={JSON.stringify([props.access.accountId,props.access.token])} {...props}/>;
+}
+function RequestStatus({access,refreshRevision=0}:{access:GarageAccess;refreshRevision?:number}){
+ const [attempt,setAttempt]=useState(0),[pending,setPending]=useState(false),[notice,setNotice]=useState('');
+ const operation=useRef<AbortController|null>(null);
+ useNavigationGuard(pending);
+ useEffect(()=>()=>{operation.current?.abort();operation.current=null;},[access.accountId,access.token]);
  const [view,setView]=useState<{account:string;token:string;revision:number;attempt:number;phase:'ready'|'denied'|'error';data?:Snapshot}|null>(null);
  const current=view?.account===access.accountId&&view.token===access.token&&view.revision===refreshRevision&&view.attempt===attempt?view:null;
  useEffect(()=>{
@@ -29,13 +36,29 @@ export function AccountRequestStatus({access,refreshRevision=0}:{access:GarageAc
   }catch{publish('error');}})();
   return()=>controller.abort();
  },[access.accountId,access.token,refreshRevision,attempt]);
- function group(title:string,rows:Item[],more:boolean){return <section className="space-y-2"><h4 className="font-medium">{title}</h4>
- {rows.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีคำขอประเภทนี้</p>:<ul className="space-y-2">{rows.map(r=><li key={r.id} className="rounded-xl border border-border p-3"><p className="font-medium">{labels[r.state]}</p><p className="text-sm">ส่งคำขอ {format(r.requestedAt)}</p>{r.completedAt&&<p className="text-sm">เวลาที่ระบบบันทึกว่าดำเนินการเสร็จ {format(r.completedAt)}</p>}<p className="text-xs text-muted-foreground break-all">เลขอ้างอิง {r.id}</p></li>)}</ul>}
+ async function cancel(kind:'export'|'delete',r:Item){
+  if(operation.current||r.state!=='PENDING'||!window.confirm('ยกเลิกคำขอนี้หรือไม่? จะไม่ลบข้อมูลรถหรือบัญชี'))return;
+  const c=new AbortController();operation.current=c;setPending(true);setNotice('');
+  const timer=setTimeout(()=>c.abort(),15000);
+  try{
+   const response=await fetch('/api/identity/requests/cancel',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({kind,requestId:r.id}),cache:'no-store',signal:c.signal});
+   if(operation.current!==c)return;
+   if(response.status===409){setNotice('สถานะคำขอเปลี่ยนแล้ว กรุณาตรวจสอบสถานะล่าสุด');return;}
+   if(!response.ok)throw Error();
+   const result=await response.json();if(operation.current!==c)return;
+   if(result.status!=='cancelled'||result.requestId!==r.id)throw Error();
+   setNotice('ยกเลิกคำขอแล้ว');
+  }catch{if(operation.current===c)setNotice('ยังยืนยันผลไม่ได้ โปรดตรวจสอบสถานะก่อนส่งคำขออีกครั้ง');}
+  finally{clearTimeout(timer);if(operation.current===c){operation.current=null;setPending(false);setAttempt(x=>x+1);}}
+ }
+ function group(kind:'export'|'delete',title:string,rows:Item[],more:boolean){return <section className="space-y-2"><h4 className="font-medium">{title}</h4>
+ {rows.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีคำขอประเภทนี้</p>:<ul className="space-y-2">{rows.map(r=><li key={r.id} className="rounded-xl border border-border p-3"><p className="font-medium">{labels[r.state]}</p><p className="text-sm">ส่งคำขอ {format(r.requestedAt)}</p>{r.completedAt&&<p className="text-sm">เวลาที่ระบบบันทึกว่าดำเนินการเสร็จ {format(r.completedAt)}</p>}<p className="text-xs text-muted-foreground break-all">เลขอ้างอิง {r.id}</p>{r.state==='PENDING'&&<Button type="button" disabled={pending} className="mt-2 w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>void cancel(kind,r)}>ยกเลิกคำขอ</Button>}</li>)}</ul>}
  {more&&<p className="text-xs text-muted-foreground">แสดง 20 รายการล่าสุด ยังมีคำขอก่อนหน้านี้</p>}</section>;}
  return <section aria-label="สถานะคำขอข้อมูลบัญชี" className="rounded-xl border border-border p-3 space-y-3">
  <h3 className="font-semibold">สถานะคำขอข้อมูลบัญชี</h3>
  <p className="text-sm">การรับคำขอไม่ใช่การลบข้อมูลหรือส่งมอบไฟล์ทันที หน้านี้แสดงเฉพาะสถานะที่บันทึกไว้ ไม่ใช่หลักฐานการส่งมอบข้อมูล</p>
- {!current?<p role="status">กำลังตรวจสอบ…</p>:current.phase==='denied'?<p role="alert">ไม่สามารถเข้าถึงคำขอของบัญชีนี้ได้</p>:current.phase==='error'?<p role="alert">ยังไม่สามารถตรวจสอบสถานะได้</p>:current.data&&<>{group('คำขอรับข้อมูล',current.data.exports,current.data.moreExports)}{group('คำขอลบบัญชี',current.data.deletions,current.data.moreDeletions)}</>}
- <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={!current} onClick={()=>setAttempt(x=>x+1)}>ตรวจสอบสถานะล่าสุด</Button>
+ {!current?<p role="status">กำลังตรวจสอบ…</p>:current.phase==='denied'?<p role="alert">ไม่สามารถเข้าถึงคำขอของบัญชีนี้ได้</p>:current.phase==='error'?<p role="alert">ยังไม่สามารถตรวจสอบสถานะได้</p>:current.data&&<>{group('export','คำขอรับข้อมูล',current.data.exports,current.data.moreExports)}{group('delete','คำขอลบบัญชี',current.data.deletions,current.data.moreDeletions)}</>}
+ <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={!current||pending} onClick={()=>setAttempt(x=>x+1)}>ตรวจสอบสถานะล่าสุด</Button>
+ {notice&&<p role="status" className="text-sm">{notice}</p>
  </section>;
 }

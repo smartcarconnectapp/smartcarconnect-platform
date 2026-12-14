@@ -44,3 +44,36 @@ export async function handleAccountRequestStatus(method:string|undefined,authori
   return r.status==='ready'?{code:200,body:r}:r.status==='denied'?{code:403,body:{error:'scope_denied'}}:{code:503,body:{error:'request_status_unavailable'}};
  }catch{return {code:503,body:{error:'request_status_unavailable'}};}
 }
+
+export const accountRequestCancelPath='/api/identity/requests/cancel';
+type CancelResult={status:'cancelled';requestId:string}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
+export function createAccountRequestCancel(pool:Pick<Pool,'query'>){
+ return async(subject:string,session:string,kind:'export'|'delete',requestId:string):Promise<CancelResult>=>{
+  if(!uuid.test(subject)||!uuid.test(session))return {status:'denied'};
+  if((kind!=='export'&&kind!=='delete')||!uuid.test(requestId))return {status:'invalid'};
+  try{
+   const {rows}=await pool.query('SELECT scc.a19_account_request_cancel($1::uuid,$2::uuid,$3::text,$4::uuid) AS result',[subject,session,kind,requestId]);
+   const r:unknown=rows[0]?.result;
+   if(!obj(r))return {status:'unavailable'};
+   if(r.status==='cancelled'&&r.requestId===requestId.toLowerCase())return {status:'cancelled',requestId:r.requestId};
+   if(r.status==='invalid'||r.status==='denied'||r.status==='conflict')return {status:r.status};
+   return {status:'unavailable'};
+  }catch{return {status:'unavailable'};}
+ };
+}
+export async function handleAccountRequestCancel(method:string|undefined,authorization:string|undefined,dep:{
+ verify:(authorization:string|undefined)=>Promise<IdentityResult>;
+ readBody:()=>Promise<unknown>; // existing bounded same-origin reader
+ cancel:ReturnType<typeof createAccountRequestCancel>;
+}){
+ if(method!=='POST')return {code:405,body:{error:'method_not_allowed'}};
+ try{
+  const identity=await dep.verify(authorization);
+  if(identity.kind!=='verified')return {code:identity.kind==='unauthorized'?401:503,body:{error:'identity_unavailable'}};
+  const body=await dep.readBody();
+  if(!obj(body)||Object.keys(body).length!==2||(body.kind!=='export'&&body.kind!=='delete')||typeof body.requestId!=='string'||!uuid.test(body.requestId))return {code:400,body:{error:'invalid_request'}};
+  const r=await dep.cancel(identity.subject,identity.sessionId,body.kind,body.requestId);
+  const code=r.status==='cancelled'?200:r.status==='invalid'?400:r.status==='denied'?403:r.status==='conflict'?409:503;
+  return {code,body:code===200?r:{error:'request_'+r.status}};
+ }catch{return {code:503,body:{error:'request_status_unavailable'}};}
+}

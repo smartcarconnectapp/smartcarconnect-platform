@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAccountRequestStatus,handleAccountRequestStatus} from '../dist/account-request-status.js';
+import {createAccountRequestStatus,handleAccountRequestStatus,createAccountRequestCancel,handleAccountRequestCancel} from '../dist/account-request-status.js';
 const subject='00000000-0000-4000-8000-000000000001',session='10000000-0000-4000-8000-000000000001',id='20000000-0000-4000-8000-000000000001';
 const row={id,state:'PENDING',requestedAt:'2026-12-14T00:00:00Z',completedAt:null,privatePayload:'must not escape'};
 const data={status:'ready',exports:[row],deletions:[],moreExports:false,moreDeletions:false,privatePayload:'must not escape'};
@@ -22,4 +22,14 @@ test('rejects malformed state, duplicate rows and database errors',async()=>{
  }
  const read=createAccountRequestStatus({query:async()=>{throw Error('fixture');}});
  assert.equal((await read(subject,session)).status,'unavailable');
+});
+
+test('withdraws only the exact verified pending request, projects safe result',async()=>{
+ const cancel=createAccountRequestCancel({query:async(sql,params)=>{assert.match(sql,/a19_account_request_cancel/);assert.deepEqual(params,[subject,session,'delete',id]);return {rows:[{result:{status:'cancelled',requestId:id,privatePayload:'hidden'}}]};}});
+ const dep={verify:async()=>({kind:'verified',subject,sessionId:session,providers:['google']}),readBody:async()=>({kind:'delete',requestId:id}),cancel};
+ assert.deepEqual(await handleAccountRequestCancel('POST','Bearer fixture',dep),{code:200,body:{status:'cancelled',requestId:id}});
+ assert.equal((await handleAccountRequestCancel('POST','Bearer fixture',{...dep,readBody:async()=>({kind:'delete',requestId:id,userId:subject})})).code,400);
+ assert.equal((await handleAccountRequestCancel('POST',undefined,{...dep,verify:async()=>({kind:'unauthorized'})})).code,401);
+ assert.equal((await handleAccountRequestCancel('POST','Bearer fixture',{...dep,cancel:async()=>({status:'conflict'})})).code,409);
+ assert.equal((await handleAccountRequestCancel('POST','Bearer fixture',{...dep,cancel:async()=>({status:'denied'})})).code,403);
 });

@@ -4,6 +4,7 @@ import {createClient,type SupabaseClient,type Session} from '@supabase/supabase-
 import {clearWorkLocation,NavigationContext} from './navigation';
 import {clearAdminReturn,clearWorkspaceChoice} from './admin-return';
 import {Button} from './components/ui/button';
+import {AccountRequestStatus} from './account-request-status';
 type Provider='google'|'custom:line'|'facebook';
 const choices:{id:Provider;name:string}[]=[{id:'google',name:'Google'},{id:'custom:line',name:'LINE'},{id:'facebook',name:'Facebook'}];
 type Config={url:string;publishableKey:string;providers:Provider[];manualLinking:boolean};
@@ -55,6 +56,7 @@ function ProfileCard({profile}:{profile:ProfileDisplay}){
 export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,onPhaseChange}:{profileOpen?:boolean;adminMode?:boolean;onGarageAccess?:(access:GarageAccess|null)=>void;onPhaseChange?:(phase:Phase)=>void}){
  const {canLeave}=useContext(NavigationContext);
  const [profile,setProfile]=useState<ProfileDisplay|null>(null);
+ const [rightsAccess,setRightsAccess]=useState<GarageAccess|null>(null),[rightsRevision,setRightsRevision]=useState(0);
  const [phase,setPhaseState]=useState<Phase>('loading'),[config,setConfig]=useState<Config|null>(null),[linked,setLinked]=useState<Provider[]>([]),[notice,setNotice]=useState(callbackNotice),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
  const setPhase=(p:Phase)=>{setPhaseState(p);onPhaseChange?.(p);};
  const client=useRef<SupabaseClient|null>(null),version=useRef(0);
@@ -66,14 +68,14 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
    if(session&&navigator.onLine&&checkingToken===session.access_token)return;
    const seq=++version.current;controller?.abort();checkingToken=null;
    const same=!!session&&admitted?.token===session.access_token&&navigator.onLine;
-   if(!same){admitted=null;setProfile(null);setLinked([]);onGarageAccess?.(null);}
+   if(!same){admitted=null;setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);}
    if(!navigator.onLine){setPhase('offline');return;}
    if(!session){clearWorkLocation();setPhase('guest');return;}
    if(!same)setPhase('verifying');
    // Re-admit every distinct auth event; a same-token check keeps the previously
    // admitted view mounted. All business requests still use verified server scope.
    checkingToken=session.access_token;controller=new AbortController();
-   const deny=(p:Phase)=>{admitted=null;setProfile(null);setLinked([]);onGarageAccess?.(null);setPhase(p);};
+   const deny=(p:Phase)=>{admitted=null;setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase(p);};
    void fetch('/api/identity/session',{method:'POST',headers:{Authorization:'Bearer '+session.access_token},cache:'no-store',signal:controller.signal}).then(async r=>{
     if(!active||seq!==version.current)return;
     if(!r.ok){if(r.status===401||r.status===403)clearWorkLocation();deny(r.status===401?'guest':'unavailable');if(r.status===401)setNotice('เซสชันไม่ผ่านการตรวจสอบ กรุณาเข้าสู่ระบบอีกครั้ง');return;}
@@ -83,10 +85,10 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
     const next={accountId:j.accountId,token:session.access_token};
     if(admitted&&admitted.accountId!==next.accountId)clearWorkLocation();
     const unchanged=admitted?.accountId===next.accountId&&admitted?.token===next.token;
-    admitted=next;setProfile(ownProfile(session,next.accountId));setLinked(j.providers.filter((p:unknown)=>choices.some(x=>x.id===p)));setPhase('verified');if(!unchanged)onGarageAccess?.(next);
+    admitted=next;setRightsAccess(next);setProfile(ownProfile(session,next.accountId));setLinked(j.providers.filter((p:unknown)=>choices.some(x=>x.id===p)));setPhase('verified');if(!unchanged)onGarageAccess?.(next);
    }).catch(()=>{if(active&&seq===version.current)deny(navigator.onLine?'unavailable':'offline');}).finally(()=>{if(seq===version.current)checkingToken=null;});
   }
-  const offline=()=>{++version.current;controller?.abort();checkingToken=null;admitted=null;setProfile(null);setLinked([]);onGarageAccess?.(null);setPhase('offline');};
+  const offline=()=>{++version.current;controller?.abort();checkingToken=null;admitted=null;setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase('offline');};
   const online=()=>setRetry(n=>n+1);
   window.addEventListener('offline',offline);window.addEventListener('online',online);
   if(navigator.onLine){setPhase('loading');void connect().then(({client:c,config:cfg})=>{
@@ -121,7 +123,7 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
    clearAdminReturn();clearWorkspaceChoice();
    const {error}=await client.current.auth.signOut({scope});
    if(error)throw error;
-   clearWorkLocation();setProfile(null);setLinked([]);onGarageAccess?.(null);setPhase('guest');
+   clearWorkLocation();setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase('guest');
    if(switchAccount)setNotice('เลือกช่องทางเข้าสู่ระบบและบัญชีที่ต้องการใช้ ข้อมูลรถและสิทธิ์ยังอยู่กับบัญชีเดิม');
   }catch{setNotice('ยังไม่สามารถยืนยันการออกจากระบบได้ กรุณาตรวจสอบอีกครั้ง');}
   finally{setBusy(false);}
@@ -129,13 +131,15 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
  async function requestAccount(kind:'export'|'delete'){
   if(phase!=='verified'||!client.current||busy||!navigator.onLine||!profileOpen)return;
   if(kind==='delete'&&!window.confirm('ส่งคำขอลบบัญชีและข้อมูลส่วนตัวหรือไม่? การส่งคำขอยังไม่ลบข้อมูลทันที'))return;
+  if(!rightsAccess)return;
+  const expected=version.current,token=rightsAccess.token;
   setBusy(true);setNotice('');
   try{
-   const {data}=await client.current.auth.getSession();if(!data.session)throw new Error('session required');
+   const {data}=await client.current.auth.getSession();if(!data.session||data.session.access_token!==token||version.current!==expected)throw new Error('session changed');
    const r=await fetch('/api/identity/requests/'+kind,{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'});
    if(r.status!==202||(await r.json()).status!=='queued')throw new Error('request rejected');
-   setNotice(kind==='delete'?'บันทึกคำขอลบบัญชีแล้ว ยังไม่ได้ลบข้อมูล':'บันทึกคำขอรับข้อมูลแล้ว ยังไม่ได้สร้างไฟล์ส่งออก');
-  }catch{setNotice('ยังไม่สามารถบันทึกคำขอได้ กรุณาลองใหม่');}finally{setBusy(false);}
+   if(version.current===expected){setRightsRevision(n=>n+1);setNotice(kind==='delete'?'บันทึกคำขอลบบัญชีแล้ว ยังไม่ได้ลบข้อมูล':'บันทึกคำขอรับข้อมูลแล้ว ยังไม่ได้สร้างไฟล์ส่งออก');}
+  }catch{if(version.current===expected){setRightsRevision(n=>n+1);setNotice('ยังยืนยันผลคำขอไม่ได้ กรุณาตรวจสอบสถานะก่อนส่งซ้ำ');}}finally{setBusy(false);}
  }
  const ready=phase==='guest';
  if(adminMode&&phase==='verified')return <details className="rounded-xl border border-border bg-surface px-3 py-2 text-sm"><summary className="cursor-pointer select-none text-action-ink"><span className="font-medium">บัญชีของฉัน</span><span className="ml-2 text-xs text-muted-foreground">เข้าสู่ระบบแล้ว · {choices.filter(x=>linked.includes(x.id)).map(x=>x.name).join(', ')}</span></summary><div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-3"><Button className="border border-border bg-surface text-error hover:bg-accent" disabled={busy} onClick={()=>void logout()}>ออกจากระบบทุกอุปกรณ์</Button>{notice&&<p role="status">{notice}</p>}</div></details>;
@@ -159,6 +163,7 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
    <Button className="w-full bg-surface text-error ring-1 ring-border" disabled={busy} onClick={()=>void logout()}>ออกจากระบบทุกอุปกรณ์</Button></div>
    <h3 className="border-t border-border pt-4 font-semibold">ความเป็นส่วนตัวและข้อมูล</h3>
    <div className="flex flex-wrap gap-4 pt-2 text-sm"><button type="button" disabled={busy} className="text-action-ink underline" onClick={()=>void requestAccount('export')}>ขอรับข้อมูลบัญชี</button><button type="button" disabled={busy} className="text-error underline" onClick={()=>void requestAccount('delete')}>ส่งคำขอลบบัญชี</button></div>
+   {profileOpen&&rightsAccess&&<AccountRequestStatus access={rightsAccess} refreshRevision={rightsRevision}/>}
   </>:<>
    {choices.map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={!ready||busy||!config?.providers.includes(x.id)} onClick={()=>void login(x.id)}>เข้าสู่ระบบด้วย {x.name}</Button>)}
    <p className="text-xs text-muted-foreground">สำรวจแอปแบบผู้เยี่ยมชมได้โดยไม่ต้องสมัคร ยังไม่บันทึกข้อมูลส่วนตัว</p><p className="text-xs text-muted-foreground">หากเข้าใช้ไม่ได้ ให้กู้คืนบัญชีที่ผู้ให้บริการเดิม หรือใช้บัญชีที่เคยเชื่อมไว้</p>

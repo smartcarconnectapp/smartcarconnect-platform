@@ -100,7 +100,10 @@ BEGIN
  IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity AND c.relowner='scc_migration_login'::regrole)<>130 THEN RAISE EXCEPTION 'M32 RLS ownership'; END IF;
  IF EXISTS(SELECT 1 FROM scc."Expense" WHERE "odometerRecordId" IS NOT NULL) OR EXISTS(SELECT 1 FROM scc."VehicleDocumentExpiry" WHERE "odometerRecordId" IS NOT NULL) OR EXISTS(SELECT 1 FROM scc."Attachment" WHERE "captureActivity" IS NOT NULL) THEN RAISE EXCEPTION 'legacy facts altered'; END IF;
  IF EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.proowner<>'scc_migration_login'::regrole) THEN RAISE EXCEPTION 'function owner'; END IF;
- IF NOT has_function_privilege('scc_app_login','scc.a14_pending_capture(uuid,uuid,uuid,jsonb)','EXECUTE') OR NOT has_function_privilege('scc_app_login','scc.personal_expenses(uuid,uuid,uuid,jsonb)','EXECUTE') OR NOT has_function_privilege('scc_app_login','scc.a16_maintenance_core(uuid,uuid,uuid,jsonb,uuid)','EXECUTE') OR NOT has_function_privilege('scc_app_login','scc.a11_saved_products(uuid,uuid,jsonb)','EXECUTE') THEN RAISE EXCEPTION 'app ACL'; END IF;
+ IF NOT has_function_privilege('scc_app_login','scc.a14_pending_capture(uuid,uuid,uuid,jsonb)','EXECUTE') OR NOT has_function_privilege('scc_app_login','scc.personal_expenses(uuid,uuid,uuid,jsonb)','EXECUTE') OR NOT has_function_privilege('scc_app_login','scc.personal_maintenance(uuid,uuid,uuid,jsonb)','EXECUTE') OR NOT has_function_privilege('scc_app_login','scc.a11_saved_products(uuid,uuid,jsonb)','EXECUTE') THEN RAISE EXCEPTION 'app ACL'; END IF;
+ IF has_function_privilege('scc_app_login','scc.a16_maintenance_core(uuid,uuid,uuid,jsonb,uuid)','EXECUTE') THEN
+  RAISE EXCEPTION 'app must not execute private maintenance core';
+ END IF;
  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='scc_migration_login' AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)) OR EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename='scc_migration_login') THEN RAISE EXCEPTION 'restricted role cleanup'; END IF;
 END $verify$;
 SET ROLE scc_app_login;

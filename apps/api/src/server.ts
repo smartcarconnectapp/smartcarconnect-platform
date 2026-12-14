@@ -161,7 +161,7 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
     if(verified.kind!=='verified')return send(401,{error:'identity_required'});
     const body=await readCuratedBody(req);if(!body)return send(400,{error:'invalid_affiliate'});
     // Revenue intake is deferred. Reject stale clients before any database write.
-    if(!['list','draftAccount','draftLink','retireLink','taskDraft','comparisonGroupCreate','comparisonMemberDraft','comparisonMemberEdit','comparisonMemberReview','comparisonMemberDisable','comparisonGroupDisable'].includes(typeof body.action==='string'?body.action:''))return send(400,{error:'invalid_affiliate'});
+    if(!['list','draftAccount','draftLink','retireLink','taskDraft','publicListing','comparisonGroupCreate','comparisonMemberDraft','comparisonMemberEdit','comparisonMemberReview','comparisonMemberDisable','comparisonGroupDisable'].includes(typeof body.action==='string'?body.action:''))return send(400,{error:'invalid_affiliate'});
     const result=await db.affiliateAdmin?.(verified.subject,verified.sessionId,body);
     if(!result||result.status==='unavailable')return send(503,{error:'affiliate_unavailable'});
     if(result.status==='denied')return send(403,{error:'affiliate_denied'});

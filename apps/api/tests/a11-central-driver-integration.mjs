@@ -68,6 +68,19 @@ try{
  assert.equal(await bind('personal','personal'),true);
  assert.equal(await bind('personal','other',otherVariant),true);
  await assert.rejects(q(`UPDATE scc."SavedProduct" SET "matchMarketplace"='SHOPEE_TH' WHERE id=$1`,[ids.unknown]),e=>e.code==='23514');
+ result=await list();assert.equal(result.queueEnabled,true);assert.equal(result.missingCount,0);assert.deepEqual(result.tasks,[]);
+ const temporaryBookmarks=[];
+ for(let i=0;i<4;i++){
+  const subject=randomUUID(),sessionId=randomUUID(),name='threshold'+i;
+  actors[name]={subject,sessionId};await q('INSERT INTO auth.users(id) VALUES($1)',[subject]);await q('INSERT INTO auth.sessions(id,user_id) VALUES($1,$2)',[sessionId,subject]);
+  assert.equal((await db.establishIdentity(subject,sessionId)).status,'active');
+  for(const v of [otherVariant,...(i<3?[variant]:[])]){
+   const bookmark=randomUUID(),original='https://s.shopee.co.th/'+bookmark;
+   temporaryBookmarks.push(bookmark);await post(saved,{action:'save',requestId:bookmark,url:original,scope:'UNCLASSIFIED'},name);
+   assert.equal((await one(`SELECT scc.a11_bind_saved_identity($1,$2,$3,1,$4,$5,$6,$7,'fixture-v1',$8,now()+interval '1 day') ok`,[subject,sessionId,bookmark,hash(original),seller,item,v,hash('threshold '+bookmark)])).ok,true);
+  }
+  const snapshot=await list();assert.equal(snapshot.missingCount,i===3?2:i===2?1:0);
+ }
  result=await list();
  assert.equal(result.queueEnabled,true);assert.equal(result.missingCount,2);assert.equal(result.tasks.length,2);
  assert.ok(result.tasks.every(t=>Object.keys(t).sort().join(',')==='accountId,channelRef,itemId,listingUrl,sellerId,status,taskKey,variantId'));
@@ -87,6 +100,9 @@ try{
  // A duplicate URL for a different variant must roll back newly-created neutral catalog rows.
  await post(aff,{...payload,requestId:randomUUID(),taskKey:otherTask.taskKey},'owner',409);
  assert.equal(Number((await one(`SELECT count(*) n FROM scc."Offer" WHERE "externalItemId"=$1 AND "externalVariantKey"=$2`,[item,otherVariant])).n),0);
+ // Revoke low-cohort demand before replay: old request must not authorize response.
+ await q('DELETE FROM scc."SavedProduct" WHERE id=ANY($1::uuid[])',[temporaryBookmarks]);
+ assert.deepEqual((await list()).tasks,[]);await post(aff,payload,'owner',409);
  const row=await one(`SELECT l.id,l."linkEvidenceId",l.status,l."offerId",p."curationRevision",p."partId",p.status product_status,e."reviewStatus" FROM scc."AffiliateLink" l JOIN scc."Offer" o ON o.id=l."offerId" JOIN scc."Product" p ON p.id=o."productId" JOIN scc."EvidenceSource" e ON e.id=l."linkEvidenceId" WHERE l."shortUrl"=$1`,[central]);
  assert.equal(row.status,'DRAFT');assert.equal(row.reviewStatus,'UNVERIFIED');assert.equal(row.curationRevision,0);assert.equal(row.partId,null);assert.equal(row.product_status,'DRAFT');
  assert.equal((await click('vehicle','vehicle')).reorder.effectiveUrl,urls.vehicle);
@@ -208,5 +224,15 @@ try{
  assert.equal(exportResult.items.find(i=>i.id===ids.vehicle).originalUrl,urls.vehicle);
  assert.ok(!JSON.stringify(exportResult).includes('matchProofDigest'));
  assert.equal(Number((await one('SELECT count(*) n FROM scc."CommissionEvent"')).n),0);
+ // Independent public manual queue with gates still closed to member-derived matching.
+ const draftRef='pa02-ci-public';let manual=await post(aff,{action:'draftAccount',requestId:randomUUID(),externalAccountRef:draftRef});
+ const draftId=manual.accounts.find(a=>a.externalAccountRef===draftRef).id;
+ const intake={action:'publicListing',requestId:randomUUID(),accountId:draftId,sellerId:'654321001',itemId:'654321002',variantId:'SINGLE_VERIFIED',publicTitle:'Synthetic public general item',sellerName:'Synthetic public shop',providerUrl:'',confirmed:true};
+ await post(aff,intake,'personal',403);await post(aff,{...intake,confirmed:false},'owner',400);
+ manual=await post(aff,intake);assert.equal(manual.publicMissingCount,1);assert.equal(manual.publicTasks[0].status,'MISSING');const manualOffer=manual.publicTasks[0].offerId;
+ manual=await post(aff,intake);assert.equal(manual.publicMissingCount,1);assert.equal(manual.publicTasks[0].offerId,manualOffer);
+ const manualLink={...intake,requestId:randomUUID(),providerUrl:'https://s.shopee.co.th/fixture_pa02_public'};
+ manual=await post(aff,manualLink);assert.equal(manual.publicMissingCount,0);assert.equal(manual.publicTasks[0].status,'UNDER_REVIEW');assert.equal(manual.links.find(l=>l.offerId===manualOffer).status,'DRAFT');assert.equal(manual.activationEnabled,false);
+ await post(aff,{...manualLink,requestId:randomUUID(),providerUrl:'https://s.shopee.co.th/fixture_pa02_conflict'},'owner',409);
  console.log('A11 M18 actual HTTP + PostgreSQL two-event flow, role isolation, rollback, retry, draft gating, fresh resolution and revocation PASS (synthetic only)');
 }finally{if(api.listening)await new Promise(r=>api.close(r));await db.close();await admin.end();}

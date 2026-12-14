@@ -307,6 +307,17 @@ test('unified login discovers roles, offers choice, preserves personal session a
  await page.reload();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
  await page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true}).click();await page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true}).click();await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true}).click();await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
+ // The personal workspace selector is not active on /admin. A clean admin
+ // page must still be able to accept a real waiting worker without leaving its role.
+ const {readFileSync,writeFileSync}=await import('node:fs');const swFile='dist/sw.js',originalSw=readFileSync(swFile,'utf8');
+ try{
+  await expect.poll(()=>page.evaluate(()=>Boolean(navigator.serviceWorker.controller))).toBe(true);
+  writeFileSync(swFile,originalSw+'\n// UX12 admin update fixture '+Date.now()+'\n');
+  await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update();});
+  const update=page.getByRole('button',{name:'อัปเดตแอป',exact:true});await expect(update).toBeVisible({timeout:15000});
+  const navigation=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()});await update.click();await navigation;
+  await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();await expect(update).toHaveCount(0);
+ }finally{writeFileSync(swFile,originalSw);}
  await page.getByRole('button',{name:'กลับ User App'}).click();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
  await page.evaluate(()=>localStorage.setItem('fixture-session','10000000-0000-4000-8000-000000000002'));await page.reload();await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม'})).toBeVisible();
  for(const [r,label] of [['ADMIN','ผู้ดูแลสินค้า'],['STAFF','พนักงานจัดทำฉบับร่าง']]){

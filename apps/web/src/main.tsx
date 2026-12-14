@@ -54,7 +54,7 @@ function App(){
  // The waiting worker is shared across tabs, but each page owns its own drafts.
  const applyAllowed=useRef<()=>boolean>(()=>false);
  applyAllowed.current=()=>{
-  if(!navigator.onLine||resolving||selectWorkspace||(!garageAccess&&!!priorAccount.current&&identityPhase!=='guest')){
+  if(!navigator.onLine||resolving||(!adminPath&&selectWorkspace)||(!garageAccess&&!!priorAccount.current&&identityPhase!=='guest')){
    setUpdateNotice('กรุณาเชื่อมต่อและรอให้ตรวจสอบบัญชีเสร็จก่อนอัปเดต');return false;
   }
   if(sharedUrl||sharedError){setUpdateNotice('กรุณาจัดการรายการที่แชร์ก่อนอัปเดต');return false;}

@@ -157,3 +157,11 @@ ALTER FUNCTION scc.a17_fleet(uuid,uuid,jsonb) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a17_record_scope(uuid,uuid) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a17_vehicle_owner_admission(uuid,uuid) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a17_capture_targets(uuid,uuid,uuid,uuid) OWNER TO scc_migration_login;
+
+-- Mixed-use link restricted owner parity.
+ALTER TABLE scc."FleetVehicleUse" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a17_use_current(uuid,uuid,uuid,uuid) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a17_mixed_vehicle_use(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+
+ALTER FUNCTION scc.a17_mixed_record_scope(uuid,uuid,uuid) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.a17_assignment_owned_context() OWNER TO scc_migration_login;

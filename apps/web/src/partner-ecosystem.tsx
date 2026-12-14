@@ -1,8 +1,10 @@
-import {useEffect,useRef,useState} from 'react';
+import {useContext,useEffect,useRef,useState} from 'react';
 import {Button} from './components/ui/button';
 import {useNavigationGuard} from './navigation';
 import type {GarageAccess} from './identity';
 import {ProviderIntakes,ProviderFactEntry} from './partner-intake';
+import {PendingCapturePanel} from './pending-capture';
+import {NavigationContext} from './navigation';
 const categories=[['BASIC','ข้อมูลพื้นฐานรถ'],['ODOMETER','เลขไมล์'],['SERVICE','ซ่อมบำรุงและอะไหล่'],['FUEL','เติมน้ำมัน / ชาร์จไฟ'],['COMPLIANCE','ภาษี พ.ร.บ. ประกันภัย']] as const;
 type Category=typeof categories[number][0];
 type Link={id:string;serviceHistory?:{id:string;performedAt:string;workType:string;parts:{description:string;quantity?:string|null;brand?:string|null}[]}[]|null;writeCategories?:Category[];customerGroup?:string|null;providerId?:string;name?:string;state:string;categories:Category[];custom?:boolean;awaiting?:string;vehicleId?:string;basic?:{make?:string;model?:string;year?:number}|null;odometer?:number|null;lastService?:string|null;lastFuel?:{litres?:string|null;occurredAt?:string}|null;compliance?:{id:string;type:string;expiresOn?:string|null;own?:boolean}[]|null};
@@ -16,11 +18,11 @@ export function usePartnerRequest(access:GarageAccess){
  const lock=useRef(false),alive=useRef(true),abort=useRef<AbortController|null>(null);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;abort.current?.abort();};},[access.token]);
  useNavigationGuard(busy);
- async function request(path:'links'|'workspace'|'intake'|'write',payload:Record<string,unknown>){
+ async function request(path:'links'|'workspace'|'intake'|'write'|'fleet',payload:Record<string,unknown>){
   if(lock.current)return null;
   lock.current=true;setBusy(true);setError('');const ctrl=new AbortController();abort.current=ctrl;
   try{
-   const r=await fetch('/api/partners/'+path,{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store',signal:ctrl.signal});
+   const r=await fetch(path==='fleet'?'/api/fleet/workspace':'/api/partners/'+path,{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store',signal:ctrl.signal});
    if(!r.ok)throw Error(r.status===403?'ไม่มีสิทธิ์เข้าถึงข้อมูลนี้':r.status===400?'ตรวจสอบข้อมูลอีกครั้ง':r.status===409?'ข้อมูลเปลี่ยนหรือมีคำขออยู่แล้ว กรุณาโหลดใหม่':'ยังไม่สามารถยืนยันผลได้ กรุณาโหลดใหม่');
    const j=await r.json();if(j.status!=='ready')throw Error('ข้อมูลไม่พร้อม');
    return alive.current&&!ctrl.signal.aborted?j:null;
@@ -30,6 +32,31 @@ export function usePartnerRequest(access:GarageAccess){
  return {busy,error,request};
 }
 function Scope({selected}:{selected:Category[]}){return <p className="text-xs text-muted-foreground">ข้อมูลที่แบ่งปัน: {categories.filter(([id])=>selected.includes(id)).map(([,name])=>name).join(' · ')||'ไม่แบ่งปันข้อมูลทั่วไป'}</p>;}
+type FleetConnection={linkId:string;organizationId:string;name:string;state:string;drivers:{assignmentId:string;name:string;role:string}[]};
+function MixedFleetConnections({access,vehicleId}:{access:GarageAccess;vehicleId:string}){
+ const {busy,error,request}=usePartnerRequest(access);
+ const {canLeave}=useContext(NavigationContext);const [review,setReview]=useState<string|null>(null);
+ const [items,setItems]=useState<FleetConnection[]>([]),[ready,setReady]=useState(false),[next,setNext]=useState<string|null>(null);
+ async function load(after?:string){
+  if(!after){setItems([]);setNext(null);setReady(false);}
+  const j=await request('fleet',{action:'listOwnerVehicleUses',vehicleId,after:after??null});
+  if(j&&j.vehicleId===vehicleId&&Array.isArray(j.links)){setItems(old=>after?[...old,...j.links]:j.links);setNext(typeof j.next==='string'?j.next:null);setReady(true);}
+ }
+ useEffect(()=>{void load();},[vehicleId,access.token]);
+ async function revoke(item:FleetConnection){
+  if(!canLeave()||!window.confirm('ยกเลิกสิทธิ์บริษัทนี้? พนักงานจะหมดสิทธิ์ตามความสัมพันธ์นี้ แต่ประวัติรถจะยังคงอยู่'))return;
+  if(await request('fleet',{action:'unlinkVehicle',organizationId:item.organizationId,linkId:item.linkId}))await load();
+ }
+ return <section aria-label="บริษัทที่ใช้รถร่วมกัน" className="space-y-2"><h3 className="font-semibold">บริษัทที่ใช้รถร่วมกัน</h3>
+  {error&&<p role="alert">{error}</p>}{!ready&&!error&&<p role="status">กำลังอ่านความสัมพันธ์บริษัท</p>}
+  {ready&&!items.length&&<p className="text-sm">ยังไม่มีบริษัทเชื่อมโยงกับรถคันนี้</p>}
+  {items.map(item=><article key={item.linkId} className="space-y-2 rounded-xl border border-border p-3"><b>{item.name}</b><p className="text-sm">{item.state==='INACTIVE'?'ไม่มีสิทธิ์ใช้งานในปัจจุบัน':stateLabel(item.state)}</p>{item.state==='ACTIVE'&&<><p className="text-xs">เจ้าหน้าที่ตามบทบาทและพนักงานที่ได้รับมอบหมายเข้าถึงข้อมูลตามสิทธิ์ของรถคันนี้</p>{item.drivers.map(d=><p key={d.assignmentId} className="text-sm">{d.name} · พนักงานขับรถ</p>)}</>}
+  <Button disabled={busy} onClick={()=>{if(canLeave())setReview(x=>x===item.linkId?null:item.linkId);}}>{review===item.linkId?'ปิดภาพหลักฐาน':'ตรวจสอบภาพหลักฐานของรถ'}</Button>{review===item.linkId&&<PendingCapturePanel key={vehicleId+':'+item.linkId} access={access} vehicleId={vehicleId} ownerReviewUseId={item.linkId} fleetMode="reviewer" onReviewChange={()=>{}} renderEntry={()=>null}/>}
+  {item.state!=='REVOKED'&&<Button disabled={busy} onClick={()=>void revoke(item)}>ยกเลิกสิทธิ์บริษัท</Button>}</article>)}
+  {next&&<Button disabled={busy} onClick={()=>void load(next)}>โหลดบริษัทเพิ่มเติม</Button>}
+  <Button type="button" disabled={busy} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>void load()}>ตรวจสอบบริษัทล่าสุด</Button>
+ </section>;
+}
 export function VehicleConnections({access,vehicleId}:{access:GarageAccess;vehicleId:string}){
  const {busy,error,request}=usePartnerRequest(access);
  const [links,setLinks]=useState<Link[]>([]),[people,setPeople]=useState<Person[]>([]),[ready,setReady]=useState(false),[provider,setProvider]=useState(''),[edit,setEdit]=useState<{id:string;categories:Category[]}|null>(null);
@@ -44,6 +71,7 @@ export function VehicleConnections({access,vehicleId}:{access:GarageAccess;vehic
   {error&&<p role="alert">{error}</p>}
   {!ready&&!error&&<p role="status">กำลังตรวจสอบความสัมพันธ์</p>}
   {ready&&<><div className="rounded-xl bg-accent p-3"><p className="font-medium">เจ้าของรถ: คุณ</p>{people.map(person=><p key={person.id} className="text-sm">{person.name} · ครอบครัว / ผู้ร่วมดูแล · {person.role} · {stateLabel(person.state)}</p>)}</div>
+  <MixedFleetConnections key={access.accountId+':'+vehicleId} access={access} vehicleId={vehicleId}/>
   <h3 className="font-semibold">ผู้ให้บริการ</h3>{links.length===0&&<p className="text-sm">ยังไม่มีผู้ให้บริการเชื่อมโยงในระบบ</p>}
   {links.map(l=><article key={l.id} className="space-y-2 rounded-xl border border-border p-3"><b>{l.name||'ผู้ให้บริการ'}</b><p className="text-sm">{stateLabel(l.state)}</p><Scope selected={l.categories}/>
    {l.state==='PENDING'&&l.awaiting==='OWNER'&&<><Button disabled={busy} onClick={()=>{if(window.confirm('ยืนยันเชื่อมโยงตามขอบเขตที่แสดง?'))void change({action:'accept',linkId:l.id,categories:edit?.id===l.id?edit.categories:null});}}>อนุมัติ</Button><Button disabled={busy} onClick={()=>setEdit({id:l.id,categories:[...l.categories]})}>กำหนดข้อมูลก่อนอนุมัติ</Button>{edit?.id===l.id&&<div className="space-y-2">{categories.map(([id,label])=><label key={id} className="flex gap-2"><input type="checkbox" checked={edit.categories.includes(id)} onChange={e=>setEdit(x=>x?{...x,categories:e.target.checked?[...x.categories,id]:x.categories.filter(y=>y!==id)}:null)}/>{label}</label>)}</div>}</>}

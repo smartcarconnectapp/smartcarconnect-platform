@@ -60,7 +60,7 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     return {status:r?.status==='denied'?'denied':'unavailable'};
    }catch{return {status:'unavailable'};}
   },fleet:async(subject:string,session:string,payload:unknown):Promise<TransferResult>=>{
-   try{const {rows}=await pool.query('SELECT scc.a17_fleet($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);const r=rows[0]?.result;return r?.status==='ready'?r as TransferResult:{status:['invalid','denied','conflict','limit'].includes(r?.status)?r.status:'unavailable'};}catch{return {status:'unavailable'};}
+   try{const action=(payload as {action?:unknown}|null)?.action;const statement=action==='listOwnerVehicleUses'||action==='listVehicleUses'||action==='linkVehicle'||action==='unlinkVehicle'?'SELECT scc.a17_mixed_vehicle_use($1::uuid,$2::uuid,$3::jsonb) AS result':'SELECT scc.a17_fleet($1::uuid,$2::uuid,$3::jsonb) AS result';const {rows}=await pool.query(statement,[subject,session,JSON.stringify(payload)]);const r=rows[0]?.result;return r?.status==='ready'?r as TransferResult:{status:['invalid','denied','conflict','limit'].includes(r?.status)?r.status:'unavailable'};}catch{return {status:'unavailable'};}
   },partnerIntake:async(subject:string,session:string,payload:unknown):Promise<TransferResult>=>{
    try{const {rows}=await pool.query('SELECT scc.a16_intake($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);const r=rows[0]?.result;return r?.status==='ready'?r as TransferResult:{status:['invalid','denied','conflict','limit'].includes(r?.status)?r.status:'unavailable'};}catch{return {status:'unavailable'};}
   },partnerWrite:async(subject:string,session:string,payload:unknown):Promise<TransferResult>=>{

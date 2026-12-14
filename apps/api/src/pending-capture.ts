@@ -24,9 +24,11 @@ export function createCaptureService(db:CaptureDb,store:EvidenceStore):CaptureSe
    const p=payload as Record<string,unknown>,action=p.action;
    if(typeof action!=='string'||!['list','targets','upload','view','confirm','remove','retryCleanup'].includes(action))return {status:'invalid'};
    const simple=action==='list'||(action==='targets'&&!('attachmentId' in p)),fields=simple?['action']:action==='targets'?['action','attachmentId']:action==='upload'?['action','attachmentId','image']:action==='confirm'?['action','attachmentId','fact']:['action','attachmentId'];
-   if(Object.keys(p).some(k=>!fields.includes(k))||(!simple&&(typeof p.attachmentId!=='string'||!uuid.test(p.attachmentId))))return {status:'invalid'};
+   const contextKeys=['fleetUseId','ownerReviewUseId'];if(contextKeys.filter(k=>k in p).length>1||contextKeys.some(k=>k in p&&(typeof p[k]!=='string'||!uuid.test(p[k] as string))))return {status:'invalid'};
+   const context:Record<string,string>={};for(const k of contextKeys)if(typeof p[k]==='string')context[k]=(p[k] as string).toLowerCase();
+   if(Object.keys(p).some(k=>!fields.includes(k)&&!contextKeys.includes(k))||(!simple&&(typeof p.attachmentId!=='string'||!uuid.test(p.attachmentId))))return {status:'invalid'};
    const id=typeof p.attachmentId==='string'?p.attachmentId.toLowerCase():'';
-   const call=(op:string,extra:Record<string,string>={})=>db(subject,session,vehicle,{action:op,...(simple?{}:{attachmentId:id}),...extra});
+   const call=(op:string,extra:Record<string,string>={})=>db(subject,session,vehicle,{action:op,...context,...(simple?{}:{attachmentId:id}),...extra});
    const read=async(c:Capture)=>{if(!valid(c)||c.id!==id)return null;const b=await store.read(c.objectKey,bearer);return b&&b.length===c.sizeBytes&&isJpeg(b)&&hash(b)===c.checksum?b:null;};
    const cleanup=async(c:Capture):Promise<CaptureResponse>=>{
     if(!valid(c)||c.id!==id||!pending(c.state))return {status:'conflict'};

@@ -54,7 +54,7 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   // can accidentally concatenate the final GRANT with the next CREATE FUNCTION.
   const statusBody=stagedBody(stagedStatus).replace(/COMMIT;\s*$/,'').trimEnd();
   const preparationBody=stagedBody(stagedPrepare.split(marker)[0]).trimStart();
-  const expectedBody=statusBody+'\n'+preparationBody+'COMMIT;\n';
+  const expectedBody=statusBody+'\n'+preparationBody+'COMMIT;';
   assert.equal(stagedBody(registered),expectedBody,'registered SQL equals previously qualified active function bodies');
   await client.query(registered);
   await client.query('RESET ROLE');

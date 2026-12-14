@@ -207,6 +207,7 @@ export function createApi(db:{health:()=>Promise<DatabaseHealth>;establishIdenti
     if(result.status==='denied')return send(403,{error:'saved_product_denied'});
     if(result.status==='invalid')return send(400,{error:'invalid_saved_product'});
     if(result.status==='conflict'||result.status==='limit')return send(409,{error:result.status==='limit'?'saved_product_limit':'saved_product_conflict'});
+    if(result.status!=='ready')return send(503,{error:'saved_products_unavailable'});
     // The bookmark result is independent of commerce and provider availability.
     const noticeIds=body.action==='submitPublicListing'&&typeof body.requestId==='string'?[body.requestId]:
       ['save','list','autoIntakeGrant'].includes(String(body.action))&&Array.isArray(result.autoListingNoticeIds)?result.autoListingNoticeIds.filter(id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)):[];

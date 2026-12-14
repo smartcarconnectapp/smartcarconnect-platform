@@ -1,27 +1,35 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {readOwnerDraft,keepOwnerDraft,discardOwnerDraft,recoveryEpoch} from './owner-draft-recovery';
 import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
 import {Wallet,Download} from 'lucide-react';
 import type {GarageAccess} from './identity';
 type Total={currency:string;amount:string;count:number};
 type Row={id:string;vehicleId:string;vehicleName:string;occurredAt:string;amount:string;currency:string;kind:string;category:string;categoryName:string;note:string|null;recordedByName?:string|null};
-type Snapshot={status:'ready';vehicleId:string;period:string;scope:'vehicle'|'all';entries:Row[];totals:Total[];byCategory:(Total&{code:string;name:string})[];byVehicle:(Total&{vehicleId:string;vehicleName:string})[];categories:{code:string;name:string}[];count:number;truncated:boolean;cashPerKm:{from:string;to:string;distanceKm:number;cashPerKm:string}|null};
+type Snapshot={status:'ready';vehicleId:string;periodId?:string;period:string;scope:'vehicle'|'all';entries:Row[];totals:Total[];byCategory:(Total&{code:string;name:string})[];byVehicle:(Total&{vehicleId:string;vehicleName:string})[];categories:{code:string;name:string}[];count:number;truncated:boolean;cashPerKm:{from:string;to:string;distanceKm:number;cashPerKm:string}|null};
 type Draft={id:string;category:string;amount:string;when:string;note:string};
 const date=(s:string)=>new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',dateStyle:'medium',timeStyle:'short'}).format(new Date(s));
 const now=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date()).replace(' ','T');
 const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+b.padEnd(2,'0');};
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
 const csvText=(value:string)=>'"'+(/^[\s\uFEFF]*[=+\-@]/.test(value)||/^[\t\r\n]/.test(value)?"'"+value:value).replace(/"/g,'""')+'"';
-export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,shared=false,readOnly=false,captureEntry=false,fleet=false,fleetUseId}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved?:(id?:string)=>void;shared?:boolean;readOnly?:boolean;captureEntry?:boolean;fleet?:boolean;fleetUseId?:string}){
- const [month,setMonth]=useState(now().slice(0,7)),[yearMode,setYearMode]=useState(false),[scope,setScope]=useState<'vehicle'|'all'>('vehicle'),[data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,shared=false,readOnly=false,captureEntry=false,fleet=false,fleetUseId,ownedPeriodId}:{access:GarageAccess;ownedPeriodId?:string;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved?:(id?:string)=>void;shared?:boolean;readOnly?:boolean;captureEntry?:boolean;fleet?:boolean;fleetUseId?:string}){
+ const recoveryScope=ownedPeriodId&&!shared&&!readOnly&&!captureEntry&&!fleet&&!fleetUseId?{accountId:access.accountId,vehicleId,periodId:ownedPeriodId,kind:'expense' as const}:null;
+ const initial=readOwnerDraft<Draft>(recoveryScope)?.view;
+ const [month,setMonth]=useState(initial?.month??now().slice(0,7)),[yearMode,setYearMode]=useState(initial?.yearMode??false),[scope,setScope]=useState<'vehicle'|'all'>(initial?.scope??'vehicle'),[data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  useNavigationGuard(!!draft);
  const seenRevision=useRef(refreshRevision);
  const pending=useRef<Record<string,unknown>|null>(null),seq=useRef(0),lock=useRef(false),abort=useRef<AbortController|null>(null);
  const period=yearMode?month.slice(0,4):month;
+ const admission=useRef(-1);
+ function retain(d:Draft|null){keepOwnerDraft(recoveryScope,admission.current,d,pending.current,{month,yearMode,scope});}
+ function forget(){discardOwnerDraft(recoveryScope);admission.current=recoveryEpoch();}
+ useLayoutEffect(()=>{if(draft)retain(draft);},[draft,busy,error,month,yearMode,scope]);
  async function call(payload:Record<string,unknown>){
   if(lock.current)return false;
   if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่ออินเทอร์เน็ต');return false;}
   lock.current=true;const n=++seq.current;const ctrl=new AbortController();abort.current=ctrl;setBusy(true);setError('');setNotice('');
+  const timer=setTimeout(()=>ctrl.abort(),15000);
   try{
    const read=payload.action==='list';
    const request=()=>fetch('/api/expenses/'+(read?'list':'record'),{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{...payload,...(fleetUseId?{fleetUseId}:{})}}),cache:'no-store',signal:ctrl.signal});
@@ -40,7 +48,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    }
    if(n!==seq.current)return false;
    if(!r.ok){
-    if(r.status===401||r.status===403){setData(null);setDraft(null);pending.current=null;throw Error(r.status===401?'เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง (401)':'ไม่สามารถเข้าถึงบัญชีค่าใช้จ่ายของรถนี้ (403)');}
+    if(r.status===401||r.status===403){forget();admission.current=-1;setData(null);setDraft(null);pending.current=null;throw Error(r.status===401?'เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง (401)':'ไม่สามารถเข้าถึงบัญชีค่าใช้จ่ายของรถนี้ (403)');}
     if(r.status===400){pending.current=null;throw Error(read?'ช่วงเวลาหรือขอบเขตไม่ถูกต้อง (400)':'ตรวจสอบหมวด วันที่ และยอดเงิน');}
     if(read){let reason='บริการตอบกลับไม่สำเร็จ';try{const body=await r.json();if(body?.error==='identity_unavailable')reason='ระบบยืนยันตัวตนไม่พร้อม';else if(body?.error==='expenses_unavailable')reason='ระบบอ่านบัญชีค่าใช้จ่ายไม่พร้อม';}catch{}throw Error(reason+' ('+r.status+') กรุณากดอัปเดตค่าใช้จ่าย');}
     throw Error('ยังไม่สามารถยืนยันผล กรุณาตรวจสอบและลองรายการเดิม');
@@ -48,11 +56,14 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    const d=await r.json() as Snapshot;
    if(n!==seq.current)return false;
    if(d.status!=='ready'||d.vehicleId!==vehicleId||d.period!==payload.period||d.scope!==payload.scope||!Array.isArray(d.entries)||!Array.isArray(d.totals)||!Array.isArray(d.categories)||!Array.isArray(d.byCategory)||!Array.isArray(d.byVehicle))throw Error('ข้อมูลค่าใช้จ่ายไม่พร้อม');
-   setData(d);return true;
+   if(recoveryScope&&d.periodId!==recoveryScope.periodId){forget();admission.current=-1;setDraft(null);pending.current=null;setData(null);throw Error('สิทธิ์รถเปลี่ยนแปลง กรุณากลับไปเลือกรถใหม่');}
+   setData(d);
+   if(read&&recoveryScope){admission.current=recoveryEpoch();const recovered=readOwnerDraft<Draft>(recoveryScope);if(recovered&&recovered.view?.month===month&&recovered.view.yearMode===yearMode&&recovered.view.scope===scope){pending.current=recovered.pending;setDraft(recovered.draft);setNotice(recovered.pending?'ยังไม่ยืนยันผลรายการเดิม กรุณาตรวจสอบ / บันทึกรายการเดิม':'กู้คืนข้อมูลที่ยังไม่ได้ส่งแล้ว กรุณาตรวจสอบก่อนบันทึก');}}
+   return true;
   }catch(e){if(n===seq.current)setError(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่สามารถยืนยันผล');return false;}
-  finally{if(n===seq.current){lock.current=false;setBusy(false);}}
+  finally{clearTimeout(timer);if(n===seq.current){lock.current=false;setBusy(false);}}
  }
- useEffect(()=>{setData(null);setDraft(null);pending.current=null;void call({action:'list',period,scope});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.token,vehicleId,period,scope,fleetUseId]);
+ useEffect(()=>{admission.current=-1;setData(null);setDraft(null);pending.current=null;void call({action:'list',period,scope});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.token,vehicleId,period,scope,fleetUseId,ownedPeriodId]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  useEffect(()=>{if(seenRevision.current!==refreshRevision&&!draft&&!busy){seenRevision.current=refreshRevision;void call({action:'list',period,scope});}},[refreshRevision,draft,busy,period,scope]);
  function begin(){if(!data||busy||readOnly)return;setDraft({id:crypto.randomUUID(),category:data.categories.find(c=>c.code==='OTHER')?.code??'',amount:'',when:now(),note:''});setNotice('');setError('');}
@@ -61,8 +72,8 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  function edit(k:keyof Draft,v:string){if(!pending.current)setDraft(d=>d?{...d,[k]:v}:d);}
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current||readOnly||!navigator.onLine){setError('กรุณาเชื่อมต่อก่อนบันทึก');return;}
   if(!pending.current){const when=new Date(draft.when+':00+07:00');if(!Number.isFinite(when.valueOf())){setError('ตรวจสอบวันเวลา');return;}
-  pending.current={action:'record',period,scope,requestId:draft.id,category:draft.category,amount:draft.amount.trim(),occurredAt:when.toISOString(),note:draft.note.trim()||null};}
-  if(await call(pending.current)){const id=draft.id;pending.current=null;setDraft(null);setNotice('บันทึกค่าใช้จ่ายสำเร็จ (หากวันที่อยู่นอกช่วงที่เลือก ให้เปลี่ยนช่วงเวลา)');onSaved?.(id);}
+  pending.current={action:'record',period,scope,requestId:draft.id,category:draft.category,amount:draft.amount.trim(),occurredAt:when.toISOString(),note:draft.note.trim()||null};retain(draft);}
+  if(await call(pending.current)){const id=draft.id;forget();pending.current=null;setDraft(null);setNotice('บันทึกค่าใช้จ่ายสำเร็จ (หากวันที่อยู่นอกช่วงที่เลือก ให้เปลี่ยนช่วงเวลา)');onSaved?.(id);}
  }
  function download(){if(!data||data.truncated||busy||data.period!==period||data.scope!==scope)return;
   const rows=[['วันที่ (ไทย)','รถ','หมวด','ชนิด','ยอดเงิน','สกุลเงิน','หมายเหตุ','รหัสรายการ'],...data.entries.map(e=>[date(e.occurredAt),e.vehicleName,e.categoryName,e.kind,e.amount,e.currency,e.note??'',e.id])];
@@ -78,7 +89,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    <details><summary className="text-action-ink">รายละเอียดเพิ่มเติม</summary><label className="block mt-3">วันเวลา (ประเทศไทย)<input type="datetime-local" className={control} value={draft.when} disabled={busy||!!pending.current} onChange={e=>edit('when',e.target.value)}/></label><label className="block mt-3">หมายเหตุ<input className={control} value={draft.note} maxLength={240} disabled={busy||!!pending.current} onChange={e=>edit('note',e.target.value)}/></label></details>
    <p className="text-xs text-muted-foreground">บันทึกยอดจ่ายจริงครั้งเดียว เติมน้ำมัน/ชาร์จไฟให้ใช้ปุ่มเดิม ค่างวดรวมดอกเบี้ยแล้วไม่ต้องบันทึกดอกเบี้ยซ้ำ</p>
    <Button type="submit" className="w-full" disabled={busy}>{pending.current?'ตรวจสอบ / บันทึกค่าใช้จ่ายเดิม':'บันทึกค่าใช้จ่าย'}</Button>
-   <Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} type="button" onClick={()=>{if(pending.current&&!window.confirm('ยังไม่ยืนยันผลรายการนี้ กรุณาตรวจประวัติก่อนสร้างรายการใหม่ ต้องการออกหรือไม่'))return;pending.current=null;setDraft(null);}}>ยกเลิก</Button>
+   <Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} type="button" onClick={()=>{if(pending.current&&!window.confirm('ยังไม่ยืนยันผลรายการนี้ กรุณาตรวจประวัติก่อนสร้างรายการใหม่ ต้องการออกหรือไม่'))return;forget();pending.current=null;setDraft(null);}}>ยกเลิก</Button>
   </form>}
   <div className="grid grid-cols-2 gap-2">
    <label className="text-sm">ขอบเขต<select className={control} value={scope} disabled={busy||!!draft} onChange={e=>setScope(e.target.value==='all'?'all':'vehicle')}><option value="vehicle">รถที่เลือก</option>{!shared&&!captureEntry&&<option value="all">{fleet?'รถทุกคันในบริษัท':'รถทุกคันของฉัน'}</option>}</select></label>

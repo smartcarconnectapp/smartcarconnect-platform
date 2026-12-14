@@ -397,4 +397,27 @@ try{
  console.log('PA02 account-consented automatic save intake, historical scope, dedup, privacy and revoke replay PASS (synthetic only)');
  console.log('PA02 explicit first-item public submission, no private transfer, revocation, dedup, expiry and draft-only owner workflow PASS (synthetic only)');
  console.log('A11 M18 actual HTTP + PostgreSQL two-event flow, role isolation, rollback, retry, draft gating, fresh resolution and revocation PASS (synthetic only)');
+ // UX04: owner changes the private bookmark, never the shared affiliate offer.
+ await q(`UPDATE scc."AffiliateAccount" SET "channelAuthorizationStatus"='VERIFIED' WHERE id=$1`,[aid]);
+ assert.equal((await click('vehicle','vehicle')).reorder.effectiveUrl,replacement);
+ assert.equal((await click('personal','personal')).reorder.effectiveUrl,replacement);
+ const beforeLink=(await post(saved,{action:'list'},'vehicle')).items.find(i=>i.id===ids.vehicle);
+ const nextOriginal='https://s.lazada.co.th/fixture_new_shop';
+ const correction={action:'edit',id:beforeLink.id,expectedRevision:beforeLink.revision,title:beforeLink.title??'',category:beforeLink.category??'',scope:beforeLink.scope,url:nextOriginal};
+ await post(saved,correction,'personal',403);
+ const corrected=await post(saved,correction,'vehicle');
+ const currentLink=corrected.items.find(i=>i.id===beforeLink.id);
+ assert.equal(currentLink.url,nextOriginal);assert.equal(currentLink.revision,beforeLink.revision+1);
+ assert.equal(currentLink.purchaseCount,beforeLink.purchaseCount);assert.equal(currentLink.clickCount,beforeLink.clickCount);
+ assert.equal(currentLink.affiliateAvailable,false);assert.equal(currentLink.compareAvailable,false);
+ const repeated=await post(saved,correction,'vehicle');
+ assert.equal(repeated.items.find(i=>i.id===beforeLink.id).revision,currentLink.revision);
+ await post(saved,{...correction,url:'https://s.lazada.co.th/fixture_stale'},'vehicle',409);
+ assert.equal(await bind('vehicle','vehicle',variant,beforeLink.revision,urls.vehicle),false,'old proof revision rejected');
+ assert.equal(await bind('vehicle','vehicle',variant,currentLink.revision,urls.vehicle),false,'old URL digest rejected');
+ const resolved=await click('vehicle','vehicle');
+ assert.equal(resolved.reorder.originalUrl,nextOriginal);assert.equal(resolved.reorder.effectiveUrl,nextOriginal);assert.equal(resolved.reorder.source,'ORIGINAL');
+ assert.equal((await click('personal','personal')).reorder.effectiveUrl,replacement,'shared affiliate unaffected for other account');
+ assert.equal(Number((await one(`SELECT count(*) n FROM scc."AffiliateLink" WHERE "shortUrl"=$1 AND status='ACTIVE'`,[replacement])).n),1);
+ console.log('UX04 actual HTTP + PostgreSQL replacement, original fallback, stale-proof and shared-affiliate preservation PASS (synthetic only)');
 }finally{if(api.listening)await new Promise(r=>api.close(r));await db.close();await admin.end();}

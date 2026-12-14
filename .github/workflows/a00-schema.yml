@@ -269,6 +269,49 @@ jobs:
           # Record existing root-tooling audit separately from application audit gates.
           if npm audit --json; then echo 'Root audit: clean'; else echo 'Root audit: nonzero; review reported advisory details before release'; fi
 
+      # Scoped UX03 import proof on this candidate only; no hosted database connection.
+      - name: Qualify UX03 exact starter import and replay in disposable PostgreSQL
+        if: github.event_name == 'pull_request' && (github.head_ref == 'ux/frictionless-vehicle-onboarding' || github.head_ref == 'ux/integrated-successor')
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
+          psql_ci < scripts/ux03-vehicle-master-starter.sql
+          fingerprint() {
+            psql_ci -qAt <<'SQL'
+          SELECT md5(string_agg(item,'|' ORDER BY item)) FROM (
+            SELECT row_to_json(t)::text item FROM scc."VehicleMake" t
+            UNION ALL SELECT row_to_json(t)::text FROM scc."VehicleModel" t
+            UNION ALL SELECT row_to_json(t)::text FROM scc."VehicleVariant" t
+            UNION ALL SELECT row_to_json(t)::text FROM scc."Engine" t
+            UNION ALL SELECT row_to_json(t)::text FROM scc."EvidenceSource" t
+          ) x;
+          SQL
+          }
+          first="$(fingerprint)"
+          test -n "$first"
+          psql_ci < scripts/ux03-vehicle-master-starter.sql
+          test "$(fingerprint)" = "$first"
+          psql_ci <<'SQL'
+          DO $proof$
+          BEGIN
+            IF (SELECT count(*) FROM scc."VehicleMake" WHERE code IN ('toyota','honda','isuzu','mitsubishi','ford','mazda','nissan','suzuki','byd') AND status='ACTIVE')<>9 THEN RAISE EXCEPTION 'starter makes'; END IF;
+            IF (SELECT count(*) FROM scc."VehicleModel" v JOIN scc."VehicleMake" m ON m.id=v."makeId" WHERE m.code IN ('toyota','honda','isuzu','mitsubishi','ford','mazda','nissan','suzuki','byd') AND v.status='ACTIVE')<>56 THEN RAISE EXCEPTION 'starter models'; END IF;
+            IF (SELECT count(*) FROM scc."VehicleVariant" v JOIN scc."EvidenceSource" e ON e.id=v."evidenceId" JOIN scc."Engine" n ON n.id=v."engineId" WHERE v."evidenceId"='755a6f01-3c71-4b2d-a27c-530000000001' AND v.status='ACTIVE' AND e."reviewStatus"='VERIFIED' AND v.market='TH' AND v."yearFrom"=2026 AND v."yearTo"=2026 AND n.code='HRA0' AND n."displacementCc"=999 AND v.transmission='CVT' AND v.drivetrain='FWD')<>4 THEN RAISE EXCEPTION 'starter verified variants'; END IF;
+            IF EXISTS(SELECT 1 FROM scc."PartCompatibility" p JOIN scc."VehicleVariant" v ON v.id=p."variantId" WHERE v."evidenceId"='755a6f01-3c71-4b2d-a27c-530000000001') THEN RAISE EXCEPTION 'unexpected fitment'; END IF;
+          END $proof$;
+          SET ROLE scc_app_login;
+          DO $catalog$
+          DECLARE r jsonb;
+          BEGIN
+            r:=scc.personal_garage('00000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000004','list',NULL,NULL);
+            IF r->>'status' IS DISTINCT FROM 'ready' OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'catalog'->'makes') x WHERE x->>'name'='Toyota') OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'catalog'->'models') x WHERE x->>'name'='Fortuner') OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'catalog'->'variants') x WHERE x->>'code'='2026 E CVT' AND x->>'engine'='HRA0' AND x->>'drivetrain'='FWD') THEN RAISE EXCEPTION 'runtime catalog projection'; END IF;
+          END $catalog$;
+          RESET ROLE;
+          SELECT 'UX03 exact import/replay/runtime catalog PASS' AS evidence;
+          SQL
+
       - name: Rehearse only the A13 migration under restricted owner in separate disposable PostgreSQL
         if: github.event_name == 'pull_request' && github.head_ref == 'a13/family-garage'
         env:
@@ -286,6 +329,12 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: bash prisma/tests/pa02-m30a-isolated-rehearsal.sh
+
+      - name: Rehearse M31 and M32 from populated M30 with restricted owner in disposable PostgreSQL
+        if: github.event_name == 'pull_request' && github.head_ref == 'ux/integrated-successor'
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash prisma/tests/ux15-isolated-rehearsal.sh
 
       - name: Rehearse PA03 M30B function migration under restricted owner
         if: github.event_name == 'pull_request' && github.head_ref == 'pa03/partner-support-overview'

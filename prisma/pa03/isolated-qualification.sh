@@ -17,6 +17,12 @@ ALTER TABLE scc."PlatformRole" OWNER TO scc_migration_login;
 ALTER TABLE scc."PlatformRoleAssignment" OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a09_operator_role(uuid) OWNER TO scc_migration_login;
 SQL
-{ echo 'SET ROLE scc_migration_login;'; cat prisma/pa03/platform-partner-overview.sql prisma/pa03/platform-support-case.sql; echo 'RESET ROLE;'; } | psql_ci
+# M30B functions were installed by the canonical Prisma replay. Mirror their
+# actual restricted ownership in this fresh-database fixture; the separate
+# populated upgrade rehearsal verifies creation under the restricted owner.
+psql_ci <<'SQL'
+ALTER FUNCTION scc.platform_partner_overview(uuid,uuid) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.platform_support_case(uuid,uuid,boolean,jsonb) OWNER TO scc_migration_login;
+SQL
 node apps/api/tests/pa03-driver-integration.mjs
-echo 'PASS PA03 disposable staged native and actual HTTP/PG qualification (not live migration)'
+echo 'PASS PA03 canonical migration native and actual HTTP/PG qualification (not live migration)'

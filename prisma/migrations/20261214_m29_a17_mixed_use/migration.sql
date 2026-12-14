@@ -38,7 +38,7 @@ REVOKE ALL ON FUNCTION scc.a17_use_current(uuid,uuid,uuid,uuid) FROM PUBLIC,anon
 CREATE FUNCTION scc.a17_mixed_vehicle_use(p_subject uuid,p_session uuid,p jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $link$
 DECLARE u uuid; org uuid; g uuid; vid uuid; pid uuid; rid uuid; act text; t timestamptz; until_at timestamptz;
- x scc."FleetVehicleUse"%ROWTYPE; eligible jsonb; linked jsonb; keys text[]; company_owner boolean:=false;
+ grant_row scc."FleetVehicleUse"%ROWTYPE; eligible jsonb; linked jsonb; keys text[]; company_owner boolean:=false;
  pat constant text:='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 BEGIN
  IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
@@ -75,9 +75,9 @@ BEGIN
  rid:=(p->>'linkId')::uuid;
  IF rid IS NULL THEN RETURN jsonb_build_object('status','invalid');END IF;
  IF act='unlinkVehicle' THEN
-  SELECT * INTO x FROM scc."FleetVehicleUse" WHERE id=rid AND "garageId"=g FOR UPDATE;
-  IF NOT FOUND OR (NOT company_owner AND x."ownerUserId"<>u) THEN RETURN jsonb_build_object('status','denied');END IF;
-  IF x."revokedAt" IS NOT NULL THEN RETURN jsonb_build_object('status','ready','linkId',rid);END IF;
+  SELECT * INTO grant_row FROM scc."FleetVehicleUse" WHERE id=rid AND "garageId"=g FOR UPDATE;
+  IF NOT FOUND OR (NOT company_owner AND grant_row."ownerUserId"<>u) THEN RETURN jsonb_build_object('status','denied');END IF;
+  IF grant_row."revokedAt" IS NOT NULL THEN RETURN jsonb_build_object('status','ready','linkId',rid);END IF;
   UPDATE scc."FleetVehicleUse" SET "revokedAt"=t,"revokedById"=u,"updatedAt"=t WHERE id=rid;
   UPDATE scc."FleetDriverAssignment" SET "revokedAt"=t,"updatedAt"=t WHERE "fleetUseId"=rid AND "revokedAt" IS NULL;
  ELSE
@@ -93,9 +93,9 @@ BEGIN
   WHERE v.id=vid AND v.status='ACTIVE' FOR UPDATE OF v FOR SHARE OF ga,gm,op;
   IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
   t:=date_trunc('milliseconds',clock_timestamp());
-  SELECT * INTO x FROM scc."FleetVehicleUse" WHERE id=rid;
+  SELECT * INTO grant_row FROM scc."FleetVehicleUse" WHERE id=rid;
   IF FOUND THEN
-   IF x."garageId"=g AND x."vehicleId"=vid AND x."periodId"=pid AND x."ownerUserId"=u AND x."acceptedById"=u AND x."endsAt" IS NOT DISTINCT FROM until_at AND scc.a17_use_current(rid,g,vid,pid) THEN RETURN jsonb_build_object('status','ready','linkId',rid);END IF;
+   IF grant_row."garageId"=g AND grant_row."vehicleId"=vid AND grant_row."periodId"=pid AND grant_row."ownerUserId"=u AND grant_row."acceptedById"=u AND grant_row."endsAt" IS NOT DISTINCT FROM until_at AND scc.a17_use_current(rid,g,vid,pid) THEN RETURN jsonb_build_object('status','ready','linkId',rid);END IF;
    RETURN jsonb_build_object('status','conflict');
   END IF;
   IF until_at IS NOT NULL AND until_at<=t THEN RETURN jsonb_build_object('status','invalid');END IF;

@@ -278,52 +278,13 @@ BEGIN
  WHEN NOT EXISTS(SELECT 1 FROM scc."AffiliateLink" l WHERE l."accountId"=i.account_id AND l."offerId"=o.id AND l.status<>'RETIRED') THEN 'MISSING'
  ELSE 'UNDER_REVIEW' END task_state
  FROM intake i JOIN scc."Offer" o ON o.id=i.offer_id JOIN scc."Seller" s ON s.id=o."sellerId" JOIN scc."Product" p ON p.id=o."productId"
- WHERE s."externalSellerId"~'^[1-9][0-9]{0,29}
+ WHERE s."externalSellerId"~'^[1-9][0-9]{0,29}$' AND o."externalItemId"~'^[1-9][0-9]{0,29}$' AND (o."externalVariantKey"='SINGLE_VERIFIED' OR o."externalVariantKey"~'^[1-9][0-9]{0,29}$')
  )
  SELECT (SELECT count(*) FROM classified WHERE task_state='MISSING'),
  coalesce((SELECT jsonb_agg(jsonb_build_object('accountId',page.account_id,'offerId',page.offer_id,'title',page.title,'sellerName',page.seller_name,'sellerId',page.seller_key,'itemId',page.item_key,'variantId',page.variant_key,'listingUrl',page.url,'status',page.task_state,'queuedAt',page.queued_at) ORDER BY page.queued_at DESC,page.offer_id,page.account_id)
  FROM (SELECT c.* FROM classified c ORDER BY CASE WHEN c.task_state='MISSING' THEN 0 ELSE 1 END,c.queued_at DESC,c.offer_id,c.account_id LIMIT 200) page),'[]'::jsonb)
  INTO public_missing,public_tasks;
  RETURN r||jsonb_build_object('publicTasks',public_tasks,'publicMissingCount',public_missing,'publicQueueAvailable',EXISTS(SELECT 1 FROM scc."AffiliateAccount" a JOIN scc."Marketplace" m ON m.id=a."marketplaceId" WHERE a.status='DRAFT' AND a."channelAuthorizationStatus"='UNVERIFIED' AND m.code='SHOPEE_TH' AND m.status='ACTIVE'),'comparisonGroups',groups,'comparisonMembers',members,'demandOpportunities',demand,
- 'comparisonEvidence',coalesce((SELECT jsonb_agg(x ORDER BY x->>'offerId',x->>'evidenceId') FROM (SELECT DISTINCT jsonb_build_object('offerId',c."offerId",'evidenceId',e.id,'reference',e.reference) x FROM scc."CatalogReview" c JOIN scc."EvidenceSource" e ON e.id=c."evidenceId" WHERE c."offerId" IS NOT NULL AND scc.commerce_offer_evidence(c."offerId",e.id) ORDER BY x LIMIT 400) evidence_rows),'[]'::jsonb),
- 'comparisonVariants',coalesce((SELECT jsonb_agg(x) FROM (SELECT jsonb_build_object('id',v.id,'title',concat_ws(' ',mk.name,mo.name,v.code,v."yearFrom"||'–'||v."yearTo")) x FROM scc."VehicleVariant" v JOIN scc."VehicleModel" mo ON mo.id=v."modelId" AND mo.status='ACTIVE' JOIN scc."VehicleMake" mk ON mk.id=mo."makeId" AND mk.status='ACTIVE' JOIN scc."EvidenceSource" e ON e.id=v."evidenceId" AND e."reviewStatus"='VERIFIED' WHERE v.status='ACTIVE' ORDER BY mk.name,mo.name,v.code,v.id LIMIT 200) variants),'[]'::jsonb));
-EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
-END $$;
-
-COMMIT;
- AND o."externalItemId"~'^[1-9][0-9]{0,29}
- )
- SELECT (SELECT count(*) FROM classified WHERE task_state='MISSING'),
- coalesce((SELECT jsonb_agg(jsonb_build_object('accountId',account_id,'offerId',offer_id,'title',title,'sellerName',seller_name,'sellerId',seller_key,'itemId',item_key,'variantId',variant_key,'listingUrl',url,'status',task_state,'queuedAt',queued_at) ORDER BY queued_at DESC,offer_id,account_id)
- FROM (SELECT * FROM classified ORDER BY CASE WHEN task_state='MISSING' THEN 0 ELSE 1 END,queued_at DESC,offer_id,account_id LIMIT 200) page),'[]'::jsonb)
- INTO public_missing,public_tasks;
- RETURN r||jsonb_build_object('publicTasks',public_tasks,'publicMissingCount',public_missing,'comparisonGroups',groups,'comparisonMembers',members,'demandOpportunities',demand,
- 'comparisonEvidence',coalesce((SELECT jsonb_agg(x ORDER BY x->>'offerId',x->>'evidenceId') FROM (SELECT DISTINCT jsonb_build_object('offerId',c."offerId",'evidenceId',e.id,'reference',e.reference) x FROM scc."CatalogReview" c JOIN scc."EvidenceSource" e ON e.id=c."evidenceId" WHERE c."offerId" IS NOT NULL AND scc.commerce_offer_evidence(c."offerId",e.id) ORDER BY x LIMIT 400) evidence_rows),'[]'::jsonb),
- 'comparisonVariants',coalesce((SELECT jsonb_agg(x) FROM (SELECT jsonb_build_object('id',v.id,'title',concat_ws(' ',mk.name,mo.name,v.code,v."yearFrom"||'–'||v."yearTo")) x FROM scc."VehicleVariant" v JOIN scc."VehicleModel" mo ON mo.id=v."modelId" AND mo.status='ACTIVE' JOIN scc."VehicleMake" mk ON mk.id=mo."makeId" AND mk.status='ACTIVE' JOIN scc."EvidenceSource" e ON e.id=v."evidenceId" AND e."reviewStatus"='VERIFIED' WHERE v.status='ACTIVE' ORDER BY mk.name,mo.name,v.code,v.id LIMIT 200) variants),'[]'::jsonb));
-EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
-END $$;
-
-COMMIT;
- AND (o."externalVariantKey"='SINGLE_VERIFIED' OR o."externalVariantKey"~'^[1-9][0-9]{0,29}
- )
- SELECT (SELECT count(*) FROM classified WHERE task_state='MISSING'),
- coalesce((SELECT jsonb_agg(jsonb_build_object('accountId',account_id,'offerId',offer_id,'title',title,'sellerName',seller_name,'sellerId',seller_key,'itemId',item_key,'variantId',variant_key,'listingUrl',url,'status',task_state,'queuedAt',queued_at) ORDER BY queued_at DESC,offer_id,account_id)
- FROM (SELECT * FROM classified ORDER BY CASE WHEN task_state='MISSING' THEN 0 ELSE 1 END,queued_at DESC,offer_id,account_id LIMIT 200) page),'[]'::jsonb)
- INTO public_missing,public_tasks;
- RETURN r||jsonb_build_object('publicTasks',public_tasks,'publicMissingCount',public_missing,'comparisonGroups',groups,'comparisonMembers',members,'demandOpportunities',demand,
- 'comparisonEvidence',coalesce((SELECT jsonb_agg(x ORDER BY x->>'offerId',x->>'evidenceId') FROM (SELECT DISTINCT jsonb_build_object('offerId',c."offerId",'evidenceId',e.id,'reference',e.reference) x FROM scc."CatalogReview" c JOIN scc."EvidenceSource" e ON e.id=c."evidenceId" WHERE c."offerId" IS NOT NULL AND scc.commerce_offer_evidence(c."offerId",e.id) ORDER BY x LIMIT 400) evidence_rows),'[]'::jsonb),
- 'comparisonVariants',coalesce((SELECT jsonb_agg(x) FROM (SELECT jsonb_build_object('id',v.id,'title',concat_ws(' ',mk.name,mo.name,v.code,v."yearFrom"||'–'||v."yearTo")) x FROM scc."VehicleVariant" v JOIN scc."VehicleModel" mo ON mo.id=v."modelId" AND mo.status='ACTIVE' JOIN scc."VehicleMake" mk ON mk.id=mo."makeId" AND mk.status='ACTIVE' JOIN scc."EvidenceSource" e ON e.id=v."evidenceId" AND e."reviewStatus"='VERIFIED' WHERE v.status='ACTIVE' ORDER BY mk.name,mo.name,v.code,v.id LIMIT 200) variants),'[]'::jsonb));
-EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
-END $$;
-
-COMMIT;
-)
- )
- SELECT (SELECT count(*) FROM classified WHERE task_state='MISSING'),
- coalesce((SELECT jsonb_agg(jsonb_build_object('accountId',account_id,'offerId',offer_id,'title',title,'sellerName',seller_name,'sellerId',seller_key,'itemId',item_key,'variantId',variant_key,'listingUrl',url,'status',task_state,'queuedAt',queued_at) ORDER BY queued_at DESC,offer_id,account_id)
- FROM (SELECT * FROM classified ORDER BY CASE WHEN task_state='MISSING' THEN 0 ELSE 1 END,queued_at DESC,offer_id,account_id LIMIT 200) page),'[]'::jsonb)
- INTO public_missing,public_tasks;
- RETURN r||jsonb_build_object('publicTasks',public_tasks,'publicMissingCount',public_missing,'comparisonGroups',groups,'comparisonMembers',members,'demandOpportunities',demand,
  'comparisonEvidence',coalesce((SELECT jsonb_agg(x ORDER BY x->>'offerId',x->>'evidenceId') FROM (SELECT DISTINCT jsonb_build_object('offerId',c."offerId",'evidenceId',e.id,'reference',e.reference) x FROM scc."CatalogReview" c JOIN scc."EvidenceSource" e ON e.id=c."evidenceId" WHERE c."offerId" IS NOT NULL AND scc.commerce_offer_evidence(c."offerId",e.id) ORDER BY x LIMIT 400) evidence_rows),'[]'::jsonb),
  'comparisonVariants',coalesce((SELECT jsonb_agg(x) FROM (SELECT jsonb_build_object('id',v.id,'title',concat_ws(' ',mk.name,mo.name,v.code,v."yearFrom"||'–'||v."yearTo")) x FROM scc."VehicleVariant" v JOIN scc."VehicleModel" mo ON mo.id=v."modelId" AND mo.status='ACTIVE' JOIN scc."VehicleMake" mk ON mk.id=mo."makeId" AND mk.status='ACTIVE' JOIN scc."EvidenceSource" e ON e.id=v."evidenceId" AND e."reviewStatus"='VERIFIED' WHERE v.status='ACTIVE' ORDER BY mk.name,mo.name,v.code,v.id LIMIT 200) variants),'[]'::jsonb));
 EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');

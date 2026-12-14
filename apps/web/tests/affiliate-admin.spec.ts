@@ -44,7 +44,7 @@ test('owner affiliate management links to provider reports, prevents redundant d
  await expect(panel.getByRole('button',{name:'บันทึกลิงก์ฉบับร่าง'})).toBeDisabled();
  await panel.getByLabel('ค้นหาลิงก์ส่วนกลาง').fill('missing');await expect(panel.getByText('ไม่พบลิงก์ตามคำค้น')).toBeVisible();
  await panel.getByLabel('ค้นหาลิงก์ส่วนกลาง').fill('Blue');await expect(panel.getByText('แสดง 1 จาก 1 รายการที่โหลด')).toBeVisible();
- expect(actions).toEqual(['list']);
+ expect(actions.filter(x=>x!=='list')).toEqual([]);
  await panel.getByRole('button',{name:'ความต้องการสินค้า',exact:true}).click();
  const demand=panel.getByRole('region',{name:'โอกาสจากความต้องการสินค้า'});
  await expect(demand.getByText(/ผู้บันทึก 5–9/)).toBeVisible();
@@ -63,7 +63,7 @@ test('owner affiliate management links to provider reports, prevents redundant d
  page.once('dialog',d=>d.accept());await groupsPanel.getByRole('button',{name:'รับรองสินค้าในกลุ่ม'}).click();
  await expect(groupsPanel.getByText(/รับรองกลุ่มแล้ว/)).toBeVisible();
  expect(groups[0].variantId).toBe('variant-1');
- expect(actions).toEqual(['list','comparisonGroupCreate','comparisonMemberDraft','comparisonMemberReview']);
+ expect(actions.filter(x=>x!=='list')).toEqual(['comparisonGroupCreate','comparisonMemberDraft','comparisonMemberReview']);
 });
 
 

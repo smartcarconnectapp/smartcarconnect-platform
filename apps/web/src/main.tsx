@@ -4,7 +4,7 @@ import {CarFront,ShieldCheck,WifiOff,RefreshCw,Home,ArrowLeft,Bookmark,Ellipsis}
 import {Button} from './components/ui/button';
 import {ScreenHeader,ScreenStatus,SkipToContent} from './components/ui/screen';
 import {IdentityPanel,type GarageAccess,type Phase} from './identity';
-import {GaragePanel} from './garage';
+import {RouteLoading} from './route-loading';
 import {SavedProducts,clearSavedProductPending} from './saved-products';
 import type {CareContext} from './care-context';
 import {AdminWorkspace,AdminEntryShortcut,discoverWorkspaceRole,roleName,type Role} from './admin-workspace';
@@ -13,6 +13,7 @@ import {NavigationContext,clearWorkLocation} from './navigation';
 import {registerPwa} from './pwa';
 import {InstallApp} from './install-app';
 import './style.css';
+const GaragePanel=React.lazy(()=>import('./garage').then(m=>({default:m.GaragePanel})));
 type Status='checking'|'ready'|'unavailable'|'offline';
 // Both ordinary and privileged accounts use the same verified login entry.
 const adminPath=/^\/admin\/?$/.test(window.location.pathname);
@@ -120,7 +121,7 @@ function App(){
    {!garageAccess&&savedOpen&&(sharedUrl||sharedError)&&<p role="status" className="rounded-xl border border-border bg-surface p-3 text-sm">เข้าสู่ระบบเพื่อบันทึกสินค้าที่แชร์ หรือคัดลอกลิงก์มาวางใหม่ภายหลัง</p>}
    {!profileOpen&&resolving&&<ScreenStatus tone="loading" className="text-center">กำลังเปิดแอป…</ScreenStatus>}
    {!profileOpen&&!resolving&&!selectWorkspace&&<>{!garageAccess&&<section><p className="text-sm text-muted-foreground">โรงรถของคุณ</p><h1 className="mt-1 text-2xl font-bold tracking-tight">ดูแลรถในที่เดียว</h1><p className="mt-2 text-sm leading-relaxed text-muted-foreground">บันทึกเลขไมล์ เติมเชื้อเพลิง และค่าใช้จ่ายของรถที่เลือก</p></section>}
-   {garageAccess?(<>{!moreOpen&&<SavedProducts key={garageAccess.accountId+(activeCare?':care:'+activeCare.periodId+':'+activeCare.taskCode:'')} careContext={activeCare??undefined} onCloseCare={()=>navigate(false)} compact={!savedOpen} quickActionTarget={activeCare?null:quickSaveTarget} access={garageAccess} initialUrl={priorAccount.current&&priorAccount.current!==garageAccess.accountId?'':sharedUrl} shareError={sharedError&&(!priorAccount.current||priorAccount.current===garageAccess.accountId)} onShareConsumed={()=>{setSharedUrl('');setSharedError(false);}}/>}{!savedOpen&&<GaragePanel key={garageAccess.accountId+':'+homeRevision+':'+moreOpen} access={garageAccess} moreMode={moreOpen} onExitMore={()=>navigate(false,true)} onOpenProfile={()=>navigate(true)} onOpenCare={openCare}/>}</>):<section className="rounded-3xl border border-border bg-accent p-6"><CarFront className="text-action-ink" size={42} strokeWidth={1.5}/><h2 className="mt-4 text-xl font-semibold">โรงรถของคุณ</h2><p className="mt-2 text-sm text-muted-foreground">เข้าสู่ระบบและเชื่อมต่ออินเทอร์เน็ตเพื่อเพิ่มหรือจัดการรถของคุณ</p></section>}
+   {garageAccess?(<>{!moreOpen&&<SavedProducts key={garageAccess.accountId+(activeCare?':care:'+activeCare.periodId+':'+activeCare.taskCode:'')} careContext={activeCare??undefined} onCloseCare={()=>navigate(false)} compact={!savedOpen} quickActionTarget={activeCare?null:quickSaveTarget} access={garageAccess} initialUrl={priorAccount.current&&priorAccount.current!==garageAccess.accountId?'':sharedUrl} shareError={sharedError&&(!priorAccount.current||priorAccount.current===garageAccess.accountId)} onShareConsumed={()=>{setSharedUrl('');setSharedError(false);}}/>}{!savedOpen&&<RouteLoading key={garageAccess.accountId+':'+homeRevision+':'+moreOpen}><GaragePanel access={garageAccess} moreMode={moreOpen} onExitMore={()=>navigate(false,true)} onOpenProfile={()=>navigate(true)} onOpenCare={openCare}/></RouteLoading>}</>):<section className="rounded-3xl border border-border bg-accent p-6"><CarFront className="text-action-ink" size={42} strokeWidth={1.5}/><h2 className="mt-4 text-xl font-semibold">โรงรถของคุณ</h2><p className="mt-2 text-sm text-muted-foreground">เข้าสู่ระบบและเชื่อมต่ออินเทอร์เน็ตเพื่อเพิ่มหรือจัดการรถของคุณ</p></section>}
    </>}
    {(profileOpen||(!garageAccess&&!resolving))&&<section aria-label="สถานะการเชื่อมต่อ" className="rounded-2xl border border-border bg-surface p-4"><div className="flex items-start gap-3"><div className="rounded-xl bg-accent p-3 text-action-ink">{status==='offline'?<WifiOff/>:<ShieldCheck/>}</div><div className="min-w-0 flex-1"><h2 className="font-semibold">สถานะระบบ</h2><p role="status" className="mt-1 text-sm text-muted-foreground">{copy[status]}</p>{revision&&<p className="mt-1 text-xs text-muted-foreground">API {revision}</p>}</div></div><Button className="mt-4 w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={status==='checking'} onClick={()=>setAttempt(a=>a+1)}><RefreshCw size={16}/> ตรวจสอบอีกครั้ง</Button></section>}
   </main><footer className="scc-bottom-nav border-t border-border bg-surface px-2 py-2"><nav aria-label="การนำทางหลัก" className="flex min-w-0">

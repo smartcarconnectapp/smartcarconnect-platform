@@ -38,11 +38,12 @@ test('verified session keeps account controls out of home and accessible in prof
   localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'facebook'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
  });
  const cars:any[]=[];let selected:string|null=null;let privateData={registration:null as string|null,vin:null as string|null};
- const snapshot=()=>({status:'ready',garageId:cars.length?'garage-fixture':null,selectedVehicleId:selected,vehicles:cars,privateAvailable:true,catalog:{makes:[],models:[],variants:[]}});
+ const catalog={makes:[{id:'make-toyota',name:'Toyota'},{id:'make-nissan',name:'Nissan'}],models:[{id:'model-fortuner',makeId:'make-toyota',name:'Fortuner'},{id:'model-almera',makeId:'make-nissan',name:'Almera'}],variants:[{id:'almera-2026-e',modelId:'model-almera',code:'2026 E CVT',market:'TH',yearFrom:2026,yearTo:2026,engine:'HRA0',transmission:'CVT',drivetrain:'FWD'}]};
+ const snapshot=()=>({status:'ready',garageId:cars.length?'garage-fixture':null,selectedVehicleId:selected,vehicles:cars,privateAvailable:true,catalog});
  await page.route('**/api/garage',r=>r.fulfill({json:snapshot()}));
  await page.route('**/api/garage/vehicles/*',async r=>{
   const {vehicleId,details}=r.request().postDataJSON(),action=r.request().url().split('/').at(-1);
-  if(action==='create'){if(!cars.some(v=>v.id===vehicleId))cars.push({...details,id:vehicleId,periodId:'period-'+vehicleId,status:'ACTIVE'});selected=vehicleId;}
+  if(action==='create'){if(!cars.some(v=>v.id===vehicleId))cars.push({...details,catalogMake:catalog.makes.find(m=>m.id===details.makeId)?.name??null,catalogModel:catalog.models.find(m=>m.id===details.modelId)?.name??null,id:vehicleId,periodId:'period-'+vehicleId,status:'ACTIVE'});selected=vehicleId;}
   else if(action==='edit')Object.assign(cars.find(v=>v.id===vehicleId),details);
   else if(action==='select')selected=vehicleId;
   else if(action==='archive'){cars.find(v=>v.id===vehicleId).status='ARCHIVED';if(selected===vehicleId)selected=cars.find(v=>v.status==='ACTIVE')?.id??null;}
@@ -117,10 +118,20 @@ test('verified session keeps account controls out of home and accessible in prof
  await expect(page.getByText('บัญชีที่เชื่อมต่อ: Facebook')).toBeVisible();
  await page.getByRole('button',{name:'กลับหน้าหลัก'}).click();
  await page.getByRole('button',{name:'เพิ่มรถ'}).click();
- await page.getByLabel('ยี่ห้อ',{exact:true}).fill('Toyota');await page.getByLabel('รุ่น',{exact:true}).fill('Fortuner');await page.getByLabel('ปี ค.ศ.').fill('2008');
+ await expect(page.getByLabel('เครื่องยนต์',{exact:true})).not.toBeVisible();
+ await page.getByLabel('ยี่ห้อ',{exact:true}).fill('Nis');await page.getByRole('button',{name:'Nissan',exact:true}).click();
+ await page.getByLabel('รุ่น',{exact:true}).fill('Alm');await page.getByRole('button',{name:'Almera',exact:true}).click();
+ await page.getByLabel('ปีรถ (พ.ศ. หรือ ค.ศ.)').fill('2569');
+ await page.getByLabel('รุ่นย่อย (ถ้าทราบ)').selectOption('almera-2026-e');
+ await expect(page.getByRole('region',{name:'ข้อมูลจากรุ่นย่อยที่เลือก'})).toContainText('HRA0');
+ await expect(page.getByRole('region',{name:'ข้อมูลจากรุ่นย่อยที่เลือก'})).toContainText('FWD');
+ await page.getByLabel('ยี่ห้อ',{exact:true}).fill('Toy');await page.getByRole('button',{name:'Toyota',exact:true}).click();
+ await page.getByLabel('รุ่น',{exact:true}).fill('Fort');await page.getByRole('button',{name:'Fortuner',exact:true}).click();
+ await expect(page.getByRole('region',{name:'ข้อมูลจากรุ่นย่อยที่เลือก'})).toHaveCount(0);
+ await page.getByLabel('ปีรถ (พ.ศ. หรือ ค.ศ.)').fill('2551');
  await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
- await expect(page.getByRole('heading',{name:'Toyota Fortuner'})).toBeVisible();
- await page.getByRole('button',{name:'เพิ่มรถ'}).click();await page.getByLabel('ชื่อรถ').fill('รถคันที่สอง');await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
+ await expect(page.getByRole('heading',{name:'Toyota Fortuner'})).toBeVisible();expect(cars[0]).toMatchObject({makeId:'make-toyota',modelId:'model-fortuner',variantId:null,modelYear:2008,engine:''});
+ await page.getByRole('button',{name:'เพิ่มรถ'}).click();await page.getByText('ตั้งชื่อรถ / ข้อมูลเพิ่มเติม (ไม่บังคับ)',{exact:true}).click();await page.getByLabel('ชื่อรถ').fill('รถคันที่สอง');await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
  await expect(page.getByRole('heading',{name:'รถคันที่สอง'})).toBeVisible();
  const first=page.getByRole('button',{name:'เลือกรถ Toyota Fortuner',exact:true});
  const second=page.getByRole('button',{name:'เลือกรถ รถคันที่สอง',exact:true});

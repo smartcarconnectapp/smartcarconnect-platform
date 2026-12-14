@@ -332,3 +332,9 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: bash prisma/tests/ux15-isolated-rehearsal.sh
+
+      - name: UX15 Option B — isolated populated 33 to 34 and canonical-order equivalence
+        if: github.event_name == 'pull_request' && github.head_ref == 'ux/option-b-isolated-proof'
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash prisma/tests/ux15-option-b/reverse-order.sh

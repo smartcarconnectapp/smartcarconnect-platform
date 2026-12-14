@@ -122,3 +122,22 @@ ALTER FUNCTION scc.a16_services_core(uuid,uuid,uuid,jsonb,uuid) OWNER TO scc_mig
 ALTER FUNCTION scc.a16_maintenance_core(uuid,uuid,uuid,jsonb,uuid) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a16_partner_write(uuid,uuid,jsonb) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.a16_intake(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+
+-- Commerce M26: exercise actual restricted-owner parity for the new category writer and M18 dependency chain.
+ALTER TABLE scc."SavedProductCategory" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.commerce_saved_category_sync() OWNER TO scc_migration_login;
+ALTER FUNCTION scc.commerce_saved_products_m18(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+DO $commerce_owner$ DECLARE r record;BEGIN
+ FOR r IN SELECT p.oid::regprocedure AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND left(p.proname,4)='a11_' LOOP
+  EXECUTE format('ALTER FUNCTION %s OWNER TO scc_migration_login',r.signature);
+ END LOOP;
+END $commerce_owner$;
+
+ALTER TABLE scc."CommerceComparisonGroup" OWNER TO scc_migration_login;
+ALTER TABLE scc."CommerceComparableOffer" OWNER TO scc_migration_login;
+ALTER FUNCTION scc.commerce_comparison_digest(uuid) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.commerce_comparison_members(uuid,uuid) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.commerce_compare_options(uuid,uuid,uuid,uuid) OWNER TO scc_migration_login;
+
+ALTER FUNCTION scc.commerce_central_admin_m18(uuid,uuid,jsonb) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.commerce_offer_evidence(uuid,uuid) OWNER TO scc_migration_login;

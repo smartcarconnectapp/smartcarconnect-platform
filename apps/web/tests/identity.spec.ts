@@ -368,6 +368,10 @@ test('A16 owner reviews proposed service history and explicitly chooses existing
  });
  await page.goto('/');
  await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'รับข้อมูลรถจากสถานบริการ',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'เพิ่มเติม',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('region',{name:'โรงรถครอบครัว',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'รับข้อมูลรถจากสถานบริการ',exact:true}).click();
  const box=page.getByRole('region',{name:'รับข้อมูลรถจากสถานบริการ'});
  await expect(box.getByText('Brake pads',{exact:false})).toBeVisible();
@@ -382,6 +386,11 @@ test('A16 owner reviews proposed service history and explicitly chooses existing
  await expect.poll(()=>claims.length).toBe(1);
  expect(claims[0]).toMatchObject({action:'claim',intakeId:intake,vehicleId:car,newVehicle:false,importDates:false,importServices:true,categories:['BASIC','ODOMETER','SERVICE','COMPLIANCE']});
  await expect(box.getByText('ไม่มีคำเชิญรอยืนยัน')).toBeVisible();
+ await page.getByRole('button',{name:'กลับเมนูเพิ่มเติม',exact:true}).click();
+ await expect(box).toHaveCount(0);
+ await page.getByRole('button',{name:'กลับรายการรถ',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
+ for(const name of ['ประวัติการครอบครอง','ส่งต่อรถ / รับรถ','รถบริษัทและพนักงานขับรถ','สถานบริการและผู้ดูแลรถ','รับข้อมูลรถจากสถานบริการ'])await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0);
  await page.setViewportSize({width:360,height:780});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
@@ -419,6 +428,7 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
   await r.fulfill({json:result});
  });
  await page.goto('/');
+ await page.getByRole('button',{name:'เพิ่มเติม',exact:true}).click();
  await page.getByRole('button',{name:'รถบริษัทและพนักงานขับรถ',exact:true}).click();
  const box=page.getByRole('region',{name:'รถบริษัท',exact:true});
  await box.getByText('สร้างพื้นที่รถบริษัท',{exact:true}).click();
@@ -477,6 +487,7 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await expect(entry.getByRole('button',{name:'ตรวจสอบและส่งรายการเดิม'})).toBeVisible();
  expect(records[2]).toMatchObject({vehicleId:car,details:{action:'record',workType:'เชื่อมรายการเดิม',payments:[{mode:'existing',id:paymentId}]}});
  await page.reload();
+ await page.getByRole('button',{name:'เพิ่มเติม',exact:true}).click();
  await page.getByRole('button',{name:'รถบริษัทและพนักงานขับรถ',exact:true}).click();
  await expect(box.getByText('Fleet car',{exact:true})).toBeVisible();
  await box.getByRole('button',{name:'บันทึกการใช้งานรถ'}).click();

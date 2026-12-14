@@ -50,7 +50,7 @@ test('verified session keeps account controls out of home and accessible in prof
   else if(action==='restore')cars.find(v=>v.id===vehicleId).status='ACTIVE';
   await r.fulfill({json:snapshot()});
  });
- let summaryFixture=false;
+ let summaryFixture=false,dashboardFixture=false,dashboardWrongPeriod=false;
  const usageRows:Record<string,any[]>={};let firstUsageResponseLost=true;let requestId:string|undefined;
  await page.route('**/api/usage/*',async route=>{
   const {vehicleId,details}=route.request().postDataJSON();const entries=usageRows[vehicleId]??(usageRows[vehicleId]=[]);
@@ -71,7 +71,7 @@ test('verified session keeps account controls out of home and accessible in prof
   const keys=details.scope==='all'?cars.map(v=>v.id):[vehicleId];
   const entries=keys.flatMap(k=>[...(expenseRows[k]??[]),...(usageRows[k]??[]).map(e=>({id:e.id,vehicleId:k,vehicleName:'รถหลัก',occurredAt:e.occurredAt,amount:Number(e.amount).toFixed(2),currency:'THB',kind:e.kind,category:'FUEL',categoryName:'เชื้อเพลิง',note:null}))]);
   const sum=entries.reduce((n,e)=>n+Math.round(Number(e.amount)*100),0);
-  await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,period:details.period,scope:details.scope,entries,totals:entries.length?[{currency:'THB',amount:(sum/100).toFixed(2),count:entries.length}]:[],byCategory:[],byVehicle:[],categories:[{code:'CAR_WASH',name:'ล้างรถ'},{code:'OTHER',name:'อื่น ๆ'}],count:entries.length,truncated:false,cashPerKm:null,economicTco:null}});
+  await route.fulfill({json:{status:'ready',vehicleId,periodId:dashboardWrongPeriod?'foreign-period':'period-'+vehicleId,period:details.period,scope:details.scope,entries,totals:entries.length?[{currency:'THB',amount:(sum/100).toFixed(2),count:entries.length}]:[],byCategory:[],byVehicle:[],categories:[{code:'CAR_WASH',name:'ล้างรถ'},{code:'OTHER',name:'อื่น ๆ'}],count:entries.length,truncated:false,cashPerKm:null,economicTco:null}});
  });
  const serviceRows:Record<string,any[]>={};let firstServiceResponseLost=true;let serviceRequestId:string|undefined;
  await page.route('**/api/services/*',async route=>{
@@ -93,7 +93,7 @@ test('verified session keeps account controls out of home and accessible in prof
   const {vehicleId,details}=route.request().postDataJSON();const rows=docs[vehicleId]??(docs[vehicleId]=[]);
   if(details.action==='record'&&!rows.some(d=>d.id===details.requestId))rows.push({id:details.requestId,type:details.type,expiresOn:details.expiresOn??null,effectiveFrom:null,state:'UNKNOWN',supersedesId:null,superseded:false,provider:null,eventDate:null,taxYear:null,plan:null,outcome:null,note:null,payments:[]});
   if(details.action==='setPlan'){expect(details.taskCode).toBe('ENGINE_OIL');expect(details.expectedRevision).toBe('0');personalPlans[vehicleId]={planMode:'INTERVAL',planRevision:1,personalKmInterval:Number(details.kmInterval),dueKm:null};}
-  await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,asOf:'2026-12-11',variantKnown:false,items:summaryFixture&&vehicleId===cars[0]?.id?[{code:'ENGINE_OIL',state:'NOT_DUE',dueKm:425000,actualKm:420000,dueDate:null}]:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง',state:'UNKNOWN',reason:'VARIANT_UNKNOWN',dueDate:null,dueKm:null,lastServiceAt:null,actualKm:null,actualAt:null,evidence:null,...personalPlans[vehicleId]}],documents:summaryFixture&&vehicleId===cars[0]?.id?[{type:'ROAD_TAX',expiresOn:'2026-12-28',effectiveFrom:null,superseded:false,state:'EXPIRING'},{type:'ROAD_TAX',expiresOn:'2025-12-28',effectiveFrom:null,superseded:true,state:'EXPIRED'}]:rows,warranties:[],eligible:[]}});
+  await route.fulfill({json:{status:'ready',vehicleId,periodId:'period-'+vehicleId,asOf:'2026-12-11',variantKnown:false,items:summaryFixture&&vehicleId===cars[0]?.id?[{code:'ENGINE_OIL',state:dashboardFixture?'DUE_SOON':'NOT_DUE',dueKm:425000,actualKm:420000,dueDate:null}]:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง',state:'UNKNOWN',reason:'VARIANT_UNKNOWN',dueDate:null,dueKm:null,lastServiceAt:null,actualKm:null,actualAt:null,evidence:null,...personalPlans[vehicleId]}],documents:summaryFixture&&vehicleId===cars[0]?.id?[{id:'tax-current-fixture',type:'ROAD_TAX',expiresOn:'2026-12-28',effectiveFrom:null,supersedesId:'tax-prior-fixture',superseded:false,state:'EXPIRING',provider:null,eventDate:null,taxYear:2026,plan:null,outcome:null,note:null,payments:[]},{id:'tax-prior-fixture',type:'ROAD_TAX',expiresOn:'2025-12-28',effectiveFrom:null,supersedesId:null,superseded:true,state:'EXPIRED',provider:null,eventDate:null,taxYear:2025,plan:null,outcome:null,note:null,payments:[]}]:rows,warranties:[],eligible:[]}});
  });
  await page.route('**/api/garage/identifiers/*',async r=>{if(r.request().url().endsWith('/write'))privateData=r.request().postDataJSON().details;await r.fulfill({json:{status:'ready',...privateData}});});
  await page.setViewportSize({width:390,height:844});
@@ -146,7 +146,19 @@ test('verified session keeps account controls out of home and accessible in prof
  await expect(menu).toHaveCount(0);
  await expect(page.getByRole('region',{name:'บันทึกการใช้งานรถ'})).toHaveCount(0);
  await page.route('**/api/evidence/capture',r=>r.fulfill({json:{status:'ready',items:[]}}));
+ summaryFixture=true;dashboardFixture=true;
  await first.click();await expect(page.getByRole('button',{name:'เลือกภาพ',exact:true})).toHaveCount(0);await expect(menu).toBeVisible();await expect(menu.getByRole('region',{name:'บันทึกประจำวัน'}).getByRole('button')).toHaveCount(2);await expect(menu.getByRole('region',{name:'ดูแลและบำรุงรักษา'}).getByRole('button')).toHaveCount(3);await expect(menu.getByRole('region',{name:'เอกสารและความคุ้มครอง'}).getByRole('button')).toHaveCount(2);await expect(menu.locator('details')).not.toHaveAttribute('open','');await expect(menu.getByRole('button',{name:'เลขไมล์ล่าสุดและประวัติเลขไมล์'})).toBeVisible();
+ const dashboard=page.getByRole('region',{name:'สรุปสถานะรถ'});
+ const monthCost=dashboard.getByRole('button',{name:'ดูค่าใช้จ่ายเดือนนี้'});
+ await expect(dashboard.getByRole('button',{name:'ดูเลขไมล์จริงล่าสุด'})).toContainText('420,000 กม.');
+ await expect(dashboard.getByRole('button',{name:/เปลี่ยนน้ำมันเครื่อง/})).toContainText('ใกล้ถึงกำหนด');
+ await expect(dashboard.getByRole('button',{name:/ภาษีรถ/})).toContainText('เหลือ 17 วัน');
+ await expect(monthCost).toContainText('อ่านข้อมูลไม่ได้');
+ await dashboard.getByRole('button',{name:'อัปเดตสรุปสถานะรถ'}).click();await expect(monthCost).toContainText('ยังไม่มีค่าใช้จ่าย');
+ dashboardWrongPeriod=true;await dashboard.getByRole('button',{name:'อัปเดตสรุปสถานะรถ'}).click();await expect(monthCost).toContainText('อ่านข้อมูลไม่ได้');
+ dashboardWrongPeriod=false;await dashboard.getByRole('button',{name:'อัปเดตสรุปสถานะรถ'}).click();await expect(monthCost).toContainText('ยังไม่มีค่าใช้จ่าย');
+ await dashboard.getByRole('button',{name:/ภาษีรถ/}).click();await expect(page.getByRole('region',{name:'ภาษีและ พ.ร.บ.'})).toBeVisible();await expect(page.getByRole('article').filter({hasText:'มีรายการต่ออายุเชื่อมโยงแล้ว'})).toBeVisible();await expect(dashboard).toHaveCount(0);await back();
+ summaryFixture=false;dashboardFixture=false;await expect(menu.getByRole('button',{name:'เลขไมล์ล่าสุดและประวัติเลขไมล์'})).toBeVisible();
 
  const received=page.getByRole('region',{name:'ประวัติที่ได้รับจากเจ้าของเดิม'});
  await page.route('**/api/lifecycle/transfer',async r=>{const p=r.request().postDataJSON();expect(p.action).toBe('received');expect(p.vehicleId).toBe(cars[0].id);await r.fulfill({json:{status:'ready',vehicleId:p.vehicleId,received:[{id:'received-fixture',acceptedAt:'2026-01-01T00:00:00Z',snapshot:{vehicle:{make:'Toyota',model:'Fortuner'},facts:[{id:'odo-fixture',kind:'odometer',when:'2025-12-01T00:00:00Z',km:419000}]}}]}});});
@@ -172,7 +184,7 @@ test('verified session keeps account controls out of home and accessible in prof
  await page.getByRole('button',{name:'หน้าหลัก',exact:true}).click();await expect(usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'})).toBeVisible();await expect(menu).toHaveCount(0);
  await repeatAdmission();await expect(usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'})).toBeVisible();
  await usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'}).click();await expect(usage.getByText('บันทึกการใช้งานสำเร็จ')).toBeVisible();await expect(usage.getByText('500.00 บาท')).toHaveCount(1);await back();
- await go('ค่าใช้จ่าย');const expenses=page.getByRole('region',{name:'บัญชีค่าใช้จ่ายรถ'});
+ await expect(monthCost).toContainText('500.00 บาท');firstExpenseListUnavailable=true;await monthCost.click();const expenses=page.getByRole('region',{name:'บัญชีค่าใช้จ่ายรถ'});await expect(dashboard).toHaveCount(0);
  await expect(expenses.getByText('500.00 บาท',{exact:true})).toHaveCount(2);
  await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย'}).click();await expenses.getByLabel('หมวดค่าใช้จ่าย').selectOption('CAR_WASH');await expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)').fill('150.25');await expenses.getByLabel('เลขไมล์จริง (กม.) — ไม่บังคับ').fill('420100');await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย',exact:true}).click();await expect(expenses.getByRole('alert')).toBeVisible();await expenses.getByRole('button',{name:'ตรวจสอบ / บันทึกค่าใช้จ่ายเดิม'}).click();await expect(expenses.getByText('650.25 บาท',{exact:true})).toBeVisible();await expect(expenses.getByText('150.25 บาท',{exact:true})).toHaveCount(1);await back();
  await go('ซ่อมบำรุง');const services=page.getByRole('region',{name:'ประวัติซ่อมบำรุง'});
@@ -181,8 +193,8 @@ test('verified session keeps account controls out of home and accessible in prof
  await go('ภาษีและ พ.ร.บ.');const tax=page.getByRole('region',{name:'ภาษีและ พ.ร.บ.'});await expect(plan).toHaveCount(0);
  await tax.getByRole('button',{name:'บันทึกข้อมูลกำหนดหมดอายุ'}).click();await tax.getByRole('combobox',{name:'ประเภท',exact:true}).selectOption('COMPULSORY_INSURANCE');await tax.getByRole('button',{name:'บันทึกข้อมูล',exact:true}).click();await expect(tax.getByRole('article').filter({hasText:'พ.ร.บ.'})).toBeVisible();await expect(tax.getByText('หมดอายุ ไม่ทราบ',{exact:true})).toBeVisible();await back();
  await go('ประกันภัย');const insurance=page.getByRole('region',{name:'ประกันภัย'});await insurance.getByRole('button',{name:'บันทึกข้อมูลกำหนดหมดอายุ'}).click();await expect(insurance.getByRole('combobox',{name:'ประเภท',exact:true})).toHaveValue('VOLUNTARY_INSURANCE');await insurance.getByRole('button',{name:'บันทึกข้อมูล',exact:true}).click();await expect(insurance.getByRole('article').filter({hasText:'ประกันภัยสมัครใจ'})).toBeVisible();await expect(insurance.getByRole('article').filter({hasText:'พ.ร.บ.'})).toHaveCount(0);await back();
- await go('ค่าใช้จ่าย');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();const csv=page.waitForEvent('download');await expenses.getByRole('button',{name:'CSV'}).click();expect((await csv).suggestedFilename()).toMatch(/smartcarconnect-expenses-/);await home();
- await second.click();await go('เติมน้ำมัน / ชาร์จไฟ');await expect(usage.getByText('รถที่เลือก · รถคันที่สอง')).toBeVisible();await expect(usage.getByText('500.00 บาท')).toHaveCount(0);await back();
+ await expect(monthCost).toContainText('900.25 บาท');await go('ค่าใช้จ่าย');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();const csv=page.waitForEvent('download');await expenses.getByRole('button',{name:'CSV'}).click();expect((await csv).suggestedFilename()).toMatch(/smartcarconnect-expenses-/);await home();
+ await second.click();await expect(monthCost).toContainText('ยังไม่มีค่าใช้จ่าย');await expect(dashboard.getByRole('button',{name:'ดูเลขไมล์จริงล่าสุด'})).toContainText('ยังไม่ระบุ');await expect(dashboard).not.toContainText('900.25 บาท');await go('เติมน้ำมัน / ชาร์จไฟ');await expect(usage.getByText('รถที่เลือก · รถคันที่สอง')).toBeVisible();await expect(usage.getByText('500.00 บาท')).toHaveCount(0);await back();
  await go('ค่าใช้จ่าย');await expect(expenses.getByText('ยังไม่มีค่าใช้จ่าย')).toBeVisible();await expenses.getByLabel('ขอบเขต').selectOption('all');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();await back();
  await go('ซ่อมบำรุง');await expect(services.getByText('ยังไม่มีประวัติซ่อมบำรุง')).toBeVisible();await back();await go('ภาษีและ พ.ร.บ.');await expect(tax.getByText('ยังไม่มีข้อมูลวันหมดอายุ')).toBeVisible();await home();
  await first.click();await go('เติมน้ำมัน / ชาร์จไฟ');await expect(usage.getByText('500.00 บาท')).toHaveCount(1);await back();

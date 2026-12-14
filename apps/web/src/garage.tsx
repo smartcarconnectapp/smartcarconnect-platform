@@ -16,6 +16,7 @@ import {ExpensePanel} from './expenses';
 import {ServicePanel} from './services';
 import {MaintenancePanel} from './maintenance';
 import {VehicleSummary} from './vehicle-summary';
+import {SmartVehicleDashboard} from './smart-vehicle-dashboard';
 import {CuratedOffers} from './curated-offers';
 import type {GarageAccess} from './identity';
 type Details={nickname:string;make:string;model:string;variant:string;engine:string;transmission:string;drivetrain:string;makeId:string;modelId:string;variantId:string;vehicleType:string;modelYear:string};
@@ -140,6 +141,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
     return <MaintenancePanel mode={w} refreshRevision={usageRevision+expenseRevision} onSaved={id=>{setExpenseRevision(n=>n+1);notify('compliance',id);}} {...props}/>;
    }}/>
    {!captureReview&&<>
+   {!work&&<SmartVehicleDashboard key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} periodId={selected.periodId} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
    {!work&&<ActivityWorkspaceMenu actions={workMenu} latestActualKm={latestActualKm} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
 
    {(work==='odometer'||work==='energy')&&<UsagePanel key={work} mode={work} refreshRevision={usageRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}

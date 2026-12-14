@@ -15,6 +15,7 @@ import {UsagePanel} from './usage';
 import {ExpensePanel} from './expenses';
 import {ServicePanel} from './services';
 import {MaintenancePanel} from './maintenance';
+import type {CareContext} from './care-context';
 import {VehicleSummary} from './vehicle-summary';
 import {VehicleTimeline} from './vehicle-timeline';
 import {SmartVehicleDashboard} from './smart-vehicle-dashboard';
@@ -31,7 +32,7 @@ type Work=typeof workMenu[number]['id'];
 type MorePage='menu'|'history'|'transfer'|'fleet'|'partner'|'intake'|'archive';
 const knownFuel=(v:Vehicle)=>{const engine=v.engine??'';return /(?:ดีเซล|\bdiesel\b)/i.test(engine)?'ดีเซล':/(?:เบนซิน|\bgasoline\b|\bpetrol\b)/i.test(engine)?'เบนซิน':null;};
 const carTitle=(v:Vehicle)=>[v.catalogMake??v.make,v.catalogModel??v.model].filter(Boolean).join(' ')||v.nickname||'รถของฉัน';
-export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{access:GarageAccess;moreMode?:boolean;onExitMore?:()=>void;onOpenProfile?:()=>void}){
+export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOpenCare}:{access:GarageAccess;moreMode?:boolean;onExitMore?:()=>void;onOpenProfile?:()=>void;onOpenCare?:(context:CareContext)=>void}){
  const [captureReview,setCaptureReview]=useState(false),[morePage,setMorePage]=useState<MorePage|null>(moreMode?'menu':null);
  const [expenseRevision,setExpenseRevision]=useState(0),[serviceRevision,setServiceRevision]=useState(0),[usageRevision,setUsageRevision]=useState(0);
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[blocking,setBlocking]=useState(false),[form,setForm]=useState<{id:string;editing:boolean;details:Details}|null>(null),[retry,setRetry]=useState(0),[privateForm,setPrivateForm]=useState<{id:string;registration:string;vin:string}|null>(null);
@@ -148,7 +149,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
    {(work==='odometer'||work==='energy')&&<UsagePanel key={work} mode={work} refreshRevision={usageRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='expense'&&<ExpensePanel onSaved={()=>setServiceRevision(n=>n+1)} refreshRevision={expenseRevision} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='service'&&<ServicePanel refreshRevision={serviceRevision} onSaved={()=>{setExpenseRevision(n=>n+1);setUsageRevision(n=>n+1);}} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
-   {(work==='plan'||work==='tax'||work==='insurance')&&<MaintenancePanel key={work} mode={work} refreshRevision={usageRevision+expenseRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
+   {(work==='plan'||work==='tax'||work==='insurance')&&<MaintenancePanel key={work} ownedPeriodId={selected.periodId} onOpenCare={onOpenCare} mode={work} refreshRevision={usageRevision+expenseRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='connections'&&<VehicleConnections key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id}/>}
    {work==='timeline'&&<VehicleTimeline key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} periodId={selected.periodId} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
    {work==='received'&&<ReceivedVehicleHistory key={selected.id+':'+selected.periodId} access={access} vehicleId={selected.id}/>}

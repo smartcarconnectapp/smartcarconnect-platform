@@ -27,6 +27,7 @@ jobs:
           POSTGRES_USER: scc
           POSTGRES_PASSWORD: isolated-ci-only
           POSTGRES_DB: scc
+          POSTGRES_INITDB_ARGS: "--lc-collate=C"
         ports: ['5432:5432']
         options: >-
           --health-cmd "pg_isready -U scc -d scc"

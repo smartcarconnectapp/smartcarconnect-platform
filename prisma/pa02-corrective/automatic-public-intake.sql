@@ -3,31 +3,36 @@
 BEGIN;
 CREATE FUNCTION scc.pa02_auto_intake_active(p_user uuid,p_at timestamptz) RETURNS boolean
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
- SELECT EXISTS(SELECT 1 FROM scc."Consent" c WHERE c."userId"=p_user AND c.purpose='COMMERCE_AUTO_PUBLIC_INTAKE' AND c."policyVersion"='PA02_AUTO_INTAKE_V1' AND c."revokedAt" IS NULL AND c."grantedAt"<=p_at)
+ SELECT EXISTS(SELECT 1 FROM scc."Consent" c WHERE c."userId"=p_user AND c.purpose IN ('COMMERCE_AUTO_PUBLIC_INTAKE','COMMERCE_AUTO_PUBLIC_HISTORY') AND c."policyVersion"='PA02_AUTO_INTAKE_V1' AND c."revokedAt" IS NULL AND c."grantedAt"<=p_at)
 $$;
 CREATE FUNCTION scc.pa02_listing_permission(p_user uuid,p_policy text,p_granted timestamptz,p_at timestamptz) RETURNS boolean
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  SELECT p_policy='PA02_PUBLIC_LISTING_V1' OR (p_policy='PA02_PUBLIC_LISTING_AUTO_V2' AND EXISTS(
- SELECT 1 FROM scc."Consent" c WHERE c."userId"=p_user AND c.purpose='COMMERCE_AUTO_PUBLIC_INTAKE' AND c."policyVersion"='PA02_AUTO_INTAKE_V1'
+ SELECT 1 FROM scc."Consent" c WHERE c."userId"=p_user AND c.purpose IN ('COMMERCE_AUTO_PUBLIC_INTAKE','COMMERCE_AUTO_PUBLIC_HISTORY') AND c."policyVersion"='PA02_AUTO_INTAKE_V1'
  AND c."revokedAt" IS NULL AND c."grantedAt"<=p_granted AND p_granted<=p_at))
 $$;
-CREATE FUNCTION scc.pa02_auto_capture(p_user uuid,p_url text,p_at timestamptz,p_existing boolean) RETURNS uuid
+CREATE FUNCTION scc.pa02_auto_capture(p_user uuid,p_url text,p_at timestamptz,p_fresh boolean) RETURNS uuid
 LANGUAGE plpgsql SET search_path=pg_catalog AS $$
-DECLARE parts text[]; seller_key text; item_key text; sid uuid;
+DECLARE parts text[]; seller_key text; item_key text; sid uuid; bid uuid; grant_id uuid;
 BEGIN
- -- Internal helper, called only while the canonical authenticated member lock is held.
- IF NOT scc.pa02_auto_intake_active(p_user,p_at) OR p_url IS NULL OR length(p_url)>2000 OR NOT EXISTS(
- SELECT 1 FROM scc."SavedProduct" sp WHERE sp."userId"=p_user AND sp."originalUrl"=p_url AND
- (p_existing OR EXISTS(SELECT 1 FROM scc."Consent" c WHERE c."userId"=p_user AND c.purpose='COMMERCE_AUTO_PUBLIC_INTAKE' AND c."policyVersion"='PA02_AUTO_INTAKE_V1' AND c."revokedAt" IS NULL AND c."grantedAt"<=sp."createdAt"))) THEN RETURN NULL;END IF;
- -- Strict literal public path only; never expose the private raw URL, query, name, category, user or vehicle. No short-link resolution or variant inference.
+ -- The canonical authenticated member row is already locked. No direct runtime grant.
+ IF NOT scc.pa02_auto_intake_active(p_user,p_at) OR p_url IS NULL OR length(p_url)>2000 THEN RETURN NULL;END IF;
+ SELECT sp.id,c.id INTO bid,grant_id FROM scc."SavedProduct" sp JOIN scc."Consent" c ON c."userId"=sp."userId"
+ WHERE sp."userId"=p_user AND sp."originalUrl"=p_url AND c.purpose IN ('COMMERCE_AUTO_PUBLIC_INTAKE','COMMERCE_AUTO_PUBLIC_HISTORY') AND c."policyVersion"='PA02_AUTO_INTAKE_V1' AND c."revokedAt" IS NULL AND c."grantedAt"<=p_at
+ AND (p_fresh OR c.purpose='COMMERCE_AUTO_PUBLIC_HISTORY' OR c."grantedAt"<sp."createdAt")
+ ORDER BY c."grantedAt",c.id,sp.id LIMIT 1;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ -- Only literal public listing identity; never transfer raw URLs, queries, names, category, vehicle, actor or guessed short-link identities.
  parts:=regexp_match(p_url,'^https://(www[.])?shopee[.]co[.]th/product/([1-9][0-9]{0,29})/([1-9][0-9]{0,29})/?([?#][^[:space:]]*)?$');
  IF parts IS NULL THEN RETURN NULL;END IF;
  seller_key:=parts[2];item_key:=parts[3];
- IF NOT scc.a11_pa02_public_missing(seller_key,item_key) THEN RETURN NULL;END IF;
- IF EXISTS(SELECT 1 FROM scc."CommerceListingSubmission" x JOIN scc."Consent" c ON c.id=x.id WHERE c."userId"=p_user AND c.purpose='COMMERCE_PUBLIC_LISTING' AND c."revokedAt" IS NULL AND x."expiresAt">p_at AND x."sellerId"=seller_key AND x."itemId"=item_key AND scc.pa02_listing_permission(c."userId",c."policyVersion",c."grantedAt",p_at)) THEN RETURN NULL;END IF;
+ -- Stable internal receipt (not an auth token). Keep processed receipt after 30-day queue expiry;
+ -- a repeated list, lost response or duplicate save must not perpetually refresh expired data.
+ sid:=md5('pa02:auto:v2:'||grant_id::text||':'||bid::text||':'||seller_key||':'||item_key)::uuid;
+ IF EXISTS(SELECT 1 FROM scc."Consent" WHERE id=sid) THEN RETURN NULL;END IF;
  IF (SELECT count(*) FROM scc."CommerceListingSubmission" x JOIN scc."Consent" c ON c.id=x.id WHERE c."userId"=p_user AND c.purpose='COMMERCE_PUBLIC_LISTING' AND c."revokedAt" IS NULL AND x."expiresAt">p_at)>=200 THEN RETURN NULL;END IF;
- sid:=gen_random_uuid();
  INSERT INTO scc."Consent"(id,"userId",purpose,"policyVersion","grantedAt","updatedAt") VALUES(sid,p_user,'COMMERCE_PUBLIC_LISTING','PA02_PUBLIC_LISTING_AUTO_V2',p_at,p_at);
+ IF EXISTS(SELECT 1 FROM scc."CommerceListingSubmission" x JOIN scc."Consent" c ON c.id=x.id WHERE c."userId"=p_user AND c.purpose='COMMERCE_PUBLIC_LISTING' AND c."revokedAt" IS NULL AND x."expiresAt">p_at AND x."sellerId"=seller_key AND x."itemId"=item_key AND scc.pa02_listing_permission(c."userId",c."policyVersion",c."grantedAt",p_at)) THEN RETURN NULL;END IF;
  INSERT INTO scc."CommerceListingSubmission"(id,"sellerId","itemId","createdAt","expiresAt") VALUES(sid,seller_key,item_key,p_at,p_at+interval '30 days');
  RETURN sid;
 END $$;
@@ -381,7 +386,7 @@ DECLARE u uuid; act text; target uuid; rid uuid; expected int; label text; icon 
  c scc."SavedProductCategory"%ROWTYPE; r jsonb; categories jsonb; enriched jsonb; vehicles jsonb; chosen_period uuid; bookmark scc."SavedProduct"%ROWTYPE; comparison jsonb; selected_offer uuid; destination text;
  purchase_amount numeric(12,2); purchase_event scc."SavedProductEvent"%ROWTYPE;
  submission_id uuid; submitted_seller text; submitted_item text; submissions jsonb; prior_consent scc."Consent"%ROWTYPE;
- auto_url text; auto_id uuid; auto_ids jsonb:='[]'::jsonb; auto_deferred boolean:=false;
+ auto_url text; auto_id uuid; auto_ids jsonb:='[]'::jsonb; auto_deferred boolean:=false; auto_grant_id uuid; auto_scope text; auto_fresh boolean:=false; auto_submissions jsonb; auto_grants jsonb;
  now_at timestamptz:=date_trunc('milliseconds',statement_timestamp());
 BEGIN
  IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
@@ -394,25 +399,28 @@ BEGIN
   RETURN scc.a11_pa02_owner_push(p_subject,p_session,p_payload)||jsonb_build_object('items','[]'::jsonb);
  END IF;
  -- A voluntary public listing suggestion is not a bookmark transfer. No private bookmark is read for this action.
+ IF act='save' AND (p_payload->>'requestId') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+  auto_fresh:=NOT EXISTS(SELECT 1 FROM scc."SavedProduct" WHERE id=(p_payload->>'requestId')::uuid);
+ END IF;
  IF act='autoIntakeGrant' THEN
-  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) AS k0(key_name) WHERE key_name NOT IN ('action','policyVersion','confirmed','includeExisting'))
+  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) AS k0(key_name) WHERE key_name NOT IN ('action','requestId','policyVersion','confirmed','includeExisting'))
    OR p_payload->>'policyVersion' IS DISTINCT FROM 'PA02_AUTO_INTAKE_V1' OR p_payload->'confirmed' IS DISTINCT FROM 'true'::jsonb
-   OR jsonb_typeof(p_payload->'includeExisting') IS DISTINCT FROM 'boolean' THEN RETURN jsonb_build_object('status','invalid');END IF;
-  IF NOT scc.pa02_auto_intake_active(u,now_at) THEN
-   INSERT INTO scc."Consent"(id,"userId",purpose,"policyVersion","grantedAt","updatedAt") VALUES(gen_random_uuid(),u,'COMMERCE_AUTO_PUBLIC_INTAKE','PA02_AUTO_INTAKE_V1',now_at,now_at);
-  END IF;
-  IF p_payload->'includeExisting'='true'::jsonb THEN
-   FOR auto_url IN SELECT "originalUrl" FROM scc."SavedProduct" WHERE "userId"=u ORDER BY "createdAt",id LIMIT 200 LOOP
-    auto_id:=scc.pa02_auto_capture(u,auto_url,now_at,true);
-    IF auto_id IS NOT NULL THEN auto_ids:=auto_ids||jsonb_build_array(auto_id);END IF;
-   END LOOP;
+   OR jsonb_typeof(p_payload->'includeExisting') IS DISTINCT FROM 'boolean' OR jsonb_typeof(p_payload->'requestId') IS DISTINCT FROM 'string'
+   OR (p_payload->>'requestId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
+  auto_grant_id:=(p_payload->>'requestId')::uuid;auto_scope:=CASE WHEN p_payload->'includeExisting'='true'::jsonb THEN 'COMMERCE_AUTO_PUBLIC_HISTORY' ELSE 'COMMERCE_AUTO_PUBLIC_INTAKE' END;
+  SELECT * INTO prior_consent FROM scc."Consent" WHERE id=auto_grant_id;
+  IF FOUND THEN
+   IF prior_consent."userId"<>u OR prior_consent.purpose<>auto_scope OR prior_consent."policyVersion"<>'PA02_AUTO_INTAKE_V1' OR prior_consent."revokedAt" IS NOT NULL THEN RETURN jsonb_build_object('status','conflict');END IF;
+  ELSE
+   IF EXISTS(SELECT 1 FROM scc."Consent" WHERE "userId"=u AND purpose=auto_scope AND "policyVersion"='PA02_AUTO_INTAKE_V1' AND "revokedAt" IS NULL) THEN RETURN jsonb_build_object('status','conflict');END IF;
+   INSERT INTO scc."Consent"(id,"userId",purpose,"policyVersion","grantedAt","updatedAt") VALUES(auto_grant_id,u,auto_scope,'PA02_AUTO_INTAKE_V1',now_at,now_at);
   END IF;
   r:=scc.commerce_saved_products_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
  ELSIF act='autoIntakeRevoke' THEN
   IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) AS k0(key_name) WHERE key_name NOT IN ('action','policyVersion'))
    OR p_payload->>'policyVersion' IS DISTINCT FROM 'PA02_AUTO_INTAKE_V1' THEN RETURN jsonb_build_object('status','invalid');END IF;
   UPDATE scc."Consent" SET "revokedAt"=now_at,"updatedAt"=now_at WHERE "userId"=u AND "revokedAt" IS NULL AND
-   ((purpose='COMMERCE_AUTO_PUBLIC_INTAKE' AND "policyVersion"='PA02_AUTO_INTAKE_V1') OR (purpose='COMMERCE_PUBLIC_LISTING' AND "policyVersion"='PA02_PUBLIC_LISTING_AUTO_V2'));
+   ((purpose IN ('COMMERCE_AUTO_PUBLIC_INTAKE','COMMERCE_AUTO_PUBLIC_HISTORY') AND "policyVersion"='PA02_AUTO_INTAKE_V1') OR (purpose='COMMERCE_PUBLIC_LISTING' AND "policyVersion"='PA02_PUBLIC_LISTING_AUTO_V2'));
   DELETE FROM scc."CommerceListingSubmission" x USING scc."Consent" cc WHERE cc.id=x.id AND cc."userId"=u AND cc.purpose='COMMERCE_PUBLIC_LISTING' AND cc."policyVersion"='PA02_PUBLIC_LISTING_AUTO_V2';
   r:=scc.commerce_saved_products_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
  ELSIF act='submitPublicListing' THEN
@@ -553,14 +561,20 @@ BEGIN
   r:=scc.commerce_saved_products_m18(p_subject,p_session,p_payload);
  END IF;
  IF r->>'status' IS DISTINCT FROM 'ready' THEN RETURN r;END IF;
- IF act='save' THEN
+ IF act='save' AND scc.pa02_auto_intake_active(u,now_at) THEN
   BEGIN
-   auto_id:=scc.pa02_auto_capture(u,btrim(p_payload->>'url'),now_at,false);
+   auto_id:=scc.pa02_auto_capture(u,btrim(p_payload->>'url'),now_at,auto_fresh AND EXISTS(SELECT 1 FROM scc."SavedProduct" WHERE id=(p_payload->>'requestId')::uuid AND "userId"=u AND "originalUrl"=btrim(p_payload->>'url')));
    IF auto_id IS NOT NULL THEN auto_ids:=jsonb_build_array(auto_id);END IF;
-  EXCEPTION WHEN OTHERS THEN
-   -- Preserve independent bookmark utility. API must surface a generic operational failure for authorized backend retry; no private URL in logs.
-   auto_deferred:=true;
-  END;
+  EXCEPTION WHEN OTHERS THEN auto_deferred:=true;END;
+ ELSIF act IN ('list','autoIntakeGrant') AND scc.pa02_auto_intake_active(u,now_at) THEN
+  -- Bounded reconciliation from canonical owned rows only, with the applicable durable grant.
+  -- A failed queue write never fails the save; next authenticated list can recover without replaying processed receipts.
+  FOR auto_url IN SELECT "originalUrl" FROM scc."SavedProduct" WHERE "userId"=u ORDER BY "createdAt",id LIMIT 200 LOOP
+   BEGIN
+    auto_id:=scc.pa02_auto_capture(u,auto_url,now_at,false);
+    IF auto_id IS NOT NULL THEN auto_ids:=auto_ids||jsonb_build_array(auto_id);END IF;
+   EXCEPTION WHEN OTHERS THEN auto_deferred:=true;END;
+  END LOOP;
  END IF;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'iconKey',"iconKey",'revision',revision) ORDER BY name,id),'[]'::jsonb)
  INTO categories FROM scc."SavedProductCategory" WHERE "userId"=u;
@@ -574,8 +588,11 @@ BEGIN
  -- Remove expired identifiers when the member returns; expired requests never appear in any queue.
  DELETE FROM scc."CommerceListingSubmission" x USING scc."Consent" consent_row WHERE consent_row.id=x.id AND consent_row."userId"=u AND x."expiresAt"<=now_at;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'listingUrl','https://shopee.co.th/product/'||x."sellerId"||'/'||x."itemId",'expiresAt',x."expiresAt") ORDER BY x."createdAt" DESC,x.id),'[]'::jsonb)
- INTO submissions FROM scc."CommerceListingSubmission" x JOIN scc."Consent" consent_row ON consent_row.id=x.id WHERE consent_row."userId"=u AND consent_row.purpose='COMMERCE_PUBLIC_LISTING' AND scc.pa02_listing_permission(consent_row."userId",consent_row."policyVersion",consent_row."grantedAt",now_at) AND consent_row."revokedAt" IS NULL AND x."expiresAt">now_at;
- RETURN jsonb_set(r,'{items}',enriched)||jsonb_build_object('publicSubmissions',submissions,'categories',categories,'ownedVehicles',vehicles,'autoIntakeEnabled',scc.pa02_auto_intake_active(u,now_at),'autoListingNoticeIds',auto_ids,'autoIntakeDeferred',auto_deferred)||CASE WHEN act IN ('compare','compareOpen') THEN jsonb_build_object('comparison',comparison) ELSE '{}'::jsonb END;
+ INTO submissions FROM scc."CommerceListingSubmission" x JOIN scc."Consent" consent_row ON consent_row.id=x.id WHERE consent_row."userId"=u AND consent_row.purpose='COMMERCE_PUBLIC_LISTING' AND consent_row."policyVersion"='PA02_PUBLIC_LISTING_V1' AND consent_row."revokedAt" IS NULL AND x."expiresAt">now_at;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'listingUrl','https://shopee.co.th/product/'||x."sellerId"||'/'||x."itemId",'expiresAt',x."expiresAt") ORDER BY x."createdAt" DESC,x.id),'[]'::jsonb)
+ INTO auto_submissions FROM scc."CommerceListingSubmission" x JOIN scc."Consent" cc ON cc.id=x.id WHERE cc."userId"=u AND cc.purpose='COMMERCE_PUBLIC_LISTING' AND cc."policyVersion"='PA02_PUBLIC_LISTING_AUTO_V2' AND cc."revokedAt" IS NULL AND x."expiresAt">now_at AND scc.pa02_listing_permission(cc."userId",cc."policyVersion",cc."grantedAt",now_at);
+ SELECT coalesce(jsonb_agg(id ORDER BY id),'[]'::jsonb) INTO auto_grants FROM scc."Consent" WHERE "userId"=u AND purpose IN ('COMMERCE_AUTO_PUBLIC_INTAKE','COMMERCE_AUTO_PUBLIC_HISTORY') AND "policyVersion"='PA02_AUTO_INTAKE_V1' AND "revokedAt" IS NULL AND "grantedAt"<=now_at;
+ RETURN jsonb_set(r,'{items}',enriched)||jsonb_build_object('publicSubmissions',submissions,'categories',categories,'ownedVehicles',vehicles,'autoIntakeEnabled',scc.pa02_auto_intake_active(u,now_at),'autoIntakeHistoryEnabled',EXISTS(SELECT 1 FROM scc."Consent" WHERE "userId"=u AND purpose='COMMERCE_AUTO_PUBLIC_HISTORY' AND "policyVersion"='PA02_AUTO_INTAKE_V1' AND "revokedAt" IS NULL AND "grantedAt"<=now_at),'autoIntakeGrantIds',auto_grants,'autoPublicSubmissions',auto_submissions,'autoListingNoticeIds',auto_ids,'autoIntakeDeferred',auto_deferred)||CASE WHEN act IN ('compare','compareOpen') THEN jsonb_build_object('comparison',comparison) ELSE '{}'::jsonb END;
 EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
 END $$;
 COMMIT;

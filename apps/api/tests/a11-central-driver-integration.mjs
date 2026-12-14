@@ -310,6 +310,32 @@ try{
  manual=await post(aff,manualLink);assert.equal(manual.publicMissingCount,0);assert.equal(manual.publicTasks[0].status,'UNDER_REVIEW');assert.equal(manual.submittedMissingCount,0);assert.equal(manual.submittedTasks[0].status,'UNDER_REVIEW');assert.equal(manual.links.find(l=>l.offerId===manualOffer).status,'DRAFT');assert.equal(manual.activationEnabled,false);
  await post(aff,{...manualLink,requestId:randomUUID(),providerUrl:'https://s.shopee.co.th/fixture_pa02_conflict'},'owner',409);
  await post(saved,{action:'withdrawPublicListing',id:otherSuggestion.requestId},'personal');assert.deepEqual((await list()).submittedTasks,[]);assert.equal((await list()).publicTasks[0].status,'UNDER_REVIEW');
+ // Automatic public intake after save, with one account-level permission and no per-item submission.
+ const autoGrant={action:'autoIntakeGrant',requestId:randomUUID(),policyVersion:'PA02_AUTO_INTAKE_V1',confirmed:true,includeExisting:false};
+ const oldBookmark={action:'save',requestId:randomUUID(),url:'https://shopee.co.th/product/765432101/765432102?private=fixture',scope:'UNCLASSIFIED'};
+ const newBookmark={...oldBookmark,requestId:randomUUID(),url:'https://shopee.co.th/product/765432101/765432103?private=fixture'};
+ assert.equal((await post(saved,oldBookmark,'vehicle')).autoIntakeEnabled,false);
+ assert.equal((await list()).submittedMissingCount,0);
+ await post(saved,{...autoGrant,confirmed:false},'vehicle',400);
+ assert.equal((await post(saved,autoGrant,'vehicle')).autoIntakeEnabled,true);
+ assert.equal((await list()).submittedMissingCount,0,'old private bookmarks cannot be silently backfilled');
+ await new Promise(r=>setTimeout(r,10));
+ const autoSaved=await post(saved,newBookmark,'vehicle');
+ assert.equal(autoSaved.autoIntakeEnabled,true);assert.equal(autoSaved.autoIntakeDeferred,false);assert.equal(autoSaved.autoPublicSubmissions.length,1);assert.deepEqual(autoSaved.publicSubmissions,[]);
+ let autoQueue=await list();assert.equal(autoQueue.submittedMissingCount,1);
+ assert.deepEqual(autoQueue.submittedTasks,[{sellerId:'765432101',itemId:'765432103',listingUrl:'https://shopee.co.th/product/765432101/765432103',status:'MISSING'}]);
+ assert.ok(!JSON.stringify(autoQueue).includes('private=fixture'));
+ await post(saved,newBookmark,'vehicle');assert.equal((await list()).submittedMissingCount,1);
+ await post(saved,{...newBookmark,requestId:randomUUID()},'personal');assert.equal((await list()).submittedMissingCount,1,'unconsenting member not admitted');
+ await post(saved,{...autoGrant,requestId:randomUUID(),includeExisting:true},'personal');assert.equal((await list()).submittedMissingCount,1,'same listing deduped across accounts');
+ const historyGrant={...autoGrant,requestId:randomUUID(),includeExisting:true};
+ await post(saved,historyGrant,'vehicle');assert.equal((await list()).submittedMissingCount,2);
+ await post(saved,historyGrant,'vehicle');assert.equal((await list()).submittedMissingCount,2);
+ const autoRevoke={action:'autoIntakeRevoke',policyVersion:'PA02_AUTO_INTAKE_V1'};
+ const afterRevoke=await post(saved,autoRevoke,'vehicle');assert.equal(afterRevoke.autoIntakeEnabled,false);assert.ok(afterRevoke.items.some(i=>i.url===newBookmark.url));assert.equal((await list()).submittedMissingCount,1);
+ await post(saved,autoGrant,'vehicle',409);await post(saved,historyGrant,'vehicle',409);
+ await post(saved,autoRevoke,'personal');assert.equal((await list()).submittedMissingCount,0);
+ console.log('PA02 account-consented automatic save intake, historical scope, dedup, privacy and revoke replay PASS (synthetic only)');
  console.log('PA02 explicit first-item public submission, no private transfer, revocation, dedup, expiry and draft-only owner workflow PASS (synthetic only)');
  console.log('A11 M18 actual HTTP + PostgreSQL two-event flow, role isolation, rollback, retry, draft gating, fresh resolution and revocation PASS (synthetic only)');
 }finally{if(api.listening)await new Promise(r=>api.close(r));await db.close();await admin.end();}

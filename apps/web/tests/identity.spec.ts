@@ -173,7 +173,7 @@ test('verified session keeps account controls out of home and accessible in prof
  await go('ประวัติรถทั้งหมด');const timeline=page.getByRole('region',{name:'ประวัติรถทั้งหมด'});
  await expect(timeline.getByText('900.25 บาท',{exact:true})).toBeVisible();await expect(timeline.getByText('500.00 บาท',{exact:true})).toHaveCount(1);
  await expect(timeline.getByRole('button',{name:/เปลี่ยนถ่ายน้ำมันเครื่อง/})).toContainText('ยอดจ่ายอยู่ในบัญชีค่าใช้จ่าย');await expect(timeline.getByRole('button',{name:/เปลี่ยนถ่ายน้ำมันเครื่อง/})).not.toContainText('250.00');
- await expect(timeline.getByText('ไม่ทราบวันที่ดำเนินการ',{exact:true})).toBeVisible();await expect(timeline.getByRole('button',{name:/ประกันภัยสมัครใจ/})).toBeVisible();
+ await expect(timeline.getByRole('heading',{name:'ไม่ทราบวันที่ดำเนินการ',exact:true})).toBeVisible();await expect(timeline.getByRole('button',{name:/ประกันภัยสมัครใจ/})).toBeVisible();
  await timeline.getByLabel('ประเภทประวัติรถ').selectOption('energy');await expect(timeline.getByRole('button',{name:/เติมน้ำมัน.*500/})).toBeVisible();await expect(timeline.getByRole('button',{name:/เปลี่ยนถ่ายน้ำมันเครื่อง/})).toHaveCount(0);
  await timeline.getByLabel('ประเภทประวัติรถ').selectOption('all');timelineWrongPeriod=true;await timeline.getByRole('button',{name:'อัปเดตประวัติ'}).click();await expect(timeline.getByRole('alert')).toContainText('ค่าใช้จ่าย');await expect(timeline.getByText('900.25 บาท',{exact:true})).toHaveCount(0);
  timelineWrongPeriod=false;await timeline.getByRole('button',{name:'อัปเดตประวัติ'}).click();await expect(timeline.getByText('900.25 บาท',{exact:true})).toBeVisible();

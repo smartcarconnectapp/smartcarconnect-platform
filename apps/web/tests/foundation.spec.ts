@@ -36,3 +36,22 @@ test('approved mint theme and accessible primary text',async({page})=>{
  const meta=await page.locator('meta[name="theme-color"]').getAttribute('content');expect(meta).toBe('#19C39A');
  const m=await (await page.request.get('/manifest.webmanifest')).json();expect(m.theme_color).toBe('#19C39A');expect(m.background_color).toBe('#F6FFFC');
 });
+
+test('UX10 keyboard skip and shell navigation use measurable focus, contrast and mobile targets',async({page})=>{
+ await page.route('**/api/identity/config',r=>r.fulfill({status:503,json:{error:'identity_unconfigured'}}));
+ await page.goto('/');await expect(page.getByRole('heading',{name:'ดูแลรถในที่เดียว'})).toBeVisible();
+ const nav=page.getByRole('navigation',{name:'การนำทางหลัก'});await expect(nav).toHaveCount(1);
+ const main=page.locator('#main-content');await expect(main).toHaveCount(1);
+ await page.keyboard.press('Tab');const skip=page.getByRole('link',{name:'ข้ามไปยังเนื้อหาหลัก'});await expect(skip).toBeFocused();
+ await page.keyboard.press('Enter');await expect(main).toBeFocused();expect(new URL(page.url()).hash).toBe('');
+ const more=page.getByRole('button',{name:'เพิ่มเติม',exact:true});await more.focus();await page.keyboard.press('Enter');await expect(page.getByRole('heading',{name:'โปรไฟล์ของฉัน'})).toBeVisible();await expect(main).toBeFocused();
+ const back=page.getByRole('button',{name:'กลับหน้าหลัก'});await back.focus();await expect(back).toBeFocused();
+ const metrics=await back.evaluate(e=>{const s=getComputedStyle(e);return {height:e.getBoundingClientRect().height,width:e.getBoundingClientRect().width,outline:s.outlineWidth,color:s.outlineColor};});
+ expect(metrics.height).toBeGreaterThanOrEqual(44);expect(metrics.width).toBeGreaterThanOrEqual(44);expect(parseFloat(metrics.outline)).toBeGreaterThanOrEqual(2);
+ await page.keyboard.press('Enter');await expect(page.getByRole('heading',{name:'ดูแลรถในที่เดียว'})).toBeVisible();await expect(main).toBeFocused();
+ const ratios=await page.evaluate(()=>{const s=getComputedStyle(document.documentElement);const lum=(key:string)=>{const h=s.getPropertyValue('--color-'+key).trim().replace('#','');const v=h.match(/../g)!.map(x=>parseInt(x,16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);return .2126*v[0]+.7152*v[1]+.0722*v[2];};return [['primary-foreground','primary'],['muted-foreground','accent'],['action-ink','surface'],['danger-ink','danger-surface'],['control-border','surface']].map(([a,b])=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);});});
+ expect(ratios.slice(0,4).every(r=>r>=4.5)).toBe(true);expect(ratios[4]).toBeGreaterThanOrEqual(3);
+ await page.setViewportSize({width:320,height:640});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ const home=nav.getByRole('button',{name:'หน้าหลัก'});await expect(home).toHaveAttribute('aria-current','page');const box=await home.boundingBox();expect(box?.height).toBeGreaterThanOrEqual(44);
+ const check=page.getByRole('button',{name:'ตรวจสอบอีกครั้ง'});await check.scrollIntoViewIfNeeded();await check.focus();const overlap=await check.evaluate(e=>{const r=e.getBoundingClientRect(),n=document.querySelector('.scc-bottom-nav')!.getBoundingClientRect();return r.bottom>n.top&&r.top<n.bottom;});expect(overlap).toBe(false);
+});

@@ -23,7 +23,7 @@ export function createCaptureService(db:CaptureDb,store:EvidenceStore):CaptureSe
    if(!payload||typeof payload!=='object'||Array.isArray(payload))return {status:'invalid'};
    const p=payload as Record<string,unknown>,action=p.action;
    if(typeof action!=='string'||!['list','targets','upload','view','confirm','remove','retryCleanup'].includes(action))return {status:'invalid'};
-   const simple=action==='list'||action==='targets',fields=simple?['action']:action==='upload'?['action','attachmentId','image']:action==='confirm'?['action','attachmentId','fact']:['action','attachmentId'];
+   const simple=action==='list'||(action==='targets'&&!('attachmentId' in p)),fields=simple?['action']:action==='targets'?['action','attachmentId']:action==='upload'?['action','attachmentId','image']:action==='confirm'?['action','attachmentId','fact']:['action','attachmentId'];
    if(Object.keys(p).some(k=>!fields.includes(k))||(!simple&&(typeof p.attachmentId!=='string'||!uuid.test(p.attachmentId))))return {status:'invalid'};
    const id=typeof p.attachmentId==='string'?p.attachmentId.toLowerCase():'';
    const call=(op:string,extra:Record<string,string>={})=>db(subject,session,vehicle,{action:op,...(simple?{}:{attachmentId:id}),...extra});
@@ -33,7 +33,7 @@ export function createCaptureService(db:CaptureDb,store:EvidenceStore):CaptureSe
     if(await store.remove(c.objectKey,bearer)){const r=await call('markCleared');if(r.status==='ready'||r.status==='denied')return safe(r);}
     return {...safe({status:'ready',capture:c}),pending:true} as CaptureResponse;
    };
-   if(simple)return safe(await call(action));
+   if(simple||action==='targets')return safe(await call(action));
    if(action==='upload'){
     const b=parsedImage(p.image);if(!b)return {status:'invalid'};
     const r=await call('reserve',{sizeBytes:String(b.length),checksum:hash(b)});

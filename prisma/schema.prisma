@@ -931,6 +931,7 @@ model ServiceRecord {
   providerLocationId String? @db.Uuid
   summary String?
   recordedById String @db.Uuid
+  driverAssignmentId String? @db.Uuid
   status RecordStatus @default(ACTIVE)
   idempotencyKey String?
   createdAt DateTime @default(now()) @db.Timestamptz(3)
@@ -940,6 +941,7 @@ model ServiceRecord {
   odometerRecord OdometerRecord? @relation("ServiceRecord_odometerRecordId", fields: [odometerRecordId], references: [id], onDelete: Restrict)
   providerLocation ServiceLocation? @relation("ServiceRecord_providerLocationId", fields: [providerLocationId], references: [id], onDelete: Restrict)
   recordedBy AppUser @relation("ServiceRecord_recordedById", fields: [recordedById], references: [id], onDelete: Restrict)
+  driverAssignment FleetDriverAssignment? @relation("ServiceRecord_driverAssignmentId", fields: [driverAssignmentId], references: [id], onDelete: Restrict, map: "ServiceRecord_driverAssignmentId_fkey")
   serviceLineViaServiceRecord ServiceLine[] @relation("ServiceLine_serviceRecordId")
   serviceExpenseLinkViaServiceRecord ServiceExpenseLink[] @relation("ServiceExpenseLink_serviceRecordId")
   warrantyViaServiceRecord Warranty[] @relation("Warranty_serviceRecordId")
@@ -1096,6 +1098,7 @@ model VehicleMaintenanceSchedule {
 model Attachment {
   id String @id @default(uuid()) @db.Uuid
   ownerUserId String @db.Uuid
+  driverAssignmentId String? @db.Uuid
   vehicleId String? @db.Uuid
   periodId String? @db.Uuid
   storageObjectKey String @unique
@@ -1118,6 +1121,7 @@ model Attachment {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   ownerUser AppUser @relation("Attachment_ownerUserId", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  driverAssignment FleetDriverAssignment? @relation("Attachment_driverAssignmentId", fields: [driverAssignmentId], references: [id], onDelete: Restrict, map: "Attachment_driverAssignmentId_fkey")
   vehicle Vehicle? @relation("Attachment_vehicleId", fields: [vehicleId], references: [id], onDelete: Restrict)
   period VehicleOwnershipPeriod? @relation("Attachment_periodId", fields: [periodId], references: [id], onDelete: Restrict)
   vehicleDocumentExpiryViaEvidenceAttachment VehicleDocumentExpiry[] @relation("VehicleDocumentExpiry_evidenceAttachmentId")
@@ -2703,6 +2707,8 @@ model FleetMembership {
   status MembershipStatus @default(ACTIVE)
   joinedAt DateTime @db.Timestamptz(3)
   revokedAt DateTime? @db.Timestamptz(3)
+  invitationId String? @db.Uuid
+  invitationExpiresAt DateTime? @db.Timestamptz(3)
   grantedById String @db.Uuid
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
@@ -2740,6 +2746,8 @@ model FleetDriverAssignment {
   assignedBy AppUser @relation("FleetDriverAssignment_assignedById", fields: [assignedById], references: [id], onDelete: Restrict, map: "FleetDriverAssignment_assignedById_fkey")
   expenseViaDriverAssignment Expense[] @relation("Expense_driverAssignmentId")
   odometerRecordViaDriverAssignment OdometerRecord[] @relation("OdometerRecord_driverAssignmentId")
+  serviceRecordViaDriverAssignment ServiceRecord[] @relation("ServiceRecord_driverAssignmentId")
+  attachmentViaDriverAssignment Attachment[] @relation("Attachment_driverAssignmentId")
   @@unique([id, vehicleId, periodId, userId], map: "FleetDriverAssignment_id_vehicleId_periodId_userId_key")
   @@index([garageId, userId, startsAt], map: "FleetDriverAssignment_garageId_userId_startsAt_idx")
   @@index([vehicleId, periodId, startsAt], map: "FleetDriverAssignment_vehicleId_periodId_startsAt_idx")

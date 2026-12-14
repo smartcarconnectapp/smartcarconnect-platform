@@ -12,7 +12,7 @@ const now=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',year:'num
 const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+b.padEnd(2,'0');};
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
 const csvText=(value:string)=>'"'+(/^[\s\uFEFF]*[=+\-@]/.test(value)||/^[\t\r\n]/.test(value)?"'"+value:value).replace(/"/g,'""')+'"';
-export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,shared=false,readOnly=false,captureEntry=false}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved?:(id?:string)=>void;shared?:boolean;readOnly?:boolean;captureEntry?:boolean}){
+export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,shared=false,readOnly=false,captureEntry=false,fleet=false}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved?:(id?:string)=>void;shared?:boolean;readOnly?:boolean;captureEntry?:boolean;fleet?:boolean}){
  const [month,setMonth]=useState(now().slice(0,7)),[yearMode,setYearMode]=useState(false),[scope,setScope]=useState<'vehicle'|'all'>('vehicle'),[data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  useNavigationGuard(!!draft);
  const seenRevision=useRef(refreshRevision);
@@ -81,7 +81,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    <Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} type="button" onClick={()=>{if(pending.current&&!window.confirm('ยังไม่ยืนยันผลรายการนี้ กรุณาตรวจประวัติก่อนสร้างรายการใหม่ ต้องการออกหรือไม่'))return;pending.current=null;setDraft(null);}}>ยกเลิก</Button>
   </form>}
   <div className="grid grid-cols-2 gap-2">
-   <label className="text-sm">ขอบเขต<select className={control} value={scope} disabled={busy||!!draft} onChange={e=>setScope(e.target.value==='all'?'all':'vehicle')}><option value="vehicle">รถที่เลือก</option>{!shared&&!captureEntry&&<option value="all">รถทุกคันของฉัน</option>}</select></label>
+   <label className="text-sm">ขอบเขต<select className={control} value={scope} disabled={busy||!!draft} onChange={e=>setScope(e.target.value==='all'?'all':'vehicle')}><option value="vehicle">รถที่เลือก</option>{!shared&&!captureEntry&&<option value="all">{fleet?'รถทุกคันในบริษัท':'รถทุกคันของฉัน'}</option>}</select></label>
    <label className="text-sm">ช่วงเวลา<select className={control} value={yearMode?'year':'month'} disabled={busy||!!draft} onChange={e=>setYearMode(e.target.value==='year')}><option value="month">รายเดือน</option><option value="year">รายปี</option></select></label>
   </div>
   <label className="block text-sm">{yearMode?'ปี (ค.ศ.)':'เดือน'}<input className={control} type={yearMode?'number':'month'} min={yearMode?'1900':'1900-01'} max={yearMode?'2199':'2199-12'} value={yearMode?month.slice(0,4):month} disabled={busy||!!draft} onChange={e=>{const v=e.target.value;if(yearMode?/^\d{4}$/.test(v):/^\d{4}-\d{2}$/.test(v))setMonth(yearMode?v+month.slice(4):v);}}/></label>

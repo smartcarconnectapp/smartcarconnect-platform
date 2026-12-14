@@ -265,6 +265,9 @@ jobs:
           # PA02 corrective functions are installed by canonical Prisma replay above.
           psql_ci < prisma/pa02-corrective/automatic-public-intake.test.sql
           node apps/api/tests/a11-central-driver-integration.mjs
+          bash prisma/pa03/isolated-qualification.sh
+          # Record existing root-tooling audit separately from application audit gates.
+          if npm audit --json; then echo 'Root audit: clean'; else echo 'Root audit: nonzero; review reported advisory details before release'; fi
 
       # Scoped UX03 import proof on this candidate only; no hosted database connection.
       - name: Qualify UX03 exact starter import and replay in disposable PostgreSQL
@@ -332,3 +335,9 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: bash prisma/tests/ux15-isolated-rehearsal.sh
+
+      - name: Rehearse PA03 M30B function migration under restricted owner
+        if: github.event_name == 'pull_request' && github.head_ref == 'pa03/partner-support-overview'
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash prisma/pa03/m30b-isolated-rehearsal.sh

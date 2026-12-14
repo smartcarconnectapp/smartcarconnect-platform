@@ -28,7 +28,7 @@ test('owner affiliate management links to provider reports, prevents redundant d
  await expect(page.getByRole('region',{name:'ภาพรวมแพลตฟอร์ม'}).getByText('บัญชีที่ลงทะเบียน')).toBeVisible();
  await expect(page.getByRole('button',{name:'เปิดแจ้งเตือน',exact:true})).toBeDisabled();
  await page.setViewportSize({width:390,height:844});
- const menu=page.getByRole('button',{name:'เมนู',exact:true}),nav=page.getByRole('navigation',{name:'เมนูหลังบ้าน'});await expect(menu).toHaveAttribute('aria-expanded','false');await expect(nav).not.toBeVisible();await menu.click();await expect(menu).toHaveAttribute('aria-expanded','true');await expect(nav.getByRole('button')).toHaveCount(6);
+ const menu=page.getByRole('button',{name:'เมนู',exact:true}),nav=page.getByRole('navigation',{name:'เมนูหลังบ้าน'});await expect(menu).toHaveAttribute('aria-expanded','false');await expect(nav).not.toBeVisible();await menu.click();await expect(menu).toHaveAttribute('aria-expanded','true');await expect(nav.getByRole('button')).toHaveCount(8);
  await expect.poll(()=>nav.evaluate(n=>n.scrollWidth<=n.clientWidth&&Array.from(n.querySelectorAll('button')).every(b=>b.getBoundingClientRect().width<=n.getBoundingClientRect().width&&b.scrollWidth<=b.clientWidth))).toBe(true);
  await nav.getByRole('button',{name:'จัดการทีมงาน',exact:true}).focus();await page.keyboard.press('Escape');await expect(menu).toBeFocused();await expect(nav).not.toBeVisible();await menu.click();
  await page.getByRole('button',{name:'สมาชิกและการเติบโต',exact:true}).click();await expect(page.getByRole('region',{name:'สมาชิกและการเติบโต'}).getByText('ไม่แสดง',{exact:true})).toHaveCount(3);

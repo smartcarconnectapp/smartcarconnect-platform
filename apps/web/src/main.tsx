@@ -15,6 +15,7 @@ import {hasOwnerDraft} from './owner-draft-recovery';
 import {InstallApp} from './install-app';
 import './style.css';
 const GaragePanel=React.lazy(()=>import('./garage').then(m=>({default:m.GaragePanel})));
+const SupportCases=React.lazy(()=>import('./support-cases').then(m=>({default:m.SupportCases})));
 type Status='checking'|'ready'|'unavailable'|'offline';
 // Both ordinary and privileged accounts use the same verified login entry.
 const adminPath=/^\/admin\/?$/.test(window.location.pathname);
@@ -111,7 +112,7 @@ function App(){
    {profileOpen?<ScreenHeader title="โปรไฟล์ของฉัน" backLabel="กลับหน้าหลัก" onBack={()=>navigate(false)}/>:null}
    <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
    <InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen))}/>
-   {profileOpen&&garageAccess&&!selectWorkspace&&<AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/>}
+   {profileOpen&&garageAccess&&!selectWorkspace&&<><AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/><RouteLoading key={garageAccess.accountId}><SupportCases key={garageAccess.accountId} access={garageAccess}/></RouteLoading></>}
    {selectWorkspace&&<section aria-label="เลือกพื้นที่ใช้งาน" className="space-y-4 rounded-2xl border border-border bg-surface p-5">
     {!activeEntry||activeEntry.state==='checking'?<ScreenStatus tone="loading">กำลังตรวจสอบพื้นที่ใช้งาน…</ScreenStatus>:activeEntry.state==='choice'?<>
      <h2 className="text-xl font-bold">เลือกพื้นที่ใช้งาน</h2><p className="text-sm text-muted-foreground">บัญชีนี้มีมากกว่าหนึ่งบทบาท กรุณาเลือกพื้นที่ที่ต้องการเข้าใช้</p>

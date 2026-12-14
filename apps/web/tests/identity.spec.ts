@@ -125,7 +125,7 @@ test('verified session keeps account controls out of home and accessible in prof
  const first=page.getByRole('button',{name:'เลือกรถ Toyota Fortuner',exact:true});
  const second=page.getByRole('button',{name:'เลือกรถ รถคันที่สอง',exact:true});
  const menu=page.getByRole('navigation',{name:'เมนูงานรถ'});
- const go=async(label:string)=>{await menu.getByRole('button',{name:label,exact:true}).click();};
+ const go=async(label:string)=>{if(['ข้อมูลรถ','ประวัติที่ได้รับ','ผู้ที่เชื่อมโยงกับรถ'].includes(label)&&!await menu.locator('details').evaluate(el=>(el as HTMLDetailsElement).open))await menu.getByText('ข้อมูลและการจัดการรถ',{exact:true}).click();await menu.getByRole('button',{name:label==='เลขไมล์'?'เลขไมล์ล่าสุดและประวัติเลขไมล์':label,exact:true}).click();};
  const back=async()=>{await page.getByRole('button',{name:'กลับเมนูรถ'}).click();await expect(menu).toBeVisible();};
  const home=async()=>{await page.getByRole('button',{name:'หน้าหลัก',exact:true}).click();await expect(first).toBeVisible();};
  summaryFixture=true;await home();
@@ -134,7 +134,8 @@ test('verified session keeps account controls out of home and accessible in prof
  summaryFixture=false;
  await expect(menu).toHaveCount(0);
  await expect(page.getByRole('region',{name:'บันทึกการใช้งานรถ'})).toHaveCount(0);
- await first.click();await expect(menu).toBeVisible();await expect(menu.getByRole('button')).toHaveCount(11);await expect(menu.getByRole('button',{name:'ผู้ที่เชื่อมโยงกับรถ'})).toBeVisible();
+ await page.route('**/api/evidence/capture',r=>r.fulfill({json:{status:'ready',items:[]}}));
+ await first.click();await expect(page.getByRole('button',{name:'เลือกภาพ',exact:true})).toHaveCount(0);await expect(menu).toBeVisible();await expect(menu.getByRole('region',{name:'บันทึกประจำวัน'}).getByRole('button')).toHaveCount(2);await expect(menu.getByRole('region',{name:'ดูแลและบำรุงรักษา'}).getByRole('button')).toHaveCount(3);await expect(menu.getByRole('region',{name:'เอกสารและความคุ้มครอง'}).getByRole('button')).toHaveCount(2);await expect(menu.locator('details')).not.toHaveAttribute('open','');await expect(menu.getByRole('button',{name:'เลขไมล์ล่าสุดและประวัติเลขไมล์'})).toBeVisible();
 
  const received=page.getByRole('region',{name:'ประวัติที่ได้รับจากเจ้าของเดิม'});
  await page.route('**/api/lifecycle/transfer',async r=>{const p=r.request().postDataJSON();expect(p.action).toBe('received');expect(p.vehicleId).toBe(cars[0].id);await r.fulfill({json:{status:'ready',vehicleId:p.vehicleId,received:[{id:'received-fixture',acceptedAt:'2026-01-01T00:00:00Z',snapshot:{vehicle:{make:'Toyota',model:'Fortuner'},facts:[{id:'odo-fixture',kind:'odometer',when:'2025-12-01T00:00:00Z',km:419000}]}}]}});});
@@ -150,6 +151,7 @@ test('verified session keeps account controls out of home and accessible in prof
  await go('ข้อมูลรถ');await page.getByRole('button',{name:'แก้ไข'}).click();await page.getByLabel('ชื่อรถ').fill('รถหลัก');await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();await expect(page.getByRole('region',{name:'ข้อมูลรถ'})).toBeVisible();await back();
  await go('เลขไมล์');const usage=page.getByRole('region',{name:'บันทึกการใช้งานรถ'});await expect(usage.getByRole('button',{name:'บันทึกเลขไมล์'})).toBeVisible();await expect(usage.getByRole('button',{name:'เติมน้ำมัน',exact:true})).toHaveCount(0);await back();
  await go('เติมน้ำมัน / ชาร์จไฟ');
+ await expect(page.getByRole('button',{name:'ถ่ายภาพ · เติมน้ำมัน / ชาร์จไฟ',exact:true})).toBeEnabled();
  // Repeated same-token SIGNED_IN on mobile foreground must not unmount the current view.
  const repeatAdmission=async()=>{const count=admissions;await page.evaluate(()=>{const session=JSON.parse(localStorage.getItem('sb-dlgqnjsyseshrsetdvte-auth-token')!);const channel=new BroadcastChannel('sb-dlgqnjsyseshrsetdvte-auth-token');channel.postMessage({event:'SIGNED_IN',session});channel.close();});await expect.poll(()=>admissions).toBeGreaterThan(count);};
  await repeatAdmission();await expect(usage).toBeVisible();await expect(menu).toHaveCount(0);
@@ -161,7 +163,7 @@ test('verified session keeps account controls out of home and accessible in prof
  await usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'}).click();await expect(usage.getByText('บันทึกการใช้งานสำเร็จ')).toBeVisible();await expect(usage.getByText('500.00 บาท')).toHaveCount(1);await back();
  await go('ค่าใช้จ่าย');const expenses=page.getByRole('region',{name:'บัญชีค่าใช้จ่ายรถ'});
  await expect(expenses.getByText('500.00 บาท',{exact:true})).toHaveCount(2);
- await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย'}).click();await expenses.getByLabel('หมวดค่าใช้จ่าย').selectOption('CAR_WASH');await expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)').fill('150.25');await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย',exact:true}).click();await expect(expenses.getByRole('alert')).toBeVisible();await expenses.getByRole('button',{name:'ตรวจสอบ / บันทึกค่าใช้จ่ายเดิม'}).click();await expect(expenses.getByText('650.25 บาท',{exact:true})).toBeVisible();await expect(expenses.getByText('150.25 บาท',{exact:true})).toHaveCount(1);await back();
+ await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย'}).click();await expenses.getByLabel('หมวดค่าใช้จ่าย').selectOption('CAR_WASH');await expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)').fill('150.25');await expenses.getByLabel('เลขไมล์จริง (กม.) — ไม่บังคับ').fill('420100');await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย',exact:true}).click();await expect(expenses.getByRole('alert')).toBeVisible();await expenses.getByRole('button',{name:'ตรวจสอบ / บันทึกค่าใช้จ่ายเดิม'}).click();await expect(expenses.getByText('650.25 บาท',{exact:true})).toBeVisible();await expect(expenses.getByText('150.25 บาท',{exact:true})).toHaveCount(1);await back();
  await go('ซ่อมบำรุง');const services=page.getByRole('region',{name:'ประวัติซ่อมบำรุง'});
  await services.getByRole('button',{name:'บันทึกงานซ่อมบำรุง'}).click();await services.getByLabel('งานที่ทำ',{exact:true}).fill('เปลี่ยนถ่ายน้ำมันเครื่อง');await services.getByLabel('ยอดจ่ายใหม่ (บาท)').fill('250.00');await services.getByRole('button',{name:'บันทึกงานซ่อมบำรุง',exact:true}).click();await expect(services.getByRole('alert')).toBeVisible();await services.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'}).click();await expect(services.getByText('บันทึกงานซ่อมบำรุงสำเร็จ')).toBeVisible();await expect(services.getByRole('heading',{name:'เปลี่ยนถ่ายน้ำมันเครื่อง'})).toBeVisible();await back();
  await go('แผนดูแลรถ');const plan=page.getByRole('region',{name:'แผนดูแลรถ'});await expect(plan.getByText('ยังไม่ยืนยันรุ่นย่อยของรถ',{exact:true})).toBeVisible();await expect(plan.getByRole('button',{name:'บันทึกข้อมูลกำหนดหมดอายุ'})).toHaveCount(0);await plan.getByRole('button',{name:'ตั้งแผนส่วนตัว'}).click();const oilChoice=plan.getByLabel('เปลี่ยนทุก (กม.)');const quick=plan.getByRole('group',{name:'ตัวเลือกระยะทางด่วน'});await expect(quick.getByRole('button')).toHaveCount(3);await expect(oilChoice).toHaveValue('');for(const [label,value] of [['5,000','5000'],['10,000','10000'],['12,000','12000']]){await quick.getByRole('button',{name:label,exact:true}).click();await expect(oilChoice).toHaveValue(value);}await oilChoice.fill('7500');await plan.getByRole('button',{name:'บันทึกแผนส่วนตัว'}).click();await expect(plan.getByText('บันทึกแผนส่วนตัวสำเร็จ')).toBeVisible();await expect(plan.getByText('รอบส่วนตัว · 7,500 กม.')).toBeVisible();await back();await go('แผนดูแลรถ');await expect(plan.getByText('รอบส่วนตัว · 7,500 กม.')).toBeVisible();await back();
@@ -502,7 +504,7 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await page.route('**/api/usage/record',async r=>{const p=r.request().postDataJSON();records.push(p);await r.fulfill({json:{status:'ready',vehicleId:car,periodId:'period-fixture'}});});
  await box.getByRole('button',{name:'บันทึกการใช้งานรถ'}).click();
  const entry=box.getByRole('region',{name:'บันทึกข้อมูลรถบริษัท'});
- await entry.getByLabel('เลขไมล์',{exact:true}).fill('1234');
+ await entry.getByLabel('ประเภทข้อมูล').selectOption('odometer');await entry.getByLabel('เลขไมล์',{exact:true}).fill('1234');
  await entry.getByRole('button',{name:'บันทึกข้อมูล',exact:true}).click();
  await expect(entry.getByText('บันทึกข้อมูลรถบริษัทสำเร็จ')).toBeVisible();
  expect(records[0]).toMatchObject({vehicleId:car,details:{action:'odometer',odometerKm:'1234'}});

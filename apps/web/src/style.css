@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@theme {
+@theme static {
  --font-sans: system-ui, "Noto Sans Thai", Tahoma, sans-serif;
  --color-primary: #19C39A;
  --color-primary-foreground: #0F172A;

@@ -9,6 +9,7 @@ import {useContext,useEffect,useRef,useState} from 'react';
 import {CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck} from 'lucide-react';
 import {NavigationContext,useNavigationGuard,readWorkLocation,rememberWorkLocation,clearWorkLocation} from './navigation';
 import {Button} from './components/ui/button';
+import {clearOwnerDraft} from './owner-draft-recovery';
 import {UsagePanel} from './usage';
 import {ExpensePanel} from './expenses';
 import {ServicePanel} from './services';
@@ -44,14 +45,14 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
   try{
    const r=await fetch(action==='list'?'/api/garage':'/api/garage/vehicles/'+action,{method:action==='list'?'GET':'POST',headers:{Authorization:'Bearer '+access.token,...(action==='list'?{}:{'Content-Type':'application/json'})},body:action==='list'?undefined:JSON.stringify({vehicleId:id,details:details??null}),cache:'no-store',signal:ctrl.signal});
    if(seq!==current.current)return false;
-   if(!r.ok){if(r.status===401||r.status===403)setSnapshot(null);throw Error(r.status===400?'ตรวจสอบข้อมูลรถอีกครั้ง':'ไม่สามารถเข้าถึงโรงรถได้ กรุณาตรวจสอบการเชื่อมต่อ');}
+   if(!r.ok){if(r.status===401||r.status===403){clearOwnerDraft();setSnapshot(null);}throw Error(r.status===400?'ตรวจสอบข้อมูลรถอีกครั้ง':'ไม่สามารถเข้าถึงโรงรถได้ กรุณาตรวจสอบการเชื่อมต่อ');}
    const data=await r.json() as Snapshot;if(seq!==current.current)return false;
    if(data.status!=='ready'||!Array.isArray(data.vehicles))throw Error('ข้อมูลโรงรถไม่พร้อม');
    if(action==='list'){
     const remembered=moreMode?null:readWorkLocation(access.accountId);
     const match=remembered&&data.vehicles.find(v=>v.id===remembered.vehicleId&&v.periodId===remembered.periodId&&v.id===data.selectedVehicleId&&v.status==='ACTIVE');
     if(match&&remembered&&(remembered.work===null||workMenu.some(w=>w.id===remembered.work))){setChosen(match.id);setWork(remembered.work as Work|null);}
-    else{clearWorkLocation();setChosen(null);setWork(null);}
+    else{clearOwnerDraft();clearWorkLocation();setChosen(null);setWork(null);}
    }
    setSnapshot(data);return true;
   }catch(e){if(seq===current.current)setMessage(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่สามารถตรวจสอบผล กรุณาลองใหม่');return false;}
@@ -146,8 +147,8 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
    }}/>
    {!captureReview&&<>
    {!work&&<nav aria-label="เมนูงานรถ" className="grid grid-cols-3 gap-2">{workMenu.map(({id,label,Icon})=><button key={id} type="button" onClick={()=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}} className="flex min-h-28 min-w-0 flex-col items-center justify-center gap-2 rounded-2xl border border-border bg-surface px-2 py-3 text-center focus-visible:outline-2 focus-visible:outline-offset-2"><span className="grid size-11 place-items-center rounded-xl bg-accent text-action-ink"><Icon size={24}/></span><span className="text-sm font-medium leading-snug">{label}</span></button>)}</nav>}
-   {(work==='odometer'||work==='energy')&&<UsagePanel key={work} mode={work} refreshRevision={usageRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
-   {work==='expense'&&<ExpensePanel onSaved={()=>setServiceRevision(n=>n+1)} refreshRevision={expenseRevision} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
+   {(work==='odometer'||work==='energy')&&<UsagePanel key={work} ownedPeriodId={selected.periodId} mode={work} refreshRevision={usageRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
+   {work==='expense'&&<ExpensePanel ownedPeriodId={selected.periodId} onSaved={()=>setServiceRevision(n=>n+1)} refreshRevision={expenseRevision} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='service'&&<ServicePanel refreshRevision={serviceRevision} onSaved={()=>{setExpenseRevision(n=>n+1);setUsageRevision(n=>n+1);}} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {(work==='plan'||work==='tax'||work==='insurance')&&<MaintenancePanel key={work} mode={work} refreshRevision={usageRevision+expenseRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='connections'&&<VehicleConnections key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id}/>}

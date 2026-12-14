@@ -84,7 +84,15 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   const summary=await request('export',e);assert.equal(summary.code,200);assert.equal(summary.body.completeness,'PARTIAL');assert.equal(summary.body.released,false);assert.equal('data' in summary.body,false);
   assert.equal((await request('export',other)).code,403);assert.equal((await request('export',e,'Bearer b')).code,403);
   const deletion=await request('delete',d);assert.equal(deletion.code,200);assert.equal(deletion.body.executionAllowed,false);assert.equal(deletion.body.completed,false);
-  assert.equal((await vehicle(a,sa,e,null)).status,'unavailable');
+  // The intentionally absent function raises 42883 and aborts the current PG transaction.
+  // Isolate that expected failure without weakening the unavailable assertion.
+  await client.query('SAVEPOINT a19_dormant_probe');
+  try{
+   assert.equal((await vehicle(a,sa,e,null)).status,'unavailable');
+  }finally{
+   await client.query('ROLLBACK TO SAVEPOINT a19_dormant_probe');
+   await client.query('RELEASE SAVEPOINT a19_dormant_probe');
+  }
   const withdraw=async(requestId)=>handleAccountRequestCancel('POST','Bearer a',{verify,cancel,readBody:async()=>({kind:'delete',requestId})});
   assert.equal((await withdraw(d)).code,200);assert.equal((await withdraw(d)).code,200);assert.equal((await request('delete',d)).code,409);
   assert.equal((await status(b,sb)).exports[0].id,other);assert.equal((await status(a,sa)).exports[0].state,'PENDING');

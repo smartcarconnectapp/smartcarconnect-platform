@@ -33,6 +33,8 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
  const [expenseRevision,setExpenseRevision]=useState(0),[serviceRevision,setServiceRevision]=useState(0),[usageRevision,setUsageRevision]=useState(0);
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[blocking,setBlocking]=useState(false),[form,setForm]=useState<{id:string;editing:boolean;details:Details}|null>(null),[retry,setRetry]=useState(0),[privateForm,setPrivateForm]=useState<{id:string;registration:string;vin:string}|null>(null);
  const [chosen,setChosen]=useState<string|null>(null),[work,setWork]=useState<Work|null>(null);
+ // One optional next action after a confirmed first creation; never persisted.
+ const [firstCreated,setFirstCreated]=useState<{id:string;periodId:string}|null>(null);
  const {canLeave}=useContext(NavigationContext);
  // A cancellable list read cannot lose an unsaved record. Keep all writes and private operations guarded.
  useNavigationGuard(blocking||!!form||!!privateForm);
@@ -53,12 +55,13 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
     if(match&&remembered&&(remembered.work===null||workMenu.some(w=>w.id===remembered.work))){setChosen(match.id);setWork(remembered.work as Work|null);}
     else{clearWorkLocation();setChosen(null);setWork(null);}
    }
+   if(action==='create'&&snapshot?.vehicles.length===0){const created=data.vehicles.find(v=>v.id===id&&v.status==='ACTIVE'&&v.id===data.selectedVehicleId&&!!v.periodId);if(created)setFirstCreated({id:created.id,periodId:created.periodId});}
    setSnapshot(data);return true;
   }catch(e){if(seq===current.current)setMessage(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่สามารถตรวจสอบผล กรุณาลองใหม่');return false;}
   finally{if(seq===current.current){pending.current=false;setBusy(false);setBlocking(false);}}
  }
  useEffect(()=>{setSnapshot(null);setPrivateForm(null);void call('list');return()=>{++current.current;request.current?.abort();pending.current=false;};},[access.token,retry]);
- const create=()=>setForm({id:crypto.randomUUID(),editing:false,details:{...empty}});
+ const create=()=>{setFirstCreated(null);setForm({id:crypto.randomUUID(),editing:false,details:{...empty}});};
  function edit(v:Vehicle){setForm({id:v.id,editing:true,details:{nickname:v.nickname??'',make:v.make??'',model:v.model??'',variant:v.variant??'',engine:v.engine??'',transmission:v.transmission??'',drivetrain:v.drivetrain??'',makeId:v.makeId??'',modelId:v.modelId??'',variantId:v.variantId??'',vehicleType:v.vehicleType??'',modelYear:v.modelYear?.toString()??''}});}
  async function save(e:React.FormEvent){e.preventDefault();if(!form||pending.current||!navigator.onLine)return;const {details}=form;
   if(![details.nickname,details.make,details.model,details.makeId].some(v=>v.trim())){setMessage('ระบุชื่อรถ ยี่ห้อ หรือรุ่น อย่างน้อยหนึ่งรายการ');return;}
@@ -82,7 +85,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
  }
  const selected=snapshot?.vehicles.find(v=>v.id===chosen&&v.id===snapshot.selectedVehicleId&&v.status==='ACTIVE');
  function remember(v:Vehicle,w:Work|null){rememberWorkLocation({accountId:access.accountId,vehicleId:v.id,periodId:v.periodId,work:w});}
- async function choose(v:Vehicle){if(!canLeave()||pending.current)return;if(snapshot?.selectedVehicleId!==v.id&&!await call('select',v.id))return;remember(v,null);setChosen(v.id);setWork(null);scrollTop();}
+ async function choose(v:Vehicle,w:Work|null=null){if(!canLeave()||pending.current)return;if(!snapshot?.vehicles.some(x=>x.id===v.id&&x.periodId===v.periodId&&x.status==='ACTIVE'))return;if(snapshot.selectedVehicleId!==v.id&&!await call('select',v.id))return;setFirstCreated(null);remember(v,w);setChosen(v.id);setWork(w);scrollTop();}
  function back(){if(!canLeave())return;if(captureReview){return;}if(work&&selected){remember(selected,null);setWork(null);}else{clearWorkLocation();setChosen(null);}scrollTop();}
  const catalog=snapshot?.catalog??noCatalog;
  const models=catalog.models.filter(m=>m.makeId===form?.details.makeId);
@@ -115,8 +118,9 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
      const personal=snapshot.vehicles.filter(v=>v.status==='ACTIVE'&&!familyIds.has(v.id));
      const hasFamily=familyIds.size>0||hasReceived;
      return <div className="space-y-4">
-      {(personal.length>0||!hasFamily)&&<div className="flex items-center justify-between gap-3"><h1 className="text-2xl font-bold">รถของฉัน</h1><Button disabled={busy} onClick={create}><Plus size={17}/> เพิ่มรถ</Button></div>}
-      {personal.length===0&&!hasFamily&&<div className="rounded-2xl bg-accent p-5"><CarFront size={36} className="text-action-ink"/><h3 className="mt-2 font-semibold">ยังไม่มีรถในโรงรถ</h3><p className="text-sm text-muted-foreground">เพิ่มรถคันแรกเพื่อเริ่มดูแลรถของคุณ</p></div>}
+      {(personal.length>0||!hasFamily)&&<div className="flex items-center justify-between gap-3"><h1 className="text-2xl font-bold">รถของฉัน</h1>{personal.length>0&&<Button disabled={busy} onClick={create}><Plus size={17}/> เพิ่มรถ</Button>}</div>}
+      {personal.length===0&&!hasFamily&&<div className="rounded-2xl bg-accent p-5 space-y-3"><CarFront size={36} className="text-action-ink"/><h3 className="font-semibold">ยังไม่มีรถในโรงรถ</h3><p className="text-sm text-muted-foreground">เพิ่มรถด้วยข้อมูลที่คุณทราบ ไม่ต้องกรอกทะเบียนหรือเลขตัวถัง หากไม่พบรุ่นรถสามารถกรอกเองได้</p><Button className="w-full" disabled={busy} onClick={create}><Plus size={17}/> เพิ่มรถ</Button><p className="text-xs text-muted-foreground">หรือสำรวจเมนูเพิ่มเติมและบันทึกลิงก์สินค้าก่อนได้</p></div>}
+      {!hasFamily&&firstCreated&&personal.length===1&&personal[0].id===firstCreated.id&&personal[0].periodId===firstCreated.periodId&&snapshot.selectedVehicleId===firstCreated.id&&<section aria-label="เริ่มใช้งานรถคันแรก" className="space-y-3 rounded-2xl border border-border bg-accent p-4"><h3 className="font-semibold">เพิ่มรถคันแรกแล้ว</h3><p className="text-sm">เริ่มบันทึกข้อมูลจริงที่คุณมี หรือกลับมาใช้งานภายหลังก็ได้</p><div className="grid grid-cols-1 gap-2 sm:grid-cols-2"><Button type="button" disabled={busy} onClick={()=>void choose(personal[0],'odometer')}><Gauge size={18}/> เริ่มบันทึกเลขไมล์</Button><Button type="button" disabled={busy} onClick={()=>void choose(personal[0],'expense')} className="bg-surface text-action-ink ring-1 ring-border"><Wallet size={18}/> เริ่มบันทึกค่าใช้จ่าย</Button></div><button type="button" className="min-h-11 text-sm text-action-ink underline" onClick={()=>setFirstCreated(null)}>ไว้ภายหลัง</button></section>}
       {personal.map(v=>renderOwnedCard(v.id))}
      </div>;
     }}

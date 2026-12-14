@@ -10,7 +10,7 @@ assert.equal(process.env.MIGRATION_DATABASE_URL,'postgresql://scc:isolated-ci-on
 const admin=new pg.Pool({connectionString:'postgresql://scc:isolated-ci-only@127.0.0.1:5432/scc'});
 const db=createDatabase({DATABASE_URL:url});
 const actors=Object.fromEntries(['vehicle','personal','owner'].map((n,i)=>[n,{subject:'00000000-0000-4000-8000-000000000'+(111+i),sessionId:'10000000-0000-4000-8000-000000000'+(111+i)}]));
-const pushCalls=[];const pushKey='B'+'A'.repeat(86);const pushTransport={publicKey:pushKey,send:async endpoint=>{pushCalls.push(endpoint);return 'accepted';}};
+const pushCalls=[];let pushOutcome='accepted';const pushKey='B'+'A'.repeat(86);const pushTransport={publicKey:pushKey,send:async endpoint=>{pushCalls.push(endpoint);return pushOutcome;}};
 const api=createApi(db,'isolated-m18',{verify:async h=>{const a=actors[h?.replace('Bearer ','')];return a?{kind:'verified',...a,providers:['google']}:{kind:'unauthorized'};},config:()=>null},undefined,undefined,pushTransport);
 const q=async(sql,args=[])=>admin.query(sql,args);
 const one=async(sql,args=[])=> (await q(sql,args)).rows[0];
@@ -335,6 +335,65 @@ try{
  const afterRevoke=await post(saved,autoRevoke,'vehicle');assert.equal(afterRevoke.autoIntakeEnabled,false);assert.ok(afterRevoke.items.some(i=>i.url===newBookmark.url));assert.equal((await list()).submittedMissingCount,1);
  await post(saved,autoGrant,'vehicle',409);await post(saved,historyGrant,'vehicle',409);
  await post(saved,autoRevoke,'personal');assert.equal((await list()).submittedMissingCount,0);
+ // Real HTTP/native automatic notice qualification with synthetic transport ONLY.
+ // Owner registration is necessary; neither a save nor the transport establishes actual device receipt.
+ const autoEndpoint='https://fcm.googleapis.com/fcm/send/fixture-pa02-auto';
+ const autoSeller='765432199';
+ const makeAutoSave=item=>({action:'save',requestId:randomUUID(),url:'https://shopee.co.th/product/'+autoSeller+'/'+item+'?private=fixture',scope:'UNCLASSIFIED'});
+ const newGrant=()=>({...autoGrant,requestId:randomUUID(),includeExisting:false});
+ const autoNotice=async item=>one('SELECT status,attempts,"claimId","acceptedAt" FROM scc."CommerceOwnerPushNotice" WHERE "sellerId"=$1 AND "itemId"=$2',[autoSeller,item]);
+ const waitNotice=async(item,status)=>{for(let i=0;i<100;i++){const n=await autoNotice(item);if(n?.status===status&&n.claimId===null)return n;await new Promise(r=>setTimeout(r,20));}assert.fail('notice did not settle: '+item+' '+status);};
+ await post(aff,{action:'pushRegister',endpoint:autoEndpoint},'vehicle',403);
+ assert.equal((await post(aff,{action:'pushRegister',endpoint:autoEndpoint})).registered,true);
+ await post(saved,newGrant(),'vehicle');
+ await post(saved,newGrant(),'personal');
+ const autoSentBase=pushCalls.length;
+ const firstAuto=makeAutoSave('765432201');
+ const firstAutoResponse=await post(saved,firstAuto,'vehicle');
+ assert.equal(firstAutoResponse.status,'ready');
+ assert.ok(!JSON.stringify(firstAutoResponse).includes(autoEndpoint)&&!JSON.stringify(firstAutoResponse).includes('pushTasks'));
+ assert.equal((await waitNotice('765432201','ACCEPTED')).attempts,1);
+ assert.deepEqual(pushCalls.slice(autoSentBase),[autoEndpoint]);
+ await post(saved,firstAuto,'vehicle');
+ await post(saved,{...firstAuto,requestId:randomUUID()},'personal');
+ await post(aff,{action:'pushRetry'});
+ assert.equal((await list()).submittedMissingCount,1);
+ assert.deepEqual(pushCalls.slice(autoSentBase),[autoEndpoint],'same listing must not alert twice across account or replay');
+ // Interrupted post-save claim: member's original persists and Owner retry reconstructs notice.
+ const interrupted=makeAutoSave('765432202');
+ assert.equal((await db.savedProducts(actors.vehicle.subject,actors.vehicle.sessionId,interrupted)).status,'ready');
+ assert.equal(await autoNotice('765432202'),undefined);
+ await post(aff,{action:'pushRetry'},'personal',403);
+ await post(aff,{action:'pushRetry'});
+ assert.equal((await waitNotice('765432202','ACCEPTED')).attempts,1);
+ assert.deepEqual(pushCalls.slice(autoSentBase),[autoEndpoint,autoEndpoint]);
+ // Transport retry is durable; no new member operation required.
+ pushOutcome='retry';
+ const retryAuto=makeAutoSave('765432203');
+ assert.equal((await post(saved,retryAuto,'vehicle')).status,'ready');
+ assert.equal((await waitNotice('765432203','PENDING')).attempts,1);
+ pushOutcome='accepted';
+ await q('UPDATE scc."CommerceOwnerPushNotice" SET "nextAttemptAt"=now()-interval \'1 second\' WHERE "sellerId"=$1 AND "itemId"=$2',[autoSeller,'765432203']);
+ await post(aff,{action:'pushRetry'});
+ assert.equal((await waitNotice('765432203','ACCEPTED')).attempts,2);
+ assert.deepEqual(pushCalls.slice(autoSentBase),[autoEndpoint,autoEndpoint,autoEndpoint,autoEndpoint]);
+ // A committed but not yet claimed listing with revoked permission cannot be sent.
+ const revoked=makeAutoSave('765432204');
+ assert.equal((await db.savedProducts(actors.vehicle.subject,actors.vehicle.sessionId,revoked)).status,'ready');
+ assert.equal(await autoNotice('765432204'),undefined);
+ const retainedAfterRevoke=await post(saved,autoRevoke,'vehicle');
+ assert.ok(retainedAfterRevoke.items.some(i=>i.url===revoked.url));
+ await post(aff,{action:'pushRetry'});
+ assert.equal(await autoNotice('765432204'),undefined);
+ assert.equal(pushCalls.length,autoSentBase+4);
+ const finalAutoQueue=await list();
+ assert.equal(finalAutoQueue.submittedMissingCount,1,'only the other active authorization remains');
+ assert.equal(finalAutoQueue.activationEnabled,false);
+ assert.ok(!JSON.stringify(finalAutoQueue).includes('private=fixture'));
+ await post(saved,autoRevoke,'personal');
+ assert.equal((await list()).submittedMissingCount,0);
+ assert.equal((await post(aff,{action:'pushRevoke',endpoint:autoEndpoint})).registered,false);
+ console.log('PA02 automatic save-to-owner notice: registered owner, generic synthetic transport, dedup, interrupted claim, retry and revoked intake PASS (disposable HTTP/PostgreSQL; not actual device receipt)');
  console.log('PA02 account-consented automatic save intake, historical scope, dedup, privacy and revoke replay PASS (synthetic only)');
  console.log('PA02 explicit first-item public submission, no private transfer, revocation, dedup, expiry and draft-only owner workflow PASS (synthetic only)');
  console.log('A11 M18 actual HTTP + PostgreSQL two-event flow, role isolation, rollback, retry, draft gating, fresh resolution and revocation PASS (synthetic only)');

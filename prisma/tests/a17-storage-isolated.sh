@@ -20,7 +20,7 @@ CREATE FUNCTION storage.allow_any_operation(p text[]) RETURNS boolean LANGUAGE s
 INSERT INTO storage.buckets VALUES('scc-temp-evidence',false,524288,ARRAY['image/jpeg'],'DISABLED');
 SQL
 # Current A14 bootstrap already includes the object-info read operation; do not replay historical read repair.
-cat scripts/a14-storage-boundary.sql scripts/a14-capture-boundary-upgrade.sql scripts/a17-storage-boundary.sql
+cat scripts/a14-storage-boundary.sql scripts/a14-capture-boundary-upgrade.sql scripts/a17-storage-boundary.sql scripts/a29-mixed-storage-boundary.sql
 cat <<'SQL'
 BEGIN;
 INSERT INTO auth.users(id) VALUES('00000000-0000-4000-8000-000000000381'),('00000000-0000-4000-8000-000000000382'),('00000000-0000-4000-8000-000000000383'),('00000000-0000-4000-8000-000000000384');
@@ -109,6 +109,94 @@ DO $proof$ BEGIN
  IF EXISTS(SELECT 1 FROM storage.objects WHERE name=current_setting('scc_test.key')) OR NOT EXISTS(SELECT 1 FROM storage.objects WHERE name=current_setting('scc_test.personal_key')) OR (SELECT count(*) FROM scc."Expense" WHERE id='60000000-0000-4000-8000-000000000381' AND amount=100)<>1 OR (SELECT count(*) FROM scc."ExpenseAttachment" WHERE "attachmentId"='75000000-0000-4000-8000-000000000381')<>1 THEN RAISE EXCEPTION 'selective cleanup or canonical facts changed';END IF;
  RAISE NOTICE 'PASS A17 exact storage SQL and representative RLS metadata fixture; hosted provider HTTP not tested';
 END $proof$;
+-- Mixed-use proof on actual committed predicate and representative private storage metadata.
+SET LOCAL ROLE scc_app_login;
+DO $mixed_setup$
+DECLARE a uuid:='00000000-0000-4000-8000-000000000381'; b uuid:='00000000-0000-4000-8000-000000000382'; sa uuid:='10000000-0000-4000-8000-000000000381'; sb uuid:='10000000-0000-4000-8000-000000000382';
+ w uuid:='30000000-0000-4000-8000-000000000382'; use_id uuid:='32000000-0000-4000-8000-000000000381'; mid uuid; pid uuid; r jsonb; base jsonb:='{"organizationId":"20000000-0000-4000-8000-000000000381"}';
+BEGIN
+ SELECT (x->>'periodId')::uuid INTO pid FROM jsonb_array_elements(scc.personal_garage(a,sa,'list',NULL,NULL)->'vehicles') x WHERE x->>'id'=w::text;
+ r:=scc.a17_fleet(a,sa,base||jsonb_build_object('action','invite','recipientCode',scc.identity_admit(b,sb)->>'accountId','invitationId','40000000-0000-4000-8000-000000000385','role','DRIVER'));
+ mid:=(r->>'id')::uuid;
+ IF mid IS NULL OR scc.a17_fleet(b,sb,base||'{"action":"accept","invitationId":"40000000-0000-4000-8000-000000000385"}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'mixed storage driver membership';END IF;
+ IF scc.a17_mixed_vehicle_use(a,sa,base||jsonb_build_object('action','linkVehicle','vehicleId',w,'periodId',pid,'linkId',use_id,'confirmed',true))->>'status' IS DISTINCT FROM 'ready' OR scc.a17_fleet(a,sa,base||jsonb_build_object('action','assign','membershipId',mid,'vehicleId',w,'fleetUseId',use_id,'assignmentId','50000000-0000-4000-8000-000000000385'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'mixed storage link/assignment';END IF;
+ IF scc.personal_usage(b,sb,w,jsonb_build_object('action','fuel','requestId','60000000-0000-4000-8000-000000000385','occurredAt',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'amount','50','fleetUseId',use_id))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'mixed storage canonical driver expense';END IF;
+ r:=scc.a14_pending_capture(b,sb,w,jsonb_build_object('action','reserve','attachmentId','75000000-0000-4000-8000-000000000385','sizeBytes','1024','checksum',repeat('c',64),'fleetUseId',use_id));
+ IF r->'capture'->>'state' IS DISTINCT FROM 'RESERVED' THEN RAISE EXCEPTION 'mixed storage reserve';END IF;
+ PERFORM set_config('scc_test.mixed_key',r->'capture'->>'objectKey',true);
+END $mixed_setup$;
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+DO $mixed_upload$
+DECLARE k text:=current_setting('scc_test.mixed_key'); pk text:=current_setting('scc_test.personal_key'); n int;
+BEGIN
+ PERFORM set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000382","session_id":"10000000-0000-4000-8000-000000000382"}',true);
+ PERFORM set_config('storage.operation','object.upload',true);
+ INSERT INTO storage.objects VALUES('scc-temp-evidence',k);
+ PERFORM set_config('storage.operation','object.get_authenticated_info',true);
+ IF (SELECT count(*) FROM storage.objects WHERE name=k)<>1 OR EXISTS(SELECT 1 FROM storage.objects WHERE name=pk) THEN RAISE EXCEPTION 'mixed driver exact object scope';END IF;
+ PERFORM set_config('storage.operation','object.delete_many',true);DELETE FROM storage.objects WHERE name=k;GET DIAGNOSTICS n=ROW_COUNT;IF n<>0 THEN RAISE EXCEPTION 'mixed driver delete';END IF;
+ PERFORM set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000383","session_id":"10000000-0000-4000-8000-000000000383"}',true);
+ PERFORM set_config('storage.operation','object.get_authenticated',true);
+ IF (SELECT count(*) FROM storage.objects WHERE name=k)<>1 OR EXISTS(SELECT 1 FROM storage.objects WHERE name=pk) THEN RAISE EXCEPTION 'mixed finance scope';END IF;
+ PERFORM set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000384","session_id":"10000000-0000-4000-8000-000000000384"}',true);
+ IF EXISTS(SELECT 1 FROM storage.objects WHERE name IN(k,pk)) THEN RAISE EXCEPTION 'mixed foreign leak';END IF;
+END $mixed_upload$;
+RESET ROLE;
+SET LOCAL ROLE scc_app_login;
+DO $mixed_review$
+DECLARE a uuid:='00000000-0000-4000-8000-000000000381'; b uuid:='00000000-0000-4000-8000-000000000382'; f uuid:='00000000-0000-4000-8000-000000000383'; sa uuid:='10000000-0000-4000-8000-000000000381'; sb uuid:='10000000-0000-4000-8000-000000000382'; sf uuid:='10000000-0000-4000-8000-000000000383';
+ w uuid:='30000000-0000-4000-8000-000000000382'; ctx jsonb:='{"attachmentId":"75000000-0000-4000-8000-000000000385","fleetUseId":"32000000-0000-4000-8000-000000000381"}'; owner_ctx jsonb:='{"attachmentId":"75000000-0000-4000-8000-000000000385","ownerReviewUseId":"32000000-0000-4000-8000-000000000381"}'; r jsonb; fact jsonb;
+BEGIN
+ IF scc.a14_pending_capture(b,sb,w,ctx||'{"action":"markReady"}')->'capture'->>'state' IS DISTINCT FROM 'READY' THEN RAISE EXCEPTION 'mixed storage presence gate';END IF;
+ r:=scc.a14_pending_capture(f,sf,w,ctx||'{"action":"targets"}');
+ SELECT x INTO fact FROM jsonb_array_elements(r->'targets') x WHERE x->>'kind'='expense' AND x->>'id'='60000000-0000-4000-8000-000000000385';
+ IF fact IS NULL THEN RAISE EXCEPTION 'mixed finance target';END IF;
+ IF scc.a17_mixed_vehicle_use(a,sa,'{"action":"unlinkVehicle","organizationId":"20000000-0000-4000-8000-000000000381","linkId":"32000000-0000-4000-8000-000000000381"}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'mixed storage revoke';END IF;
+ IF scc.a14_pending_capture(f,sf,w,ctx||'{"action":"get"}')->>'status' IS DISTINCT FROM 'denied' OR scc.a14_pending_capture(b,sb,w,ctx||'{"action":"get"}')->>'status' IS DISTINCT FROM 'denied' OR scc.a14_pending_capture(f,sf,w,owner_ctx||'{"action":"get"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'mixed storage revoked app access';END IF;
+ PERFORM set_config('scc_test.mixed_fact',fact::text,true);
+END $mixed_review$;
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+DO $mixed_revoked$
+DECLARE k text:=current_setting('scc_test.mixed_key');
+BEGIN
+ PERFORM set_config('storage.operation','object.get_authenticated',true);
+ PERFORM set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000382","session_id":"10000000-0000-4000-8000-000000000382"}',true);
+ IF EXISTS(SELECT 1 FROM storage.objects WHERE name=k) THEN RAISE EXCEPTION 'mixed revoked driver storage';END IF;
+ PERFORM set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000383","session_id":"10000000-0000-4000-8000-000000000383"}',true);
+ IF EXISTS(SELECT 1 FROM storage.objects WHERE name=k) THEN RAISE EXCEPTION 'mixed revoked finance storage';END IF;
+ PERFORM set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000381","session_id":"10000000-0000-4000-8000-000000000381"}',true);
+ IF (SELECT count(*) FROM storage.objects WHERE name=k)<>1 THEN RAISE EXCEPTION 'actual owner retained storage review';END IF;
+END $mixed_revoked$;
+RESET ROLE;
+SET LOCAL ROLE scc_app_login;
+DO $mixed_confirm$
+DECLARE a uuid:='00000000-0000-4000-8000-000000000381'; sa uuid:='10000000-0000-4000-8000-000000000381'; w uuid:='30000000-0000-4000-8000-000000000382'; owner_ctx jsonb:='{"attachmentId":"75000000-0000-4000-8000-000000000385","ownerReviewUseId":"32000000-0000-4000-8000-000000000381"}';
+BEGIN
+ IF scc.a14_pending_capture(a,sa,w,owner_ctx||jsonb_build_object('action','confirm','fact',current_setting('scc_test.mixed_fact')))->'capture'->>'state' IS DISTINCT FROM 'CONFIRMED_PENDING_DELETE' OR scc.a14_pending_capture(a,sa,w,owner_ctx||'{"action":"markCleared"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'mixed owner verification presence gate';END IF;
+END $mixed_confirm$;
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+DO $mixed_delete$
+DECLARE k text:=current_setting('scc_test.mixed_key'); n int;
+BEGIN
+ PERFORM set_config('storage.operation','object.delete_many',true);
+ PERFORM set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000383","session_id":"10000000-0000-4000-8000-000000000383"}',true);
+ DELETE FROM storage.objects WHERE name=k;GET DIAGNOSTICS n=ROW_COUNT;IF n<>0 THEN RAISE EXCEPTION 'revoked finance delete';END IF;
+ PERFORM set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-000000000381","session_id":"10000000-0000-4000-8000-000000000381"}',true);
+ DELETE FROM storage.objects WHERE name=k;GET DIAGNOSTICS n=ROW_COUNT;IF n<>1 THEN RAISE EXCEPTION 'owner exact mixed delete';END IF;
+END $mixed_delete$;
+RESET ROLE;
+SET LOCAL ROLE scc_app_login;
+DO $mixed_complete$ BEGIN
+ IF scc.a14_pending_capture('00000000-0000-4000-8000-000000000381','10000000-0000-4000-8000-000000000381','30000000-0000-4000-8000-000000000382','{"action":"markCleared","attachmentId":"75000000-0000-4000-8000-000000000385","ownerReviewUseId":"32000000-0000-4000-8000-000000000381"}')->'capture'->>'state' IS DISTINCT FROM 'CONFIRMED_CLEARED' THEN RAISE EXCEPTION 'mixed actual absence gate';END IF;
+END $mixed_complete$;
+RESET ROLE;
+DO $mixed_proof$ BEGIN
+ IF EXISTS(SELECT 1 FROM storage.objects WHERE name=current_setting('scc_test.mixed_key')) OR NOT EXISTS(SELECT 1 FROM storage.objects WHERE name=current_setting('scc_test.personal_key')) OR (SELECT count(*) FROM scc."Expense" WHERE id='60000000-0000-4000-8000-000000000385' AND amount=50)<>1 OR (SELECT count(*) FROM scc."ExpenseAttachment" WHERE "attachmentId"='75000000-0000-4000-8000-000000000385')<>1 THEN RAISE EXCEPTION 'mixed selective cleanup or canonical facts changed';END IF;
+ RAISE NOTICE 'PASS M29 mixed-use exact storage predicate and representative private RLS metadata; hosted provider HTTP not tested';
+END $mixed_proof$;
 ROLLBACK;
 SQL
 } | docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc

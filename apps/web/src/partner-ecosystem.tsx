@@ -1,8 +1,10 @@
-import {useEffect,useRef,useState} from 'react';
+import {useContext,useEffect,useRef,useState} from 'react';
 import {Button} from './components/ui/button';
 import {useNavigationGuard} from './navigation';
 import type {GarageAccess} from './identity';
 import {ProviderIntakes,ProviderFactEntry} from './partner-intake';
+import {PendingCapturePanel} from './pending-capture';
+import {NavigationContext} from './navigation';
 const categories=[['BASIC','ข้อมูลพื้นฐานรถ'],['ODOMETER','เลขไมล์'],['SERVICE','ซ่อมบำรุงและอะไหล่'],['FUEL','เติมน้ำมัน / ชาร์จไฟ'],['COMPLIANCE','ภาษี พ.ร.บ. ประกันภัย']] as const;
 type Category=typeof categories[number][0];
 type Link={id:string;serviceHistory?:{id:string;performedAt:string;workType:string;parts:{description:string;quantity?:string|null;brand?:string|null}[]}[]|null;writeCategories?:Category[];customerGroup?:string|null;providerId?:string;name?:string;state:string;categories:Category[];custom?:boolean;awaiting?:string;vehicleId?:string;basic?:{make?:string;model?:string;year?:number}|null;odometer?:number|null;lastService?:string|null;lastFuel?:{litres?:string|null;occurredAt?:string}|null;compliance?:{id:string;type:string;expiresOn?:string|null;own?:boolean}[]|null};
@@ -33,6 +35,7 @@ function Scope({selected}:{selected:Category[]}){return <p className="text-xs te
 type FleetConnection={linkId:string;organizationId:string;name:string;state:string;drivers:{assignmentId:string;name:string;role:string}[]};
 function MixedFleetConnections({access,vehicleId}:{access:GarageAccess;vehicleId:string}){
  const {busy,error,request}=usePartnerRequest(access);
+ const {canLeave}=useContext(NavigationContext);const [review,setReview]=useState<string|null>(null);
  const [items,setItems]=useState<FleetConnection[]>([]),[ready,setReady]=useState(false),[next,setNext]=useState<string|null>(null);
  async function load(after?:string){
   if(!after){setItems([]);setNext(null);setReady(false);}
@@ -41,13 +44,14 @@ function MixedFleetConnections({access,vehicleId}:{access:GarageAccess;vehicleId
  }
  useEffect(()=>{void load();},[vehicleId,access.token]);
  async function revoke(item:FleetConnection){
-  if(!window.confirm('ยกเลิกสิทธิ์บริษัทนี้? พนักงานจะหมดสิทธิ์ตามความสัมพันธ์นี้ แต่ประวัติรถจะยังคงอยู่'))return;
+  if(!canLeave()||!window.confirm('ยกเลิกสิทธิ์บริษัทนี้? พนักงานจะหมดสิทธิ์ตามความสัมพันธ์นี้ แต่ประวัติรถจะยังคงอยู่'))return;
   if(await request('fleet',{action:'unlinkVehicle',organizationId:item.organizationId,linkId:item.linkId}))await load();
  }
  return <section aria-label="บริษัทที่ใช้รถร่วมกัน" className="space-y-2"><h3 className="font-semibold">บริษัทที่ใช้รถร่วมกัน</h3>
   {error&&<p role="alert">{error}</p>}{!ready&&!error&&<p role="status">กำลังอ่านความสัมพันธ์บริษัท</p>}
   {ready&&!items.length&&<p className="text-sm">ยังไม่มีบริษัทเชื่อมโยงกับรถคันนี้</p>}
   {items.map(item=><article key={item.linkId} className="space-y-2 rounded-xl border border-border p-3"><b>{item.name}</b><p className="text-sm">{item.state==='INACTIVE'?'ไม่มีสิทธิ์ใช้งานในปัจจุบัน':stateLabel(item.state)}</p>{item.state==='ACTIVE'&&<><p className="text-xs">เจ้าหน้าที่ตามบทบาทและพนักงานที่ได้รับมอบหมายเข้าถึงข้อมูลตามสิทธิ์ของรถคันนี้</p>{item.drivers.map(d=><p key={d.assignmentId} className="text-sm">{d.name} · พนักงานขับรถ</p>)}</>}
+  <Button disabled={busy} onClick={()=>{if(canLeave())setReview(x=>x===item.linkId?null:item.linkId);}}>{review===item.linkId?'ปิดภาพหลักฐาน':'ตรวจสอบภาพหลักฐานของรถ'}</Button>{review===item.linkId&&<PendingCapturePanel key={vehicleId+':'+item.linkId} access={access} vehicleId={vehicleId} ownerReviewUseId={item.linkId} fleetMode="reviewer" onReviewChange={()=>{}} renderEntry={()=>null}/>}
   {item.state!=='REVOKED'&&<Button disabled={busy} onClick={()=>void revoke(item)}>ยกเลิกสิทธิ์บริษัท</Button>}</article>)}
   {next&&<Button disabled={busy} onClick={()=>void load(next)}>โหลดบริษัทเพิ่มเติม</Button>}
   <Button type="button" disabled={busy} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>void load()}>ตรวจสอบบริษัทล่าสุด</Button>

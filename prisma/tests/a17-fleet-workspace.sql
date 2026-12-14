@@ -86,7 +86,23 @@ BEGIN
   IF scc.personal_maintenance(z,sz,pv,jsonb_build_object('action','setPlan','requestId','72000000-0000-4000-8000-000000000378','taskCode','ENGINE_OIL','expectedRevision','1','nextKm','9900','fleetUseId',use_id))->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'mixed manager care writer denied';END IF;
   SELECT (x->>'id')::uuid INTO code FROM jsonb_array_elements(scc.a17_fleet(a,sa,base||'{"action":"members"}')->'items') x WHERE x->>'role'='FLEET_MANAGER';
   IF code IS NULL OR scc.a17_fleet(a,sa,base||jsonb_build_object('action','revoke','membershipId',code))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'mixed manager revoke';END IF;
+  -- Driver evidence is an assignment-scoped temporary copy, not a cost classification.
+  DECLARE cp uuid:='75000000-0000-4000-8000-000000000374'; ctx jsonb; own_ctx jsonb; snap jsonb; chosen_fact jsonb;
+  BEGIN
+   ctx:=jsonb_build_object('fleetUseId',use_id,'attachmentId',cp);own_ctx:=jsonb_build_object('ownerReviewUseId',use_id,'attachmentId',cp);
+   IF scc.a14_pending_capture(b,sb,pv,ctx||jsonb_build_object('action','reserve','sizeBytes','1024','checksum',repeat('c',64)))->'capture'->>'state' IS DISTINCT FROM 'RESERVED' THEN RAISE EXCEPTION 'mixed driver evidence reserve';END IF;
+   PERFORM set_config('scc_test.object_state','PRESENT',true);
+   IF scc.a14_pending_capture(b,sb,pv,ctx||'{"action":"markReady"}')->'capture'->>'state' IS DISTINCT FROM 'READY' THEN RAISE EXCEPTION 'mixed driver evidence ready';END IF;
+   IF scc.a14_pending_capture(b,sb,pv,ctx||'{"action":"targets"}')->>'status' IS DISTINCT FROM 'denied' OR scc.a14_pending_capture(z,sz,pv,ctx||'{"action":"get"}')->>'status' IS DISTINCT FROM 'denied' OR scc.a14_pending_capture(b,sb,pv,own_ctx||'{"action":"get"}')->>'status' IS DISTINCT FROM 'denied' OR scc.a14_pending_capture(a,sa,pv,jsonb_build_object('action','get','attachmentId',cp))->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'mixed evidence context/privacy';END IF;
+   snap:=scc.a14_pending_capture(a,sa,pv,ctx||'{"action":"targets"}');
+   SELECT x INTO chosen_fact FROM jsonb_array_elements(snap->'targets') x WHERE x->>'kind'='expense' AND x->>'id'=driver_exp::text;
+   IF chosen_fact IS NULL OR EXISTS(SELECT 1 FROM jsonb_array_elements(snap->'targets') x WHERE x->>'id'=private_exp::text OR x->>'id'=company_exp::text) THEN RAISE EXCEPTION 'mixed evidence canonical target scope';END IF;
   IF scc.a17_mixed_vehicle_use(a,sa,base||jsonb_build_object('action','unlinkVehicle','linkId',use_id))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'mixed revoke after writes';END IF;
+   IF scc.a14_pending_capture(b,sb,pv,ctx||'{"action":"get"}')->>'status' IS DISTINCT FROM 'denied' OR scc.a14_pending_capture(a,sa,pv,ctx||'{"action":"get"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'mixed company evidence revoke';END IF;
+   IF scc.a14_pending_capture(a,sa,pv,own_ctx||jsonb_build_object('action','confirm','fact',chosen_fact::text))->'capture'->>'state' IS DISTINCT FROM 'CONFIRMED_PENDING_DELETE' OR scc.a14_pending_capture(a,sa,pv,own_ctx||'{"action":"markCleared"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'owner retained evidence review and presence fence';END IF;
+   PERFORM set_config('scc_test.object_state','ABSENT',true);
+   IF scc.a14_pending_capture(a,sa,pv,own_ctx||'{"action":"markCleared"}')->'capture'->>'state' IS DISTINCT FROM 'CONFIRMED_CLEARED' THEN RAISE EXCEPTION 'mixed owner absence gate';END IF;
+  END;
   IF scc.personal_maintenance(a,sa,pv,p)->>'status' IS DISTINCT FROM 'denied' OR scc.personal_maintenance(a,sa,pv,'{"action":"list"}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'revoked company care, retained personal care';END IF;
   l:=scc.a17_mixed_vehicle_use(a,sa,jsonb_build_object('action','listOwnerVehicleUses','vehicleId',pv));
   IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(l->'links') x WHERE x->>'linkId'=use_id::text AND x->>'state'='REVOKED' AND x->'drivers'='[]'::jsonb) THEN RAISE EXCEPTION 'revoked relationship visibility %',l;END IF;

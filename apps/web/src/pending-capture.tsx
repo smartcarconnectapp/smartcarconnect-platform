@@ -14,7 +14,7 @@ const label=(f:Fact)=>coreLabel(f)+(f.payments?.length?' · ยอดที่�
 const workOptions=[['odometer','เลขไมล์'],['energy','เติมน้ำมัน / ชาร์จไฟ'],['expense','ค่าใช้จ่าย'],['service','ซ่อมบำรุง'],['tax','ภาษี / พ.ร.บ. / ตรวจสภาพ'],['insurance','ประกันภัย']] as const;
 const workLabel=(work:CaptureWork)=>workOptions.find(([k])=>k===work)?.[1]??'';
 function fits(f:Fact,w:CaptureWork){if(w==='odometer')return f.kind==='odometer';if(w==='energy')return f.kind==='expense'&&['FUEL','CHARGING'].includes(f.type??'');if(w==='expense')return f.kind==='expense'&&!['FUEL','CHARGING'].includes(f.type??'');if(w==='service')return f.kind==='service';return f.kind==='compliance'&&(w==='insurance'?f.value==='VOLUNTARY_INSURANCE':f.value!=='VOLUNTARY_INSURANCE');}
-export function PendingCapturePanel({access,vehicleId,onReviewChange,renderEntry,fleetMode}:{access:GarageAccess;vehicleId:string;onReviewChange:(open:boolean)=>void;renderEntry:(work:CaptureWork,onSaved:(kind:CaptureTargetKind,id:string)=>void)=>ReactNode;fleetMode?:'driver'|'reviewer'}){
+export function PendingCapturePanel({access,vehicleId,onReviewChange,renderEntry,fleetMode,fleetUseId,ownerReviewUseId}:{access:GarageAccess;vehicleId:string;onReviewChange:(open:boolean)=>void;renderEntry:(work:CaptureWork,onSaved:(kind:CaptureTargetKind,id:string)=>void)=>ReactNode;fleetMode?:'driver'|'reviewer';fleetUseId?:string;ownerReviewUseId?:string}){
  const {canLeave}=useContext(NavigationContext);const driver=fleetMode==='driver',reviewer=fleetMode==='reviewer';
  const [entryWork,setEntryWork]=useState<CaptureWork|null>(null),[entryMode,setEntryMode]=useState<'new'|'existing'|null>(null),[saved,setSaved]=useState<{kind:CaptureTargetKind;id:string}|null>(null);
  const reviewRef=useRef<HTMLDivElement>(null),formRef=useRef<HTMLDivElement>(null),resultRef=useRef<HTMLDivElement>(null);
@@ -29,7 +29,7 @@ export function PendingCapturePanel({access,vehicleId,onReviewChange,renderEntry
  function clearImage(){if(url.current)URL.revokeObjectURL(url.current);url.current='';setPreview('');setViewed(false);}
  function show(b:Blob){clearImage();url.current=URL.createObjectURL(b);setPreview(url.current);}
  async function call(details:Record<string,unknown>,signal:AbortSignal){
-  const r=await fetch('/api/evidence/capture',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details}),cache:'no-store',signal});
+  const r=await fetch('/api/evidence/capture',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{...details,...(fleetUseId?{fleetUseId}:{}),...(ownerReviewUseId?{ownerReviewUseId}:{})}}),cache:'no-store',signal});
   if(signal.aborted)throw new DOMException('aborted','AbortError');
   if(!r.ok){if(r.status===401||r.status===403){clearImage();setSelected(null);setItems([]);resetEntry();onReviewChange(false);setReady(false);draft.current=null;setUnsent(false);}throw Error(r.status===429?'จำนวนภาพชั่วคราวเต็ม กรุณาบันทึกรายการเดิมก่อน':r.status===409?'ข้อมูลเปลี่ยนแปลง กรุณาโหลดรายการใหม่':r.status===503?'ระบบถ่ายภาพไว้ก่อนยังไม่พร้อม หรือยังไม่ยืนยันผล':'ยังไม่ยืนยันผล กรุณาลองรายการเดิม');}
   return await r.json() as {status:string;items?:Capture[];capture?:Capture;targets?:Fact[];image?:string;pending?:boolean};
@@ -40,7 +40,7 @@ export function PendingCapturePanel({access,vehicleId,onReviewChange,renderEntry
   finally{if(n===seq.current){lock.current=false;setBusy(false);}}
  }
  async function refresh(signal:AbortSignal,n:number){const r=await call({action:'list'},signal);if(n!==seq.current)return;setItems(r.items??[]);setReady(true);}
- useEffect(()=>{clearImage();setSelected(null);resetEntry();onReviewChange(false);setReady(false);setItems([]);setOpen(false);draft.current=null;setUnsent(false);void run(refresh);return()=>{++seq.current;request.current?.abort();lock.current=false;if(url.current)URL.revokeObjectURL(url.current);draft.current=null;};},[access.token,vehicleId]);
+ useEffect(()=>{clearImage();setSelected(null);resetEntry();onReviewChange(false);setReady(false);setItems([]);setOpen(false);draft.current=null;setUnsent(false);void run(refresh);return()=>{++seq.current;request.current?.abort();lock.current=false;if(url.current)URL.revokeObjectURL(url.current);draft.current=null;};},[access.token,vehicleId,fleetUseId,ownerReviewUseId]);
  async function upload(signal:AbortSignal,n:number){
   const d=draft.current;if(!d)return;const image=await base64(d.blob);if(n!==seq.current)return;
   const r=await call({action:'upload',attachmentId:d.id,image},signal);if(n!==seq.current)return;

@@ -454,6 +454,17 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await box.getByRole('button',{name:'ผูกรถกับบริษัท',exact:true}).click();
  await expect(box.getByText('Existing personal car',{exact:true})).toBeVisible();
  expect(useMutations[0]).toMatchObject({action:'linkVehicle',organizationId:org,vehicleId:personalCar.id,periodId:personalCar.periodId,confirmed:true});
+ const mixedCaptureRequests:Record<string,unknown>[]=[];
+ await page.route('**/api/evidence/capture',async r=>{mixedCaptureRequests.push(r.request().postDataJSON());await r.fulfill({json:{status:'ready',items:[]}});});
+ await box.getByRole('button',{name:'ตรวจสอบภาพหลักฐาน',exact:true}).click();
+ const mixedCapture=box.getByRole('region',{name:'ถ่ายภาพไว้ก่อน',exact:true});
+ await expect(mixedCapture).toBeVisible();
+ await expect(mixedCapture.getByRole('button',{name:'รายการรอบันทึก (0)',exact:true})).toBeVisible();
+ await expect.poll(()=>mixedCaptureRequests.length).toBeGreaterThan(0);
+ expect(mixedCaptureRequests[0]).toMatchObject({vehicleId:personalCar.id,details:{action:'list',fleetUseId:'fixture-use'}});
+ await expect(mixedCapture.getByRole('button',{name:'ถ่ายภาพไว้ก่อน',exact:true})).toHaveCount(0);
+ await box.getByRole('button',{name:'ปิดภาพหลักฐาน',exact:true}).click();
+
  page.once('dialog',d=>void d.accept());
  await box.getByRole('button',{name:'ยกเลิกการผูก',exact:true}).click();
  await expect(box.getByRole('button',{name:'ยกเลิกการผูก',exact:true})).toHaveCount(0);

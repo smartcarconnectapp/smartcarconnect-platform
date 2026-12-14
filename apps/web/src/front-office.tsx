@@ -14,7 +14,8 @@ export function useFrontOffice(access:GarageAccess|null,enabled:boolean,canLeave
  const current=data&&data.account===access?.accountId?data:null;
  const choices=current?.contexts??[];
  const selected=choice?.account===access?.accountId?choice?.context:null;
- const context=selected&&(selected.kind==='personal'||selected.kind==='invitations'||choices.some(c=>contextKey(c)===contextKey(selected)))?selected:current?.complete&&current.personalEmpty&&current.pending===0&&choices.length===1?choices[0]:personal;
+ const verifiedSelection=selected&&(selected.kind==='fleet'||selected.kind==='partner')?choices.find(c=>contextKey(c)===contextKey(selected)):selected;
+ const context=verifiedSelection??(current?.complete&&current.personalEmpty&&current.pending===0&&choices.length===1?choices[0]:personal);
  useEffect(()=>{
   if(!access||!enabled){setData(null);return;}
   const ctrl=new AbortController();let active=true;
@@ -48,6 +49,6 @@ export function FrontContextBar({current,context,onChoose,onRefresh}:{current:Di
  return <section aria-label="พื้นที่ทำงานหน้าบ้าน" className="space-y-2 rounded-2xl border border-border bg-surface p-3">
  <label className="block text-xs font-semibold text-muted-foreground">พื้นที่ใช้งาน<select aria-label="พื้นที่ใช้งาน" className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground" value={contextKey(context)} onChange={e=>{const key=e.target.value;const c=key==='personal'?personal:key==='invitations'?{kind:'invitations' as const}:current.contexts.find(x=>contextKey(x)===key);if(c)onChoose(c);}}>
  <option value="personal">รถของฉัน / ครอบครัว</option>{current.contexts.map(c=><option key={contextKey(c)} value={contextKey(c)}>{c.name} · {c.kind==='fleet'?fleetRoles[c.role??'']:'สถานบริการ'}</option>)}{(current.pending>0||context.kind==='invitations')&&<option value="invitations">คำเชิญบริษัท ({current.pending})</option>}</select></label>
- {!current.complete&&<Button type="button" onClick={onRefresh} className="w-full bg-surface text-action-ink ring-1 ring-border">ตรวจสอบพื้นที่เพิ่มเติมอีกครั้ง</Button>}
+ <button type="button" onClick={onRefresh} className="text-xs text-action-ink underline">{current.complete?'อัปเดตสิทธิ์พื้นที่ใช้งาน':'ตรวจสอบพื้นที่เพิ่มเติมอีกครั้ง'}</button>
  </section>;
 }

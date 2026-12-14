@@ -23,6 +23,8 @@ type Entry={session:string;state:'checking'|'personal'|'choice'|'error';role?:Ro
 function App(){
  const [status,setStatus]=useState<Status>('checking'),[revision,setRevision]=useState(''),[waiting,setWaiting]=useState<ServiceWorker|null>(null),[attempt,setAttempt]=useState(0),[profileOpen,setProfileOpen]=useState(false),[savedOpen,setSavedOpen]=useState(shareFragment&&!adminPath),[moreOpen,setMoreOpen]=useState(false),[sharedUrl,setSharedUrl]=useState(initialShare),[sharedError,setSharedError]=useState(shareError);
  const [identityPhase,setIdentityPhase]=useState<Phase>('loading');
+ const [updateActive,setUpdateActive]=useState(false),[updateNotice,setUpdateNotice]=useState('');
+ const updateRequested=useRef(false);
  const [garageAccess,setGarageAccess]=useState<GarageAccess|null>(null);
  const [homeRevision,setHomeRevision]=useState(0),[navNotice,setNavNotice]=useState('');
  const guards=useRef(new Set<()=>boolean>());
@@ -49,7 +51,26 @@ function App(){
  const priorAccount=useRef<string|null>(null);
  useEffect(()=>{if(garageAccess){if(priorAccount.current&&priorAccount.current!==garageAccess.accountId){clearSavedProductPending();setSharedUrl('');setSharedError(false);setSavedOpen(false);setMoreOpen(false);}priorAccount.current=garageAccess.accountId;}else if(identityPhase==='guest'&&priorAccount.current){clearSavedProductPending();priorAccount.current=null;setSharedUrl('');setSharedError(false);setSavedOpen(false);setMoreOpen(false);}},[garageAccess?.accountId,identityPhase]);
  const resolving=identityPhase==='loading'||identityPhase==='verifying';
- useEffect(()=>registerPwa(setWaiting),[]);
+ // The waiting worker is shared across tabs, but each page owns its own drafts.
+ const applyAllowed=useRef<()=>boolean>(()=>false);
+ applyAllowed.current=()=>{
+  if(!navigator.onLine||resolving||selectWorkspace||(!garageAccess&&!!priorAccount.current&&identityPhase!=='guest')){
+   setUpdateNotice('กรุณาเชื่อมต่อและรอให้ตรวจสอบบัญชีเสร็จก่อนอัปเดต');return false;
+  }
+  if(sharedUrl||sharedError){setUpdateNotice('กรุณาจัดการรายการที่แชร์ก่อนอัปเดต');return false;}
+  if(!canLeave()){setUpdateNotice('กรุณาบันทึกหรือยกเลิกรายการเดิมก่อนอัปเดต');return false;}
+  setUpdateNotice('');return true;
+ };
+ useEffect(()=>registerPwa(worker=>{setWaiting(worker);},()=>{
+  const requested=updateRequested.current;updateRequested.current=false;setWaiting(null);setUpdateActive(true);
+  if(requested&&applyAllowed.current())window.location.reload();
+ }),[]);
+ function applyUpdate(){
+  if(!applyAllowed.current())return;
+  if(updateActive){window.location.reload();return;}
+  if(waiting){updateRequested.current=true;waiting.postMessage({type:'ACTIVATE_UPDATE'});}
+ }
+ const updateBanner=(admin=false)=>(waiting||updateActive)?<section aria-label="เวอร์ชันแอป" className={admin?'rounded-xl border border-border bg-accent p-3 text-sm':'rounded-2xl border border-border bg-accent p-4'}><p className="font-semibold">มีเวอร์ชันใหม่พร้อมใช้งาน</p>{updateActive&&<p className="mt-1 text-sm">พร้อมเปิดเวอร์ชันใหม่ในหน้านี้เมื่อคุณสะดวก</p>}{updateNotice&&<p role="status" className="mt-1 text-sm">{updateNotice}</p>}<Button className="mt-3" onClick={applyUpdate}>อัปเดตแอป</Button></section>:null;
  useEffect(()=>{
   let current=true;const ctrl=new AbortController();
   const check=async()=>{if(!navigator.onLine){setStatus('offline');return;}setStatus('checking');const timer=setTimeout(()=>ctrl.abort(),15000);
@@ -67,7 +88,7 @@ function App(){
  <Button className="border border-border bg-surface px-3 text-xs text-action-ink hover:bg-accent" onClick={()=>{if(canLeave()){if(garageAccess)choosePersonal(garageAccess);window.location.assign('/');}}}><ArrowLeft size={16}/>กลับ User App</Button></div></header>
  <main className="mx-auto max-w-7xl space-y-3 px-4 py-4 lg:px-7 lg:py-6">
  {navNotice&&<p role="alert" className="sticky top-2 z-20 rounded-xl border border-border bg-surface p-3 text-sm">{navNotice}</p>}
- {waiting&&<section className="flex items-center justify-between gap-3 rounded-xl border border-border bg-accent p-3 text-sm"><span>มีเวอร์ชันใหม่พร้อมใช้งาน</span><Button onClick={()=>{if(canLeave())waiting.postMessage({type:'ACTIVATE_UPDATE'});}}>อัปเดตแอป</Button></section>}
+ {updateBanner(true)}
  <IdentityPanel adminMode profileOpen onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
  {garageAccess&&<AdminWorkspace key={garageAccess.accountId} access={garageAccess}/>}
  </main></div></NavigationContext.Provider>;
@@ -75,7 +96,7 @@ function App(){
   <header className="flex items-center justify-between border-b border-border bg-surface px-5 py-4"><div className="flex items-center gap-3"><div className="grid size-10 place-items-center rounded-xl bg-primary text-primary-foreground"><CarFront size={23}/></div><div><p className="text-lg font-bold tracking-tight">SmartCarConnect</p><p className="text-xs text-muted-foreground">พื้นที่ทดสอบส่วนตัว · DEV</p></div></div><div className="flex shrink-0 items-center gap-2"><span className="rounded-full bg-accent px-2 py-1 text-xs font-semibold text-action-ink">DEV</span><button type="button" aria-label="เพิ่มเติม" disabled={resolving||!!garageAccess&&(!activeEntry||activeEntry.state==='checking')} aria-pressed={moreOpen||profileOpen} onClick={()=>{if(!garageAccess||selectWorkspace){navigate(!profileOpen);return;}if(moreOpen){navigate(false,true);return;}if(canLeave()){clearWorkLocation();setHomeRevision(n=>n+1);setProfileOpen(false);setSavedOpen(false);setMoreOpen(true);window.scrollTo(0,0);}}} className="grid size-11 place-items-center rounded-full bg-accent text-action-ink ring-1 ring-border focus-visible:outline-2 focus-visible:outline-offset-2"><Ellipsis size={24}/></button></div></header>
   <main className="space-y-4 px-4 pt-5">
    {navNotice&&<p role="alert" className="sticky top-2 z-20 rounded-xl border border-border bg-surface p-3 text-sm text-action-ink">{navNotice}</p>}
-   {waiting&&<section className="rounded-2xl border border-border bg-accent p-4"><p className="font-semibold">มีเวอร์ชันใหม่พร้อมใช้งาน</p><Button className="mt-3" onClick={()=>{if(canLeave())waiting.postMessage({type:'ACTIVATE_UPDATE'});}}>อัปเดตแอป</Button></section>}
+   {updateBanner()}
    {profileOpen?<div className="flex items-center gap-3"><button type="button" aria-label="กลับหน้าหลัก" className="grid size-11 place-items-center rounded-full bg-accent text-action-ink" onClick={()=>navigate(false)}><ArrowLeft size={22}/></button><h1 className="text-xl font-bold">โปรไฟล์ของฉัน</h1></div>:null}
    <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
    <InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen))}/>

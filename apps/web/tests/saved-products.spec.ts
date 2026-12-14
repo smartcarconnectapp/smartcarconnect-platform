@@ -15,17 +15,22 @@ test('save first via share worker, recover request, name and organize compact ro
  await page.route('**/api/saved-products',async r=>{const p=r.request().postDataJSON();
  if(p.action==='save'){if(first){first=false;rid=p.requestId;rows.push({id:rid,url:p.url,title:null,category:null,scope:p.scope,revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:2,lastPurchase:null});return r.fulfill({status:503,json:{error:'saved_products_unavailable'}});}expect(p.requestId).toBe(rid);}
  if(p.action==='edit'){const i=rows.find(x=>x.id===p.id);expect(i.revision).toBe(p.expectedRevision);Object.assign(i,{title:p.title,category:p.category,scope:p.scope,revision:i.revision+1});}
- await r.fulfill({json:{status:'ready',items:rows}});});
+ if(p.action==='confirmPurchase'){const i=rows.find(x=>x.id===p.id);expect(p.privatePurchasePriceThb).toBe('250.50');i.privatePurchaseHistory=[{id:p.requestId,amountThb:'250.50',occurredAt:'2026-12-14T00:00:00Z'}];i.purchaseCount++;}
+ await r.fulfill({json:{status:'ready',items:rows,publicSubmissions:[],autoIntakeEnabled:true,autoIntakeHistoryEnabled:false,autoPublicSubmissions:[]}});});
  await page.goto('/');await expect.poll(()=>page.evaluate(()=>Boolean(navigator.serviceWorker.controller))).toBe(true);
  await page.evaluate(url=>{const f=document.createElement('form');f.method='POST';f.action='/share-product';const input=document.createElement('input');input.name='text';input.value='สินค้าทดสอบ '+url;f.append(input);document.body.append(f);f.submit();},link);
  await expect(page.getByLabel('วางลิงก์สินค้า')).toHaveValue(link);expect(new URL(page.url()).hash).toBe('');
  await page.getByRole('button',{name:'บันทึกสินค้า',exact:true}).click();await page.getByRole('button',{name:'ลองคำขอเดิม'}).click();
  const naming=page.getByRole('form',{name:'ตั้งชื่อหลังบันทึกสินค้า'});await expect(naming).toBeVisible();expect(rows).toHaveLength(1);
+ await expect(page.getByRole('button',{name:'เสนอสินค้าสาธารณะให้ระบบจัดทำลิงก์'})).toHaveCount(0);
+ await expect(page.getByRole('form',{name:'ยืนยันการส่งรายการสาธารณะ'})).toHaveCount(0);
  await naming.getByLabel('ชื่อสินค้า').fill('ไฟฉายทดสอบ');await naming.getByRole('button',{name:'บันทึกชื่อ'}).click();
  const reorder=page.getByRole('link',{name:'ซื้อซ้ำ ไฟฉายทดสอบ'});await expect(reorder).toHaveAttribute('href',link);
  await expect(page.getByText(link,{exact:true})).toHaveCount(0);await expect(page.getByText(/ยืนยันซื้อ 2 ครั้ง/)).toHaveCount(0);await expect(page.getByRole('group',{name:'เลือกประเภทก่อนบันทึก'})).toHaveCount(0);
  await page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'}).click();await expect(page.getByLabel('หมวดหมู่ (ไม่บังคับ)',{exact:true})).toHaveCount(0);await page.getByLabel('เลือกหมวดหมู่ที่แนะนำ').selectOption('other');await page.getByLabel('หมวดหมู่ (ไม่บังคับ)').fill('งานอดิเรก');await page.getByRole('button',{name:'บันทึกการแก้ไข'}).click();
  await expect(page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'})).toBeEnabled();expect(rows[0].id).toBe(rid);expect(rows[0].purchaseCount).toBe(2);expect(rows[0].url).toBe(link);
+ await page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'}).click();await page.getByText('ตัวเลือกเพิ่มเติม',{exact:true}).click();await page.getByLabel('ราคาที่ซื้อจริง (บาท ไม่บังคับ)').fill('250.50');page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'ซื้อแล้ว',exact:true}).click();await expect(page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'})).toBeEnabled();
+ await page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'}).click();await page.getByText('ตัวเลือกเพิ่มเติม',{exact:true}).click();await expect(page.getByLabel('ประวัติราคาที่ซื้อส่วนตัว')).toContainText('250.50');await page.getByRole('button',{name:'ยกเลิก',exact:true}).click();
  rows.push({...rows[0],id:'other',title:'น้ำมันเครื่อง',category:'รถยนต์',scope:'VEHICLE',url:'https://shopee.co.th/product/123/789'});
  await page.getByRole('button',{name:'จัดการข้อมูล'}).click();await page.getByRole('button',{name:'โหลดใหม่'}).click();
  await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toBeVisible();

@@ -1,3 +1,4 @@
+import {SupportCases} from './support-cases';
 import React,{useEffect,useState,useRef,useCallback} from 'react';
 import {createRoot} from 'react-dom/client';
 import {CarFront,ShieldCheck,WifiOff,RefreshCw,Home,ArrowLeft,Bookmark,Ellipsis} from 'lucide-react';
@@ -79,7 +80,7 @@ function App(){
    {profileOpen?<div className="flex items-center gap-3"><button type="button" aria-label="กลับหน้าหลัก" className="grid size-11 place-items-center rounded-full bg-accent text-action-ink" onClick={()=>navigate(false)}><ArrowLeft size={22}/></button><h1 className="text-xl font-bold">โปรไฟล์ของฉัน</h1></div>:null}
    <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
    <InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen))}/>
-   {profileOpen&&garageAccess&&!selectWorkspace&&<AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/>}
+   {profileOpen&&garageAccess&&!selectWorkspace&&<><AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/><SupportCases key={garageAccess.accountId} access={garageAccess}/></>}
    {selectWorkspace&&<section aria-label="เลือกพื้นที่ใช้งาน" className="space-y-4 rounded-2xl border border-border bg-surface p-5">
     {!activeEntry||activeEntry.state==='checking'?<p role="status">กำลังตรวจสอบพื้นที่ใช้งาน…</p>:activeEntry.state==='choice'?<>
      <h2 className="text-xl font-bold">เลือกพื้นที่ใช้งาน</h2><p className="text-sm text-muted-foreground">บัญชีนี้มีมากกว่าหนึ่งบทบาท กรุณาเลือกพื้นที่ที่ต้องการเข้าใช้</p>

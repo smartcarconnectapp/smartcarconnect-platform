@@ -1,0 +1,41 @@
+import {useEffect,useState} from 'react';
+import type {GarageAccess} from './identity';
+import {Button} from './components/ui/button';
+const labels={PENDING:'รับคำขอแล้ว',PROCESSING:'กำลังดำเนินการ',COMPLETED:'ระบบบันทึกว่าเสร็จสิ้น',FAILED:'ดำเนินการไม่สำเร็จ',CANCELLED:'ยกเลิกแล้ว'} as const;
+type State=keyof typeof labels;
+type Item={id:string;state:State;requestedAt:string;completedAt:string|null};
+type Snapshot={status:'ready';exports:Item[];deletions:Item[];moreExports:boolean;moreDeletions:boolean};
+const date=(v:unknown):v is string=>typeof v==='string'&&Number.isFinite(Date.parse(v));
+const validItems=(v:unknown):v is Item[]=>Array.isArray(v)&&v.length<=20&&v.every(r=>r&&typeof r.id==='string'&&/^[0-9a-f-]{36}$/i.test(r.id)&&Object.hasOwn(labels,r.state)&&date(r.requestedAt)&&(r.completedAt===null||date(r.completedAt)));
+function valid(v:unknown):v is Snapshot{
+ if(!v||typeof v!=='object')return false;
+ const r=v as Record<string,unknown>;
+ return r.status==='ready'&&validItems(r.exports)&&validItems(r.deletions)&&typeof r.moreExports==='boolean'&&typeof r.moreDeletions==='boolean';
+}
+function format(v:string){return new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Bangkok'}).format(new Date(v));}
+export function AccountRequestStatus({access,refreshRevision=0}:{access:GarageAccess;refreshRevision?:number}){
+ const [attempt,setAttempt]=useState(0);
+ const [view,setView]=useState<{account:string;token:string;revision:number;attempt:number;phase:'ready'|'denied'|'error';data?:Snapshot}|null>(null);
+ const current=view?.account===access.accountId&&view.token===access.token&&view.revision===refreshRevision&&view.attempt===attempt?view:null;
+ useEffect(()=>{
+  const controller=new AbortController();
+  const identity={account:access.accountId,token:access.token,revision:refreshRevision,attempt};
+  const publish=(phase:'ready'|'denied'|'error',data?:Snapshot)=>{if(!controller.signal.aborted)setView({...identity,phase,data});};
+  void(async()=>{try{
+   const r=await fetch('/api/identity/requests/status',{headers:{Authorization:'Bearer '+access.token},cache:'no-store',signal:controller.signal});
+   if(r.status===401||r.status===403){publish('denied');return;}
+   if(!r.ok)throw Error();
+   const d:unknown=await r.json();if(!valid(d))throw Error();publish('ready',d);
+  }catch{publish('error');}})();
+  return()=>controller.abort();
+ },[access.accountId,access.token,refreshRevision,attempt]);
+ function group(title:string,rows:Item[],more:boolean){return <section className="space-y-2"><h4 className="font-medium">{title}</h4>
+ {rows.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีคำขอประเภทนี้</p>:<ul className="space-y-2">{rows.map(r=><li key={r.id} className="rounded-xl border border-border p-3"><p className="font-medium">{labels[r.state]}</p><p className="text-sm">ส่งคำขอ {format(r.requestedAt)}</p>{r.completedAt&&<p className="text-sm">เวลาที่ระบบบันทึกว่าดำเนินการเสร็จ {format(r.completedAt)}</p>}<p className="text-xs text-muted-foreground break-all">เลขอ้างอิง {r.id}</p></li>)}</ul>}
+ {more&&<p className="text-xs text-muted-foreground">แสดง 20 รายการล่าสุด ยังมีคำขอก่อนหน้านี้</p>}</section>;}
+ return <section aria-label="สถานะคำขอข้อมูลบัญชี" className="rounded-xl border border-border p-3 space-y-3">
+ <h3 className="font-semibold">สถานะคำขอข้อมูลบัญชี</h3>
+ <p className="text-sm">การรับคำขอไม่ใช่การลบข้อมูลหรือส่งมอบไฟล์ทันที หน้านี้แสดงเฉพาะสถานะที่บันทึกไว้ ไม่ใช่หลักฐานการส่งมอบข้อมูล</p>
+ {!current?<p role="status">กำลังตรวจสอบ…</p>:current.phase==='denied'?<p role="alert">ไม่สามารถเข้าถึงคำขอของบัญชีนี้ได้</p>:current.phase==='error'?<p role="alert">ยังไม่สามารถตรวจสอบสถานะได้</p>:current.data&&<>{group('คำขอรับข้อมูล',current.data.exports,current.data.moreExports)}{group('คำขอลบบัญชี',current.data.deletions,current.data.moreDeletions)}</>}
+ <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={!current} onClick={()=>setAttempt(x=>x+1)}>ตรวจสอบสถานะล่าสุด</Button>
+ </section>;
+}

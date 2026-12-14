@@ -13,7 +13,8 @@ type Opportunity={taskKey:string;sellerId:string;itemId:string;variantId:string;
 type ReviewEvidence={offerId:string;evidenceId:string;reference:string};
 type PublicTask={accountId:string;offerId:string;title:string;sellerName:string;sellerId:string;itemId:string;variantId:string;listingUrl:string;status:'MISSING'|'UNDER_REVIEW'|'BLOCKED';queuedAt:string};
 const emptyPublic={accountId:'',sellerId:'',itemId:'',variantId:'',publicTitle:'',sellerName:'',providerUrl:'',confirmed:false};
-type Data={publicTasks?:PublicTask[];publicMissingCount?:number;publicQueueAvailable?:boolean;comparisonVariants?:{id:string;title:string}[];comparisonGroups?:Group[];comparisonMembers?:Member[];demandOpportunities?:Opportunity[];comparisonEvidence?:ReviewEvidence[];queueEnabled?:boolean;missingCount?:number;tasks?:Task[];status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
+type SubmittedTask={sellerId:string;itemId:string;listingUrl:string;status:'MISSING'|'UNDER_REVIEW'};
+type Data={submittedTasks?:SubmittedTask[];submittedMissingCount?:number;publicTasks?:PublicTask[];publicMissingCount?:number;publicQueueAvailable?:boolean;comparisonVariants?:{id:string;title:string}[];comparisonGroups?:Group[];comparisonMembers?:Member[];demandOpportunities?:Opportunity[];comparisonEvidence?:ReviewEvidence[];queueEnabled?:boolean;missingCount?:number;tasks?:Task[];status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
 type Payload=Record<string,unknown>;
 // Local revenue collection is retained as dormant source; Shopee is the reporting authority for this release.
 const LOCAL_REVENUE_ENABLED:boolean=false;
@@ -76,6 +77,14 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  <section aria-label="งาน Affiliate เร่งด่วน" className="space-y-3 rounded-xl border border-border bg-accent p-3">
  <h3 className="text-lg font-bold">รอสร้าง Affiliate Link</h3>
  <p aria-live="polite" className="font-semibold">{data.publicQueueAvailable===true&&Number.isSafeInteger(data.publicMissingCount)?'รายการสาธารณะรอจัดทำ '+data.publicMissingCount+' รายการ':data.publicQueueAvailable===false?'ยังไม่มีบัญชีฉบับร่างสำหรับจัดการ':'ยังไม่พร้อมแสดงคิวสาธารณะ'}</p>
+ <p aria-live="polite" className="font-semibold">รายการที่ส่งโดยสมัครใจรอจัดทำ: {Number.isSafeInteger(data.submittedMissingCount)?data.submittedMissingCount:'ยังไม่พร้อม'}</p>
+ <p className="text-xs">รับเฉพาะรายการสาธารณะที่ผู้ส่งยินยอม ไม่แสดงผู้ส่งหรือข้อมูลส่วนตัว ต้องตรวจสอบตัวเลือกและสิทธิ์ร้านค้าก่อนจัดทำลิงก์</p>
+ {(data.submittedTasks??[]).map(t=><article key={'submitted:'+t.sellerId+':'+t.itemId} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
+ <p className="font-semibold">ร้าน {t.sellerId} · สินค้า {t.itemId}</p><p>{t.status==='MISSING'?'รอจัดทำ Affiliate Link':'มีฉบับร่างรอตรวจสอบ (ไม่ยืนยันตัวเลือกของผู้ส่ง)'}</p>
+ <a href={t.listingUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิดรายการสาธารณะ</a>
+ {t.status==='MISSING'&&<Button type="button" className="admin-secondary" disabled={blocked||!!publicForm||data.publicQueueAvailable!==true} onClick={()=>setPublicForm({...emptyPublic,accountId:data.accounts.find(x=>x.status==='DRAFT'&&x.channelAuthorizationStatus==='UNVERIFIED')?.id??'',sellerId:t.sellerId,itemId:t.itemId})}>ตรวจสอบและจัดทำลิงก์</Button>}
+ {t.status==='MISSING'&&data.publicQueueAvailable!==true&&<p className="text-xs">ตั้งค่าบัญชีฉบับร่างก่อนจัดทำลิงก์</p>}
+ </article>)}
  <p className="text-xs">งานจากหน้าร้านสาธารณะที่เจ้าของตรวจสอบเอง ไม่ใช่รายการส่วนตัวของสมาชิก</p>
  {data.publicQueueAvailable===true&&<Button type="button" disabled={blocked||!!publicForm} onClick={()=>setPublicForm({...emptyPublic,accountId:data.accounts.find(x=>x.status==='DRAFT'&&x.channelAuthorizationStatus==='UNVERIFIED')?.id??''})}>เพิ่มรายการสาธารณะ</Button>}
  {(data.publicTasks??[]).map(t=><article key={t.accountId+':'+t.offerId} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">

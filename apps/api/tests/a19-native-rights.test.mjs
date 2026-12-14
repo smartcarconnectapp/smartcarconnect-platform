@@ -23,9 +23,11 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   await client.query(await read('prisma/tests/identity-provider-fixture.sql'));
   await client.query(await read('scripts/a01-auth-provider-boundary.sql'));
   const dirs=(await readdir(new URL('prisma/migrations/',root),{withFileTypes:true})).filter(e=>e.isDirectory()).map(e=>e.name).sort();
-  assert.equal(dirs.length,30);
-  assert.equal(dirs.at(-1),'20261214_m30_pa02_public_queue');
-  for(const dir of dirs)await client.query(await read('prisma/migrations/'+dir+'/migration.sql'));
+  const m33='20261214_m33_a19_account_rights';
+  assert.equal(dirs.length,31);
+  assert.equal(dirs.at(-1),m33);
+  assert.equal(dirs.at(-2),'20261214_m30_pa02_public_queue');
+  for(const dir of dirs.slice(0,-1))await client.query(await read('prisma/migrations/'+dir+'/migration.sql'));
   // Same restricted catalog ownership as the existing isolated PA02 rehearsal.
   await client.query(`ALTER SCHEMA scc OWNER TO scc_migration_login;
   DO $parity$ DECLARE q record; BEGIN
@@ -36,13 +38,30 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
    IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='scc_migration_login' AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)) THEN RAISE EXCEPTION 'unexpected migration role privilege'; END IF;
   END $parity$;`);
   await client.query('SET ROLE scc_migration_login');
-  await client.query(await read('prisma/a19-candidate/account-request-status.sql'));
-  await client.query(await read('prisma/a19-candidate/account-rights-preparation.sql'));
+  const registered=await read('prisma/migrations/'+m33+'/migration.sql');
+  const stagedStatus=await read('prisma/a19-candidate/account-request-status.sql');
+  const stagedPrepare=await read('prisma/a19-candidate/account-rights-preparation.sql');
+  const marker='-- Additional internal export scope, never bypasses A15 owner/period admission.';
+  const stagedBody=s=>s.slice(s.indexOf('BEGIN;\n')+7);
+  const expectedBody=stagedBody(stagedStatus).slice(0,-8)+stagedBody(stagedPrepare.split(marker)[0])+'COMMIT;\n';
+  assert.equal(stagedBody(registered),expectedBody,'registered SQL equals previously qualified active function bodies');
+  await client.query(registered);
   await client.query('RESET ROLE');
-  const native=await client.query("SELECT count(*)::int AS n FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.proname IN ('a19_account_request_status','a19_account_request_cancel','a19_account_rights_prepare','a19_account_vehicle_rights_prepare') AND p.prosecdef AND p.proowner='scc_migration_login'::regrole AND NOT has_function_privilege('anon',p.oid,'EXECUTE') AND NOT has_function_privilege('authenticated',p.oid,'EXECUTE') AND NOT has_function_privilege('service_role',p.oid,'EXECUTE') AND has_function_privilege('scc_app_login',p.oid,'EXECUTE')");
-  assert.equal(native.rows[0].n,4);
+  const native=await client.query("SELECT count(*)::int AS n FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.proname IN ('a19_account_request_status','a19_account_request_cancel','a19_account_rights_prepare') AND p.prosecdef AND p.proowner='scc_migration_login'::regrole AND NOT has_function_privilege('anon',p.oid,'EXECUTE') AND NOT has_function_privilege('authenticated',p.oid,'EXECUTE') AND NOT has_function_privilege('service_role',p.oid,'EXECUTE') AND has_function_privilege('scc_app_login',p.oid,'EXECUTE')");
+  assert.equal(native.rows[0].n,3);
+  const dormantAbsent=async()=>assert.equal((await client.query("SELECT to_regprocedure('scc.a19_account_vehicle_rights_prepare(uuid,uuid,uuid,uuid)') IS NULL AS absent")).rows[0].absent,true);
+  await dormantAbsent();
   await client.query(await read('prisma/a19-candidate/account-request-status.test.sql'));
+  // Keep the earlier dormant export fixture intact, but never register this
+  // extra function in the migration or expose it in the active HTTP test.
+  await client.query('SET ROLE scc_migration_login');
+  await client.query('BEGIN;\n'+marker+stagedPrepare.split(marker)[1]);
+  await client.query('RESET ROLE');
   await client.query(await read('prisma/a19-candidate/account-rights-preparation.test.sql'));
+  await client.query('SET ROLE scc_migration_login');
+  await client.query('DROP FUNCTION scc.a19_account_vehicle_rights_prepare(uuid,uuid,uuid,uuid)');
+  await client.query('RESET ROLE');
+  await dormantAbsent();
   // Real pg driver through the actual A19 adapters and handlers with verified-identity fixtures.
   // This is not a claim of shared server route mount or live OAuth.
   const a='00000000-0000-4000-8000-000000000195',b='00000000-0000-4000-8000-000000000196';
@@ -65,7 +84,7 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   const summary=await request('export',e);assert.equal(summary.code,200);assert.equal(summary.body.completeness,'PARTIAL');assert.equal(summary.body.released,false);assert.equal('data' in summary.body,false);
   assert.equal((await request('export',other)).code,403);assert.equal((await request('export',e,'Bearer b')).code,403);
   const deletion=await request('delete',d);assert.equal(deletion.code,200);assert.equal(deletion.body.executionAllowed,false);assert.equal(deletion.body.completed,false);
-  assert.equal((await vehicle(a,sa,e,null)).status,'prepared');
+  assert.equal((await vehicle(a,sa,e,null)).status,'unavailable');
   const withdraw=async(requestId)=>handleAccountRequestCancel('POST','Bearer a',{verify,cancel,readBody:async()=>({kind:'delete',requestId})});
   assert.equal((await withdraw(d)).code,200);assert.equal((await withdraw(d)).code,200);assert.equal((await request('delete',d)).code,409);
   assert.equal((await status(b,sb)).exports[0].id,other);assert.equal((await status(a,sa)).exports[0].state,'PENDING');
@@ -97,7 +116,7 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   await client.query('ROLLBACK');
   const empty=await client.query('SELECT (SELECT count(*) FROM auth.users)::int AS users,(SELECT count(*) FROM scc."ExportRequest")::int AS exports,(SELECT count(*) FROM scc."DeletionRequest")::int AS deletions');
   assert.deepEqual(empty.rows[0],{users:0,exports:0,deletions:0});
-  console.log('A19 actual restricted PostgreSQL + shared createApi HTTP boundary: PASS; fixture rows rolled back');
+  console.log('A19 registered M33 + restricted PostgreSQL + shared createApi HTTP boundary: PASS; dormant function absent; fixture rows rolled back');
  }finally{
   // The existing CI service is discarded by GitHub after the job. No persistent resource.
   try{await client.query('ROLLBACK');await client.query('RESET ROLE');}finally{await client.end();}

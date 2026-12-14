@@ -369,7 +369,12 @@ test('A16 owner reviews proposed service history and explicitly chooses existing
  await page.goto('/');
  await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'รับข้อมูลรถจากสถานบริการ',exact:true})).toHaveCount(0);
- await page.getByRole('button',{name:'เพิ่มเติม',exact:true}).click();
+ const moreTab=page.locator('footer').getByRole('button',{name:'เพิ่มเติม',exact:true});
+ await expect(moreTab).toBeVisible();
+ await expect(page.getByRole('region',{name:'โรงรถส่วนตัว'}).getByRole('button',{name:'เพิ่มเติม',exact:true})).toHaveCount(0);
+ await moreTab.click();
+ await expect(moreTab).toHaveAttribute('aria-current','page');
+ await expect(page.getByRole('button',{name:'หน้าหลัก',exact:true})).not.toHaveAttribute('aria-current','page');
  await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toHaveCount(0);
  await expect(page.getByRole('region',{name:'โรงรถครอบครัว',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'รับข้อมูลรถจากสถานบริการ',exact:true}).click();
@@ -390,6 +395,7 @@ test('A16 owner reviews proposed service history and explicitly chooses existing
  await expect(box).toHaveCount(0);
  await page.getByRole('button',{name:'กลับรายการรถ',exact:true}).click();
  await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'หน้าหลัก',exact:true})).toHaveAttribute('aria-current','page');
  for(const name of ['ประวัติการครอบครอง','ส่งต่อรถ / รับรถ','รถบริษัทและพนักงานขับรถ','สถานบริการและผู้ดูแลรถ','รับข้อมูลรถจากสถานบริการ'])await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0);
  await page.setViewportSize({width:360,height:780});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

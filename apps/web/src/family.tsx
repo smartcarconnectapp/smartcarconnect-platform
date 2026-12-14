@@ -24,7 +24,7 @@ type Share={inviteId:string;vehicleId:string;periodId?:string;title:string;role:
 type Snapshot={status:'ready';incoming:Share[];shared:Share[];outgoing:Share[]};
 const roleLabel=(role:Role)=>role==='EDITOR'?'ช่วยบันทึกข้อมูล':'ดูข้อมูลเท่านั้น';
 const input='w-full rounded-xl border border-border bg-surface p-3';
-export function FamilyPanel({access,owned,renderPersonal,renderOwnedCard,onAddVehicle,renderMore}:{access:GarageAccess;owned:{id:string;title:string}[];renderPersonal:(familyIds:Set<string>,hasReceived:boolean,detailOpen:boolean)=>ReactNode;renderOwnedCard:(id:string)=>ReactNode;onAddVehicle:()=>void;renderMore?:()=>ReactNode}){
+export function FamilyPanel({access,owned,renderPersonal,renderOwnedCard,onAddVehicle}:{access:GarageAccess;owned:{id:string;title:string}[];renderPersonal:(familyIds:Set<string>,hasReceived:boolean,detailOpen:boolean)=>ReactNode;renderOwnedCard:(id:string)=>ReactNode;onAddVehicle:()=>void}){
  const {canLeave}=useContext(NavigationContext);
  const [manage,setManage]=useState(false),[copied,setCopied]=useState(false),[data,setData]=useState<Snapshot|null>(null),[vehicle,setVehicle]=useState(''),[recipient,setRecipient]=useState(''),[role,setRole]=useState<Role>('VIEWER'),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[chosen,setChosen]=useState(''),[work,setWork]=useState<'odometer'|'energy'|'expense'|'service'|'care'|null>(null),[revision,setRevision]=useState(0);
  const seq=useRef(0),lock=useRef(false),abort=useRef<AbortController|null>(null),pending=useRef<Record<string,unknown>|null>(null);
@@ -91,6 +91,5 @@ export function FamilyPanel({access,owned,renderPersonal,renderOwnedCard,onAddVe
  </>}
  {selected&&<Button disabled={busy} className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>void call({action:'list'})}>อัปเดตสิทธิ์</Button>}
  </section>
- {!selected&&!manage&&renderMore?.()}
  </>;
 }

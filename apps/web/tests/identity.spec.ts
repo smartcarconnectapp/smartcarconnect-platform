@@ -99,6 +99,7 @@ test('verified session keeps account controls out of home and accessible in prof
  const verified=page.waitForResponse(r=>r.url().endsWith('/api/identity/session')&&r.status()===200);
  await page.goto('/');await verified;
  await expect(page.getByRole('heading',{name:'ยังไม่มีรถในโรงรถ'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'เพิ่มรถ',exact:true})).toHaveCount(1);await expect(page.getByText(/ไม่ต้องกรอกทะเบียนหรือเลขตัวถัง/)).toBeVisible();await expect(page.getByRole('region',{name:'เริ่มใช้งานรถคันแรก'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'ออกจากระบบทุกอุปกรณ์'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'เข้าสู่ระบบด้วย Google'})).toHaveCount(0);
  await page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true}).click();await page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true}).click();
@@ -120,8 +121,10 @@ test('verified session keeps account controls out of home and accessible in prof
  await page.getByLabel('ยี่ห้อ',{exact:true}).fill('Toyota');await page.getByLabel('รุ่น',{exact:true}).fill('Fortuner');await page.getByLabel('ปี ค.ศ.').fill('2008');
  await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
  await expect(page.getByRole('heading',{name:'Toyota Fortuner'})).toBeVisible();
+ const firstUse=page.getByRole('region',{name:'เริ่มใช้งานรถคันแรก'});await expect(firstUse).toBeVisible();await expect(firstUse.getByRole('button',{name:'ไว้ภายหลัง'})).toBeVisible();
+ await firstUse.getByRole('button',{name:'เริ่มบันทึกเลขไมล์'}).click();const firstOdo=page.getByRole('region',{name:'บันทึกการใช้งานรถ'});await expect(firstOdo.getByRole('button',{name:'บันทึกเลขไมล์'})).toBeVisible();await firstOdo.getByRole('button',{name:'บันทึกเลขไมล์'}).click();await expect(firstOdo.getByLabel('เลขไมล์ (กม.)')).toHaveValue('');await firstOdo.getByRole('button',{name:'ยกเลิก'}).click();await page.getByRole('button',{name:'หน้าหลัก',exact:true}).click();await expect(page.getByRole('button',{name:'เลือกรถ Toyota Fortuner'})).toBeVisible();await expect(firstUse).toHaveCount(0);
  await page.getByRole('button',{name:'เพิ่มรถ'}).click();await page.getByLabel('ชื่อรถ').fill('รถคันที่สอง');await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
- await expect(page.getByRole('heading',{name:'รถคันที่สอง'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'รถคันที่สอง'})).toBeVisible();await expect(firstUse).toHaveCount(0);
  const first=page.getByRole('button',{name:'เลือกรถ Toyota Fortuner',exact:true});
  const second=page.getByRole('button',{name:'เลือกรถ รถคันที่สอง',exact:true});
  const menu=page.getByRole('navigation',{name:'เมนูงานรถ'});

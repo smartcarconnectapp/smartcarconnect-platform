@@ -10,13 +10,15 @@ test('owner affiliate management links to provider reports, prevents redundant d
  await page.route('**/api/catalog/offers',r=>r.fulfill({json:{status:'ready',items:[{id:'product-1',title:'Fixture lamp',status:'ACTIVE',revision:1,url:'https://shopee.co.th/product/123/456',variant:'Blue',offers:[{id:'offer-1',seller:'Fixture shop',sellerStatus:'ACTIVE',variantKey:'Blue',availability:'AVAILABLE',observedAt:'2026-12-13T12:00:00Z'}]}]}}));
  const offers=[{id:'offer-1',title:'Fixture lamp',seller:'Fixture shop',variant:'Blue',url:'https://shopee.co.th/product/123/456',availability:'AVAILABLE'},{id:'offer-2',title:'Fixture filter',seller:'Other shop',variant:'Small',url:'https://shopee.co.th/product/222/333',availability:'AVAILABLE'}];
  const links=[{id:'link-1',accountId:'account-1',offerId:'offer-1',shortUrl:'https://s.shopee.co.th/fixtureOnly',status:'DRAFT',title:offers[0].title,seller:offers[0].seller,variant:offers[0].variant,originalUrl:offers[0].url}];
- const actions:string[]=[];const groups:any[]=[],members:any[]=[];
+ const actions:string[]=[];const groups:any[]=[],members:any[]=[],centralCategories:any[]=[];
  await page.route('**/api/admin/affiliate',r=>{const p=r.request().postDataJSON();actions.push(p.action);
  if(p.action==='pushStatus')return r.fulfill({json:{status:'ready',available:false,registered:false,publicKey:null}});
+ if(p.action==='centralCategoryCreate')centralCategories.push({id:p.requestId,name:p.name,parentId:p.parentId});
+ if(p.action==='centralGroupCategory'){const g=groups.find(g=>g.id===p.groupId);expect(g.centralCategoryId??null).toBe(p.expectedCategoryId);g.centralCategoryId=p.categoryId;}
  if(p.action==='comparisonGroupCreate')groups.push({id:p.requestId,name:p.name,basis:p.basis,variantId:p.variantId,active:true});
  if(p.action==='comparisonMemberDraft')members.push({id:p.requestId,groupId:p.groupId,offerId:p.offerId,evidenceId:p.evidenceId,brand:p.brand,specification:p.specification,active:false,digest:'a'.repeat(64),expiresAt:'2027-01-01T00:00:00Z'});
  if(p.action==='comparisonMemberReview'){const m=members.find(m=>m.id===p.memberId);expect(p.expectedDigest).toBe(m.digest);m.active=true;}
- return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}],offers,links,observations:[],activationEnabled:false,payoutEnabled:false,comparisonGroups:groups,comparisonMembers:members,comparisonVariants:[{id:'variant-1',title:'Synthetic verified vehicle'}],comparisonEvidence:[{offerId:'offer-1',evidenceId:'evidence-1',reference:'https://example.test/public-review'}],queueEnabled:true,demandOpportunities:[{taskKey:'fixture-task',sellerId:'123',itemId:'456',variantId:'789',savedBand:'5–9',reorderBand:null,linkStatus:'MISSING',comparisonStatus:'MISSING'}]}});});
+ return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}],offers,links,observations:[],activationEnabled:false,payoutEnabled:false,centralCategories,comparisonGroups:groups,comparisonMembers:members,comparisonVariants:[{id:'variant-1',title:'Synthetic verified vehicle'}],comparisonEvidence:[{offerId:'offer-1',evidenceId:'evidence-1',reference:'https://example.test/public-review'}],queueEnabled:true,demandOpportunities:[{taskKey:'fixture-task',sellerId:'123',itemId:'456',variantId:'789',savedBand:'5–9',reorderBand:null,linkStatus:'MISSING',comparisonStatus:'MISSING'}]}});});
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
   const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated',session_id:'10000000-0000-4000-8000-000000000001'})).replace(/=/g,'')+'.fixture';
@@ -65,7 +67,9 @@ test('owner affiliate management links to provider reports, prevents redundant d
  page.once('dialog',d=>d.accept());await groupsPanel.getByRole('button',{name:'รับรองสินค้าในกลุ่ม'}).click();
  await expect(groupsPanel.getByText(/รับรองกลุ่มแล้ว/)).toBeVisible();
  expect(groups[0].variantId).toBe('variant-1');
- expect(actions.filter(x=>x!=='list'&&x!=='pushStatus')).toEqual(['comparisonGroupCreate','comparisonMemberDraft','comparisonMemberReview']);
+ await groupsPanel.getByText('หมวดหมู่สินค้ากลาง (แยกจากหมวดส่วนตัว)',{exact:true}).click();await groupsPanel.getByLabel('ชื่อหมวดกลาง').fill('Fixture central');await groupsPanel.getByRole('button',{name:'สร้างหมวดกลาง'}).click();await expect(groupsPanel.getByLabel('หมวดหลัก').getByRole('option',{name:'Fixture central'})).toBeAttached();
+ await groupsPanel.getByLabel('หมวดกลางของกลุ่ม').selectOption({label:'Fixture central'});await expect.poll(()=>groups[0].centralCategoryId).toBe(centralCategories[0].id);
+ expect(actions.filter(x=>x!=='list'&&x!=='pushStatus')).toEqual(['comparisonGroupCreate','comparisonMemberDraft','comparisonMemberReview','centralCategoryCreate','centralGroupCategory']);
 });
 
 

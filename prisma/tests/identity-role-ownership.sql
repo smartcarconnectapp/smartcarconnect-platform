@@ -172,3 +172,5 @@ ALTER TABLE scc."CommerceListingSubmission" OWNER TO scc_migration_login;
 
 ALTER TABLE scc."CommerceOwnerPushSubscription" OWNER TO scc_migration_login;
 ALTER TABLE scc."CommerceOwnerPushNotice" OWNER TO scc_migration_login;
+
+ALTER TABLE scc."CommerceCentralCategory" OWNER TO scc_migration_login;

@@ -3096,6 +3096,9 @@ model CommerceComparisonGroup {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   vehicleVariant VehicleVariant? @relation(fields: [vehicleVariantId], references: [id], onDelete: Restrict)
   members CommerceComparableOffer[]
+  centralCategoryId String? @db.Uuid
+  centralCategory CommerceCentralCategory? @relation(fields: [centralCategoryId], references: [id], onDelete: Restrict)
+  @@index([centralCategoryId])
   @@schema("scc")
 }
 
@@ -3196,5 +3199,18 @@ model CommerceOwnerPushNotice {
   @@unique([subscriptionId, sellerId, itemId])
   @@index([status, nextAttemptAt])
   @@index([expiresAt])
+  @@schema("scc")
+}
+
+model CommerceCentralCategory {
+  id String @id @default(uuid()) @db.Uuid
+  name String
+  normalizedName String
+  parentId String? @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  parent CommerceCentralCategory? @relation("CommerceCategoryHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children CommerceCentralCategory[] @relation("CommerceCategoryHierarchy")
+  groups CommerceComparisonGroup[]
+  @@index([parentId])
   @@schema("scc")
 }

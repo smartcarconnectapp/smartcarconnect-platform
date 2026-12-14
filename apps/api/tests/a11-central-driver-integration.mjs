@@ -236,6 +236,21 @@ try{
  assert.equal((await post(saved,{action:'export'},'vehicle')).items.find(i=>i.id===ids.vehicle).privatePurchaseHistory.length,1);
  assert.ok(!(await post(saved,{action:'list'},'personal')).items.some(i=>i.privatePurchaseHistory?.length));
  assert.ok(!JSON.stringify(await list()).includes('privatePurchaseHistory'));
+ const catRoot={action:'centralCategoryCreate',requestId:randomUUID(),name:'General fixture category',parentId:null};
+ await post(aff,catRoot,'personal',403);
+ let categories=await post(aff,catRoot);assert.equal(categories.centralCategories.find(c=>c.id===catRoot.requestId).parentId,null);
+ await post(aff,catRoot);
+ await post(aff,{...catRoot,requestId:randomUUID()},'owner',409);
+ const catChild={...catRoot,requestId:randomUUID(),name:'Fixture child',parentId:catRoot.requestId};
+ await post(aff,catChild);
+ await post(aff,{...catChild,requestId:randomUUID(),parentId:catChild.requestId},'owner',409);
+ const categoryGroup={action:'comparisonGroupCreate',requestId:randomUUID(),name:'Private-price independent fixture group',basis:'Same verified public specification',variantId:null};
+ await post(aff,categoryGroup);
+ const grouping={action:'centralGroupCategory',requestId:randomUUID(),groupId:categoryGroup.requestId,categoryId:catChild.requestId,expectedCategoryId:null};
+ categories=await post(aff,grouping);assert.equal(categories.comparisonGroups.find(g=>g.id===categoryGroup.requestId).centralCategoryId,catChild.requestId);
+ await post(aff,grouping);
+ await post(aff,{...grouping,requestId:randomUUID()},'owner',409);
+ assert.ok(!(await post(saved,{action:'list'},'vehicle')).centralCategories);
  // First-item explicit public submission, no private matching or handoff. Distinct listing, not member count.
  const endpoint='https://fcm.googleapis.com/fcm/send/fixture-pa02';
  await post(aff,{action:'pushRegister',endpoint},'personal',403);

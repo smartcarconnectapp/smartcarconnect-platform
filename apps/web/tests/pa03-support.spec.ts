@@ -20,7 +20,7 @@ test('PA03 owner partner roster and explicitly submitted support lifecycle',asyn
  await page.route('**/api/admin/partner-overview',r=>r.fulfill({status:denied?403:200,json:denied?{error:'support_denied'}:{status:'ready',asOf:stamp,minimumCohort:5,partners:[{kind:'SERVICE_PROVIDER',name:'Synthetic garage',state:'ACTIVE',verification:'VERIFIED',insuranceKind:null},{kind:'FLEET_ORGANIZATION',name:'Synthetic fleet',state:'DRAFT',verification:null,insuranceKind:null}],truncated:false,membersWithOpenSupport:null}}));
  await page.route('**/api/admin/support-cases',r=>{
   const p=r.request().postDataJSON();
-  if(p.action==='list')return r.fulfill({json:{status:'ready',items:[row],truncated:false}});
+  if(p.action==='list')return r.fulfill({json:{status:'ready',items:[{...row,nextAction:row.state==='OPEN'?'claim':row.state==='IN_PROGRESS'?'resolve':row.state==='RESOLVED'?'close':null}],truncated:false}});
   expect(p.caseId).toBe(row.id);expect(p.expectedState).toBe(row.state);expect(typeof p.requestId).toBe('string');
   row.state=p.action==='claim'?'IN_PROGRESS':p.action==='resolve'?'RESOLVED':'CLOSED';
   return r.fulfill({json:{status:'ready',item:row}});

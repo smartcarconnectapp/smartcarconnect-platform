@@ -14,6 +14,26 @@ BEGIN
  base:=jsonb_build_object('organizationId',o);
  IF scc.a17_fleet(a,sa,base||'{"action":"register","name":"Fleet fixture"}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'company registration'; END IF;
  IF scc.a17_fleet(a,sa,base||'{"action":"register","name":"Fleet fixture"}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'company retry'; END IF;
+ -- Mixed-use grant: use an existing personal vehicle, never create a second vehicle or transfer ownership.
+ DECLARE personal_car uuid:='31000000-0000-4000-8000-000000000371'; foreign_car uuid:='31000000-0000-4000-8000-000000000372'; grant_id uuid:='32000000-0000-4000-8000-000000000371'; pp uuid; fp uuid; before_list jsonb; p jsonb; l jsonb;
+ BEGIN
+  before_list:=scc.personal_garage(a,sa,'create',personal_car,'{"nickname":"Personal shared fixture"}');
+  IF before_list->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'mixed personal create';END IF;
+  SELECT (x->>'periodId')::uuid INTO pp FROM jsonb_array_elements(before_list->'vehicles') x WHERE x->>'id'=personal_car::text;
+  l:=scc.personal_garage(z,sz,'create',foreign_car,'{"nickname":"Foreign private fixture"}');
+  SELECT (x->>'periodId')::uuid INTO fp FROM jsonb_array_elements(l->'vehicles') x WHERE x->>'id'=foreign_car::text;
+  l:=scc.a17_mixed_vehicle_use(a,sa,base||'{"action":"listVehicleUses"}');
+  IF pp IS NULL OR fp IS NULL OR l->>'status' IS DISTINCT FROM 'ready' OR jsonb_array_length(l->'eligibleVehicles')<>1 OR l->'eligibleVehicles'->0->>'id' IS DISTINCT FROM personal_car::text OR l::text LIKE '%Foreign private fixture%' THEN RAISE EXCEPTION 'mixed eligible ownership %',l;END IF;
+  p:=base||jsonb_build_object('action','linkVehicle','vehicleId',personal_car,'periodId',pp,'linkId',grant_id,'confirmed',true);
+  IF scc.a17_mixed_vehicle_use(z,sz,p)->>'status' IS DISTINCT FROM 'denied' OR scc.a17_mixed_vehicle_use(a,sa,p||jsonb_build_object('vehicleId',foreign_car,'periodId',fp))->>'status' IS DISTINCT FROM 'denied' OR scc.a17_mixed_vehicle_use(a,sa,p||'{"confirmed":false}')->>'status' IS DISTINCT FROM 'invalid' THEN RAISE EXCEPTION 'mixed consent and foreign denial';END IF;
+  IF scc.a17_mixed_vehicle_use(a,sa,p)->>'status' IS DISTINCT FROM 'ready' OR scc.a17_mixed_vehicle_use(a,sa,p)->>'status' IS DISTINCT FROM 'ready' OR scc.a17_mixed_vehicle_use(a,sa,p||'{"linkId":"32000000-0000-4000-8000-000000000372"}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'mixed link/retry/duplicate';END IF;
+  l:=scc.a17_mixed_vehicle_use(a,sa,base||'{"action":"listVehicleUses"}');
+  IF jsonb_array_length(l->'eligibleVehicles')<>0 OR jsonb_array_length(l->'linkedVehicles')<>1 OR l->'linkedVehicles'->0->>'periodId' IS DISTINCT FROM pp::text OR l->'linkedVehicles'->0->>'state' IS DISTINCT FROM 'ACTIVE' THEN RAISE EXCEPTION 'mixed link projection %',l;END IF;
+  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(scc.personal_garage(a,sa,'list',NULL,NULL)->'vehicles') x WHERE x->>'id'=personal_car::text AND x->>'periodId'=pp::text) OR scc.a17_fleet(a,sa,base||'{"action":"vehicles"}')->'vehicles'->0->>'fleetUseId' IS DISTINCT FROM grant_id::text THEN RAISE EXCEPTION 'canonical ownership changed or mixed scope projection absent';END IF;
+  l:=base||jsonb_build_object('action','unlinkVehicle','linkId',grant_id);
+  IF scc.a17_mixed_vehicle_use(z,sz,l)->>'status' IS DISTINCT FROM 'denied' OR scc.a17_mixed_vehicle_use(a,sa,l)->>'status' IS DISTINCT FROM 'ready' OR scc.a17_mixed_vehicle_use(a,sa,l)->>'status' IS DISTINCT FROM 'ready' OR scc.a17_mixed_vehicle_use(a,sa,p)->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'mixed revoke/replay';END IF;
+  IF jsonb_array_length(scc.a17_mixed_vehicle_use(a,sa,base||'{"action":"listVehicleUses"}')->'eligibleVehicles')<>1 THEN RAISE EXCEPTION 'mixed reselect after revoke';END IF;
+ END;
  q:=base||jsonb_build_object('action','addVehicle','vehicleId',v,'make','Fixture','model','Car');
  IF scc.a17_fleet(a,sa,q)->>'status' IS DISTINCT FROM 'ready' OR scc.a17_fleet(z,sz,q)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'canonical vehicle admission';END IF;
  r:=scc.a17_fleet(a,sa,base||jsonb_build_object('action','invite','recipientCode',code,'invitationId',i,'role','DRIVER'));
@@ -23,6 +43,40 @@ BEGIN
  q:=base||jsonb_build_object('action','accept','invitationId',i);
  IF scc.a17_fleet(z,sz,q)->>'status' IS DISTINCT FROM 'denied' OR scc.a17_fleet(b,sb,q)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'targeted acceptance';END IF;
  IF jsonb_array_length(scc.a17_fleet(b,sb,base||'{"action":"vehicles"}')->'vehicles')<>0 THEN RAISE EXCEPTION 'unassigned driver';END IF;
+ -- Same canonical vehicle and period, two independent cost contexts.
+ DECLARE pv uuid:='31000000-0000-4000-8000-000000000371'; use_id uuid:='32000000-0000-4000-8000-000000000373'; mixed_assignment uuid:='51000000-0000-4000-8000-000000000371'; pp uuid; now_text text; month_text text; p jsonb; l jsonb; private_exp uuid:='62000000-0000-4000-8000-000000000371'; company_exp uuid:='62000000-0000-4000-8000-000000000372'; driver_exp uuid:='62000000-0000-4000-8000-000000000373'; service_id uuid:='72000000-0000-4000-8000-000000000371';
+ BEGIN
+  SELECT (x->>'periodId')::uuid INTO pp FROM jsonb_array_elements(scc.personal_garage(a,sa,'list',NULL,NULL)->'vehicles') x WHERE x->>'id'=pv::text;
+  p:=base||jsonb_build_object('action','linkVehicle','vehicleId',pv,'periodId',pp,'linkId',use_id,'confirmed',true);
+  IF scc.a17_mixed_vehicle_use(a,sa,p)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'mixed re-enrollment';END IF;
+  p:=base||jsonb_build_object('action','assign','membershipId',mid,'vehicleId',pv,'assignmentId',mixed_assignment);
+  IF scc.a17_fleet(a,sa,p)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'assignment without explicit use context';END IF;
+  p:=p||jsonb_build_object('fleetUseId',use_id);
+  IF scc.a17_fleet(b,sb,p)->>'status' IS DISTINCT FROM 'denied' OR scc.a17_fleet(a,sa,p)->>'status' IS DISTINCT FROM 'ready' OR scc.a17_fleet(a,sa,p)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'mixed assignment auth/replay';END IF;
+  IF scc.a17_fleet(b,sb,base||'{"action":"vehicles"}')->'vehicles'->0->>'fleetUseId' IS DISTINCT FROM use_id::text THEN RAISE EXCEPTION 'mixed driver projection';END IF;
+  now_text:=to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');month_text:=to_char(clock_timestamp() AT TIME ZONE 'Asia/Bangkok','YYYY-MM');
+  p:=jsonb_build_object('action','record','scope','vehicle','period',month_text,'occurredAt',now_text,'requestId',private_exp,'category','MAINTENANCE','amount','100');
+  IF scc.personal_expenses(a,sa,pv,p)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'private expense';END IF;
+  IF scc.personal_expenses(a,sa,pv,p||jsonb_build_object('fleetUseId',use_id))->>'status' IS DISTINCT FROM 'invalid' THEN RAISE EXCEPTION 'cross-context retry';END IF;
+  p:=p||jsonb_build_object('requestId',company_exp,'amount','200','fleetUseId',use_id);
+  IF scc.personal_expenses(z,sz,pv,p)->>'status' IS DISTINCT FROM 'denied' OR scc.personal_expenses(a,sa,pv,p)->>'status' IS DISTINCT FROM 'ready' OR scc.personal_expenses(a,sa,pv,p)->>'replayed' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'company expense auth/replay';END IF;
+  p:=jsonb_build_object('action','fuel','requestId',driver_exp,'occurredAt',now_text,'amount','300','odometerKm','2345','fleetUseId',use_id);
+  IF scc.personal_usage(b,sb,pv,p-'fleetUseId')->>'status' IS DISTINCT FROM 'denied' OR scc.personal_usage(b,sb,pv,p)->>'status' IS DISTINCT FROM 'ready' OR scc.personal_usage(b,sb,pv,p)->>'replayed' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'mixed driver fuel and provenance';END IF;
+  p:=jsonb_build_object('action','record','requestId',service_id,'performedAt',now_text,'workType','Mixed service fixture','payments',jsonb_build_array(jsonb_build_object('id',private_exp,'mode','existing')),'fleetUseId',use_id);
+  IF scc.personal_services(a,sa,pv,p)->>'status' IS DISTINCT FROM 'invalid' THEN RAISE EXCEPTION 'private payment crossed into company service';END IF;
+  p:=p||jsonb_build_object('payments',jsonb_build_array(jsonb_build_object('id',company_exp,'mode','existing')));
+  IF scc.personal_services(a,sa,pv,p)->>'status' IS DISTINCT FROM 'ready' OR scc.personal_services(a,sa,pv,p)->>'replayed' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'company service payment preservation';END IF;
+  p:=jsonb_build_object('action','list','scope','vehicle','period',month_text);
+  l:=scc.personal_expenses(a,sa,pv,p);
+  IF l->>'status' IS DISTINCT FROM 'ready' OR (l->'totals'->0->>'amount')::numeric IS DISTINCT FROM 100::numeric OR jsonb_array_length(l->'entries')<>1 THEN RAISE EXCEPTION 'private cost segregation %',l;END IF;
+  l:=scc.personal_expenses(a,sa,pv,p||jsonb_build_object('fleetUseId',use_id));
+  IF l->>'status' IS DISTINCT FROM 'ready' OR (l->'totals'->0->>'amount')::numeric IS DISTINCT FROM 500::numeric OR jsonb_array_length(l->'entries')<>2 THEN RAISE EXCEPTION 'company cost segregation %',l;END IF;
+  IF scc.personal_expenses(b,sb,pv,p||jsonb_build_object('fleetUseId',use_id))->>'status' IS DISTINCT FROM 'denied' OR scc.personal_services(b,sb,pv,jsonb_build_object('action','list','fleetUseId',use_id))->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'mixed driver private/cost denial';END IF;
+  IF scc.a17_mixed_vehicle_use(a,sa,base||jsonb_build_object('action','unlinkVehicle','linkId',use_id))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'mixed revoke after writes';END IF;
+  IF scc.personal_usage(b,sb,pv,jsonb_build_object('action','fuel','requestId',driver_exp,'occurredAt',now_text,'amount','300','odometerKm','2345','fleetUseId',use_id))->>'status' IS DISTINCT FROM 'denied' OR jsonb_array_length(scc.a17_fleet(b,sb,base||'{"action":"vehicles"}')->'vehicles')<>0 THEN RAISE EXCEPTION 'revoked mixed driver access';END IF;
+  l:=scc.personal_expenses(a,sa,v,jsonb_build_object('action','list','scope','all','period',month_text));
+  IF (l->'totals'->0->>'amount')::numeric IS DISTINCT FROM 500::numeric OR jsonb_array_length(l->'entries')<>2 THEN RAISE EXCEPTION 'historical company cost after revoke %',l;END IF;
+ END;
  q:=base||jsonb_build_object('action','assign','membershipId',mid,'vehicleId',v,'assignmentId',ass);
  IF scc.a17_fleet(b,sb,q)->>'status' IS DISTINCT FROM 'denied' OR scc.a17_fleet(a,sa,q)->>'status' IS DISTINCT FROM 'ready' OR scc.a17_fleet(a,sa,q)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'assignment authority/replay';END IF;
  IF jsonb_array_length(scc.a17_fleet(b,sb,base||'{"action":"vehicles"}')->'vehicles')<>1 OR scc.a17_fleet(b,sb,base||'{"action":"members"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'driver projection';END IF;
@@ -85,6 +139,10 @@ BEGIN
  IF has_function_privilege('scc_app_login','scc.a17_vehicle_owner_admission(uuid,uuid)','EXECUTE') THEN RAISE EXCEPTION 'company owner helper ACL'; END IF;
  IF has_function_privilege('scc_app_login','scc.a17_record_scope(uuid,uuid)','EXECUTE') THEN RAISE EXCEPTION 'private scope ACL';END IF;
  IF has_function_privilege('authenticated','scc.a17_fleet(uuid,uuid,jsonb)','EXECUTE') OR has_table_privilege('scc_app_login','scc."FleetMembership"','SELECT,INSERT,UPDATE,DELETE') THEN RAISE EXCEPTION 'fleet ACL';END IF;
+ IF has_table_privilege('scc_app_login','scc."FleetVehicleUse"','SELECT,INSERT,UPDATE,DELETE') OR has_function_privilege('authenticated','scc.a17_mixed_vehicle_use(uuid,uuid,jsonb)','EXECUTE') OR has_function_privilege('scc_app_login','scc.a17_use_current(uuid,uuid,uuid,uuid)','EXECUTE') THEN RAISE EXCEPTION 'mixed use private ACL';END IF;
+ IF (SELECT count(*) FROM scc."FleetVehicleUse" WHERE id='32000000-0000-4000-8000-000000000371' AND "revokedAt" IS NOT NULL)<>1 OR (SELECT count(*) FROM scc."VehicleOwnershipPeriod" WHERE "vehicleId"='31000000-0000-4000-8000-000000000371')<>1 THEN RAISE EXCEPTION 'mixed exact single relationship/ownership period';END IF;
+ IF (SELECT count(*) FROM scc."Expense" WHERE id IN ('62000000-0000-4000-8000-000000000372','62000000-0000-4000-8000-000000000373') AND "fleetUseId"='32000000-0000-4000-8000-000000000373')<>2 OR (SELECT count(*) FROM scc."Expense" WHERE id='62000000-0000-4000-8000-000000000371' AND "fleetUseId" IS NULL AND amount=100)<>1 OR (SELECT count(*) FROM scc."FleetDriverAssignment" WHERE id='51000000-0000-4000-8000-000000000371' AND "fleetUseId"='32000000-0000-4000-8000-000000000373' AND "revokedAt" IS NOT NULL)<>1 THEN RAISE EXCEPTION 'mixed canonical native facts and revoked assignment';END IF;
+ IF (SELECT count(*) FROM scc."ServiceExpenseLink" WHERE "serviceRecordId"='72000000-0000-4000-8000-000000000371' AND "expenseId"='62000000-0000-4000-8000-000000000372')<>1 OR (SELECT count(*) FROM scc."OdometerRecord" WHERE id='62000000-0000-4000-8000-000000000373' AND "fleetUseId"='32000000-0000-4000-8000-000000000373' AND "valueKm"=2345)<>1 THEN RAISE EXCEPTION 'mixed canonical service and mileage provenance';END IF;
  RAISE NOTICE 'PASS A17 initial organization membership and driver assignment';
 END $native$;
 ROLLBACK;

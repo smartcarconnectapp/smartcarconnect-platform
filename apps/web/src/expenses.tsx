@@ -12,7 +12,7 @@ const now=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',year:'num
 const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+b.padEnd(2,'0');};
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
 const csvText=(value:string)=>'"'+(/^[\s\uFEFF]*[=+\-@]/.test(value)||/^[\t\r\n]/.test(value)?"'"+value:value).replace(/"/g,'""')+'"';
-export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,shared=false,readOnly=false,captureEntry=false,fleet=false}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved?:(id?:string)=>void;shared?:boolean;readOnly?:boolean;captureEntry?:boolean;fleet?:boolean}){
+export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,shared=false,readOnly=false,captureEntry=false,fleet=false,fleetUseId}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved?:(id?:string)=>void;shared?:boolean;readOnly?:boolean;captureEntry?:boolean;fleet?:boolean;fleetUseId?:string}){
  const [month,setMonth]=useState(now().slice(0,7)),[yearMode,setYearMode]=useState(false),[scope,setScope]=useState<'vehicle'|'all'>('vehicle'),[data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  useNavigationGuard(!!draft);
  const seenRevision=useRef(refreshRevision);
@@ -24,7 +24,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
   lock.current=true;const n=++seq.current;const ctrl=new AbortController();abort.current=ctrl;setBusy(true);setError('');setNotice('');
   try{
    const read=payload.action==='list';
-   const request=()=>fetch('/api/expenses/'+(read?'list':'record'),{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:payload}),cache:'no-store',signal:ctrl.signal});
+   const request=()=>fetch('/api/expenses/'+(read?'list':'record'),{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{...payload,...(fleetUseId?{fleetUseId}:{})}}),cache:'no-store',signal:ctrl.signal});
    let r:Response;let retried=false;
    try{r=await request();}catch(e){
     if(!read||ctrl.signal.aborted||!navigator.onLine)throw e;
@@ -52,7 +52,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
   }catch(e){if(n===seq.current)setError(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่สามารถยืนยันผล');return false;}
   finally{if(n===seq.current){lock.current=false;setBusy(false);}}
  }
- useEffect(()=>{setData(null);setDraft(null);pending.current=null;void call({action:'list',period,scope});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.token,vehicleId,period,scope]);
+ useEffect(()=>{setData(null);setDraft(null);pending.current=null;void call({action:'list',period,scope});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.token,vehicleId,period,scope,fleetUseId]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  useEffect(()=>{if(seenRevision.current!==refreshRevision&&!draft&&!busy){seenRevision.current=refreshRevision;void call({action:'list',period,scope});}},[refreshRevision,draft,busy,period,scope]);
  function begin(){if(!data||busy||readOnly)return;setDraft({id:crypto.randomUUID(),category:data.categories.find(c=>c.code==='OTHER')?.code??'',amount:'',when:now(),note:''});setNotice('');setError('');}

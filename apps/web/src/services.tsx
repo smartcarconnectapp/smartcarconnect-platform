@@ -17,14 +17,14 @@ const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{
 const freshLine=():Line=>({id:crypto.randomUUID(),type:'PART',description:'',brand:'',code:'',quantity:'',unitCost:''});
 const freshWarranty=():Warranty=>({lineId:'',startsOn:'',endsOn:'',terms:'',providerRef:''});
 const categories=[['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','ซ่อมและอะไหล่'],['LABOR','ค่าแรง']];
-export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false,captureEntry=false}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;readOnly?:boolean;shared?:boolean;captureEntry?:boolean}){
+export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false,captureEntry=false,fleetUseId}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;readOnly?:boolean;shared?:boolean;captureEntry?:boolean;fleetUseId?:string}){
  const [data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  useNavigationGuard(!!draft);
  const locked=useRef(false),seq=useRef(0),abort=useRef<AbortController|null>(null),pending=useRef<Record<string,unknown>|null>(null),seen=useRef(refreshRevision);
  async function call(payload:Record<string,unknown>){
   if(locked.current)return false;if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่อก่อนตรวจสอบ');return false;}
   const read=payload.action==='list',n=++seq.current,c=new AbortController();abort.current=c;locked.current=true;setBusy(true);setError('');setNotice('');
-  try{const request=()=>fetch('/api/services/'+(read?'list':'record'),{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:payload}),signal:c.signal,cache:'no-store'});
+  try{const request=()=>fetch('/api/services/'+(read?'list':'record'),{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{...payload,...(fleetUseId?{fleetUseId}:{})}}),signal:c.signal,cache:'no-store'});
    let r=await request();if(read&&[502,503,504].includes(r.status)&&!c.signal.aborted){await new Promise(resolve=>setTimeout(resolve,600));if(c.signal.aborted||n!==seq.current)return false;r=await request();}
    if(n!==seq.current)return false;
    if(!r.ok){if(r.status===401||r.status===403){setData(null);setDraft(null);pending.current=null;throw Error('ไม่สามารถเข้าถึงข้อมูลรถ ('+r.status+')');}

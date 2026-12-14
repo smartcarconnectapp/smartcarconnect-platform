@@ -16,17 +16,17 @@ function readPending(raw:string):Pending{
  return p;
 }
 function bangkokMonth(at:Date){const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).formatToParts(at);return p.find(x=>x.type==='year')?.value+'-'+p.find(x=>x.type==='month')?.value;}
-export function FleetDriverRecord({access,vehicleId,periodId,onClose,role='DRIVER',captureWork,onSaved}:{access:GarageAccess;vehicleId:string;periodId:string;onClose?:()=>void;role?:string;captureWork?:'odometer'|'energy'|'expense'|'service';onSaved?:(kind:'odometer'|'expense'|'service',id:string)=>void}){
+export function FleetDriverRecord({access,vehicleId,periodId,onClose,role='DRIVER',fleetUseId,captureWork,onSaved}:{access:GarageAccess;vehicleId:string;periodId:string;onClose?:()=>void;role?:string;fleetUseId?:string;captureWork?:'odometer'|'energy'|'expense'|'service';onSaved?:(kind:'odometer'|'expense'|'service',id:string)=>void}){
  const [kind,setKind]=useState<Kind>(captureWork==='energy'?'fuel':captureWork??'odometer'),[km,setKm]=useState(''),[amount,setAmount]=useState(''),[quantity,setQuantity]=useState(''),[fuel,setFuel]=useState(''),[category,setCategory]=useState('TOLL'),[note,setNote]=useState(''),[work,setWork]=useState(''),[when,setWhen]=useState('');
  const [busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [recoveryReady,setRecoveryReady]=useState(false),[storageBlocked,setStorageBlocked]=useState(false);
  const [paymentMode,setPaymentMode]=useState<'new'|'existing'>('new'),[eligible,setEligible]=useState<Payment[]>([]),[existing,setExisting]=useState(''),[paymentsBusy,setPaymentsBusy]=useState(false),[paymentError,setPaymentError]=useState('');
- const recoveryKey='scc-fleet-pending-v1:'+JSON.stringify([access.accountId,vehicleId,periodId,role]);
+ const recoveryKey='scc-fleet-pending-v1:'+JSON.stringify(fleetUseId?[access.accountId,vehicleId,periodId,role,fleetUseId]:[access.accountId,vehicleId,periodId,role]);
  const pending=useRef<Pending|null>(null),lock=useRef(false),alive=useRef(true),abort=useRef<AbortController|null>(null);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;abort.current?.abort();};},[]);
  useEffect(()=>{
   setRecoveryReady(false);setStorageBlocked(false);pending.current=null;
-  try{const raw=localStorage.getItem(recoveryKey);if(raw){const p=readPending(raw);pending.current=p;setKind(p.kind);setUncertain(true);setNotice('พบรายการที่ยังไม่ยืนยันผล กรุณาตรวจสอบและส่งรายการเดิม ไม่ต้องกรอกซ้ำ');}else setUncertain(false);}
+  try{const raw=localStorage.getItem(recoveryKey);if(raw){const p=readPending(raw);if(p.details.fleetUseId!==fleetUseId)throw Error('บริบทบริษัทไม่ตรงกับรายการค้าง');pending.current=p;setKind(p.kind);setUncertain(true);setNotice('พบรายการที่ยังไม่ยืนยันผล กรุณาตรวจสอบและส่งรายการเดิม ไม่ต้องกรอกซ้ำ');}else setUncertain(false);}
   catch{setStorageBlocked(true);setError('ไม่สามารถอ่านรายการค้างในเครื่องได้ กรุณาตรวจสอบพื้นที่จัดเก็บก่อนบันทึก');}
   setRecoveryReady(true);
  },[recoveryKey]);
@@ -34,14 +34,14 @@ export function FleetDriverRecord({access,vehicleId,periodId,onClose,role='DRIVE
  async function loadPayments(){
   if(paymentsBusy||busy||uncertain)return;
   setPaymentsBusy(true);setPaymentError('');setEligible([]);setExisting('');
-  try{const r=await fetch('/api/services/eligible-payments',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{action:'eligiblePayments'}}),cache:'no-store'});const j=await r.json();if(!r.ok||j.status!=='ready'||j.vehicleId!==vehicleId||j.periodId!==periodId||!Array.isArray(j.eligible))throw Error('ไม่สามารถตรวจสอบค่าใช้จ่ายเดิม');if(alive.current)setEligible(j.eligible);}
+  try{const r=await fetch('/api/services/eligible-payments',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{action:'eligiblePayments',...(fleetUseId?{fleetUseId}:{})}}),cache:'no-store'});const j=await r.json();if(!r.ok||j.status!=='ready'||j.vehicleId!==vehicleId||j.periodId!==periodId||!Array.isArray(j.eligible))throw Error('ไม่สามารถตรวจสอบค่าใช้จ่ายเดิม');if(alive.current)setEligible(j.eligible);}
   catch{if(alive.current)setPaymentError('ไม่สามารถตรวจสอบค่าใช้จ่ายเดิม กรุณาลองอีกครั้ง');}finally{if(alive.current)setPaymentsBusy(false);}
  }
  useNavigationGuard(busy||uncertain||!!(km||amount||quantity||note||work||when));
  async function save(e:React.FormEvent){e.preventDefault();if(lock.current||!recoveryReady||storageBlocked)return;
   if(!navigator.onLine){setError('กรุณาเชื่อมต่ออินเทอร์เน็ตก่อนบันทึก');return;}
   if(!pending.current){
-   try{const raw=localStorage.getItem(recoveryKey);if(raw){const p=readPending(raw);pending.current=p;setKind(p.kind);setUncertain(true);setNotice('พบรายการเดิมในเครื่อง กรุณาตรวจสอบและส่งรายการเดิม');return;}}catch{setStorageBlocked(true);setError('ไม่สามารถตรวจสอบรายการค้างในเครื่อง');return;}
+   try{const raw=localStorage.getItem(recoveryKey);if(raw){const p=readPending(raw);if(p.details.fleetUseId!==fleetUseId)throw Error('บริบทบริษัทไม่ตรงกับรายการค้าง');pending.current=p;setKind(p.kind);setUncertain(true);setNotice('พบรายการเดิมในเครื่อง กรุณาตรวจสอบและส่งรายการเดิม');return;}}catch{setStorageBlocked(true);setError('ไม่สามารถตรวจสอบรายการค้างในเครื่อง');return;}
    const at=when?new Date(when+':00+07:00'):new Date();
    if(!Number.isFinite(at.getTime())||at.getTime()>Date.now()+60000){setError('ตรวจสอบวันเวลาที่บันทึก');return;}
    const requestId=crypto.randomUUID(),details:Record<string,unknown>={action:kind==='expense'?'record':kind,requestId,occurredAt:at.toISOString()};
@@ -59,6 +59,7 @@ export function FleetDriverRecord({access,vehicleId,periodId,onClose,role='DRIVE
      if(kind==='fuel')details.fuelType=fuel||null;
     }
    }
+   if(fleetUseId)details.fleetUseId=fleetUseId;
    const p:Pending={kind,path:recordPath(kind),details};
    try{if(localStorage.getItem(recoveryKey)!==null)throw Error('พบรายการค้างอีกหน้าต่าง');localStorage.setItem(recoveryKey,JSON.stringify(p));if(localStorage.getItem(recoveryKey)!==JSON.stringify(p))throw Error('จัดเก็บไม่สำเร็จ');pending.current=p;}
    catch{setError('ไม่สามารถเก็บรายการเพื่อกู้คืนได้ ยังไม่ได้ส่งข้อมูล กรุณาเปิดหน้านี้ใหม่');setStorageBlocked(true);return;}

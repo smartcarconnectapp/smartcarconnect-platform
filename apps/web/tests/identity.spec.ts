@@ -418,16 +418,21 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
   const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
   localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
  });
- let created=false,added=false,invited=false,assigned=false,driverView=false,pending=false;
+ let created=false,added=false,invited=false,assigned=false,driverView=false,pending=false,linked=false;
+ const personalCar={id:'31000000-0000-4000-8000-000000000171',periodId:'32000000-0000-4000-8000-000000000171',nickname:'Existing personal car'};
+ const useMutations:Record<string,unknown>[]=[];
  const mutations:Record<string,unknown>[]=[];
  await page.route('**/api/fleet/workspace',async r=>{
   const p=r.request().postDataJSON();
   let result:Record<string,unknown>={status:'ready'};
   switch(p.action){
    case 'workspaces':result={...result,accountCode:account,eligibleGarages:[],workspaces:created?[{id:org,name:'Fixture Company',role:driverView?'DRIVER':'OWNER',state:pending?'PENDING':'ACTIVE',invitationId:mid}]:[]};break;
-   case 'vehicles':result={...result,role:driverView?'DRIVER':'OWNER',vehicles:added&&(!driverView||assigned)?[{id:car,periodId:'period-fixture',make:'Toyota',model:'Fortuner',nickname:'Fleet car'}]:[]};break;
+   case 'vehicles':result={...result,role:driverView?'DRIVER':'OWNER',vehicles:[...(added&&(!driverView||assigned)?[{id:car,periodId:'period-fixture',make:'Toyota',model:'Fortuner',nickname:'Fleet car'}]:[]),...(linked&&!driverView?[{...personalCar,fleetUseId:'fixture-use'}]:[])]};break;
    case 'members':result={...result,items:invited?[{id:mid,accountCode:account,name:'Fixture Driver',role:'DRIVER',state:'ACTIVE'}]:[]};break;
    case 'assignments':result={...result,items:assigned?[{id:'assignment-fixture',membershipId:mid,vehicleId:car,startsAt:'2026-01-01T00:00:00Z'}]:[]};break;
+   case 'listVehicleUses':result={...result,eligibleVehicles:linked?[]:[personalCar],linkedVehicles:linked?[{...personalCar,linkId:'fixture-use',state:'ACTIVE'}]:[]};break;
+   case 'linkVehicle':linked=true;useMutations.push(p);break;
+   case 'unlinkVehicle':linked=false;useMutations.push(p);break;
    case 'register':created=true;mutations.push(p);break;
    case 'addVehicle':added=true;mutations.push(p);break;
    case 'invite':invited=true;mutations.push(p);break;
@@ -443,6 +448,16 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await box.getByText('สร้างพื้นที่รถบริษัท',{exact:true}).click();
  await box.getByLabel('ชื่อบริษัท',{exact:true}).fill('Fixture Company');
  await box.getByRole('button',{name:'สร้างพื้นที่บริษัท',exact:true}).click();
+ await box.getByText('เลือกรถที่มีอยู่',{exact:true}).click();
+ await box.getByLabel('เลือกรถส่วนตัว',{exact:true}).selectOption(personalCar.id);
+ page.once('dialog',d=>void d.accept());
+ await box.getByRole('button',{name:'ผูกรถกับบริษัท',exact:true}).click();
+ await expect(box.getByText('Existing personal car',{exact:true})).toBeVisible();
+ expect(useMutations[0]).toMatchObject({action:'linkVehicle',organizationId:org,vehicleId:personalCar.id,periodId:personalCar.periodId,confirmed:true});
+ page.once('dialog',d=>void d.accept());
+ await box.getByRole('button',{name:'ยกเลิกการผูก',exact:true}).click();
+ await expect(box.getByRole('button',{name:'ยกเลิกการผูก',exact:true})).toHaveCount(0);
+ expect(useMutations[1]).toMatchObject({action:'unlinkVehicle',organizationId:org,linkId:'fixture-use'});
  await box.getByText('เพิ่มรถบริษัท',{exact:true}).click();
  await box.getByLabel('ยี่ห้อรถบริษัท').fill('Toyota');
  await box.getByLabel('รุ่นรถบริษัท').fill('Fortuner');

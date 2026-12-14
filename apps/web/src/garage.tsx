@@ -10,6 +10,7 @@ import {useContext,useEffect,useRef,useState} from 'react';
 import {CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck} from 'lucide-react';
 import {NavigationContext,useNavigationGuard,readWorkLocation,rememberWorkLocation,clearWorkLocation} from './navigation';
 import {Button} from './components/ui/button';
+import {VehicleOnboardingFields,normalizeVehicleYear} from './vehicle-onboarding-fields';
 import {UsagePanel} from './usage';
 import {ExpensePanel} from './expenses';
 import {ServicePanel} from './services';
@@ -22,7 +23,6 @@ type Vehicle={id:string;periodId:string;status:'ACTIVE'|'ARCHIVED';nickname:stri
 type Catalog={makes:{id:string;name:string}[];models:{id:string;makeId:string;name:string}[];variants:{id:string;modelId:string;code:string;market:string;yearFrom:number|null;yearTo:number|null;engine:string|null;transmission:string|null;drivetrain:string|null}[]};
 type Snapshot={status:'ready';garageId:string|null;selectedVehicleId:string|null;vehicles:Vehicle[];catalog?:Catalog;privateAvailable?:boolean};
 const empty:Details={nickname:'',make:'',model:'',variant:'',engine:'',transmission:'',drivetrain:'',makeId:'',modelId:'',variantId:'',vehicleType:'',modelYear:''};
-const types=[['','ยังไม่ระบุ'],['CAR','รถยนต์'],['PICKUP','รถกระบะ'],['MOTORCYCLE','จักรยานยนต์'],['HYBRID','Hybrid'],['EV','EV'],['OTHER','อื่น ๆ']];
 const noCatalog:Catalog={makes:[],models:[],variants:[]};
 const workMenu=[{id:'odometer',label:'เลขไมล์',Icon:Gauge},{id:'energy',label:'เติมน้ำมัน / ชาร์จไฟ',Icon:Fuel},{id:'expense',label:'ค่าใช้จ่าย',Icon:Wallet},{id:'service',label:'ซ่อมบำรุง',Icon:Wrench},{id:'plan',label:'แผนดูแลรถ',Icon:CalendarCheck},{id:'tax',label:'ภาษีและ พ.ร.บ.',Icon:FileCheck},{id:'insurance',label:'ประกันภัย',Icon:ShieldCheck},{id:'details',label:'ข้อมูลรถ',Icon:CarFront},{id:'products',label:'สินค้าและอะไหล่',Icon:Wrench},{id:'received',label:'ประวัติที่ได้รับ',Icon:FileCheck},{id:'connections',label:'ผู้ที่เชื่อมโยงกับรถ',Icon:ShieldCheck}] as const;
 type Work=typeof workMenu[number]['id'];
@@ -64,7 +64,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
  function edit(v:Vehicle){setForm({id:v.id,editing:true,details:{nickname:v.nickname??'',make:v.make??'',model:v.model??'',variant:v.variant??'',engine:v.engine??'',transmission:v.transmission??'',drivetrain:v.drivetrain??'',makeId:v.makeId??'',modelId:v.modelId??'',variantId:v.variantId??'',vehicleType:v.vehicleType??'',modelYear:v.modelYear?.toString()??''}});}
  async function save(e:React.FormEvent){e.preventDefault();if(!form||pending.current||!navigator.onLine)return;const {details}=form;
   if(![details.nickname,details.make,details.model,details.makeId].some(v=>v.trim())){setMessage('ระบุชื่อรถ ยี่ห้อ หรือรุ่น อย่างน้อยหนึ่งรายการ');return;}
-  const y=details.modelYear.trim();if(y&&!/^[0-9]{4}$/.test(y)){setMessage('ระบุปี ค.ศ. เป็นตัวเลขสี่หลัก');return;}
+  const y=normalizeVehicleYear(details.modelYear);if(y&&!/^[0-9]{4}$/.test(y)){setMessage('ระบุปี ค.ศ. เป็นตัวเลขสี่หลัก');return;}
   const payload={...details,makeId:details.makeId||null,modelId:details.modelId||null,variantId:details.variantId||null,vehicleType:details.vehicleType||null,modelYear:y?Number(y):null};
   if(await call(form.editing?'edit':'create',form.id,payload))setForm(null);
  }
@@ -88,8 +88,6 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
  async function choose(v:Vehicle){if(!canLeave()||pending.current)return;if(snapshot?.selectedVehicleId!==v.id&&!await call('select',v.id))return;remember(v,null);setChosen(v.id);setWork(null);scrollTop();}
  function back(){if(!canLeave())return;if(captureReview){return;}if(work&&selected){remember(selected,null);setWork(null);}else{clearWorkLocation();setChosen(null);}scrollTop();}
  const catalog=snapshot?.catalog??noCatalog;
- const models=catalog.models.filter(m=>m.makeId===form?.details.makeId);
- const variants=catalog.variants.filter(v=>v.modelId===form?.details.modelId&&(!form?.details.modelYear||((v.yearFrom===null||Number(form.details.modelYear)>=v.yearFrom)&&(v.yearTo===null||Number(form.details.modelYear)<=v.yearTo))));
  const inputClass='w-full rounded-xl border border-border bg-surface px-3 py-3 text-sm text-foreground';
  function renderOwnedCard(id:string){const v=snapshot?.vehicles.find(x=>x.id===id&&x.status==='ACTIVE');if(!v)return null;return <article key={v.id+':'+v.periodId}><button type="button" disabled={busy} aria-label={'เลือกรถ '+carTitle(v)} onClick={()=>void choose(v)} className="w-full rounded-2xl border border-border bg-surface px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2"><span className="flex min-w-0 items-center gap-2"><span role="heading" aria-level={2} className="min-w-0 flex-1 break-words text-base font-semibold sm:text-lg">{carTitle(v)}</span>{(v.modelYear||knownFuel(v))&&<span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{[v.modelYear,knownFuel(v)].filter(Boolean).join(' · ')}</span>}<ChevronRight className="shrink-0 text-action-ink" size={17}/></span><VehicleSummary access={access} vehicleId={v.id} periodId={v.periodId}/></button></article>;}
  return <section aria-label="โรงรถส่วนตัว" className="space-y-4">
@@ -102,13 +100,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
    <Button type="submit" className="w-full" disabled={busy}>บันทึกข้อมูลส่วนตัว</Button><Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={busy} onClick={()=>setPrivateForm(null)}>ปิดข้อมูลส่วนตัว</Button>
   </form>}
   {snapshot&&form&&!privateForm&&<form onSubmit={save} className="space-y-3"><h3 className="font-semibold">{form.editing?'แก้ไขข้อมูลรถ':'เพิ่มรถยนต์'}</h3><p className="text-xs text-muted-foreground">ระบุข้อมูลที่ทราบก่อน ข้อมูลที่กรอกเองยังไม่ใช่ข้อมูลสเปกที่ผ่านการยืนยัน</p>
-   {catalog.makes.length>0&&<div className="space-y-2 rounded-xl bg-accent p-3"><p className="text-sm font-medium">เลือกจากทะเบียนรุ่นรถ หรือกรอกเอง</p>
-    <label className="block space-y-1"><span className="text-sm">ยี่ห้อในทะเบียน</span><select className={inputClass} disabled={busy} value={form.details.makeId} onChange={e=>setForm(f=>f?{...f,details:{...f.details,makeId:e.target.value,modelId:'',variantId:'',make:'',model:'',variant:'',engine:'',transmission:'',drivetrain:''}}:null)}><option value="">กรอกเอง / ยังไม่ระบุ</option>{form.details.makeId&&!catalog.makes.some(m=>m.id===form.details.makeId)&&<option value={form.details.makeId}>รายการเดิมไม่เปิดใช้งานแล้ว</option>}{catalog.makes.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
-    {form.details.makeId&&<label className="block space-y-1"><span className="text-sm">รุ่นในทะเบียน</span><select className={inputClass} disabled={busy} value={form.details.modelId} onChange={e=>setForm(f=>f?{...f,details:{...f.details,modelId:e.target.value,variantId:'',model:'',variant:'',engine:'',transmission:'',drivetrain:''}}:null)}><option value="">กรอกเอง / ยังไม่ระบุ</option>{form.details.modelId&&!models.some(m=>m.id===form.details.modelId)&&<option value={form.details.modelId}>รายการเดิมไม่เปิดใช้งานแล้ว</option>}{models.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
-    {form.details.modelId&&<label className="block space-y-1"><span className="text-sm">รุ่นย่อยที่มีหลักฐาน</span><select className={inputClass} disabled={busy} value={form.details.variantId} onChange={e=>setForm(f=>f?{...f,details:{...f.details,variantId:e.target.value,variant:'',engine:'',transmission:'',drivetrain:''}}:null)}><option value="">กรอกเอง / ยังไม่ระบุ</option>{form.details.variantId&&!variants.some(v=>v.id===form.details.variantId)&&<option value={form.details.variantId}>รายการเดิมไม่ตรงเงื่อนไขแล้ว</option>}{variants.map(v=><option key={v.id} value={v.id}>{[v.code,v.market,v.engine].filter(Boolean).join(' · ')}</option>)}</select></label>}
-   </div>}
-   {([['make','ยี่ห้อ'],['model','รุ่น'],['modelYear','ปี ค.ศ.'],['nickname','ชื่อรถ'],['variant','รุ่นย่อย'],['engine','เครื่องยนต์'],['transmission','เกียร์'],['drivetrain','ระบบขับเคลื่อน']] as const).filter(([k])=>!(k==='make'&&form.details.makeId)&&!(k==='model'&&form.details.modelId)&&!(['variant','engine','transmission','drivetrain'].includes(k)&&form.details.variantId)).map(([k,label])=><label key={k} className="block space-y-1"><span className="text-sm">{label}</span><input className={inputClass} maxLength={k==='modelYear'?4:120} inputMode={k==='modelYear'?'numeric':'text'} value={form.details[k]} disabled={busy} onChange={e=>setForm(f=>f?{...f,details:{...f.details,[k]:e.target.value,...(k==='modelYear'?{variantId:''}:{})}}:null)}/></label>)}
-   <label className="block space-y-1"><span className="text-sm">ประเภทรถ</span><select className={inputClass} value={form.details.vehicleType} disabled={busy} onChange={e=>setForm(f=>f?{...f,details:{...f.details,vehicleType:e.target.value}}:null)}>{types.map(([value,name])=><option key={value} value={value}>{name}</option>)}</select></label>
+   <VehicleOnboardingFields key={form.id} details={form.details} catalog={catalog} editing={form.editing} disabled={busy} onChange={details=>setForm(f=>f?{...f,details}:null)}/>
    <Button className="w-full" type="submit" disabled={busy}>บันทึกข้อมูลรถ</Button><Button className="w-full bg-surface text-action-ink ring-1 ring-action-ink" type="button" disabled={busy} onClick={()=>setForm(null)}>ยกเลิก</Button>
   </form>}
   {snapshot&&!selected&&!form&&!privateForm&&morePage===null&&<>

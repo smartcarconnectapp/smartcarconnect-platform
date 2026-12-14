@@ -6,7 +6,7 @@ import type {GarageAccess} from './identity';
 type Total={currency:string;amount:string;count:number};
 type Row={id:string;vehicleId:string;vehicleName:string;occurredAt:string;amount:string;currency:string;kind:string;category:string;categoryName:string;note:string|null;recordedByName?:string|null};
 type Snapshot={status:'ready';vehicleId:string;period:string;scope:'vehicle'|'all';entries:Row[];totals:Total[];byCategory:(Total&{code:string;name:string})[];byVehicle:(Total&{vehicleId:string;vehicleName:string})[];categories:{code:string;name:string}[];count:number;truncated:boolean;cashPerKm:{from:string;to:string;distanceKm:number;cashPerKm:string}|null};
-type Draft={id:string;category:string;amount:string;when:string;note:string};
+type Draft={id:string;category:string;amount:string;when:string;note:string;km:string};
 const date=(s:string)=>new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',dateStyle:'medium',timeStyle:'short'}).format(new Date(s));
 const now=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date()).replace(' ','T');
 const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+b.padEnd(2,'0');};
@@ -55,13 +55,13 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  useEffect(()=>{setData(null);setDraft(null);pending.current=null;void call({action:'list',period,scope});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.token,vehicleId,period,scope,fleetUseId]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  useEffect(()=>{if(seenRevision.current!==refreshRevision&&!draft&&!busy){seenRevision.current=refreshRevision;void call({action:'list',period,scope});}},[refreshRevision,draft,busy,period,scope]);
- function begin(){if(!data||busy||readOnly)return;setDraft({id:crypto.randomUUID(),category:data.categories.find(c=>c.code==='OTHER')?.code??'',amount:'',when:now(),note:''});setNotice('');setError('');}
+ function begin(){if(!data||busy||readOnly)return;setDraft({id:crypto.randomUUID(),category:data.categories.find(c=>c.code==='OTHER')?.code??'',amount:'',when:now(),note:'',km:''});setNotice('');setError('');}
  const captureStarted=useRef(false);
  useEffect(()=>{if(captureEntry&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin();}},[captureEntry,data,busy,draft]);
  function edit(k:keyof Draft,v:string){if(!pending.current)setDraft(d=>d?{...d,[k]:v}:d);}
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current||readOnly||!navigator.onLine){setError('กรุณาเชื่อมต่อก่อนบันทึก');return;}
   if(!pending.current){const when=new Date(draft.when+':00+07:00');if(!Number.isFinite(when.valueOf())){setError('ตรวจสอบวันเวลา');return;}
-  pending.current={action:'record',period,scope,requestId:draft.id,category:draft.category,amount:draft.amount.trim(),occurredAt:when.toISOString(),note:draft.note.trim()||null};}
+  pending.current={action:'record',period,scope,requestId:draft.id,category:draft.category,amount:draft.amount.trim(),occurredAt:when.toISOString(),note:draft.note.trim()||null,...(draft.km.trim()?{odometerKm:draft.km.trim()}:{})};}
   if(await call(pending.current)){const id=draft.id;pending.current=null;setDraft(null);setNotice('บันทึกค่าใช้จ่ายสำเร็จ (หากวันที่อยู่นอกช่วงที่เลือก ให้เปลี่ยนช่วงเวลา)');onSaved?.(id);}
  }
  function download(){if(!data||data.truncated||busy||data.period!==period||data.scope!==scope)return;
@@ -75,7 +75,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
   {draft&&<form onSubmit={save} className="space-y-3">
    <label className="block">หมวดค่าใช้จ่าย<select className={control} value={draft.category} required disabled={busy||!!pending.current} onChange={e=>edit('category',e.target.value)}>{data?.categories.map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
    <label className="block">ยอดค่าใช้จ่าย (บาท)<input className={control} inputMode="decimal" required value={draft.amount} maxLength={19} disabled={busy||!!pending.current} onChange={e=>edit('amount',e.target.value)}/></label>
-   <details><summary className="text-action-ink">รายละเอียดเพิ่มเติม</summary><label className="block mt-3">วันเวลา (ประเทศไทย)<input type="datetime-local" className={control} value={draft.when} disabled={busy||!!pending.current} onChange={e=>edit('when',e.target.value)}/></label><label className="block mt-3">หมายเหตุ<input className={control} value={draft.note} maxLength={240} disabled={busy||!!pending.current} onChange={e=>edit('note',e.target.value)}/></label></details>
+   <label className="block">เลขไมล์จริง (กม.) — ไม่บังคับ<input className={control} inputMode="numeric" pattern="[0-9]{1,9}" maxLength={9} value={draft.km} disabled={busy||!!pending.current} onChange={e=>edit('km',e.target.value)}/></label><details><summary className="text-action-ink">รายละเอียดเพิ่มเติม</summary><label className="block mt-3">วันเวลา (ประเทศไทย)<input type="datetime-local" className={control} value={draft.when} disabled={busy||!!pending.current} onChange={e=>edit('when',e.target.value)}/></label><label className="block mt-3">หมายเหตุ<input className={control} value={draft.note} maxLength={240} disabled={busy||!!pending.current} onChange={e=>edit('note',e.target.value)}/></label></details>
    <p className="text-xs text-muted-foreground">บันทึกยอดจ่ายจริงครั้งเดียว เติมน้ำมัน/ชาร์จไฟให้ใช้ปุ่มเดิม ค่างวดรวมดอกเบี้ยแล้วไม่ต้องบันทึกดอกเบี้ยซ้ำ</p>
    <Button type="submit" className="w-full" disabled={busy}>{pending.current?'ตรวจสอบ / บันทึกค่าใช้จ่ายเดิม':'บันทึกค่าใช้จ่าย'}</Button>
    <Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} type="button" onClick={()=>{if(pending.current&&!window.confirm('ยังไม่ยืนยันผลรายการนี้ กรุณาตรวจประวัติก่อนสร้างรายการใหม่ ต้องการออกหรือไม่'))return;pending.current=null;setDraft(null);}}>ยกเลิก</Button>

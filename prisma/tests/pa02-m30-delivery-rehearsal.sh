@@ -81,8 +81,13 @@ psql_local -c "ALTER ROLE scc_app_login LOGIN; ALTER ROLE scc_runtime RENAME TO 
 cp "$migration/migration.sql" "$tmp/corrected-m30.sql"
 test "$(sha256sum "../proof/$migration/migration.sql" | cut -d ' ' -f1)" = '6864ba721437d93610d0e4df5b14fea9bffa6572c85f60c404f458ae5061bc02'
 cp "../proof/$migration/migration.sql" "$migration/migration.sql"
+failure_started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 if MIGRATION_DATABASE_URL='postgresql://scc_migration_login:isolated-pa02-failed-fixture-only@127.0.0.1:5432/scc_pa02_rehearsal?schema=scc_migration' npx --no-install prisma migrate deploy > "$tmp/expected-failure.log" 2>&1; then echo 'old M30 unexpectedly succeeded'; exit 1; fi
-grep -F 'role "scc_runtime" does not exist' "$tmp/expected-failure.log"
+# Prisma's error recorder can itself hit the aborted transaction, hiding the
+# original SQL error from the CLI. Require fresh server-side evidence instead.
+docker logs --since "$failure_started" "$PG_CONTAINER" > "$tmp/expected-server.log" 2>&1
+grep -E 'ERROR:[[:space:]]+role "scc_runtime" does not exist' "$tmp/expected-server.log"
+grep -E 'ERROR:[[:space:]]+current transaction is aborted' "$tmp/expected-server.log"
 cp "$tmp/corrected-m30.sql" "$migration/migration.sql"
 psql_local -c 'ALTER ROLE scc_migration_login NOLOGIN PASSWORD NULL;'
 node ../proof/scripts/m30-deliver-dev.mjs isolated

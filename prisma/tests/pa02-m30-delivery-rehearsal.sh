@@ -2,6 +2,8 @@
 # Isolated PA02 proof only. No hosted endpoint, repository secret, deployment or live role changes.
 set -euo pipefail
 test "${GITHUB_ACTIONS:-}" = true
+test "${GITHUB_REF:-}" = refs/heads/pa02/m30-dev-delivery
+test "$(git rev-parse HEAD)" = 'eb18c8830a89f6e3f5c2a51ceab24155032e8820'
 test -n "${PG_CONTAINER:-}"
 db=scc_pa02_rehearsal
 migration=prisma/migrations/20261214_m30_pa02_public_queue
@@ -17,6 +19,12 @@ cleanup() {
 trap cleanup EXIT
 docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'CREATE DATABASE scc_pa02_rehearsal;'
 psql_local <<'SQL'
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE service_role NOLOGIN BYPASSRLS;
+CREATE ROLE scc_runtime NOLOGIN NOBYPASSRLS;
+CREATE ROLE scc_app_login NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+CREATE ROLE scc_migration_login NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
 CREATE SCHEMA scc_migration;
 CREATE SCHEMA auth;
 CREATE TABLE auth.users(id uuid PRIMARY KEY,banned_until timestamptz,deleted_at timestamptz,is_anonymous boolean NOT NULL DEFAULT false);
@@ -67,6 +75,7 @@ BEGIN
 END $group$;
 RESET ROLE;
 SQL
+psql_local -c 'ALTER ROLE scc_app_login LOGIN;'
 node ../proof/scripts/m30-deliver-dev.mjs isolated
 git diff --exit-code -- prisma/migrations/
 echo 'PASS PA02 exact delivery driver on restricted disposable PostgreSQL'

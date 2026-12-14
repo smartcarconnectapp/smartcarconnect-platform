@@ -4,6 +4,8 @@ import {ClipboardPlus,Package,Car,House,Wrench,PawPrint,ShoppingBag,Shirt,Utensi
 import {copiedProductUrl} from './clipboard-product';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
+import {careSearch,matchesCare,type CareContext} from './care-context';
+import {CuratedOffers} from './curated-offers';
 import {NavigationContext,useNavigationGuard} from './navigation';
 type Scope='VEHICLE'|'PERSONAL'|'UNCLASSIFIED';
 const categoryIcons={package:Package,car:Car,bike:Bike,monitor:Monitor,smartphone:Smartphone,headphones:Headphones,plug:Plug,house:House,sprout:Sprout,wrench:Wrench,shirt:Shirt,shopping:ShoppingBag,food:Utensils,heart:HeartPulse,pet:PawPrint,dumbbell:Dumbbell,notebook:NotebookPen,baby:Baby,generic:Package};
@@ -64,11 +66,12 @@ function CategoryPicker({value,onChange,options,label,customLabel,required=false
   {showCustom&&<label className="block text-sm">{customLabel}<input className={control} maxLength={60} required={required} disabled={disabled} value={value} onChange={e=>onChange(e.target.value)} placeholder="พิมพ์ชื่อหมวดหมู่"/></label>}
  </div>;
 }
-export function SavedProducts({access,initialUrl='',shareError=false,onShareConsumed,compact=false}:{access:GarageAccess;initialUrl?:string;shareError?:boolean;onShareConsumed?:()=>void;compact?:boolean}){
+export function SavedProducts({access,initialUrl='',shareError=false,onShareConsumed,compact=false,careContext,onCloseCare}:{access:GarageAccess;initialUrl?:string;shareError?:boolean;onShareConsumed?:()=>void;compact?:boolean;careContext?:CareContext;onCloseCare?:()=>void}){
  const [items,setItems]=useState<Item[]>([]),[url,setUrl]=useState(initialUrl||(retained?.accountId===access.accountId&&retained.payload.action==='save'?String(retained.payload.url):'')),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(()=>retained?.accountId===access.accountId?retained.payload:null);
  const [publicSubmissions,setPublicSubmissions]=useState<PublicSubmission[]|null>(null),[publicSuggestion,setPublicSuggestion]=useState<{url:string;confirmed:boolean}|null>(null),[recentPublicUrl,setRecentPublicUrl]=useState<string|null>(null);
  const [reading,setReading]=useState(false),[manual,setManual]=useState(false);
  const [purchasePrice,setPurchasePrice]=useState('');
+ const [careReady,setCareReady]=useState(false),[showVerified,setShowVerified]=useState(false);
  const [selectedCategory,setSelectedCategory]=useState<string|null>(null),[naming,setNaming]=useState<Item|null>(null),[showTools,setShowTools]=useState(false);
  const [persistentCategories,setPersistentCategories]=useState<SavedCategory[]|null>(null),[manageCategories,setManageCategories]=useState(false),[categoryDraft,setCategoryDraft]=useState<CategoryDraft|null>(null);
  const [ownedVehicles,setOwnedVehicles]=useState<OwnedVehicle[]>([]),[comparison,setComparison]=useState<{itemId:string;data:Comparison}|null>(null);
@@ -78,7 +81,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  useNavigationGuard(busy||reading||!!pending||!!edit||!!categoryDraft||!!publicSuggestion||!!url.trim());
  function finishSave(rows:Item[],payload:Payload){const saved=rows.find(i=>i.url===payload.url);if(!saved)return false;setSelectedCategory(null);setUrl('');setManual(false);onShareConsumed?.();setMessage('บันทึกแล้ว');setNaming(saved.title?.trim()?null:saved);setRecentPublicUrl(exactPublicListing(saved.url)?.url??'');return true;}
  async function call(payload:Payload,onResolved?:(result:unknown)=>void){
-  if(lock.current)return false;lock.current=true;setBusy(true);setMessage('');
+  if(lock.current)return false;lock.current=true;setBusy(true);setMessage('');if(careContext&&payload.action==='list'){setCareReady(false);setShowVerified(false);}
   const mutation=!['list','export','compare','compareOpen'].includes(String(payload.action));
   if(mutation){retained={accountId:access.accountId,payload};setPending(payload);}
   const clearPending=()=>{if(retained?.accountId===access.accountId)retained=null;setPending(null);};
@@ -94,7 +97,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    }
    if(n!==generation.current)return false;
    if(!r.ok){
-    if(r.status===401||r.status===403){setItems([]);setPublicSubmissions(null);setPublicSuggestion(null);setRecentPublicUrl(null);setComparison(null);setOwnedVehicles([]);setPersistentCategories(null);setCategoryDraft(null);setManageCategories(false);clearPending();setMessage('ไม่สามารถเข้าถึงข้อมูล กรุณาตรวจสอบบัญชี');}
+    if(r.status===401||r.status===403){setCareReady(false);setShowVerified(false);setItems([]);setPublicSubmissions(null);setPublicSuggestion(null);setRecentPublicUrl(null);setComparison(null);setOwnedVehicles([]);setPersistentCategories(null);setCategoryDraft(null);setManageCategories(false);clearPending();setMessage('ไม่สามารถเข้าถึงข้อมูล กรุณาตรวจสอบบัญชี');}
     else if(r.status===400||r.status===409){clearPending();setMessage(d.error==='saved_product_limit'?'รายการเต็ม (200 รายการ) กรุณาลบรายการที่ไม่ใช้':r.status===400?'ตรวจสอบลิงก์ Shopee หรือ Lazada และข้อมูลที่กรอก':'อาจมีรายการเดิมในอีกพื้นที่ หรือข้อมูลเปลี่ยนแปลง กรุณาตรวจรายการล่าสุด');}
     else throw Error('unavailable');
     return false;
@@ -128,6 +131,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    if(payload.action==='submitPublicListing'){setPublicSuggestion(null);setRecentPublicUrl(null);setMessage('ส่งคำขอจากลิงก์สาธารณะแล้ว ไม่ได้เปลี่ยนลิงก์ส่วนตัว');}
    if(payload.action==='withdrawPublicListing')setMessage('ถอนคำขอแล้ว');
    if(payload.action==='confirmPurchase'){setPurchasePrice('');setEdit(null);setMessage('บันทึกการยืนยันซื้อแล้ว');}
+   if(careContext){setCareReady(true);const admitted=careContext.accountId===access.accountId&&Array.isArray(d.ownedVehicles)&&d.ownedVehicles.some((v:OwnedVehicle)=>v?.periodId===careContext.periodId);if(!admitted)setShowVerified(false);if(payload.action==='click'&&(!admitted||!d.items.some((i:Item)=>i.id===payload.id&&matchesCare(careContext,i)))){setMessage('ไม่สามารถยืนยันสิทธิ์รถหรือสินค้ารายการนี้ กรุณาตรวจสอบรายการล่าสุด');return false;}}
    if(payload.action==='click')onResolved?.(d.reorder);
    if(payload.action==='compare'||payload.action==='compareOpen')onResolved?.(d.comparison);
    return true;
@@ -203,7 +207,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  }
  function retryPending(payload:Payload){
   const item=payload.action==='click'?items.find(i=>i.id===payload.id):undefined;
-  if(item&&!payload.preferOriginal){navigateResolved(payload,item);return;}
+  if(item&&(careContext||!payload.preferOriginal)){if(careContext&&(!careReady||!ownedVehicles.some(v=>v.periodId===careContext.periodId)||!matchesCare(careContext,item))){setMessage('กรุณาตรวจสอบรายการล่าสุดก่อนลองอีกครั้ง');return;}navigateResolved(payload,item);return;}
   void call(payload);
  }
  const groups=new Map<string,string>();
@@ -224,6 +228,25 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  }
  function cancelCapture(){if(blocked||lock.current)return;setUrl('');setManual(false);setMessage('');onShareConsumed?.();}
  function iconFor(item:Item){const c=persistentCategories?.find(c=>c.id===item.categoryId);if(c)return displayCategoryIcon(c.name,c.iconKey);const key=categoryKey(item.category);const preset=presetIcons.get(key);if(preset)return preset;if(/รถ|น้ำมันเครื่อง|อะไหล่/.test(key))return Car;if(/บ้าน|สวน/.test(key))return House;if(/ช่าง|เครื่องมือ/.test(key))return Wrench;if(/สัตว์|แมว|สุนัข/.test(key))return PawPrint;if(/เสื้อ|แฟชั่น/.test(key))return Shirt;if(/อาหาร|เครื่องดื่ม/.test(key))return Utensils;if(/อิเล็กทรอนิกส์|คอมพิวเตอร์/.test(key))return Monitor;if(key)return ShoppingBag;return Package;}
+ if(careContext){
+  const search=careSearch(careContext.taskCode);
+  const admitted=careReady&&careContext.accountId===access.accountId&&ownedVehicles.some(v=>v?.periodId===careContext.periodId);
+  const rows=admitted?items.filter(i=>matchesCare(careContext,i)):[];
+  const open=(item:Item,preferOriginal:boolean)=>{if(!admitted||blocked||!matchesCare(careContext,item))return;navigateResolved({action:'click',id:item.id,requestId:crypto.randomUUID(),preferOriginal},item);};
+  return <section aria-label="สินค้าที่บันทึกสำหรับงานดูแลรถ" className="space-y-3 rounded-2xl border border-border bg-surface p-4">
+   <Button type="button" className="bg-surface text-action-ink ring-1 ring-border" disabled={blocked} onClick={onCloseCare}>กลับแผนดูแลรถ</Button>
+   <h1 className="text-lg font-semibold">สินค้าที่บันทึกสำหรับงานนี้</h1><p className="text-sm">{careContext.vehicleName} · {careContext.taskName}</p>
+   <p className="text-sm text-muted-foreground">ค้นหาจากชื่อหรือหมวดหมู่ในรายการส่วนตัวที่ผูกกับรถคันนี้เท่านั้น ไม่ใช่การแนะนำหรือยืนยันความเข้ากันได้ กรุณาตรวจสอบสเปกกับคู่มือหรือผู้เชี่ยวชาญก่อนซื้อ</p>
+   {message&&<p role="status" className="text-sm">{message}</p>}
+   {pending&&<div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>retryPending(pending)}>ลองคำขอเดิม</Button><Button disabled={busy} onClick={()=>void call({action:'list'})}>ตรวจรายการล่าสุด</Button></div>}
+   {!pending&&<Button type="button" disabled={busy} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>void call({action:'list'})}>อัปเดตรายการ</Button>}
+   {!careReady?<p className="text-sm">{busy?'กำลังโหลดรายการ…':'ยังไม่ได้รับรายการจากระบบ'}</p>:!admitted?<p role="status">ไม่สามารถยืนยันสิทธิ์รถคันนี้ในปัจจุบัน</p>:!rows.length?<p role="status">ไม่พบสินค้าที่บันทึกและตรงกับคำค้นสำหรับงานนี้</p>:<>
+    <p className="text-xs text-muted-foreground">ปุ่มซื้อซ้ำอาจเปิดผ่านลิงก์ Affiliate ที่แพลตฟอร์มได้รับค่าคอมมิชชัน</p>
+    <div className="divide-y divide-border rounded-xl border border-border">{rows.map(i=><article key={i.id} className="min-w-0 space-y-1 p-2"><div className="flex min-w-0 items-center gap-2"><span className="min-w-0 flex-1 break-words text-sm font-medium">{i.title?.trim()||'สินค้าที่ยังไม่มีชื่อ'}</span><Button type="button" disabled={blocked} aria-label={'ซื้อซ้ำ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} onClick={()=>open(i,false)}>ซื้อซ้ำ</Button></div><p className="text-xs text-muted-foreground">ยังไม่ยืนยันความเข้ากันได้</p><button type="button" disabled={blocked} className="min-h-11 text-sm text-action-ink underline" aria-label={'เปิดลิงก์ต้นฉบับ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} onClick={()=>open(i,true)}>เปิดลิงก์ต้นฉบับ</button></article>)}</div>
+   </>}
+   {admitted&&search?.category&&<><Button type="button" disabled={blocked} className="w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>setShowVerified(v=>!v)}>{showVerified?'ปิดการตรวจสินค้าตรงรุ่น':'ตรวจสินค้าที่มีหลักฐานตรงรุ่น'}</Button>{showVerified&&<CuratedOffers access={access} vehicleId={careContext.vehicleId} initialCategory={search.category}/>}</>}
+  </section>;
+ }
  return <section className={compact?'space-y-2 rounded-2xl border border-border bg-surface p-3':'min-w-0 space-y-3'} aria-label={compact?'บันทึกสินค้าด่วน':'สินค้าที่บันทึก'}>
   {!compact&&<h1 className="text-xl font-bold">สินค้าที่บันทึก</h1>}
   <Button type="button" className="w-full" disabled={blocked||!!edit||!!naming||!!categoryDraft||!!url.trim()} onClick={()=>void quickCapture()}><ClipboardPlus size={20}/>{reading?'กำลังอ่านลิงก์…':'บันทึกสินค้าจากลิงก์ที่คัดลอก'}</Button>

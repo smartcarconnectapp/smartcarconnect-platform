@@ -5,17 +5,20 @@ export type FrontContext={kind:'personal'}|{kind:'fleet'|'partner';id:string;nam
 type Business=Extract<FrontContext,{kind:'fleet'|'partner'}>;
 type Discovery={account:string;contexts:Business[];pending:number;complete:boolean;personalEmpty:boolean};
 const personal:FrontContext={kind:'personal'};
+const storageKey='scc-front-context-v1';
+function readChoice(account:string):string|null{try{const p=JSON.parse(sessionStorage.getItem(storageKey)??'null');return p?.account===account&&typeof p.key==='string'?p.key:null;}catch{return null;}}
+function writeChoice(account:string,key:string){try{sessionStorage.setItem(storageKey,JSON.stringify({account,key}));}catch{/* no persistence if storage unavailable */}}
 const fleetRoles:Record<string,string>={OWNER:'เจ้าของบริษัท',FLEET_MANAGER:'ผู้จัดการรถ',FINANCE:'ฝ่ายบัญชี',DRIVER:'พนักงานขับรถ'};
 export const contextKey=(c:FrontContext)=>c.kind==='fleet'||c.kind==='partner'?c.kind+':'+c.id:c.kind;
 export function useFrontOffice(access:GarageAccess|null,enabled:boolean,canLeave:()=>boolean){
- const [data,setData]=useState<Discovery|null>(null),[choice,setChoice]=useState<{account:string;context:FrontContext}|null>(null),[retry,setRetry]=useState(0);
+ const [data,setData]=useState<Discovery|null>(null),[choice,setChoice]=useState<{account:string;key:string}|null>(null),[retry,setRetry]=useState(0);
  const priorAccount=useRef<string|null>(null), guard=useRef(canLeave);guard.current=canLeave;
- useEffect(()=>{if(priorAccount.current!==access?.accountId){setChoice(null);setData(null);priorAccount.current=access?.accountId??null;}},[access?.accountId]);
+ useEffect(()=>{if(priorAccount.current!==(access?.accountId??null)){if(!access||priorAccount.current!==null){try{sessionStorage.removeItem(storageKey);}catch{}}const key=access?readChoice(access.accountId):null;setChoice(access&&key?{account:access.accountId,key}:null);setData(null);priorAccount.current=access?.accountId??null;}},[access?.accountId]);
  const current=data&&data.account===access?.accountId?data:null;
  const choices=current?.contexts??[];
- const selected=choice?.account===access?.accountId?choice?.context:null;
- const verifiedSelection=selected&&(selected.kind==='fleet'||selected.kind==='partner')?choices.find(c=>contextKey(c)===contextKey(selected)):selected;
- const context=verifiedSelection??(current?.complete&&current.personalEmpty&&current.pending===0&&choices.length===1?choices[0]:personal);
+ const selected=choice?.account===access?.accountId?choice?.key:null;
+ const automatic=current?.complete&&current.personalEmpty&&current.pending===0&&choices.length===1?choices[0]:personal;
+ const context:FrontContext=selected==='personal'?personal:selected==='invitations'?(current?.pending?{kind:'invitations'}:automatic):selected?(choices.find(c=>contextKey(c)===selected)??personal):automatic;
  useEffect(()=>{
   if(!access||!enabled){setData(null);return;}
   const ctrl=new AbortController();let active=true;
@@ -37,11 +40,11 @@ export function useFrontOffice(access:GarageAccess|null,enabled:boolean,canLeave
     const [garage,family]=await Promise.all([query('/api/garage'),query('/api/family',{action:'list'})]);
     personalEmpty=Array.isArray(garage?.vehicles)&&!garage.vehicles.some((v:{status?:string})=>v.status==='ACTIVE')&&Array.isArray(family?.shared)&&family.shared.length===0&&Array.isArray(family?.incoming)&&family.incoming.length===0;
    }
-   if(active){const complete=Array.isArray(fleet?.workspaces)&&Array.isArray(partner?.workspaces);if(complete&&personalEmpty&&contexts.length===1&&pending===0&&!guard.current())setChoice(x=>x?.account===access.accountId?x:{account:access.accountId,context:personal});setData({account:access.accountId,contexts,pending,complete,personalEmpty});}
+   if(active){const complete=Array.isArray(fleet?.workspaces)&&Array.isArray(partner?.workspaces);if(complete&&personalEmpty&&contexts.length===1&&pending===0&&!guard.current())setChoice(x=>x?.account===access.accountId?x:{account:access.accountId,key:'personal'});setData({account:access.accountId,contexts,pending,complete,personalEmpty});}
   })().finally(()=>clearTimeout(timer));
   return()=>{active=false;clearTimeout(timer);ctrl.abort();};
  },[access?.accountId,access?.token,enabled,retry]);
- return {context,current,choose:(c:FrontContext)=>{if(access)setChoice({account:access.accountId,context:c});},refresh:()=>setRetry(n=>n+1)};
+ return {context,current,choose:(c:FrontContext)=>{if(access){const key=contextKey(c);setChoice({account:access.accountId,key});writeChoice(access.accountId,key);}},refresh:()=>setRetry(n=>n+1)};
 }
 export function FrontContextBar({current,context,onChoose,onRefresh}:{current:Discovery|null;context:FrontContext;onChoose:(c:FrontContext)=>void;onRefresh:()=>void}){
  if(!current)return null;

@@ -414,7 +414,10 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:'garage-fixture',selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
  await page.route('**/api/family',r=>r.fulfill({json:{status:'ready',incoming:[],outgoing:[],shared:[]}}));
  await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
- await page.route('**/api/partners/workspace',r=>r.fulfill({json:{status:'ready',workspaces:[]}}));
+ const provider='80000000-0000-4000-8000-000000000171',providerLink='81000000-0000-4000-8000-000000000171';
+ let providerActive=false;
+ await page.route('**/api/partners/workspace',r=>{const p=r.request().postDataJSON();return r.fulfill({json:p.action==='workspaces'?{status:'ready',workspaces:providerActive?[{id:provider,name:'Fixture Workshop',verification:'UNVERIFIED'}]:[]}:p.action==='portfolio'&&p.providerId===provider&&providerActive?{status:'ready',links:[{id:providerLink,state:'ACTIVE',categories:['BASIC','SERVICE'],writeCategories:['SERVICE'],basic:{make:'Fixture',model:'Partner car',year:2010},serviceHistory:[]}]}:{status:'denied'}});});
+ await page.route('**/api/partners/intake',r=>r.fulfill({json:{status:'ready',intakes:[]}}));
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
   const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
@@ -540,6 +543,29 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
  await page.getByRole('combobox',{name:'พื้นที่ใช้งาน',exact:true}).selectOption('fleet:'+org);
  await expect(box.getByRole('button',{name:'เลือกรถบริษัท Fleet car',exact:true})).toBeVisible();
+ await expect(box.getByRole('button',{name:'จัดการบริษัท',exact:true})).toHaveCount(0);
+ // Verified additional provider workspace is front-office only, and a chosen scope survives reload.
+ providerActive=true;
+ await page.getByRole('button',{name:'อัปเดตสิทธิ์พื้นที่ใช้งาน'}).click();
+ const chooser=page.getByRole('combobox',{name:'พื้นที่ใช้งาน',exact:true});
+ await expect(chooser.locator('option[value="partner:'+provider+'"]')).toHaveCount(1);
+ await chooser.selectOption('partner:'+provider);
+ const partnerBox=page.getByRole('region',{name:'สถานบริการ',exact:true});
+ await expect(partnerBox.getByRole('button',{name:/Fixture Partner car 2010/})).toBeVisible();
+ await expect(partnerBox.getByRole('button',{name:'บันทึกประวัติซ่อมบำรุง'})).toHaveCount(0);
+ await expect(partnerBox.getByLabel('รหัสรถที่เจ้าของส่งให้')).not.toBeVisible();
+ await partnerBox.getByRole('button',{name:/Fixture Partner car 2010/}).click();
+ await expect(partnerBox.getByRole('button',{name:'บันทึกประวัติซ่อมบำรุง'})).toBeVisible();
+ await expect(partnerBox.getByRole('button',{name:'บันทึกวันหมดอายุ'})).toHaveCount(0);
+ await partnerBox.getByRole('button',{name:'กลับรายการรถในความดูแล'}).click();
+ await page.reload();
+ await expect(chooser).toHaveValue('partner:'+provider);
+ await expect(partnerBox.getByRole('button',{name:/Fixture Partner car 2010/})).toBeVisible();
+ providerActive=false;
+ await page.getByRole('button',{name:'อัปเดตสิทธิ์พื้นที่ใช้งาน'}).click();
+ await expect(chooser).toHaveValue('personal');
+ await expect(partnerBox).toHaveCount(0);
+ await expect(chooser.locator('option[value="partner:'+provider+'"]')).toHaveCount(0);
 
  await page.setViewportSize({width:360,height:780});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

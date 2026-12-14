@@ -341,9 +341,9 @@ BEGIN
  act:=p_payload->>'action';
  -- A voluntary public listing suggestion is not a bookmark transfer. No private bookmark is read for this action.
  IF act='submitPublicListing' THEN
-  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId','sellerId','itemId','consentVersion','confirmed'))
+  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) AS payload_key(key_name) WHERE payload_key.key_name NOT IN ('action','requestId','sellerId','itemId','consentVersion','confirmed'))
    OR p_payload->'confirmed' IS DISTINCT FROM 'true'::jsonb OR p_payload->>'consentVersion' IS DISTINCT FROM 'PA02_PUBLIC_LISTING_V1'
-   OR EXISTS(SELECT 1 FROM unnest(ARRAY['requestId','sellerId','itemId']) k WHERE jsonb_typeof(p_payload->k) IS DISTINCT FROM 'string')
+   OR EXISTS(SELECT 1 FROM unnest(ARRAY['requestId','sellerId','itemId']) AS required_key(key_name) WHERE jsonb_typeof(p_payload->required_key.key_name) IS DISTINCT FROM 'string')
    OR (p_payload->>'requestId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
    OR (p_payload->>'sellerId') !~ '^[1-9][0-9]{0,29}$' OR (p_payload->>'itemId') !~ '^[1-9][0-9]{0,29}$'
    THEN RETURN jsonb_build_object('status','invalid');END IF;
@@ -355,16 +355,16 @@ BEGIN
     THEN RETURN jsonb_build_object('status','conflict');END IF;
   ELSE
    -- Serialize submissions under the existing member lock; exact duplicate is a conflict, not another request.
-   IF EXISTS(SELECT 1 FROM scc."CommerceListingSubmission" x JOIN scc."Consent" c ON c.id=x.id WHERE c."userId"=u AND c.purpose='COMMERCE_PUBLIC_LISTING' AND c."revokedAt" IS NULL AND x."expiresAt">now_at AND x."sellerId"=submitted_seller AND x."itemId"=submitted_item)
+   IF EXISTS(SELECT 1 FROM scc."CommerceListingSubmission" x JOIN scc."Consent" consent_row ON consent_row.id=x.id WHERE consent_row."userId"=u AND consent_row.purpose='COMMERCE_PUBLIC_LISTING' AND consent_row."revokedAt" IS NULL AND x."expiresAt">now_at AND x."sellerId"=submitted_seller AND x."itemId"=submitted_item)
     THEN RETURN jsonb_build_object('status','conflict');END IF;
-   IF (SELECT count(*) FROM scc."CommerceListingSubmission" x JOIN scc."Consent" c ON c.id=x.id WHERE c."userId"=u AND c.purpose='COMMERCE_PUBLIC_LISTING' AND c."revokedAt" IS NULL AND x."expiresAt">now_at)>=200
+   IF (SELECT count(*) FROM scc."CommerceListingSubmission" x JOIN scc."Consent" consent_row ON consent_row.id=x.id WHERE consent_row."userId"=u AND consent_row.purpose='COMMERCE_PUBLIC_LISTING' AND consent_row."revokedAt" IS NULL AND x."expiresAt">now_at)>=200
     THEN RETURN jsonb_build_object('status','limit');END IF;
    INSERT INTO scc."Consent"(id,"userId",purpose,"policyVersion","grantedAt","updatedAt") VALUES(submission_id,u,'COMMERCE_PUBLIC_LISTING','PA02_PUBLIC_LISTING_V1',now_at,now_at);
    INSERT INTO scc."CommerceListingSubmission"(id,"sellerId","itemId","createdAt","expiresAt") VALUES(submission_id,submitted_seller,submitted_item,now_at,now_at+interval '30 days');
   END IF;
   r:=scc.commerce_saved_products_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
  ELSIF act='withdrawPublicListing' THEN
-  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','id')) OR jsonb_typeof(p_payload->'id') IS DISTINCT FROM 'string' OR (p_payload->>'id') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
+  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) AS payload_key(key_name) WHERE payload_key.key_name NOT IN ('action','id')) OR jsonb_typeof(p_payload->'id') IS DISTINCT FROM 'string' OR (p_payload->>'id') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
   submission_id:=(p_payload->>'id')::uuid;
   SELECT * INTO prior_consent FROM scc."Consent" WHERE id=submission_id AND "userId"=u AND purpose='COMMERCE_PUBLIC_LISTING' AND "policyVersion"='PA02_PUBLIC_LISTING_V1' FOR UPDATE;
   IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
@@ -474,9 +474,9 @@ BEGIN
  INTO enriched FROM jsonb_array_elements(r->'items') WITH ORDINALITY x(item,ord)
  JOIN scc."SavedProduct" p ON p.id=(x.item->>'id')::uuid AND p."userId"=u;
  -- Remove expired identifiers when the member returns; expired requests never appear in any queue.
- DELETE FROM scc."CommerceListingSubmission" x USING scc."Consent" c WHERE c.id=x.id AND c."userId"=u AND x."expiresAt"<=now_at;
+ DELETE FROM scc."CommerceListingSubmission" x USING scc."Consent" consent_row WHERE consent_row.id=x.id AND consent_row."userId"=u AND x."expiresAt"<=now_at;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'listingUrl','https://shopee.co.th/product/'||x."sellerId"||'/'||x."itemId",'expiresAt',x."expiresAt") ORDER BY x."createdAt" DESC,x.id),'[]'::jsonb)
- INTO submissions FROM scc."CommerceListingSubmission" x JOIN scc."Consent" c ON c.id=x.id WHERE c."userId"=u AND c.purpose='COMMERCE_PUBLIC_LISTING' AND c."policyVersion"='PA02_PUBLIC_LISTING_V1' AND c."revokedAt" IS NULL AND x."expiresAt">now_at;
+ INTO submissions FROM scc."CommerceListingSubmission" x JOIN scc."Consent" consent_row ON consent_row.id=x.id WHERE consent_row."userId"=u AND consent_row.purpose='COMMERCE_PUBLIC_LISTING' AND consent_row."policyVersion"='PA02_PUBLIC_LISTING_V1' AND consent_row."revokedAt" IS NULL AND x."expiresAt">now_at;
  RETURN jsonb_set(r,'{items}',enriched)||jsonb_build_object('publicSubmissions',submissions,'categories',categories,'ownedVehicles',vehicles)||CASE WHEN act IN ('compare','compareOpen') THEN jsonb_build_object('comparison',comparison) ELSE '{}'::jsonb END;
 EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
 END $$;

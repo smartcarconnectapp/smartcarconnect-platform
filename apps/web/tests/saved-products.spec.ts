@@ -278,13 +278,13 @@ test('UX08 private discovery uses owner-confirmed purchases, combined current-ve
  await vehicle.selectOption('vehicle:period-a');await category.selectOption('category:ดูแลรถ');await expect(links).toHaveCount(2);
  await query.fill('CAFE\u0301');await expect(links).toHaveCount(1);await expect(links.first()).toHaveAttribute('aria-label','ซื้อซ้ำ Café click only');
  await category.selectOption('category:ของใช้');await expect(links).toHaveCount(0);await expect(panel.getByText('ไม่พบสินค้าที่ตรงกับตัวกรอง',{exact:true})).toBeVisible();
- await panel.getByRole('button',{name:'ล้างตัวกรองและการจัดเรียง'}).click();await expect(links).toHaveCount(4);await expect(order).toHaveValue('recent');
+ await expect(panel.getByRole('button',{name:'ล้างตัวกรองและการจัดเรียง'})).toHaveCount(0);await panel.getByRole('button',{name:'ล้างคำค้น',exact:true}).click();await expect(query).toHaveValue('');await expect(category).toHaveValue('category:ของใช้');await expect(vehicle).toHaveValue('vehicle:period-a');await expect(order).toHaveValue('lastPurchase');await category.selectOption('all');await vehicle.selectOption('all');await order.selectOption('recent');await expect(links).toHaveCount(4);await expect(order).toHaveValue('recent');
  expect(calls).toHaveLength(requestsBefore);expect(calls.every(c=>c.action==='list')).toBe(true);
  await vehicle.selectOption('vehicle:period-b');await expect(links).toHaveCount(1);
  vehicles=vehicles.filter(v=>v.periodId!=='period-b');rows[2].vehiclePeriodId=null;
  await panel.getByRole('button',{name:'จัดการข้อมูล'}).click();await panel.getByRole('button',{name:'โหลดใหม่'}).click();
  await expect(panel.getByText('รถที่เลือกไม่อยู่ในรายการที่มีสิทธิ์ปัจจุบัน กรุณาเลือกใหม่')).toBeVisible();await expect(links).toHaveCount(0);
- await panel.getByRole('button',{name:'ล้างตัวกรองและการจัดเรียง'}).click();await expect(links).toHaveCount(4);
+ await vehicle.selectOption('all');await expect(links).toHaveCount(4);
  expect(calls.every(c=>c.action==='list')).toBe(true);
  await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });

@@ -7,7 +7,7 @@ test('responsive Thai shell and actual API readiness, offline and reconnect',asy
  // Measure page-loaded JS, not service-worker background precache traffic.
  const {statSync}=await import('node:fs');
  const sample=async(label:string)=>{
-  const values=await page.evaluate(()=>{const resources=performance.getEntriesByType('resource') as PerformanceResourceTiming[];const nav=performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming;return {scripts:[...new Set(resources.map(r=>new URL(r.name).pathname).filter(p=>/^\\/assets\\/[^/]+\\.js$/.test(p)))],api:resources.filter(r=>new URL(r.name).pathname.startsWith('/api/')).length,healthMs:resources.filter(r=>new URL(r.name).pathname==='/api/health/ready').map(r=>Math.round(r.duration)),domContentLoadedMs:Math.round(nav.domContentLoadedEventEnd),observedMs:Math.round(performance.now())};});
+  const values=await page.evaluate(()=>{const resources=performance.getEntriesByType('resource') as PerformanceResourceTiming[];const nav=performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming;return {scripts:[...new Set(resources.map(r=>new URL(r.name).pathname).filter(p=>p.startsWith('/assets/')&&p.endsWith('.js')&&!p.slice('/assets/'.length).includes('/')))],api:resources.filter(r=>new URL(r.name).pathname.startsWith('/api/')).length,healthMs:resources.filter(r=>new URL(r.name).pathname==='/api/health/ready').map(r=>Math.round(r.duration)),domContentLoadedMs:Math.round(nav.domContentLoadedEventEnd),observedMs:Math.round(performance.now())};});
   const bytes=values.scripts.reduce((n,p)=>n+statSync('dist'+p).size,0);
   console.log('UX14 '+label+' '+JSON.stringify({...values,bytes}));
   expect(bytes).toBeGreaterThan(0);expect(bytes).toBeLessThanOrEqual(650000);

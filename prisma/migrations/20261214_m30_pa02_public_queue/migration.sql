@@ -214,6 +214,21 @@ BEGIN
   JOIN scc."PlatformOperator" o ON o."userId"=a.id AND o."authorityKind"='OWNER' AND o.status='ACTIVE' AND o."revokedAt" IS NULL AND o."activatedAt"<=stamp
   WHERE s."expiresAt">stamp AND s."vapidKey"=vk AND coalesce(scc_auth_private.is_live_session(a."authSubject",s."sessionId"),false)
   ON CONFLICT("subscriptionId","sellerId","itemId") DO NOTHING;
+ ELSIF act='pushRetry' THEN
+  -- Explicit owner retry also reconciles a committed submission whose post-commit claim was interrupted.
+  INSERT INTO scc."CommerceOwnerPushNotice"(id,"subscriptionId","sellerId","itemId","nextAttemptAt","createdAt","expiresAt")
+  SELECT gen_random_uuid(),s.id,q.seller_key,q.item_key,stamp,stamp,q.expiry
+  FROM scc."CommerceOwnerPushSubscription" s JOIN scc."AppUser" a ON a.id=s."ownerId" AND a.status='ACTIVE'
+  CROSS JOIN LATERAL (
+   SELECT x."sellerId" seller_key,x."itemId" item_key,max(x."expiresAt") expiry
+   FROM scc."CommerceListingSubmission" x JOIN scc."Consent" c ON c.id=x.id JOIN scc."AppUser" member ON member.id=c."userId" AND member.status='ACTIVE'
+   WHERE x."expiresAt">stamp AND c.purpose='COMMERCE_PUBLIC_LISTING' AND c."policyVersion"='PA02_PUBLIC_LISTING_V1' AND c."revokedAt" IS NULL AND c."grantedAt"<=stamp
+    AND scc.a11_pa02_public_missing(x."sellerId",x."itemId")
+    AND NOT EXISTS(SELECT 1 FROM scc."CommerceOwnerPushNotice" n WHERE n."subscriptionId"=s.id AND n."sellerId"=x."sellerId" AND n."itemId"=x."itemId")
+   GROUP BY x."sellerId",x."itemId" ORDER BY min(x."createdAt") DESC,x."sellerId",x."itemId" LIMIT 200
+  ) q
+  WHERE s."ownerId"=u AND s."expiresAt">stamp AND s."vapidKey"=vk AND coalesce(scc_auth_private.is_live_session(a."authSubject",s."sessionId"),false)
+  ON CONFLICT("subscriptionId","sellerId","itemId") DO NOTHING;
  END IF;
  WITH due AS (
   SELECT n.id,s.endpoint FROM scc."CommerceOwnerPushNotice" n JOIN scc."CommerceOwnerPushSubscription" s ON s.id=n."subscriptionId"

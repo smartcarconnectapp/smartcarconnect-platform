@@ -250,6 +250,18 @@ try{
  const otherSuggestion={...suggestion,requestId:randomUUID()};
  await post(saved,otherSuggestion,'personal');assert.equal((await list()).submittedMissingCount,1);
  assert.deepEqual(pushCalls,[endpoint]);
+ // Committed public consent with no post-commit claim (simulated interrupted HTTP process).
+ const recovery={...suggestion,requestId:randomUUID(),itemId:'654321004'};
+ assert.equal((await db.savedProducts(actors.vehicle.subject,actors.vehicle.sessionId,recovery)).status,'ready');
+ const beforeRecovery=await one('SELECT count(*) n FROM scc."CommerceOwnerPushNotice" WHERE "itemId"=$1',[recovery.itemId]);
+ assert.equal(Number(beforeRecovery.n),0);
+ await post(aff,{action:'pushRetry'},'personal',403);
+ const retryReceipt=await post(aff,{action:'pushRetry'});assert.ok(!JSON.stringify(retryReceipt).includes(endpoint));
+ assert.deepEqual(pushCalls,[endpoint,endpoint]);
+ await post(aff,{action:'pushRetry'});assert.deepEqual(pushCalls,[endpoint,endpoint]);
+ await post(saved,{action:'withdrawPublicListing',id:recovery.requestId},'vehicle');
+ const pushAcl=await one("SELECT has_table_privilege('scc_app_login','scc.\"CommerceOwnerPushSubscription\"','SELECT,INSERT,UPDATE,DELETE') direct, has_function_privilege('scc_app_login','scc.a11_pa02_owner_push(uuid,uuid,jsonb)','EXECUTE') helper");
+ assert.equal(pushAcl.direct,false);assert.equal(pushAcl.helper,false);
  await post(aff,{action:'pushRevoke',endpoint},'personal',403);
  assert.equal((await post(aff,{action:'pushRevoke',endpoint})).registered,false);
  assert.equal(Number((await one('SELECT count(*) n FROM scc."CommerceOwnerPushSubscription"')).n),0);

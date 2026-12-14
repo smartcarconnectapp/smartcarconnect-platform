@@ -191,6 +191,7 @@ model AppUser {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   userPreferenceViaUser UserPreference? @relation("UserPreference_userId")
   savedProducts SavedProduct[]
+  savedProductCategories SavedProductCategory[]
   consentViaUser Consent[] @relation("Consent_userId")
   garageViaCreatedBy Garage[] @relation("Garage_createdById")
   garageMembershipViaUser GarageMembership[] @relation("GarageMembership_userId")
@@ -365,6 +366,7 @@ model VehicleVariant {
   catalogReviewViaVehicleVariant CatalogReview[] @relation("CatalogReview_vehicleVariantId")
   @@unique([modelId, market, code])
   @@unique([id, modelId])
+  commerceComparisonGroups CommerceComparisonGroup[]
   @@schema("scc")
 }
 // D02
@@ -500,6 +502,7 @@ model VehicleOwnershipPeriod {
   vehicleComplianceAttachmentViaPeriod VehicleComplianceAttachment[] @relation("VehicleComplianceAttachment_periodId")
   familyShares VehicleMembership[] @relation("VehicleMembership_sharePeriod")
   providerLinks ProviderVehicleLink[] @relation("ProviderVehicleLink_periodId")
+  savedProducts SavedProduct[]
   @@unique([id, vehicleId])
   @@index([vehicleId, startedAt])
   @@index([garageId, startedAt])
@@ -702,6 +705,7 @@ model EvidenceSource {
   insurancePartnerAgreementViaEvidence InsurancePartnerAgreement[] @relation("InsurancePartnerAgreement_evidenceId")
   insurancePlanViaEvidence InsurancePlan[] @relation("InsurancePlan_evidenceId")
   insuranceQuoteViaEvidence InsuranceQuote[] @relation("InsuranceQuote_evidenceId")
+  commerceComparisonEvidence CommerceComparableOffer[]
   @@schema("scc")
 }
 // D09
@@ -1358,6 +1362,7 @@ model Offer {
   @@unique([marketplaceId, sellerId, externalItemId, externalVariantKey])
   @@unique([id, marketplaceId])
   @@index([productId, availability])
+  commerceComparisons CommerceComparableOffer[]
   @@schema("scc")
 }
 // D11
@@ -1951,6 +1956,7 @@ model PlatformOperator {
   @@index([authorityKind, status])
   @@unique([id, userId])
   insurancePartnerAgreementViaAuthorizedBy InsurancePartnerAgreement[] @relation("InsurancePartnerAgreement_authorizedById")
+  commerceComparisonReviews CommerceComparableOffer[]
   @@schema("scc")
 }
 // D16 — Platform Owner
@@ -2950,12 +2956,17 @@ model SavedProduct {
   matchExpiresAt DateTime? @db.Timestamptz(3)
   title String?
   category String?
+  categoryId String? @db.Uuid
+  vehiclePeriodId String? @db.Uuid
   scope String @default("VEHICLE")
   revision Int @default(1)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
   events SavedProductEvent[]
+  categoryRef SavedProductCategory? @relation(fields: [categoryId, userId], references: [id, userId], onDelete: NoAction, onUpdate: Cascade)
+  vehiclePeriod VehicleOwnershipPeriod? @relation(fields: [vehiclePeriodId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  @@index([userId, categoryId])
   @@index([userId, scope, createdAt])
   @@schema("scc")
 }
@@ -3043,5 +3054,56 @@ model ProviderVehicleIntake {
   @@index([providerId, state, id])
   @@index([recipientId, state, expiresAt])
   @@index([linkId])
+  @@schema("scc")
+}
+
+model SavedProductCategory {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  name String
+  normalizedName String
+  iconKey String @default("package")
+  revision Int @default(1)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  products SavedProduct[]
+  @@unique([userId, normalizedName])
+  @@unique([id, userId])
+  @@schema("scc")
+}
+
+model CommerceComparisonGroup {
+  id String @id @default(uuid()) @db.Uuid
+  name String
+  comparisonBasis String
+  vehicleVariantId String? @db.Uuid
+  active Boolean @default(false)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  vehicleVariant VehicleVariant? @relation(fields: [vehicleVariantId], references: [id], onDelete: Restrict)
+  members CommerceComparableOffer[]
+  @@schema("scc")
+}
+
+model CommerceComparableOffer {
+  id String @id @default(uuid()) @db.Uuid
+  groupId String @db.Uuid
+  offerId String @unique @db.Uuid
+  evidenceId String @db.Uuid
+  reviewerId String @db.Uuid
+  brand String
+  specification String
+  targetDigest String
+  reviewedAt DateTime @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  active Boolean @default(false)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  group CommerceComparisonGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  offer Offer @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  evidence EvidenceSource @relation(fields: [evidenceId], references: [id], onDelete: Restrict)
+  reviewer PlatformOperator @relation(fields: [reviewerId], references: [id], onDelete: Restrict)
+  @@index([groupId, active])
   @@schema("scc")
 }

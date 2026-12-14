@@ -1,12 +1,21 @@
 import {useContext,useEffect,useRef,useState} from 'react';
 import type {MouseEvent} from 'react';
-import {ClipboardPlus} from 'lucide-react';
+import {ClipboardPlus,Package,Car,House,Wrench,PawPrint,ShoppingBag,Shirt,Utensils,Monitor,Pencil,ArrowLeftRight} from 'lucide-react';
 import {copiedProductUrl} from './clipboard-product';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
 import {NavigationContext,useNavigationGuard} from './navigation';
-type Scope='VEHICLE'|'PERSONAL';
-type Item={id:string;url:string;title:string|null;category:string|null;scope:Scope;revision:number;createdAt:string;clickCount:number;purchaseCount:number;lastPurchase:string|null;affiliateAvailable?:boolean};
+type Scope='VEHICLE'|'PERSONAL'|'UNCLASSIFIED';
+const categoryIcons={package:Package,car:Car,house:House,wrench:Wrench,pet:PawPrint,shopping:ShoppingBag,shirt:Shirt,food:Utensils,monitor:Monitor};
+type IconKey=keyof typeof categoryIcons;
+const iconLabels:Record<IconKey,string>={package:'ทั่วไป',car:'รถยนต์',house:'บ้าน',wrench:'เครื่องมือ',pet:'สัตว์เลี้ยง',shopping:'ช้อปปิ้ง',shirt:'เสื้อผ้า',food:'อาหาร',monitor:'อิเล็กทรอนิกส์'};
+type SavedCategory={id:string;name:string;iconKey:IconKey;revision:number};
+type CategoryDraft={id?:string;name:string;iconKey:IconKey;revision?:number};
+function readCategories(value:unknown):SavedCategory[]|null {if(!Array.isArray(value))return null;return value.every(c=>c&&typeof c.id==='string'&&typeof c.name==='string'&&Object.prototype.hasOwnProperty.call(categoryIcons,c.iconKey)&&Number.isInteger(c.revision)&&c.revision>0)?value:null;}
+type OwnedVehicle={periodId:string;title:string};
+type Comparable={title:string;brand:string;specification:string;offerId?:string};
+type Comparison={group:string;basis:string;original:Comparable;alternatives:Comparable[]};
+type Item={compareAvailable?:boolean;vehiclePeriodId?:string|null;categoryId?:string|null;id:string;url:string;title:string|null;category:string|null;scope:Scope;revision:number;createdAt:string;clickCount:number;purchaseCount:number;lastPurchase:string|null;affiliateAvailable?:boolean};
 type Payload=Record<string,unknown>;
 // Only transient memory; never persist URLs or private mutations in web storage.
 let retained:{accountId:string;payload:Payload}|null=null;
@@ -16,16 +25,19 @@ const commonCategories=['ของใช้ในบ้าน','ของใช�
 // Group existing free-text categories without changing stored user data.
 const categoryKey=(category:string|null)=> (category??'').trim().normalize('NFC').toLocaleLowerCase('th-TH');
 export function SavedProducts({access,initialUrl='',shareError=false,onShareConsumed,compact=false}:{access:GarageAccess;initialUrl?:string;shareError?:boolean;onShareConsumed?:()=>void;compact?:boolean}){
- const [items,setItems]=useState<Item[]>([]),[scope,setScope]=useState<Scope>('VEHICLE'),[url,setUrl]=useState(initialUrl||(retained?.accountId===access.accountId&&retained.payload.action==='save'?String(retained.payload.url):'')),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(()=>retained?.accountId===access.accountId?retained.payload:null);
- const [reading,setReading]=useState(false),[manual,setManual]=useState(false),[choosing,setChoosing]=useState(false);
- const [selectedCategory,setSelectedCategory]=useState<string|null>(null);
+ const [items,setItems]=useState<Item[]>([]),[url,setUrl]=useState(initialUrl||(retained?.accountId===access.accountId&&retained.payload.action==='save'?String(retained.payload.url):'')),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(()=>retained?.accountId===access.accountId?retained.payload:null);
+ const [reading,setReading]=useState(false),[manual,setManual]=useState(false);
+ const [selectedCategory,setSelectedCategory]=useState<string|null>(null),[naming,setNaming]=useState<Item|null>(null),[showTools,setShowTools]=useState(false);
+ const [persistentCategories,setPersistentCategories]=useState<SavedCategory[]|null>(null),[manageCategories,setManageCategories]=useState(false),[categoryDraft,setCategoryDraft]=useState<CategoryDraft|null>(null);
+ const [ownedVehicles,setOwnedVehicles]=useState<OwnedVehicle[]>([]),[comparison,setComparison]=useState<{itemId:string;data:Comparison}|null>(null);
  const {canLeave}=useContext(NavigationContext);
  const lock=useRef(false),clipboardLock=useRef(false),generation=useRef(0),controller=useRef<AbortController|null>(null),latest=useRef(access);
  latest.current=access;
- useNavigationGuard(busy||reading||!!pending||!!edit||!!url.trim());
+ useNavigationGuard(busy||reading||!!pending||!!edit||!!categoryDraft||!!url.trim());
+ function finishSave(rows:Item[],payload:Payload){const saved=rows.find(i=>i.url===payload.url);if(!saved)return false;setSelectedCategory(null);setUrl('');setManual(false);onShareConsumed?.();setMessage('บันทึกแล้ว');setNaming(saved.title?.trim()?null:saved);return true;}
  async function call(payload:Payload,onResolved?:(result:unknown)=>void){
   if(lock.current)return false;lock.current=true;setBusy(true);setMessage('');
-  const mutation=!['list','export'].includes(String(payload.action));
+  const mutation=!['list','export','compare','compareOpen'].includes(String(payload.action));
   if(mutation){retained={accountId:access.accountId,payload};setPending(payload);}
   const clearPending=()=>{if(retained?.accountId===access.accountId)retained=null;setPending(null);};
   const n=++generation.current,ctrl=new AbortController();controller.current=ctrl;
@@ -33,24 +45,42 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   try{
    const r=await fetch('/api/saved-products',{method:'POST',headers:{Authorization:'Bearer '+latest.current.token,'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store',signal:ctrl.signal});
    const d=await r.json();
+   if(r.status===409&&payload.action==='save'&&d.error==='saved_product_conflict'){
+    const check=await fetch('/api/saved-products',{method:'POST',headers:{Authorization:'Bearer '+latest.current.token,'Content-Type':'application/json'},body:JSON.stringify({action:'list'}),cache:'no-store',signal:ctrl.signal});
+    const found=await check.json();if(n!==generation.current)return false;
+    if(check.ok&&found.status==='ready'&&Array.isArray(found.items)&&found.items.some((i:Item)=>i.url===payload.url)){setItems(found.items);setPersistentCategories(readCategories(found.categories));setOwnedVehicles(Array.isArray(found.ownedVehicles)?found.ownedVehicles:[]);clearPending();return finishSave(found.items,payload);}
+   }
    if(n!==generation.current)return false;
    if(!r.ok){
-    if(r.status===401||r.status===403){setItems([]);clearPending();setMessage('ไม่สามารถเข้าถึงข้อมูล กรุณาตรวจสอบบัญชี');}
+    if(r.status===401||r.status===403){setItems([]);setComparison(null);setOwnedVehicles([]);setPersistentCategories(null);setCategoryDraft(null);setManageCategories(false);clearPending();setMessage('ไม่สามารถเข้าถึงข้อมูล กรุณาตรวจสอบบัญชี');}
     else if(r.status===400||r.status===409){clearPending();setMessage(d.error==='saved_product_limit'?'รายการเต็ม (200 รายการ) กรุณาลบรายการที่ไม่ใช้':r.status===400?'ตรวจสอบลิงก์ Shopee หรือ Lazada และข้อมูลที่กรอก':'อาจมีรายการเดิมในอีกพื้นที่ หรือข้อมูลเปลี่ยนแปลง กรุณาตรวจรายการล่าสุด');}
     else throw Error('unavailable');
     return false;
    }
    if(d.status!=='ready'||!Array.isArray(d.items))throw Error('invalid response');
    if(payload.action==='export'){
-    const blob=new Blob([JSON.stringify({exportedAt:d.exportedAt,items:d.items},null,2)],{type:'application/json'});
+    const blob=new Blob([JSON.stringify({exportedAt:d.exportedAt,items:d.items,...(Array.isArray(d.categories)?{categories:d.categories}:{})},null,2)],{type:'application/json'});
     const href=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=href;anchor.download='smartcarconnect-saved-products.json';anchor.click();setTimeout(()=>URL.revokeObjectURL(href),1000);setMessage('ส่งออกข้อมูลสินค้าส่วนตัวแล้ว');return true;
    }
-   setItems(d.items);clearPending();
-   if(payload.action==='save'){setScope(payload.scope as Scope);setSelectedCategory(null);setUrl('');setManual(false);setChoosing(false);onShareConsumed?.();setMessage('บันทึกแล้ว');}
-   if(payload.action==='edit'){const moved=payload.scope!==scope;setScope(payload.scope as Scope);setSelectedCategory(null);if(moved)setQuery('');setEdit(null);setMessage(moved?'ย้ายสินค้าไปยัง'+(payload.scope==='PERSONAL'?'สินค้าส่วนตัว':'เกี่ยวกับรถ')+'แล้ว':'แก้ไขแล้ว');}
+   const serverCategories=readCategories(d.categories);setItems(d.items);setPersistentCategories(serverCategories);setOwnedVehicles(Array.isArray(d.ownedVehicles)?d.ownedVehicles:[]);
+   if(payload.action==='save'&&!finishSave(d.items,payload))throw Error('saved item missing');
+   if(payload.action==='list'&&pending){
+    let confirmed=false;
+    if(pending.action==='save')confirmed=finishSave(d.items,pending);
+    if(pending.action==='categoryCreate')confirmed=!!serverCategories?.some(c=>c.id===pending.requestId&&c.name===pending.name&&c.iconKey===pending.iconKey);
+    if(pending.action==='categoryEdit')confirmed=!!serverCategories?.some(c=>c.id===pending.id&&c.name===pending.name&&c.iconKey===pending.iconKey&&c.revision===Number(pending.expectedRevision)+1);
+    if(pending.action==='categoryRemove')confirmed=serverCategories!==null&&!serverCategories.some(c=>c.id===pending.id);
+    if(!confirmed){setMessage('ยังยืนยันคำขอก่อนหน้าไม่ได้ กรุณาลองคำขอเดิม');return false;}
+    if(String(pending.action).startsWith('category')){setCategoryDraft(null);setSelectedCategory(null);setMessage('จัดการหมวดหมู่แล้ว');}
+   }
+   clearPending();
+   if(String(payload.action).startsWith('category')){setCategoryDraft(null);setSelectedCategory(null);setMessage('จัดการหมวดหมู่แล้ว');}
+   if(payload.action==='edit'||payload.action==='vehicleAssociation'){setSelectedCategory(null);setEdit(null);setNaming(null);setMessage('แก้ไขแล้ว');}
+   if(payload.action==='remove'){setEdit(null);setNaming(null);}
    if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
    if(payload.action==='confirmPurchase')setMessage('บันทึกการยืนยันซื้อแล้ว');
    if(payload.action==='click')onResolved?.(d.reorder);
+   if(payload.action==='compare'||payload.action==='compareOpen')onResolved?.(d.comparison);
    return true;
   }catch{if(n===generation.current){setMessage(payload.action==='list'?'โหลดรายการไม่ได้ กรุณาลองใหม่':'ยังยืนยันผลไม่ได้ กรุณาลองคำขอเดิมหรือโหลดรายการเพื่อกระทบยอด');if(mutation)setPending(payload);}return false;}
   finally{clearTimeout(timer);if(n===generation.current){lock.current=false;setBusy(false);}}
@@ -59,7 +89,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  useEffect(()=>{if(retained?.accountId===access.accountId)setMessage('มีคำขอก่อนหน้าที่ยังต้องตรวจผล');return()=>{generation.current++;controller.current?.abort();lock.current=false;clipboardLock.current=false;};},[access.accountId]);
  useEffect(()=>{if(!compact&&retained?.accountId!==access.accountId)void call({action:'list'});},[access.accountId,compact]);
  async function quickCapture(){
-  if(lock.current||clipboardLock.current||pending||edit||choosing||url.trim()||(compact&&!canLeave()))return;
+  if(lock.current||clipboardLock.current||pending||edit||naming||categoryDraft||url.trim()||(compact&&!canLeave()))return;
   clipboardLock.current=true;setReading(true);setMessage('');
   const n=generation.current;const currentAccount=access.accountId;
   try{
@@ -69,119 +99,133 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    if(n!==generation.current||latest.current.accountId!==currentAccount)return;
    const productUrl=copiedProductUrl(copied);
    if(!productUrl){setManual(true);setMessage('ไม่พบลิงก์ Shopee หรือ Lazada เพียงรายการเดียว กรุณาวางลิงก์สินค้าที่ต้องการ');return;}
-   // Keep the validated URL in transient memory until the user chooses its destination.
-   setUrl(productUrl);setManual(true);setChoosing(true);
+   // M16 legacy scope is a compatibility value, not a user-selected category.
+   await saveLink(productUrl);
   }catch{if(n===generation.current){setManual(true);setMessage('อ่านลิงก์ที่คัดลอกไม่ได้ กรุณาวางลิงก์ด้วยตนเอง');}}
   finally{clipboardLock.current=false;setReading(false);}
  }
 
- // Keep the href original for copy/context menus; normal clicks resolve latest server state.
- function reorder(e:MouseEvent<HTMLAnchorElement>,item:Item,preferOriginal=false){
-  if(busy||reading||pending||choosing||lock.current){e.preventDefault();return;}
-  const payload={action:'click',id:item.id,requestId:crypto.randomUUID(),preferOriginal};
-  if(preferOriginal||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey){void call({...payload,preferOriginal:true});return;}
+ // Resolve the current server policy on every ordinary reorder, including a blocked popup.
+ function navigateResolved(payload:Payload,item:Item){
   const popup=window.open('about:blank','_blank');
-  if(!popup){void call({...payload,preferOriginal:true});return;}
-  e.preventDefault();
-  popup.opener=null;
-  const currentAccount=access.accountId;
+  if(popup)popup.opener=null;
+  const account=access.accountId;
   void call(payload,result=>{
-   if(popup.closed||latest.current.accountId!==currentAccount)return;
+   if(latest.current.accountId!==account||popup?.closed)return;
    const r=result as {originalUrl?:unknown;effectiveUrl?:unknown;source?:unknown;disclosure?:unknown}|undefined;
-   let destination=item.url;
-   if(r?.originalUrl===item.url&&r.source==='AFFILIATE'&&typeof r.effectiveUrl==='string'
+   if(r?.originalUrl!==item.url){if(popup&&!popup.closed)popup.close();setMessage('ไม่สามารถยืนยันปลายทางซื้อซ้ำ กรุณาลองอีกครั้ง');return;}
+   let destination:string|undefined;
+   if(r.source==='ORIGINAL'&&r.effectiveUrl===item.url)destination=item.url;
+   if(!payload.preferOriginal&&r.source==='AFFILIATE'&&typeof r.effectiveUrl==='string'
     &&/^https:\/\/(s\.shopee\.co\.th|th\.shp\.ee)\/[A-Za-z0-9_-]{1,200}$/.test(r.effectiveUrl)&&typeof r.disclosure==='string'&&r.disclosure.trim())destination=r.effectiveUrl;
-   const a=popup.document.createElement('a');a.href=destination;a.rel='noopener noreferrer';a.target='_self';popup.document.body.append(a);a.click();
-  }).then(ok=>{if(!ok&&!popup.closed)popup.close();});
+   if(!destination){if(popup&&!popup.closed)popup.close();setMessage('ไม่สามารถยืนยันปลายทางซื้อซ้ำ กรุณาลองอีกครั้ง');return;}
+   const doc=popup?.document??document;
+   const a=doc.createElement('a');a.href=destination;a.rel='noopener noreferrer';a.referrerPolicy='no-referrer';a.target='_self';doc.body.append(a);a.click();a.remove();
+  }).then(ok=>{if(!ok&&popup&&!popup.closed)popup.close();});
  }
-
- const scoped=items.filter(i=>i.scope===scope);
- const groups=new Map<string,{label:string;count:number}>();
- for(const i of scoped){
-  const key=categoryKey(i.category),group=groups.get(key);
-  if(group)group.count++;else groups.set(key,{label:i.category?.trim()||'ยังไม่จัดหมวดหมู่',count:1});
+ function reorder(e:MouseEvent<HTMLAnchorElement>,item:Item,preferOriginal=false){
+  if(busy||reading||pending||lock.current){e.preventDefault();return;}
+  // Deliberate secondary original choice and browser-native modified navigation remain original.
+  if(preferOriginal||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey){
+   void call({action:'click',id:item.id,requestId:crypto.randomUUID(),preferOriginal:true});return;
+  }
+  e.preventDefault();
+  navigateResolved({action:'click',id:item.id,requestId:crypto.randomUUID(),preferOriginal:false},item);
  }
- const categories=[...groups.entries()].sort(([a,x],[b,y])=>a===''?1:b===''?-1:x.label.localeCompare(y.label,'th'));
- const activeCategory=scope==='PERSONAL'&&selectedCategory!==null&&groups.has(selectedCategory)?selectedCategory:null;
+ function viewComparison(item:Item){
+  setComparison(null);
+  void call({action:'compare',id:item.id},result=>{
+   const c=result as Comparison|null;
+   if(c&&typeof c.group==='string'&&typeof c.basis==='string'&&c.original&&Array.isArray(c.alternatives)&&c.alternatives.length)setComparison({itemId:item.id,data:c});
+   else setMessage('ยังไม่มีสินค้าทางเลือกที่ผ่านการตรวจสอบ');
+  });
+ }
+ function openAlternative(itemId:string,offerId:string){
+  const popup=window.open('about:blank','_blank');if(popup)popup.opener=null;
+  const account=access.accountId;
+  void call({action:'compareOpen',id:itemId,offerId},result=>{
+   if(latest.current.accountId!==account||popup?.closed)return;
+   const r=result as {destination?:unknown;disclosure?:unknown}|null;
+   if(typeof r?.destination!=='string'||!/^https:\/\/(s\.shopee\.co\.th|th\.shp\.ee)\/[A-Za-z0-9_-]{1,200}$/.test(r.destination)||typeof r.disclosure!=='string'||!r.disclosure.trim()){
+    if(popup&&!popup.closed)popup.close();setMessage('สินค้าทางเลือกนี้ยังไม่พร้อมใช้งาน');return;
+   }
+   const doc=popup?.document??document;const a=doc.createElement('a');a.href=r.destination;a.rel='noopener noreferrer';a.referrerPolicy='no-referrer';a.target='_self';doc.body.append(a);a.click();a.remove();
+  }).then(ok=>{if(!ok&&popup&&!popup.closed)popup.close();});
+ }
+ function retryPending(payload:Payload){
+  const item=payload.action==='click'?items.find(i=>i.id===payload.id):undefined;
+  if(item&&!payload.preferOriginal){navigateResolved(payload,item);return;}
+  void call(payload);
+ }
+ const groups=new Map<string,string>();
+ for(const c of persistentCategories??[])groups.set(categoryKey(c.name),c.name);
+ for(const i of items){const key=categoryKey(i.category);if(key&&!groups.has(key))groups.set(key,i.category!.trim());}
+ const categories=[...groups.entries()].sort((a,b)=>a[1].localeCompare(b[1],'th'));
+ const activeCategory=selectedCategory===null||selectedCategory===''||groups.has(selectedCategory)?selectedCategory:null;
  const term=query.trim().toLocaleLowerCase('th-TH');
- const visible=scoped.filter(i=>(activeCategory===null||categoryKey(i.category)===activeCategory)&&[i.title,i.category,i.url].some(x=>(x??'').toLocaleLowerCase('th-TH').includes(term)));
- const suggestions=new Map(commonCategories.map(label=>[categoryKey(label),label]));
- for(const i of items)if(i.scope==='PERSONAL'&&categoryKey(i.category))suggestions.set(categoryKey(i.category),i.category!.trim());
- const unavailable=busy||reading||!!pending;
- const blocked=unavailable||choosing;
- function chooseDestination(){
-  if(blocked||edit||lock.current)return;
-  const original=url.trim();
-  if(copiedProductUrl(original)!==original){setMessage('ตรวจสอบลิงก์ Shopee หรือ Lazada ที่ต้องการบันทึก');return;}
-  setMessage('');setChoosing(true);
+ const visible=items.filter(i=>(activeCategory===null||categoryKey(i.category)===activeCategory)&&[i.title,i.category].some(x=>(x??'').toLocaleLowerCase('th-TH').includes(term)));
+ const suggestions=new Map(commonCategories.map(label=>[categoryKey(label),label]));for(const [key,label] of groups)suggestions.set(key,label);
+ const blocked=busy||reading||!!pending;
+ function saveLink(original:string){
+  if(lock.current||pending||edit||naming||categoryDraft)return Promise.resolve(false);
+  if(copiedProductUrl(original)!==original){setMessage('ตรวจสอบลิงก์ Shopee หรือ Lazada ที่ต้องการบันทึก');return Promise.resolve(false);}
+  const existing=items.find(i=>i.url===original);
+  return call({action:'save',requestId:crypto.randomUUID(),url:original,scope:existing?.scope??'UNCLASSIFIED'});
  }
- function saveTo(destination:Scope){
-  if(unavailable||lock.current||!choosing)return;
-  const original=url.trim();
-  if(copiedProductUrl(original)!==original){setChoosing(false);setMessage('ตรวจสอบลิงก์ Shopee หรือ Lazada ที่ต้องการบันทึก');return;}
-  setChoosing(false);setManual(true);
-  void call({action:'save',requestId:crypto.randomUUID(),url:original,scope:destination});
- }
- function cancelCapture(){
-  if(unavailable||lock.current)return;
-  setChoosing(false);setUrl('');setManual(false);setMessage('');onShareConsumed?.();
- }
- return <section className={compact?'space-y-2 rounded-2xl border border-border bg-surface p-3':'space-y-4'} aria-label={compact?'บันทึกสินค้าด่วน':'สินค้าที่บันทึก'}>
-  <Button type="button" className="w-full" disabled={blocked||!!edit||!!url.trim()} onClick={()=>void quickCapture()}><ClipboardPlus size={20}/>{reading?'กำลังอ่านลิงก์…':'บันทึกสินค้าจากลิงก์ที่คัดลอก'}</Button>
-  {compact&&<p className="text-xs text-muted-foreground">คัดลอกลิงก์จาก Shopee หรือ Lazada แล้วเลือกว่าจะเก็บไว้ที่ไหน</p>}
-  {!compact&&<>
-  <div><h1 className="text-xl font-bold">สินค้าที่บันทึก</h1><p className="text-sm text-muted-foreground">เก็บลิงก์ของคุณไว้ซื้อซ้ำ ไม่ใช่การรับรองสินค้าโดย SmartCarConnect</p></div>
-  <div role="group" aria-label="พื้นที่จัดเก็บสินค้า" className="grid grid-cols-2 gap-2">{(['VEHICLE','PERSONAL'] as const).map(value=><Button key={value} type="button" disabled={blocked||!!edit} aria-pressed={scope===value} onClick={()=>{setScope(value);setSelectedCategory(null);}} className={scope===value?'bg-primary text-primary-foreground hover:bg-primary':'bg-surface text-action-ink ring-1 ring-border hover:bg-surface'}>{value==='VEHICLE'?'เกี่ยวกับรถ':'สินค้าส่วนตัว'}</Button>)}</div>
-  </>}
-  {choosing&&<section role="group" aria-label="เลือกประเภทก่อนบันทึก" className="space-y-3 rounded-2xl border border-border bg-surface p-4">
-   <h2 className="font-semibold">คุณต้องการเก็บสินค้าไว้ที่ไหน?</h2>
-   <p className="break-all text-xs text-muted-foreground">{url}</p>
-   <Button type="button" className="w-full" disabled={unavailable} onClick={()=>saveTo('VEHICLE')}>เกี่ยวกับรถ</Button>
-   <Button type="button" className="w-full" disabled={unavailable} onClick={()=>saveTo('PERSONAL')}>สินค้าส่วนตัว</Button>
-   <Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={unavailable} onClick={cancelCapture}>ยกเลิก</Button>
-  </section>}
-  {!choosing&&(!compact||manual||!!url)&&<form className="space-y-2 rounded-2xl border border-border bg-surface p-4" onSubmit={e=>{e.preventDefault();chooseDestination();}}>
+ function cancelCapture(){if(blocked||lock.current)return;setUrl('');setManual(false);setMessage('');onShareConsumed?.();}
+ function iconFor(item:Item){const c=persistentCategories?.find(c=>c.id===item.categoryId);if(c)return categoryIcons[c.iconKey];const key=categoryKey(item.category);if(/รถ|น้ำมันเครื่อง|อะไหล่/.test(key))return Car;if(/บ้าน|สวน/.test(key))return House;if(/ช่าง|เครื่องมือ/.test(key))return Wrench;if(/สัตว์|แมว|สุนัข/.test(key))return PawPrint;if(/เสื้อ|แฟชั่น/.test(key))return Shirt;if(/อาหาร|เครื่องดื่ม/.test(key))return Utensils;if(/อิเล็กทรอนิกส์|คอมพิวเตอร์/.test(key))return Monitor;if(key)return ShoppingBag;return Package;}
+ return <section className={compact?'space-y-2 rounded-2xl border border-border bg-surface p-3':'min-w-0 space-y-3'} aria-label={compact?'บันทึกสินค้าด่วน':'สินค้าที่บันทึก'}>
+  {!compact&&<h1 className="text-xl font-bold">สินค้าที่บันทึก</h1>}
+  <Button type="button" className="w-full" disabled={blocked||!!edit||!!naming||!!categoryDraft||!!url.trim()} onClick={()=>void quickCapture()}><ClipboardPlus size={20}/>{reading?'กำลังอ่านลิงก์…':'บันทึกสินค้าจากลิงก์ที่คัดลอก'}</Button>
+  {!manual&&!url&&<button type="button" className="min-h-11 text-sm text-action-ink underline" disabled={blocked||!!edit||!!naming||!!categoryDraft} onClick={()=>setManual(true)}>วางลิงก์ด้วยตนเอง</button>}
+  {(manual||!!url)&&<form className="space-y-2 rounded-xl border border-border bg-surface p-3" onSubmit={e=>{e.preventDefault();void saveLink(url.trim());}}>
    <label className="block text-sm font-medium">วางลิงก์สินค้า<input className={control} required value={url} maxLength={2000} inputMode="url" placeholder="https://shopee.co.th/..." onChange={e=>setUrl(e.target.value)} disabled={blocked}/></label>
-   <Button className="w-full" disabled={blocked||!!edit||!url.trim()}>บันทึกสินค้า</Button>{url&&<Button type="button" disabled={blocked} onClick={()=>{setUrl('');onShareConsumed?.();}}>ล้างลิงก์</Button>}
-   <p className="text-xs text-muted-foreground">ไม่ต้องกรอกชื่อหรือหมวดหมู่ก่อนบันทึก</p>
+   <div className="flex gap-2"><Button disabled={blocked||!!edit||!!naming||!!categoryDraft||!url.trim()}>บันทึกสินค้า</Button><Button type="button" className="bg-surface text-action-ink ring-1 ring-border" disabled={blocked} onClick={cancelCapture}>ยกเลิก</Button></div>
   </form>}
-  {compact&&manual&&!blocked&&!url.trim()&&<Button type="button" className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>setManual(false)}>ปิดช่องวางลิงก์</Button>}
-  {shareError&&<p className="rounded-xl bg-accent p-3 text-sm">ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง</p>}
   {message&&<p role="status" className="rounded-xl bg-accent p-3 text-sm">{message}</p>}
-  {pending&&<div className="space-y-2"><Button disabled={busy} onClick={()=>void call(pending)}>ลองคำขอเดิม</Button><Button disabled={busy} onClick={()=>{void call({action:'list'});}}>ตรวจรายการล่าสุด</Button></div>}
+  {pending&&<div className="space-y-2"><Button disabled={busy} onClick={()=>retryPending(pending)}>ลองคำขอเดิม</Button><Button disabled={busy} onClick={()=>void call({action:'list'})}>ตรวจรายการล่าสุด</Button></div>}
+  {naming&&<form aria-label="ตั้งชื่อหลังบันทึกสินค้า" className="space-y-2 rounded-xl border border-border bg-surface p-3" onSubmit={e=>{e.preventDefault();if(naming.title?.trim())void call({action:'edit',id:naming.id,expectedRevision:naming.revision,title:naming.title.trim(),category:naming.category??'',scope:naming.scope});}}>
+   <p className="text-sm font-semibold">บันทึกลิงก์แล้ว กรุณาตั้งชื่อสินค้า</p>
+   <label className="block text-sm">ชื่อสินค้า<input autoFocus required className={control} maxLength={160} value={naming.title??''} disabled={blocked} onChange={e=>setNaming({...naming,title:e.target.value})}/></label>
+   <div className="flex gap-2"><Button disabled={blocked||!naming.title?.trim()}>บันทึกชื่อ</Button><Button type="button" className="bg-surface text-action-ink ring-1 ring-border" disabled={blocked} onClick={()=>setNaming(null)}>ไว้ภายหลัง</Button></div>
+  </form>}
+  {!compact&&comparison&&<section aria-label="เปรียบเทียบสินค้า" className="space-y-3 rounded-xl border border-border bg-surface p-3"><div className="flex items-center justify-between gap-2"><h2 className="font-semibold">เปรียบเทียบสินค้า — {comparison.data.group}</h2><button type="button" className="min-h-11 shrink-0 px-2 text-action-ink" disabled={blocked} onClick={()=>setComparison(null)}>ปิด</button></div><p className="text-sm">{comparison.data.basis}</p><div className="rounded-lg border border-border p-3"><p className="text-xs text-action-ink">สินค้าเดิม</p><p className="font-semibold">{comparison.data.original.title}</p><p className="text-sm">{comparison.data.original.brand} · {comparison.data.original.specification}</p></div>{comparison.data.alternatives.map(a=><article key={a.offerId} className="space-y-1 rounded-lg border border-border p-3"><p className="font-semibold">{a.title}</p><p className="text-sm">{a.brand} · {a.specification}</p><Button type="button" disabled={blocked||!a.offerId} onClick={()=>a.offerId&&openAlternative(comparison.itemId,a.offerId)}>เลือกสินค้านี้</Button></article>)}<p className="text-xs">ตรวจสอบราคาและรายละเอียดล่าสุดที่ร้านค้า แพลตฟอร์มอาจได้รับค่าคอมมิชชันจากลิงก์</p></section>}
   {!compact&&<>
-  <div className="flex gap-2"><input className={control} aria-label="ค้นหาสินค้าที่บันทึก" disabled={!!edit||blocked} placeholder="ค้นหาชื่อ หมวด หรือ URL" value={query} onChange={e=>setQuery(e.target.value)}/><Button disabled={blocked} onClick={()=>void call({action:'list'})}>โหลดใหม่</Button></div>
-  {scope==='PERSONAL'&&<div className="min-w-0 max-w-full space-y-1">
-   <div role="group" aria-label="กรองหมวดหมู่สินค้าส่วนตัว" className="flex min-w-0 max-w-full gap-2 overflow-x-auto pb-2">
-    {[{key:null as string|null,label:'ทั้งหมด',count:scoped.length},...categories.map(([key,g])=>({key,...g}))].map(g=><Button key={g.key===null?'all':'category:'+g.key} type="button" disabled={blocked||!!edit} aria-pressed={activeCategory===g.key} onClick={()=>setSelectedCategory(g.key)} className={'shrink-0 max-w-full '+(activeCategory===g.key?'bg-primary text-primary-foreground hover:bg-primary':'bg-surface text-action-ink ring-1 ring-inset ring-border hover:bg-surface')}><span className="truncate">{g.label}</span><span>{g.count}</span></Button>)}
-   </div>
-   <p className="text-xs text-muted-foreground" aria-live="polite">แสดง {visible.length} จาก {scoped.length} รายการ</p>
-  </div>}
-  {visible.length>0&&<p className="text-xs text-muted-foreground">ปุ่มซื้อซ้ำอาจเปิดผ่านลิงก์ Affiliate ที่แพลตฟอร์มได้รับค่าคอมมิชชัน คุณเลือกเปิดลิงก์ต้นฉบับได้เสมอ</p>}
-  {!visible.length&&<p className="rounded-xl bg-accent p-4 text-sm">{busy?'กำลังโหลด…':'ยังไม่มีรายการในหมวดนี้'}</p>}
-  {visible.map(i=><article className="space-y-3 rounded-2xl border border-border bg-surface p-4" key={i.id}>
-   <h2 className="break-words font-semibold">{i.title||'สินค้าจากลิงก์'}</h2><p className="break-all text-xs text-muted-foreground">{i.url}</p>
-   <p className="text-xs text-muted-foreground">{i.category||'ยังไม่จัดหมวด'} · เปิดซื้อซ้ำ {i.clickCount} ครั้ง · ยืนยันซื้อ {i.purchaseCount} ครั้ง</p>
-   {i.lastPurchase&&<p className="text-xs">ยืนยันซื้อล่าสุด {new Date(i.lastPurchase).toLocaleDateString('th-TH',{timeZone:'Asia/Bangkok'})}</p>}
-   {edit?.id===i.id?<form className="space-y-2" onSubmit={e=>{e.preventDefault();void call({action:'edit',id:i.id,expectedRevision:edit.revision,title:edit.title??'',category:edit.category??'',scope:edit.scope});}}>
-    <div role="group" aria-label="เปลี่ยนประเภทสินค้า" className="space-y-2">
-     <p className="text-sm font-semibold">ประเภทสินค้า</p>
-     <div className="grid grid-cols-2 gap-2">{(['VEHICLE','PERSONAL'] as const).map(value=><Button key={value} type="button" disabled={blocked} aria-pressed={edit.scope===value} onClick={()=>setEdit({...edit,scope:value})} className={edit.scope===value?'bg-primary text-primary-foreground hover:bg-primary':'bg-surface text-action-ink ring-1 ring-border hover:bg-surface'}>{value==='VEHICLE'?'เกี่ยวกับรถ':'สินค้าส่วนตัว'}</Button>)}</div>
-     <p className="text-xs text-muted-foreground">{edit.scope!==i.scope?'สินค้าจะย้ายเมื่อกดบันทึก โดยเก็บลิงก์และประวัติเดิมไว้':'เลือกประเภทใหม่ได้หากบันทึกผิด'}</p>
+   <div className="flex min-w-0 gap-2"><select className="min-w-0 max-w-[46%] rounded-xl border border-border bg-surface px-2 text-sm" aria-label="หมวดหมู่สินค้า" value={activeCategory===null?'all':'category:'+activeCategory} disabled={blocked||!!edit} onChange={e=>setSelectedCategory(e.target.value==='all'?null:e.target.value.slice(9))}><option value="all">สินค้าทั้งหมด</option><option value="category:">ยังไม่จัดหมวดหมู่</option>{categories.map(([key,label])=><option key={key} value={'category:'+key}>{label}</option>)}</select><input className={control+' min-w-0 flex-1'} aria-label="ค้นหาสินค้าที่บันทึก" disabled={blocked||!!edit} placeholder="ค้นหาชื่อสินค้า" value={query} onChange={e=>setQuery(e.target.value)}/></div>
+   {persistentCategories!==null&&<><button type="button" aria-expanded={manageCategories} disabled={blocked||!!edit||!!naming||!!categoryDraft} className="min-h-11 text-sm text-action-ink underline" onClick={()=>setManageCategories(!manageCategories)}>จัดการหมวดหมู่</button>
+    {manageCategories&&<section aria-label="จัดการหมวดหมู่ส่วนตัว" className="space-y-2 rounded-xl border border-border bg-surface p-3">
+     {!categoryDraft&&<Button type="button" disabled={blocked||!!edit||!!naming} onClick={()=>setCategoryDraft({name:'',iconKey:'package'})}>สร้างหมวดหมู่</Button>}
+     {persistentCategories.map(c=>{const Icon=categoryIcons[c.iconKey];return <div key={c.id} className="flex min-w-0 items-center gap-2"><Icon size={20} className="shrink-0 text-action-ink" aria-hidden="true"/><span className="min-w-0 flex-1 truncate text-sm">{c.name}</span><button type="button" className="min-h-11 px-2 text-sm text-action-ink" disabled={blocked||!!categoryDraft||!!edit||!!naming} aria-label={'แก้ไขหมวดหมู่ '+c.name} onClick={()=>setCategoryDraft({...c})}>แก้ไข</button></div>})}
+     {categoryDraft&&<form aria-label="ข้อมูลหมวดหมู่" className="space-y-2" onSubmit={e=>{e.preventDefault();const name=categoryDraft.name.trim();if(!name)return;void call(categoryDraft.id?{action:'categoryEdit',id:categoryDraft.id,expectedRevision:categoryDraft.revision,name,iconKey:categoryDraft.iconKey}:{action:'categoryCreate',requestId:crypto.randomUUID(),name,iconKey:categoryDraft.iconKey});}}>
+      <label className="block text-sm">ชื่อหมวดหมู่<input autoFocus required maxLength={60} disabled={blocked} className={control} value={categoryDraft.name} onChange={e=>setCategoryDraft({...categoryDraft,name:e.target.value})}/></label>
+      <fieldset disabled={blocked}><legend className="text-sm">เลือกไอคอน</legend><div className="grid grid-cols-5 gap-1">{(Object.keys(categoryIcons) as IconKey[]).map(key=>{const Icon=categoryIcons[key];return <button key={key} type="button" aria-label={iconLabels[key]} aria-pressed={categoryDraft.iconKey===key} className={'flex min-h-11 items-center justify-center rounded-lg border '+(categoryDraft.iconKey===key?'border-primary bg-accent text-action-ink':'border-border text-action-ink')} onClick={()=>setCategoryDraft({...categoryDraft,iconKey:key})}><Icon size={20} aria-hidden="true"/></button>})}</div></fieldset>
+      <div className="flex flex-wrap gap-2"><Button disabled={blocked||!categoryDraft.name.trim()}>บันทึกหมวดหมู่</Button><Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>setCategoryDraft(null)}>ยกเลิก</Button>{categoryDraft.id&&<Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(window.confirm('ลบหมวดหมู่นี้? สินค้าจะยังอยู่ในรายการทั้งหมด'))void call({action:'categoryRemove',id:categoryDraft.id,expectedRevision:categoryDraft.revision});}}>ลบหมวดหมู่</Button>}</div>
+     </form>}
+    </section>}
+   </>}
+   {items.length>0&&<p className="text-xs text-muted-foreground">ปุ่มซื้อซ้ำอาจเปิดผ่านลิงก์ Affiliate ที่แพลตฟอร์มได้รับค่าคอมมิชชัน</p>}
+   {!visible.length&&<p className="rounded-xl bg-accent p-3 text-sm">{busy?'กำลังโหลด…':'ยังไม่มีรายการ'}</p>}
+   <div className="divide-y divide-border rounded-xl border border-border bg-surface">{visible.map(i=>{const Icon=iconFor(i);return <article key={i.id} className="min-w-0">
+    <div className="flex min-w-0 items-center gap-1 px-2">
+     <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} aria-label={'ซื้อซ้ำ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} onClick={e=>reorder(e,i)} className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-lg py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep"><Icon size={20} strokeWidth={1.75} className="shrink-0 text-action-ink" aria-hidden="true"/><span className="min-w-0 flex-1 truncate font-medium" title={i.title??undefined}>{i.title?.trim()||'กรุณาตั้งชื่อสินค้า'}</span><span className="shrink-0 text-action-ink font-semibold">ซื้อซ้ำ</span></a>
+     {i.compareAvailable===true&&<button type="button" aria-label={'เปรียบเทียบ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!edit||!!naming||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>viewComparison(i)}><ArrowLeftRight size={18} aria-hidden="true"/></button>}
+     <button type="button" aria-label={'แก้ไข '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!naming||!!edit||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>setEdit(i)}><Pencil size={18} aria-hidden="true"/></button>
     </div>
-    <label className="block text-sm">ชื่อสินค้า (ไม่บังคับ)<input disabled={blocked} className={control} maxLength={160} value={edit.title??''} onChange={e=>setEdit({...edit,title:e.target.value})}/></label>
-    <label className="block text-sm">หมวดหมู่ (ไม่บังคับ)<input disabled={blocked} className={control} maxLength={60} value={edit.category??''} onChange={e=>setEdit({...edit,category:e.target.value})} placeholder="เลือกหรือพิมพ์หมวดหมู่เอง"/></label>
-    {edit.scope==='PERSONAL'&&<label className="block text-sm">เลือกหมวดหมู่ที่แนะนำ<select disabled={blocked} className={control} aria-label="เลือกหมวดหมู่ที่แนะนำ" value="" onChange={e=>{if(e.target.value)setEdit({...edit,category:e.target.value});}}><option value="">เลือกหมวดหมู่ หรือพิมพ์เองด้านบน</option>{[...suggestions.values()].map(label=><option key={categoryKey(label)} value={label}>{label}</option>)}</select></label>}
-    <Button disabled={blocked}>บันทึกการแก้ไข</Button> <Button type="button" disabled={blocked} onClick={()=>setEdit(null)}>ยกเลิก</Button>
-   </form>:<div className="flex flex-wrap gap-2">
-    <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} onClick={e=>reorder(e,i)} className="inline-flex items-center rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground">ซื้อซ้ำ</a>
-    <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} onClick={e=>reorder(e,i,true)} className="inline-flex items-center rounded-xl px-3 py-3 text-xs text-action-ink underline">เปิดลิงก์ต้นฉบับ</a>
-    <Button disabled={blocked||!!edit} onClick={()=>{if(window.confirm('ยืนยันว่าซื้อสินค้านี้แล้วจริงหรือไม่?'))void call({action:'confirmPurchase',id:i.id,requestId:crypto.randomUUID()});}}>ซื้อแล้ว</Button>
-    <Button disabled={blocked||!!edit} onClick={()=>setEdit(i)}>แก้ไข / ย้ายหมวด</Button>
-    <Button disabled={blocked||!!edit} onClick={()=>{if(window.confirm('ลบรายการนี้และประวัติซื้อซ้ำส่วนตัวหรือไม่?'))void call({action:'remove',id:i.id,expectedRevision:i.revision});}}>ลบ</Button>
-   </div>}
-  </article>)}
-  <Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={blocked||!!edit} onClick={()=>void call({action:'export'})}>ส่งออกข้อมูลสินค้าของฉัน</Button>
+    {edit?.id===i.id&&<form className="space-y-2 border-t border-border p-3" onSubmit={e=>{e.preventDefault();void call({action:'edit',id:i.id,expectedRevision:edit.revision,title:edit.title??'',category:edit.category??'',scope:edit.scope});}}>
+     <label className="block text-sm">ชื่อสินค้า<input disabled={blocked} className={control} maxLength={160} value={edit.title??''} onChange={e=>setEdit({...edit,title:e.target.value})}/></label>
+     <label className="block text-sm">หมวดหมู่ (ไม่บังคับ)<input disabled={blocked} className={control} maxLength={60} value={edit.category??''} onChange={e=>setEdit({...edit,category:e.target.value})} placeholder="เลือกหรือพิมพ์หมวดหมู่เอง"/></label>
+     <label className="block text-sm">เลือกหมวดหมู่ที่แนะนำ<select disabled={blocked} className={control} value="" onChange={e=>{if(e.target.value)setEdit({...edit,category:e.target.value});}}><option value="">เลือกหมวดหมู่ หรือพิมพ์เองด้านบน</option>{[...suggestions.values()].map(label=><option key={categoryKey(label)} value={label}>{label}</option>)}</select></label>
+     <div className="flex flex-wrap gap-2"><Button disabled={blocked}>บันทึกการแก้ไข</Button><Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>setEdit(null)}>ยกเลิก</Button></div>
+     {ownedVehicles.length>0&&<label className="block text-sm">ผูกกับรถ (ไม่บังคับ)<select className={control} value={i.vehiclePeriodId??''} disabled={blocked||edit.title!==i.title||edit.category!==i.category} onChange={e=>{void call({action:'vehicleAssociation',id:i.id,expectedRevision:i.revision,periodId:e.target.value||null});}}><option value="">ไม่ผูกกับรถ</option>{ownedVehicles.map(v=><option key={v.periodId} value={v.periodId}>{v.title}</option>)}</select></label>}
+     <details className="text-sm"><summary className="min-h-11 cursor-pointer py-3">ตัวเลือกเพิ่มเติม</summary><div className="flex flex-wrap items-center gap-2">
+      <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} onClick={e=>reorder(e,i,true)} className="min-h-11 py-3 text-action-ink underline">เปิดลิงก์ต้นฉบับ</a>
+      <Button type="button" disabled={blocked} onClick={()=>{if(window.confirm('ยืนยันว่าซื้อสินค้านี้แล้วจริงหรือไม่?'))void call({action:'confirmPurchase',id:i.id,requestId:crypto.randomUUID()});}}>ซื้อแล้ว</Button>
+      <Button type="button" disabled={blocked} onClick={()=>{if(window.confirm('ลบรายการนี้และประวัติซื้อซ้ำส่วนตัวหรือไม่?'))void call({action:'remove',id:i.id,expectedRevision:i.revision});}}>ลบสินค้า</Button>
+     </div></details>
+    </form>}
+   </article>})}</div>
+   <button type="button" disabled={blocked||!!edit} className="min-h-11 text-sm text-action-ink underline" onClick={()=>setShowTools(!showTools)}>จัดการข้อมูล</button>
+   {showTools&&<div className="flex flex-wrap gap-2"><Button disabled={blocked} onClick={()=>void call({action:'list'})}>โหลดใหม่</Button><Button disabled={blocked} onClick={()=>void call({action:'export'})}>ส่งออกข้อมูลสินค้าของฉัน</Button></div>}
   </>}
  </section>;
 }

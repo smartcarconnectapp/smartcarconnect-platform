@@ -21,9 +21,23 @@ type Payload=Record<string,unknown>;
 let retained:{accountId:string;payload:Payload}|null=null;
 export function clearSavedProductPending(){retained=null;}
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
-const commonCategories=['ของใช้ในบ้าน','ของใช้ส่วนตัว','อาหารและเครื่องดื่ม','อุปกรณ์อิเล็กทรอนิกส์','เสื้อผ้าและแฟชั่น','อุปกรณ์สำนักงาน','เครื่องมือและอุปกรณ์ช่าง','สัตว์เลี้ยง','บ้านและสวน','สุขภาพ'];
+const commonCategories=['ของใช้ในบ้าน','ของใช้ส่วนตัว','อาหารและเครื่องดื่ม','อุปกรณ์อิเล็กทรอนิกส์','เสื้อผ้าและแฟชั่น','อุปกรณ์สำนักงาน','เครื่องมือและอุปกรณ์ช่าง','สัตว์เลี้ยง','บ้านและสวน','สุขภาพ','รถยนต์และอะไหล่','เกษตร'];
 // Group existing free-text categories without changing stored user data.
 const categoryKey=(category:string|null)=> (category??'').trim().normalize('NFC').toLocaleLowerCase('th-TH');
+// Choose an existing or recommended category first; free text is an explicit alternative.
+function CategoryPicker({value,onChange,options,label,customLabel,required=false,disabled=false}:{value:string;onChange:(value:string)=>void;options:string[];label:string;customLabel:string;required?:boolean;disabled?:boolean}){
+ const [custom,setCustom]=useState(false);
+ const matched=options.find(name=>categoryKey(name)===categoryKey(value));
+ const showCustom=custom||!!(value.trim()&&!matched);
+ return <div className="space-y-2">
+  <label className="block text-sm">{label}<select className={control} disabled={disabled} required={required} value={showCustom?'other':matched?'category:'+matched:''} onChange={e=>{const next=e.target.value;setCustom(next==='other');onChange(next.startsWith('category:')?next.slice(9):'');}}>
+   <option value="">{required?'เลือกหมวดหมู่':'ยังไม่จัดหมวดหมู่'}</option>
+   {options.map(name=><option key={categoryKey(name)} value={'category:'+name}>{name}</option>)}
+   <option value="other">อื่น ๆ (ระบุเอง)</option>
+  </select></label>
+  {showCustom&&<label className="block text-sm">{customLabel}<input className={control} maxLength={60} required={required} disabled={disabled} value={value} onChange={e=>onChange(e.target.value)} placeholder="พิมพ์ชื่อหมวดหมู่"/></label>}
+ </div>;
+}
 export function SavedProducts({access,initialUrl='',shareError=false,onShareConsumed,compact=false}:{access:GarageAccess;initialUrl?:string;shareError?:boolean;onShareConsumed?:()=>void;compact?:boolean}){
  const [items,setItems]=useState<Item[]>([]),[url,setUrl]=useState(initialUrl||(retained?.accountId===access.accountId&&retained.payload.action==='save'?String(retained.payload.url):'')),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(()=>retained?.accountId===access.accountId?retained.payload:null);
  const [reading,setReading]=useState(false),[manual,setManual]=useState(false);
@@ -197,7 +211,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
      {!categoryDraft&&<Button type="button" disabled={blocked||!!edit||!!naming} onClick={()=>setCategoryDraft({name:'',iconKey:'package'})}>สร้างหมวดหมู่</Button>}
      {persistentCategories.map(c=>{const Icon=categoryIcons[c.iconKey];return <div key={c.id} className="flex min-w-0 items-center gap-2"><Icon size={20} className="shrink-0 text-action-ink" aria-hidden="true"/><span className="min-w-0 flex-1 truncate text-sm">{c.name}</span><button type="button" className="min-h-11 px-2 text-sm text-action-ink" disabled={blocked||!!categoryDraft||!!edit||!!naming} aria-label={'แก้ไขหมวดหมู่ '+c.name} onClick={()=>setCategoryDraft({...c})}>แก้ไข</button></div>})}
      {categoryDraft&&<form aria-label="ข้อมูลหมวดหมู่" className="space-y-2" onSubmit={e=>{e.preventDefault();const name=categoryDraft.name.trim();if(!name)return;void call(categoryDraft.id?{action:'categoryEdit',id:categoryDraft.id,expectedRevision:categoryDraft.revision,name,iconKey:categoryDraft.iconKey}:{action:'categoryCreate',requestId:crypto.randomUUID(),name,iconKey:categoryDraft.iconKey});}}>
-      <label className="block text-sm">ชื่อหมวดหมู่<input autoFocus required maxLength={60} disabled={blocked} className={control} value={categoryDraft.name} onChange={e=>setCategoryDraft({...categoryDraft,name:e.target.value})}/></label>
+      <CategoryPicker label="เลือกชื่อหมวดหมู่" customLabel="ชื่อหมวดหมู่" required disabled={blocked} value={categoryDraft.name} options={[...suggestions.values()].filter(name=>!persistentCategories.some(c=>c.id!==categoryDraft.id&&categoryKey(c.name)===categoryKey(name)))} onChange={name=>setCategoryDraft({...categoryDraft,name})}/>
       <fieldset disabled={blocked}><legend className="text-sm">เลือกไอคอน</legend><div className="grid grid-cols-5 gap-1">{(Object.keys(categoryIcons) as IconKey[]).map(key=>{const Icon=categoryIcons[key];return <button key={key} type="button" aria-label={iconLabels[key]} aria-pressed={categoryDraft.iconKey===key} className={'flex min-h-11 items-center justify-center rounded-lg border '+(categoryDraft.iconKey===key?'border-primary bg-accent text-action-ink':'border-border text-action-ink')} onClick={()=>setCategoryDraft({...categoryDraft,iconKey:key})}><Icon size={20} aria-hidden="true"/></button>})}</div></fieldset>
       <div className="flex flex-wrap gap-2"><Button disabled={blocked||!categoryDraft.name.trim()}>บันทึกหมวดหมู่</Button><Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>setCategoryDraft(null)}>ยกเลิก</Button>{categoryDraft.id&&<Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(window.confirm('ลบหมวดหมู่นี้? สินค้าจะยังอยู่ในรายการทั้งหมด'))void call({action:'categoryRemove',id:categoryDraft.id,expectedRevision:categoryDraft.revision});}}>ลบหมวดหมู่</Button>}</div>
      </form>}
@@ -213,8 +227,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     </div>
     {edit?.id===i.id&&<form className="space-y-2 border-t border-border p-3" onSubmit={e=>{e.preventDefault();void call({action:'edit',id:i.id,expectedRevision:edit.revision,title:edit.title??'',category:edit.category??'',scope:edit.scope});}}>
      <label className="block text-sm">ชื่อสินค้า<input disabled={blocked} className={control} maxLength={160} value={edit.title??''} onChange={e=>setEdit({...edit,title:e.target.value})}/></label>
-     <label className="block text-sm">หมวดหมู่ (ไม่บังคับ)<input disabled={blocked} className={control} maxLength={60} value={edit.category??''} onChange={e=>setEdit({...edit,category:e.target.value})} placeholder="เลือกหรือพิมพ์หมวดหมู่เอง"/></label>
-     <label className="block text-sm">เลือกหมวดหมู่ที่แนะนำ<select disabled={blocked} className={control} value="" onChange={e=>{if(e.target.value)setEdit({...edit,category:e.target.value});}}><option value="">เลือกหมวดหมู่ หรือพิมพ์เองด้านบน</option>{[...suggestions.values()].map(label=><option key={categoryKey(label)} value={label}>{label}</option>)}</select></label>
+     <CategoryPicker label="เลือกหมวดหมู่ที่แนะนำ" customLabel="หมวดหมู่ (ไม่บังคับ)" disabled={blocked} value={edit.category??''} options={[...suggestions.values()]} onChange={category=>setEdit({...edit,category})}/>
      <div className="flex flex-wrap gap-2"><Button disabled={blocked}>บันทึกการแก้ไข</Button><Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>setEdit(null)}>ยกเลิก</Button></div>
      {ownedVehicles.length>0&&<label className="block text-sm">ผูกกับรถ (ไม่บังคับ)<select className={control} value={i.vehiclePeriodId??''} disabled={blocked||edit.title!==i.title||edit.category!==i.category} onChange={e=>{void call({action:'vehicleAssociation',id:i.id,expectedRevision:i.revision,periodId:e.target.value||null});}}><option value="">ไม่ผูกกับรถ</option>{ownedVehicles.map(v=><option key={v.periodId} value={v.periodId}>{v.title}</option>)}</select></label>}
      <details className="text-sm"><summary className="min-h-11 cursor-pointer py-3">ตัวเลือกเพิ่มเติม</summary><div className="flex flex-wrap items-center gap-2">

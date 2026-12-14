@@ -24,7 +24,7 @@ test('save first via share worker, recover request, name and organize compact ro
  await naming.getByLabel('ชื่อสินค้า').fill('ไฟฉายทดสอบ');await naming.getByRole('button',{name:'บันทึกชื่อ'}).click();
  const reorder=page.getByRole('link',{name:'ซื้อซ้ำ ไฟฉายทดสอบ'});await expect(reorder).toHaveAttribute('href',link);
  await expect(page.getByText(link,{exact:true})).toHaveCount(0);await expect(page.getByText(/ยืนยันซื้อ 2 ครั้ง/)).toHaveCount(0);await expect(page.getByRole('group',{name:'เลือกประเภทก่อนบันทึก'})).toHaveCount(0);
- await page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'}).click();await page.getByLabel('หมวดหมู่ (ไม่บังคับ)').fill('งานอดิเรก');await page.getByRole('button',{name:'บันทึกการแก้ไข'}).click();
+ await page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'}).click();await expect(page.getByLabel('หมวดหมู่ (ไม่บังคับ)',{exact:true})).toHaveCount(0);await page.getByLabel('เลือกหมวดหมู่ที่แนะนำ').selectOption('other');await page.getByLabel('หมวดหมู่ (ไม่บังคับ)').fill('งานอดิเรก');await page.getByRole('button',{name:'บันทึกการแก้ไข'}).click();
  await expect(page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'})).toBeEnabled();expect(rows[0].id).toBe(rid);expect(rows[0].purchaseCount).toBe(2);expect(rows[0].url).toBe(link);
  rows.push({...rows[0],id:'other',title:'น้ำมันเครื่อง',category:'รถยนต์',scope:'VEHICLE',url:'https://shopee.co.th/product/123/789'});
  await page.getByRole('button',{name:'จัดการข้อมูล'}).click();await page.getByRole('button',{name:'โหลดใหม่'}).click();
@@ -160,16 +160,16 @@ test('persistent category contract: empty category, icon, assignment, rename, de
  await page.getByRole('button',{name:'จัดการหมวดหมู่',exact:true}).click();
  const panel=page.getByRole('region',{name:'จัดการหมวดหมู่ส่วนตัว'});
  await panel.getByRole('button',{name:'สร้างหมวดหมู่'}).click();let form=panel.getByRole('form',{name:'ข้อมูลหมวดหมู่'});
- await form.getByLabel('ชื่อหมวดหมู่').fill('บำรุงรักษา');await form.getByRole('button',{name:'รถยนต์',exact:true}).click();await form.getByRole('button',{name:'บันทึกหมวดหมู่'}).click();
+ await expect(form.getByLabel('ชื่อหมวดหมู่',{exact:true})).toHaveCount(0);await form.getByLabel('เลือกชื่อหมวดหมู่').selectOption('category:เกษตร');await expect(form.getByLabel('ชื่อหมวดหมู่',{exact:true})).toHaveCount(0);await form.getByLabel('เลือกชื่อหมวดหมู่').selectOption('other');await form.getByLabel('ชื่อหมวดหมู่',{exact:true}).fill('บำรุงรักษา');await form.getByRole('button',{name:'รถยนต์',exact:true}).click();await form.getByRole('button',{name:'บันทึกหมวดหมู่'}).click();
  await page.getByRole('button',{name:'ตรวจรายการล่าสุด'}).click();await expect(panel.getByRole('button',{name:'แก้ไขหมวดหมู่ บำรุงรักษา'})).toBeVisible();expect(categories).toHaveLength(1);expect(categories[0].iconKey).toBe('car');
  await page.getByLabel('หมวดหมู่สินค้า').selectOption('category:บำรุงรักษา');await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toHaveCount(0);
  await page.getByLabel('หมวดหมู่สินค้า').selectOption('all');await page.getByRole('button',{name:'แก้ไข น้ำมันเครื่อง'}).click();
- await page.getByLabel('เลือกหมวดหมู่ที่แนะนำ').selectOption('บำรุงรักษา');await page.getByRole('button',{name:'บันทึกการแก้ไข'}).click();
+ await page.getByLabel('เลือกหมวดหมู่ที่แนะนำ').selectOption('category:บำรุงรักษา');await page.getByRole('button',{name:'บันทึกการแก้ไข'}).click();
  await expect(page.getByRole('button',{name:'แก้ไข น้ำมันเครื่อง'})).toBeEnabled();expect(item.categoryId).toBe(categories[0].id);
  await page.reload();await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  await page.getByRole('button',{name:'จัดการหมวดหมู่',exact:true}).click();
  await panel.getByRole('button',{name:'แก้ไขหมวดหมู่ บำรุงรักษา'}).click();form=panel.getByRole('form',{name:'ข้อมูลหมวดหมู่'});
- await expect(form.getByRole('button',{name:'รถยนต์',exact:true})).toHaveAttribute('aria-pressed','true');await form.getByLabel('ชื่อหมวดหมู่').fill('อะไหล่');await form.getByRole('button',{name:'บันทึกหมวดหมู่'}).click();
+ await expect(form.getByRole('button',{name:'รถยนต์',exact:true})).toHaveAttribute('aria-pressed','true');await form.getByLabel('เลือกชื่อหมวดหมู่').selectOption('other');await form.getByLabel('ชื่อหมวดหมู่',{exact:true}).fill('อะไหล่');await form.getByRole('button',{name:'บันทึกหมวดหมู่'}).click();
  await panel.getByRole('button',{name:'แก้ไขหมวดหมู่ อะไหล่'}).click();
  page.once('dialog',d=>d.accept());await panel.getByRole('button',{name:'ลบหมวดหมู่'}).click();
  await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toBeVisible();await expect(panel.getByRole('button',{name:'แก้ไขหมวดหมู่ อะไหล่'})).toHaveCount(0);

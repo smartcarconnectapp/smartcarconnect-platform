@@ -1,5 +1,7 @@
 import {useContext,useEffect,useRef,useState} from 'react';
 import type {MouseEvent} from 'react';
+import {createPortal} from 'react-dom';
+import {QuickProductSaveAction} from './quick-product-save-action';
 import {ClipboardPlus,Package,Car,House,Wrench,PawPrint,ShoppingBag,Shirt,Utensils,Monitor,Pencil,ArrowLeftRight,Bike,Smartphone,Headphones,Plug,Sprout,HeartPulse,Dumbbell,NotebookPen,Baby} from 'lucide-react';
 import {copiedProductUrl} from './clipboard-product';
 import {Button} from './components/ui/button';
@@ -54,7 +56,7 @@ function CategoryPicker({value,onChange,options,label,customLabel,required=false
   {showCustom&&<label className="block text-sm">{customLabel}<input className={control} maxLength={60} required={required} disabled={disabled} value={value} onChange={e=>onChange(e.target.value)} placeholder="พิมพ์ชื่อหมวดหมู่"/></label>}
  </div>;
 }
-export function SavedProducts({access,initialUrl='',shareError=false,onShareConsumed,compact=false}:{access:GarageAccess;initialUrl?:string;shareError?:boolean;onShareConsumed?:()=>void;compact?:boolean}){
+export function SavedProducts({access,initialUrl='',shareError=false,onShareConsumed,compact=false,quickActionTarget}:{access:GarageAccess;initialUrl?:string;shareError?:boolean;onShareConsumed?:()=>void;compact?:boolean;quickActionTarget?:HTMLDivElement|null}){
  const [items,setItems]=useState<Item[]>([]),[url,setUrl]=useState(initialUrl||(retained?.accountId===access.accountId&&retained.payload.action==='save'?String(retained.payload.url):'')),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(()=>retained?.accountId===access.accountId?retained.payload:null);
  const [reading,setReading]=useState(false),[manual,setManual]=useState(false);
  const [selectedCategory,setSelectedCategory]=useState<string|null>(null),[naming,setNaming]=useState<Item|null>(null),[showTools,setShowTools]=useState(false);
@@ -204,10 +206,14 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  }
  function cancelCapture(){if(blocked||lock.current)return;setUrl('');setManual(false);setMessage('');onShareConsumed?.();}
  function iconFor(item:Item){const c=persistentCategories?.find(c=>c.id===item.categoryId);if(c)return displayCategoryIcon(c.name,c.iconKey);const key=categoryKey(item.category);const preset=presetIcons.get(key);if(preset)return preset;if(/รถ|น้ำมันเครื่อง|อะไหล่/.test(key))return Car;if(/บ้าน|สวน/.test(key))return House;if(/ช่าง|เครื่องมือ/.test(key))return Wrench;if(/สัตว์|แมว|สุนัข/.test(key))return PawPrint;if(/เสื้อ|แฟชั่น/.test(key))return Shirt;if(/อาหาร|เครื่องดื่ม/.test(key))return Utensils;if(/อิเล็กทรอนิกส์|คอมพิวเตอร์/.test(key))return Monitor;if(key)return ShoppingBag;return Package;}
- return <section className={compact?'space-y-2 rounded-2xl border border-border bg-surface p-3':'min-w-0 space-y-3'} aria-label={compact?'บันทึกสินค้าด่วน':'สินค้าที่บันทึก'}>
+ const captureDisabled=blocked||!!edit||!!naming||!!categoryDraft||!!url.trim();
+ const docked=quickActionTarget!==undefined;
+ const showSection=!compact||!docked||manual||!!url||!!message||!!pending||!!naming;
+ return <>
+  {quickActionTarget&&createPortal(<QuickProductSaveAction onCapture={()=>void quickCapture()} disabled={captureDisabled} reading={reading}/>,quickActionTarget)}
+  {showSection&&<section className={compact?'space-y-2 rounded-2xl border border-border bg-surface p-3':'min-w-0 space-y-3'} aria-label={compact?'บันทึกสินค้าด่วน':'สินค้าที่บันทึก'}>
   {!compact&&<h1 className="text-xl font-bold">สินค้าที่บันทึก</h1>}
-  <Button type="button" className="w-full" disabled={blocked||!!edit||!!naming||!!categoryDraft||!!url.trim()} onClick={()=>void quickCapture()}><ClipboardPlus size={20}/>{reading?'กำลังอ่านลิงก์…':'บันทึกสินค้าจากลิงก์ที่คัดลอก'}</Button>
-  {!manual&&!url&&<button type="button" className="min-h-11 text-sm text-action-ink underline" disabled={blocked||!!edit||!!naming||!!categoryDraft} onClick={()=>setManual(true)}>วางลิงก์ด้วยตนเอง</button>}
+  {!docked&&<Button type="button" className="w-full" disabled={captureDisabled} onClick={()=>void quickCapture()}><ClipboardPlus size={20}/>{reading?'กำลังอ่านลิงก์…':'บันทึกสินค้าจากลิงก์ที่คัดลอก'}</Button>}
   {(manual||!!url)&&<form className="space-y-2 rounded-xl border border-border bg-surface p-3" onSubmit={e=>{e.preventDefault();void saveLink(url.trim());}}>
    <label className="block text-sm font-medium">วางลิงก์สินค้า<input className={control} required value={url} maxLength={2000} inputMode="url" placeholder="https://shopee.co.th/..." onChange={e=>setUrl(e.target.value)} disabled={blocked}/></label>
    <div className="flex gap-2"><Button disabled={blocked||!!edit||!!naming||!!categoryDraft||!url.trim()}>บันทึกสินค้า</Button><Button type="button" className="bg-surface text-action-ink ring-1 ring-border" disabled={blocked} onClick={cancelCapture}>ยกเลิก</Button></div>
@@ -256,5 +262,6 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    <button type="button" disabled={blocked||!!edit} className="min-h-11 text-sm text-action-ink underline" onClick={()=>setShowTools(!showTools)}>จัดการข้อมูล</button>
    {showTools&&<div className="flex flex-wrap gap-2"><Button disabled={blocked} onClick={()=>void call({action:'list'})}>โหลดใหม่</Button><Button disabled={blocked} onClick={()=>void call({action:'export'})}>ส่งออกข้อมูลสินค้าของฉัน</Button></div>}
   </>}
- </section>;
+ </section>}
+ </>;
 }

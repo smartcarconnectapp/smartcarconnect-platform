@@ -1,5 +1,6 @@
--- PA02 corrective staged native source; NOT a numbered migration or authorization to apply.
--- Reconcile shared successor functions before integration. No new model, no inferred consent, no provider activation.
+-- PA02 M30A: automatic authorized public intake, function-only successor to applied M30.
+-- Sorts after M30 and before reserved M31/M32 without changing their names or applied checksums.
+-- No new model, inferred consent, automatic backfill, or provider activation.
 BEGIN;
 CREATE FUNCTION scc.pa02_auto_intake_active(p_user uuid,p_at timestamptz) RETURNS boolean
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$

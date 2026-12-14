@@ -31,15 +31,16 @@ const carTitle=(v:Vehicle)=>[v.catalogMake??v.make,v.catalogModel??v.model].filt
 export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{access:GarageAccess;moreMode?:boolean;onExitMore?:()=>void;onOpenProfile?:()=>void}){
  const [captureReview,setCaptureReview]=useState(false),[morePage,setMorePage]=useState<MorePage|null>(moreMode?'menu':null);
  const [expenseRevision,setExpenseRevision]=useState(0),[serviceRevision,setServiceRevision]=useState(0),[usageRevision,setUsageRevision]=useState(0);
- const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[form,setForm]=useState<{id:string;editing:boolean;details:Details}|null>(null),[retry,setRetry]=useState(0),[privateForm,setPrivateForm]=useState<{id:string;registration:string;vin:string}|null>(null);
+ const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[blocking,setBlocking]=useState(false),[form,setForm]=useState<{id:string;editing:boolean;details:Details}|null>(null),[retry,setRetry]=useState(0),[privateForm,setPrivateForm]=useState<{id:string;registration:string;vin:string}|null>(null);
  const [chosen,setChosen]=useState<string|null>(null),[work,setWork]=useState<Work|null>(null);
  const {canLeave}=useContext(NavigationContext);
- useNavigationGuard(busy||!!form||!!privateForm);
+ // A cancellable list read cannot lose an unsaved record. Keep all writes and private operations guarded.
+ useNavigationGuard(blocking||!!form||!!privateForm);
  const scrollTop=()=>window.scrollTo(0,0);
  function openMore(page:MorePage|null){if(canLeave()){if(page===null&&onExitMore){onExitMore();return;}setMorePage(page);scrollTop();}}
  const current=useRef(0),request=useRef<AbortController|null>(null),pending=useRef(false);
  async function call(action:string,id?:string,details?:unknown){
-  const seq=++current.current;request.current?.abort();const ctrl=new AbortController();request.current=ctrl;setBusy(true);setMessage('');pending.current=true;
+  const seq=++current.current;request.current?.abort();const ctrl=new AbortController();request.current=ctrl;setBusy(true);setBlocking(action!=='list');setMessage('');pending.current=true;
   try{
    const r=await fetch(action==='list'?'/api/garage':'/api/garage/vehicles/'+action,{method:action==='list'?'GET':'POST',headers:{Authorization:'Bearer '+access.token,...(action==='list'?{}:{'Content-Type':'application/json'})},body:action==='list'?undefined:JSON.stringify({vehicleId:id,details:details??null}),cache:'no-store',signal:ctrl.signal});
    if(seq!==current.current)return false;
@@ -54,7 +55,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
    }
    setSnapshot(data);return true;
   }catch(e){if(seq===current.current)setMessage(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่สามารถตรวจสอบผล กรุณาลองใหม่');return false;}
-  finally{if(seq===current.current){pending.current=false;setBusy(false);}}
+  finally{if(seq===current.current){pending.current=false;setBusy(false);setBlocking(false);}}
  }
  useEffect(()=>{setSnapshot(null);setPrivateForm(null);void call('list');return()=>{++current.current;request.current?.abort();pending.current=false;};},[access.token,retry]);
  const create=()=>setForm({id:crypto.randomUUID(),editing:false,details:{...empty}});
@@ -67,7 +68,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
  }
  async function privateCall(action:'read'|'write',id:string,details?:{registration:string;vin:string}){
   if(pending.current||!navigator.onLine)return;
-  const seq=++current.current;request.current?.abort();const ctrl=new AbortController();request.current=ctrl;pending.current=true;setBusy(true);setMessage('');
+  const seq=++current.current;request.current?.abort();const ctrl=new AbortController();request.current=ctrl;pending.current=true;setBusy(true);setBlocking(true);setMessage('');
   try{
    const r=await fetch('/api/garage/identifiers/'+action,{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId:id,details:details??null}),cache:'no-store',signal:ctrl.signal});
    if(seq!==current.current)return;
@@ -77,7 +78,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile}:{ac
    if(action==='read')setPrivateForm({id,registration:j.registration??'',vin:j.vin??''});
    else{setPrivateForm(null);setMessage('บันทึกข้อมูลส่วนตัวแล้ว');}
   }catch(e){if(seq===current.current)setMessage(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่สามารถตรวจสอบผล กรุณาลองใหม่');}
-  finally{if(seq===current.current){pending.current=false;setBusy(false);}}
+  finally{if(seq===current.current){pending.current=false;setBusy(false);setBlocking(false);}}
  }
  const selected=snapshot?.vehicles.find(v=>v.id===chosen&&v.id===snapshot.selectedVehicleId&&v.status==='ACTIVE');
  function remember(v:Vehicle,w:Work|null){rememberWorkLocation({accountId:access.accountId,vehicleId:v.id,periodId:v.periodId,work:w});}

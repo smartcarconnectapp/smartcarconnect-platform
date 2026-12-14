@@ -28,7 +28,8 @@ export function FamilyPanel({access,owned,renderPersonal,renderOwnedCard,onAddVe
  const {canLeave}=useContext(NavigationContext);
  const [manage,setManage]=useState(false),[copied,setCopied]=useState(false),[data,setData]=useState<Snapshot|null>(null),[vehicle,setVehicle]=useState(''),[recipient,setRecipient]=useState(''),[role,setRole]=useState<Role>('VIEWER'),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[chosen,setChosen]=useState(''),[work,setWork]=useState<'odometer'|'energy'|'expense'|'service'|'care'|null>(null),[revision,setRevision]=useState(0);
  const seq=useRef(0),lock=useRef(false),abort=useRef<AbortController|null>(null),pending=useRef<Record<string,unknown>|null>(null);
- useNavigationGuard(busy||!!pending.current);
+ // List refreshes are abortable; pending mutations remain guarded until confirmed.
+ useNavigationGuard(!!pending.current);
  async function call(payload:Record<string,unknown>){
   if(lock.current)return false;lock.current=true;const n=++seq.current;const controller=new AbortController();abort.current=controller;setBusy(true);setMessage('');
   try{

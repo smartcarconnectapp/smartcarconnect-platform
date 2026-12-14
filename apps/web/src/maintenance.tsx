@@ -13,7 +13,7 @@ const reasons:Record<string,string>={PERSONAL_PLAN:'คำนวณตามร�
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
 const localDate=(x:string|null)=>x?new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeZone:'Asia/Bangkok'}).format(new Date(x.length===10?x+'T00:00:00+07:00':x)):'ไม่ทราบ';
 const fresh=(doc?:Doc):Draft=>({requestId:crypto.randomUUID(),type:doc?.type??'ROAD_TAX',expiresOn:'',effectiveFrom:'',eventDate:'',note:'',provider:'',plan:'',taxYear:'',outcome:'UNKNOWN',supersedesId:doc?.id??'',amount:'',paidOn:'',existingExpenseId:'',insuredAmount:'',deductible:'',coverageNotes:''});
-export function MaintenancePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,mode,captureEntry=false}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;mode:'plan'|'tax'|'insurance';captureEntry?:boolean}){
+export function MaintenancePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,mode,captureEntry=false,fleetUseId}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;mode:'plan'|'tax'|'insurance';captureEntry?:boolean;fleetUseId?:string}){
  const [personal,setPersonal]=useState<{code:string;revision:number;requestId:string;mode:'INTERVAL'|'TARGET';km:string;months:string;nextKm:string;nextDate:string}|null>(null);
  const [data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  useNavigationGuard(!!draft||!!personal);
@@ -23,14 +23,14 @@ export function MaintenancePanel({access,vehicleId,vehicleName,refreshRevision,o
  async function call(payload:Record<string,unknown>){
   if(lock.current)return false;if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่อก่อนตรวจสอบ');return false;}
   const read=payload.action==='list',n=++seq.current,c=new AbortController();abort.current=c;lock.current=true;setBusy(true);setError('');setNotice('');
-  try{const r=await fetch('/api/maintenance/'+(read?'list':'record'),{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:payload}),signal:c.signal,cache:'no-store'});
+  try{const r=await fetch('/api/maintenance/'+(read?'list':'record'),{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:fleetUseId?{...payload,fleetUseId}:payload}),signal:c.signal,cache:'no-store'});
    if(n!==seq.current)return false;
    if(!r.ok){if(r.status===401||r.status===403){setData(null);setDraft(null);setPersonal(null);pending.current=null;throw Error('ไม่สามารถเข้าถึงข้อมูลรถ');}if(r.status===400){pending.current=null;throw Error('ตรวจสอบวันเวลาและรายการที่เลือก');}throw Error(read?'อ่านสถานะไม่ได้ กรุณาอัปเดต':'ยังไม่ยืนยันผล กรุณาลองรายการเดิม');}
    const d=await r.json() as Snapshot;if(n!==seq.current)return false;if(d.status!=='ready'||d.vehicleId!==vehicleId||!Array.isArray(d.items)||!Array.isArray(d.documents)||!Array.isArray(d.warranties)||!Array.isArray(d.eligible))throw Error('ข้อมูลไม่พร้อม');setData(d);return true;
   }catch(e){if(n===seq.current)setError(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่ยืนยันผล');return false;}
   finally{if(n===seq.current){lock.current=false;setBusy(false);}}
  }
- useEffect(()=>{setData(null);setDraft(null);setPersonal(null);pending.current=null;void call({action:'list'});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.token,vehicleId]);
+ useEffect(()=>{setData(null);setDraft(null);setPersonal(null);pending.current=null;void call({action:'list'});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.token,vehicleId,fleetUseId]);
  useEffect(()=>{if(seen.current!==refreshRevision&&!draft&&!personal&&!busy){seen.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,personal,busy]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  const update=(p:Partial<Draft>)=>{if(!pending.current)setDraft(d=>d?{...d,...p}:d);};

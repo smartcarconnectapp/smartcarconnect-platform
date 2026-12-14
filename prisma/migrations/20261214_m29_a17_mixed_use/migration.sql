@@ -46,6 +46,25 @@ BEGIN
  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
  IF p IS NULL OR jsonb_typeof(p)<>'object' THEN RETURN jsonb_build_object('status','invalid');END IF;
  act:=p->>'action';
+ IF act='listOwnerVehicleUses' THEN
+  IF coalesce(p->>'vehicleId','')!~*pat OR jsonb_typeof(p->'vehicleId') IS DISTINCT FROM 'string' OR EXISTS(SELECT 1 FROM jsonb_object_keys(p) k WHERE k<>ALL(ARRAY['action','vehicleId','after'])) OR (p?'after' AND p->'after'<>'null'::jsonb AND (jsonb_typeof(p->'after') IS DISTINCT FROM 'string' OR coalesce(p->>'after','')!~*pat)) THEN RETURN jsonb_build_object('status','invalid');END IF;
+  vid:=(p->>'vehicleId')::uuid;rid:=(p->>'after')::uuid;
+  SELECT v."garageId",op.id INTO g,pid FROM scc."Vehicle" v
+   JOIN scc."VehicleOwnershipPeriod" op ON op."vehicleId"=v.id AND op."garageId"=v."garageId" AND op."endedAt" IS NULL
+   WHERE v.id=vid AND v.status='ACTIVE' AND scc.a17_vehicle_owner_admission(v."garageId",u) FOR SHARE OF v,op;
+  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
+  SELECT coalesce(jsonb_agg(q.payload ORDER BY q.id),'[]'::jsonb),(array_agg(q.id ORDER BY q.id DESC))[1] INTO linked,rid FROM (
+   SELECT x.id,jsonb_build_object('linkId',x.id,'organizationId',f.id,'name',f."displayName",'startsAt',x."startsAt",'endsAt',x."endsAt",
+    'state',CASE WHEN x."revokedAt" IS NOT NULL THEN 'REVOKED' WHEN x."endsAt"<=clock_timestamp() THEN 'EXPIRED' WHEN scc.a17_use_current(x.id,x."garageId",vid,pid) THEN 'ACTIVE' ELSE 'INACTIVE' END,
+    'drivers',CASE WHEN scc.a17_use_current(x.id,x."garageId",vid,pid) THEN coalesce((SELECT jsonb_agg(jsonb_build_object('assignmentId',d.id,'name',coalesce(au."displayName",'พนักงานขับรถ'),'role','DRIVER') ORDER BY d.id)
+     FROM scc."FleetDriverAssignment" d JOIN scc."FleetMembership" fm ON fm.id=d."membershipId" AND fm."garageId"=d."garageId" AND fm."userId"=d."userId" AND fm.role='DRIVER' AND fm.status='ACTIVE' AND fm."revokedAt" IS NULL
+     JOIN scc."AppUser" au ON au.id=d."userId" AND au.status='ACTIVE'
+     WHERE d."fleetUseId"=x.id AND d."vehicleId"=vid AND d."periodId"=pid AND d."revokedAt" IS NULL AND d."startsAt"<=clock_timestamp() AND (d."endsAt" IS NULL OR d."endsAt">clock_timestamp())),'[]'::jsonb) ELSE '[]'::jsonb END) payload
+   FROM scc."FleetVehicleUse" x JOIN scc."FleetOrganization" f ON f."garageId"=x."garageId"
+   WHERE x."vehicleId"=vid AND x."periodId"=pid AND x."ownerUserId"=u AND (rid IS NULL OR x.id>rid)
+   ORDER BY x.id LIMIT 100) q;
+  RETURN jsonb_build_object('status','ready','vehicleId',vid,'links',linked,'next',CASE WHEN jsonb_array_length(linked)=100 THEN rid END);
+ END IF;
  keys:=CASE act WHEN 'listVehicleUses' THEN ARRAY['action','organizationId'] WHEN 'linkVehicle' THEN ARRAY['action','organizationId','vehicleId','periodId','linkId','confirmed','endsAt'] WHEN 'unlinkVehicle' THEN ARRAY['action','organizationId','linkId'] END;
  IF keys IS NULL OR EXISTS(SELECT 1 FROM jsonb_object_keys(p) k WHERE k<>ALL(keys)) OR coalesce(p->>'organizationId','')!~*pat OR EXISTS(SELECT 1 FROM jsonb_each(p) j WHERE j.key IN ('organizationId','vehicleId','periodId','linkId') AND (jsonb_typeof(j.value)<>'string' OR (j.value#>>'{}')!~*pat)) THEN RETURN jsonb_build_object('status','invalid');END IF;
  org:=(p->>'organizationId')::uuid;
@@ -225,7 +244,7 @@ BEGIN
      SELECT v.id,jsonb_build_object('id',v.id,'periodId',op.id,'nickname',v.nickname,'make',v."enteredMake",'model',v."enteredModel") payload FROM scc."Vehicle" v JOIN scc."VehicleOwnershipPeriod" op ON op."vehicleId"=v.id AND op."garageId"=g AND op."endedAt" IS NULL
      WHERE v."garageId"=g AND v.status='ACTIVE' AND (role_now<>'DRIVER' OR EXISTS(SELECT 1 FROM scc."FleetDriverAssignment" d WHERE d."membershipId"=m.id AND d."vehicleId"=v.id AND d."periodId"=op.id AND d."fleetUseId" IS NULL AND d."revokedAt" IS NULL AND d."startsAt"<=t AND (d."endsAt" IS NULL OR d."endsAt">t)))
      UNION ALL
-     SELECT v.id,jsonb_build_object('id',v.id,'periodId',x."periodId",'fleetUseId',x.id,'nickname',v.nickname,'make',v."enteredMake",'model',v."enteredModel") FROM scc."FleetVehicleUse" x JOIN scc."Vehicle" v ON v.id=x."vehicleId"
+     SELECT v.id,jsonb_build_object('id',v.id,'periodId',x."periodId",'fleetUseId',x.id,'vehicleOwner',x."ownerUserId"=u,'nickname',v.nickname,'make',v."enteredMake",'model',v."enteredModel") FROM scc."FleetVehicleUse" x JOIN scc."Vehicle" v ON v.id=x."vehicleId"
      WHERE x."garageId"=g AND scc.a17_use_current(x.id,g,v.id,x."periodId") AND (role_now<>'DRIVER' OR EXISTS(SELECT 1 FROM scc."FleetDriverAssignment" d WHERE d."membershipId"=m.id AND d."fleetUseId"=x.id AND d."revokedAt" IS NULL AND d."startsAt"<=t AND (d."endsAt" IS NULL OR d."endsAt">t)))
     ) c WHERE after_id IS NULL OR c.id>after_id ORDER BY c.id LIMIT 100) x;
    RETURN jsonb_build_object('status','ready','role',role_now,'vehicles',items,'next',CASE WHEN jsonb_array_length(items)=100 THEN next_id END);
@@ -794,7 +813,7 @@ END $fn$;
 
 CREATE OR REPLACE FUNCTION scc.a16_maintenance_core(p_subject uuid,p_session uuid,p_vehicle uuid,p_payload jsonb,p_link uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
-DECLARE provider_location uuid; provider_name text; scope_role text:='OWNER';u uuid;g uuid;pid uuid;started timestamptz;op text;today date:=(statement_timestamp() AT TIME ZONE 'Asia/Bangkok')::date;
+DECLARE fleet_use uuid; provider_location uuid; provider_name text; scope_role text:='OWNER';u uuid;g uuid;pid uuid;started timestamptz;op text;today date:=(statement_timestamp() AT TIME ZONE 'Asia/Bangkok')::date;
  variant_id uuid;task_row scc."MaintenanceTask"%ROWTYPE;rule_row scc."MaintenanceRule"%ROWTYPE;rule_count int;last_service scc."ServiceRecord"%ROWTYPE;anchor_odo scc."OdometerRecord"%ROWTYPE;latest_odo scc."OdometerRecord"%ROWTYPE;safe_km int;anchor_km int;assessment jsonb;items jsonb:='[]'::jsonb;reason text;doc_id uuid;old_doc scc."VehicleDocumentExpiry"%ROWTYPE;prev uuid;doc_type scc."VehicleComplianceType";expiry date;effective date;event_date date;note_text text;provider text;plan text;tax_year int;outcome scc."VehicleInspectionOutcome";payment_id uuid;category_id uuid;payment_amount numeric;amount_text text;payment_time timestamptz;category_code text;existing_payment scc."Expense"%ROWTYPE;insured numeric;deductible_value numeric;eligible jsonb;doc_rows jsonb;warranty_rows jsonb;payload_hash text;old_hash text;replayed boolean:=false;
  personal scc."VehicleMaintenanceSchedule"%ROWTYPE;target_task uuid;expected_revision int;plan_req uuid;plan_km int;plan_month int;next_km int;next_date date;plan_hash text;personal_mode text;plan_trigger scc."MaintenanceTrigger";current_actual int;plan_state text;plan_missing boolean;
  uuid_pattern constant text:='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';date_pattern constant text:='^[0-9]{4}-[0-9]{2}-[0-9]{2}$';
@@ -802,7 +821,21 @@ BEGIN
  IF p_subject IS NULL OR p_session IS NULL OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied'); END IF;
  SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE' FOR UPDATE;
  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied'); END IF;
- IF p_link IS NOT NULL THEN
+ IF p_payload?'fleetUseId' THEN
+  IF p_link IS NOT NULL OR jsonb_typeof(p_payload->'fleetUseId') IS DISTINCT FROM 'string' OR coalesce(p_payload->>'fleetUseId','')!~*uuid_pattern THEN RETURN jsonb_build_object('status','invalid');END IF;
+  fleet_use:=(p_payload->>'fleetUseId')::uuid;
+  SELECT s.garage_id,s.period_id,s.started_at,s.fleet_role INTO g,pid,started,scope_role FROM scc.a17_mixed_record_scope(u,p_vehicle,fleet_use) s;
+  IF NOT FOUND OR scope_role NOT IN ('FLEET_OWNER','FLEET_FLEET_MANAGER') OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
+  -- A full care writer is available only to the actual personal vehicle owner, never a company role alone.
+  IF scope_role='FLEET_OWNER' AND EXISTS(SELECT 1 FROM scc."FleetVehicleUse" x WHERE x.id=fleet_use AND x."ownerUserId"=u) THEN
+   SELECT op."garageId",op."startedAt" INTO g,started FROM scc."VehicleOwnershipPeriod" op WHERE op.id=pid AND op."vehicleId"=p_vehicle AND op."endedAt" IS NULL FOR SHARE;
+   IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
+   scope_role:='OWNER';
+  ELSE
+   scope_role:='MIXED_CARE';
+  END IF;
+  p_payload:=p_payload-'fleetUseId';
+ ELSIF p_link IS NOT NULL THEN
   SELECT s.garage_id,s.period_id,s.started_at,s.location_id,s.provider_name INTO g,pid,started,provider_location,provider_name FROM scc.a16_write_scope(u,p_vehicle,p_link,'COMPLIANCE') s;
   IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied'); END IF;
   scope_role:='PROVIDER';

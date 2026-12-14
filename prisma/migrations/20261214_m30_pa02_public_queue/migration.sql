@@ -156,15 +156,17 @@ REVOKE ALL ON FUNCTION scc.a11_pa02_public_missing(text,text) FROM PUBLIC,anon,a
 
 CREATE FUNCTION scc.a11_pa02_owner_push(p_subject uuid,p_session uuid,p_payload jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
-DECLARE u uuid; owner_ok boolean; act text:=p_payload->>'action'; ep text:=p_payload->>'endpoint'; vk text:=p_payload->>'vapidKey';
+DECLARE u uuid; operator_id uuid; act text:=p_payload->>'action'; ep text:=p_payload->>'endpoint'; vk text:=p_payload->>'vapidKey';
  submit_id uuid; token_id uuid; sk text; ik text; expiry timestamptz; outcome text;
  stamp timestamptz:=date_trunc('milliseconds',statement_timestamp()); tasks jsonb;
 BEGIN
  IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
  SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE' FOR UPDATE;
- IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
- SELECT EXISTS(SELECT 1 FROM scc."PlatformOperator" WHERE "userId"=u AND "authorityKind"='OWNER' AND status='ACTIVE' AND "revokedAt" IS NULL AND "activatedAt"<=stamp) INTO owner_ok;
- IF act IN ('pushStatus','pushRegister','pushRevoke','pushRetry','pushOwnerFinish') AND NOT owner_ok THEN RETURN jsonb_build_object('status','denied');END IF;
+ IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
+ IF act IN ('pushStatus','pushRegister','pushRevoke','pushRetry','pushOwnerFinish') THEN
+  SELECT id INTO operator_id FROM scc."PlatformOperator" WHERE "userId"=u AND "authorityKind"='OWNER' AND status='ACTIVE' AND "revokedAt" IS NULL AND "activatedAt"<=stamp FOR SHARE;
+  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
+ END IF;
  IF act IN ('pushStatus','pushRegister','pushRevoke') THEN
   IF act<>'pushStatus' AND (ep IS NULL OR length(ep)>2048 OR ep!~'^https://(fcm\.googleapis\.com/fcm/send/|updates\.push\.services\.mozilla\.com/wpush/v2/|web\.push\.apple\.com/)[A-Za-z0-9_:/.-]+$') THEN RETURN jsonb_build_object('status','invalid');END IF;
   IF act='pushRegister' THEN
@@ -240,15 +242,16 @@ DECLARE u uuid; op uuid; act text; r jsonb; rid uuid; gid uuid; oid uuid; mid uu
  aid uuid; market_id uuid; seller_id uuid; product_id uuid; offer_id uuid; se_id uuid; oe_id uuid; link_id uuid;
  seller_key text; item_key text; variant_key text; public_title text; seller_name text; listing_url text; short_url text; now_at timestamptz:=date_trunc('milliseconds',statement_timestamp());
 BEGIN
+ -- Route the owner device operations before acquiring the legacy shared account lock.
+ IF p_payload->>'action' IN ('pushStatus','pushRegister','pushRevoke','pushRetry','pushOwnerFinish') THEN
+  r:=scc.a11_pa02_owner_push(p_subject,p_session,p_payload);
+  RETURN r||jsonb_build_object('accounts','[]'::jsonb,'offers','[]'::jsonb,'links','[]'::jsonb,'observations','[]'::jsonb,'activationEnabled',false,'payoutEnabled',false);
+ END IF;
  IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
  SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE' FOR SHARE;
  IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
  SELECT id INTO op FROM scc."PlatformOperator" WHERE "userId"=u AND "authorityKind"='OWNER' AND status='ACTIVE' AND "revokedAt" IS NULL AND "activatedAt"<=now_at FOR UPDATE;
  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
- IF p_payload->>'action' IN ('pushStatus','pushRegister','pushRevoke','pushRetry','pushOwnerFinish') THEN
-  r:=scc.a11_pa02_owner_push(p_subject,p_session,p_payload);
-  RETURN r||jsonb_build_object('accounts','[]'::jsonb,'offers','[]'::jsonb,'links','[]'::jsonb,'observations','[]'::jsonb,'activationEnabled',false,'payoutEnabled',false);
- END IF;
  IF jsonb_typeof(p_payload) IS DISTINCT FROM 'object' OR jsonb_typeof(p_payload->'action') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status','invalid');END IF;
  act:=p_payload->>'action';
  IF act='publicListing' THEN

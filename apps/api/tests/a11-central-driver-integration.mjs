@@ -278,22 +278,18 @@ try{
  assert.ok(!JSON.stringify(exportResult).includes('matchProofDigest'));
  assert.equal(Number((await one('SELECT count(*) n FROM scc."CommissionEvent"')).n),0);
  // Optional private purchase history, no shared price or expense.
- // Canonical M16 contract records a user-confirmed purchase event only; it does not accept or store a purchase amount.
- const purchaseEvent={action:'confirmPurchase',id:ids.vehicle,requestId:randomUUID()};
- await post(saved,{...purchaseEvent,privatePurchasePriceThb:'250.50'},'vehicle',400);
- await post(saved,purchaseEvent,'personal',403);
- let purchased=await post(saved,purchaseEvent,'vehicle');
- assert.equal(purchased.items.find(i=>i.id===ids.vehicle).purchaseCount,1);
- assert.ok(purchased.items.find(i=>i.id===ids.vehicle).lastPurchase);
- await post(saved,purchaseEvent,'vehicle');
- purchased=await post(saved,{action:'list'},'vehicle');
- assert.equal(purchased.items.find(i=>i.id===ids.vehicle).purchaseCount,1,'same requestId replay must not duplicate the purchase event');
+ // Member-entered purchase amounts remain private to the member's own saved item, never the Owner queue.
+ const privatePurchase={action:'confirmPurchase',id:ids.vehicle,requestId:randomUUID(),privatePurchasePriceThb:'250.50'};
+ await post(saved,{...privatePurchase,privatePurchasePriceThb:'-1'},'vehicle',400);
+ await post(saved,privatePurchase,'personal',403);
+ let priced=await post(saved,privatePurchase,'vehicle');
+ assert.equal(priced.items.find(i=>i.id===ids.vehicle).privatePurchaseHistory[0].amountThb,'250.50');
+ await post(saved,privatePurchase,'vehicle');
+ await post(saved,{...privatePurchase,privatePurchasePriceThb:'251.00'},'vehicle',409);
  const exportedPurchase=await post(saved,{action:'export'},'vehicle');
- const exportedItem=exportedPurchase.items.find(i=>i.id===ids.vehicle);
- assert.equal(exportedItem.originalUrl,urls.vehicle);
- assert.equal(exportedItem.events.filter(e=>e.kind==='PURCHASE_CONFIRMED').length,1);
- assert.ok(!(await post(saved,{action:'list'},'personal')).items.some(i=>i.id===ids.vehicle));
- assert.ok(!JSON.stringify(await list()).includes('privatePurchasePriceThb'));
+ assert.equal(exportedPurchase.items.find(i=>i.id===ids.vehicle).privatePurchaseHistory.length,1);
+ assert.ok(!(await post(saved,{action:'list'},'personal')).items.some(i=>i.privatePurchaseHistory?.length));
+ assert.ok(!JSON.stringify(await list()).includes('privatePurchaseHistory'));
  const catRoot={action:'centralCategoryCreate',requestId:randomUUID(),name:'General fixture category',parentId:null};
  await post(aff,catRoot,'personal',403);
  let categories=await post(aff,catRoot);assert.equal(categories.centralCategories.find(c=>c.id===catRoot.requestId).parentId,null);

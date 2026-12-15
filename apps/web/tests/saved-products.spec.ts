@@ -275,7 +275,19 @@ test('UX08 private discovery uses owner-confirmed purchases, combined current-ve
  const links=panel.getByRole('link',{name:/^ซื้อซ้ำ /});
  const names=()=>links.evaluateAll(es=>es.map(e=>e.getAttribute('aria-label')));
  const category=panel.getByLabel('หมวดหมู่สินค้า');
+ const searchButton=panel.getByRole('button',{name:'ค้นหาสินค้า',exact:true});
+ const readMore=panel.getByRole('button',{name:'อ่านเพิ่มเติม',exact:true});
+ await expect(readMore).toBeVisible();
+ await expect(panel.getByText(/อาจได้รับค่าคอมมิชชัน/)).toHaveCount(0);
+ await readMore.click();
+ await expect(panel.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
+ await panel.getByRole('button',{name:'ซ่อนรายละเอียด',exact:true}).click();
+ await expect(panel.getByText(/อาจได้รับค่าคอมมิชชัน/)).toHaveCount(0);
+ await expect(searchButton).toBeVisible();
+ await expect(panel.getByLabel('ค้นหาสินค้าที่บันทึก')).toHaveCount(0);
+ await searchButton.click();
  const query=panel.getByLabel('ค้นหาสินค้าที่บันทึก');
+ await expect(query).toBeVisible();
  await expect(links).toHaveCount(4);
  // Confirmed purchase facts rank first by lastPurchase; saved-only items remain visible and follow by saved time.
  expect(await names()).toEqual(['ซื้อซ้ำ กรองน้ำมัน','ซื้อซ้ำ น้ำมันเครื่อง','ซื้อซ้ำ Café click only','ซื้อซ้ำ ไฟฉาย']);
@@ -291,6 +303,11 @@ test('UX08 private discovery uses owner-confirmed purchases, combined current-ve
  expect(calls).toHaveLength(requestsBefore);expect(calls.every(c=>c.action==='list')).toBe(true);
  await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  const searchBox=await query.boundingBox(),categoryBox=await category.boundingBox();
- expect(searchBox).not.toBeNull();expect(categoryBox).not.toBeNull();expect(searchBox!.x+searchBox!.width).toBeLessThanOrEqual(categoryBox!.x+1);
+ expect(searchBox).not.toBeNull();expect(categoryBox).not.toBeNull();
+ expect(searchBox!.height).toBeLessThanOrEqual(40);expect(categoryBox!.height).toBeLessThanOrEqual(40);
+ expect(searchBox!.x+searchBox!.width).toBeLessThanOrEqual(categoryBox!.x+1);
+ await panel.getByRole('button',{name:'ปิดช่องค้นหา'}).click();
+ await expect(panel.getByLabel('ค้นหาสินค้าที่บันทึก')).toHaveCount(0);
+ await expect(panel.getByRole('button',{name:'ค้นหาสินค้า',exact:true})).toBeVisible();
 
 });

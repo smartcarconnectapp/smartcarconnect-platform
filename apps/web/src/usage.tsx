@@ -75,7 +75,7 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
   setEnergyEntryStarted(true);
   if(!draft)begin('fuel');
  },[autoStartEnergy,snapshot,busy,energyEntryStarted,draft]);
- const autoStartOdometer=mode==='odometer'&&!!ownedPeriodId&&!readOnly&&!shared&&!captureEntry;
+ const autoStartOdometer=mode==='odometer'&&!!ownedPeriodId&&!readOnly&&!captureEntry;
  const odometerStartedScope=useRef('');
  const odometerScope=JSON.stringify([access.accountId,vehicleId,ownedPeriodId]);
  useEffect(()=>{

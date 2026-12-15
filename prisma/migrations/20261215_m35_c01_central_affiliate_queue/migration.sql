@@ -1,29 +1,77 @@
 BEGIN;
 
--- Keep trusted variant matching and all existing eligibility and release checks.
--- For a plain public product URL only, reuse an independently reviewed single-variant mapping.
+ALTER TABLE scc."SavedProduct" ADD COLUMN "affiliateLinkId" uuid;
+ALTER TABLE scc."SavedProduct" ADD CONSTRAINT "SavedProduct_affiliateLinkId_fkey"
+ FOREIGN KEY ("affiliateLinkId") REFERENCES scc."AffiliateLink"(id)
+ ON DELETE SET NULL ON UPDATE CASCADE;
+CREATE INDEX "SavedProduct_affiliateLinkId_idx" ON scc."SavedProduct"("affiliateLinkId");
+
+-- Persist a central association; this does not qualify a draft for commercial handoff.
+CREATE FUNCTION scc.c01_public_listing_link(p_url text) RETURNS uuid
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+ SELECT CASE WHEN count(*)=1 THEN (array_agg(l.id))[1] END
+ FROM regexp_match(p_url,'^https://(?:www\.)?shopee\.co\.th/product/([1-9][0-9]{0,29})/([1-9][0-9]{0,29})/?$') AS m(parts)
+ JOIN scc."Seller" s ON s."externalSellerId"=m.parts[1]
+ JOIN scc."Marketplace" market ON market.id=s."marketplaceId" AND market.code='SHOPEE_TH' AND market.status='ACTIVE'
+ JOIN scc."Offer" o ON o."sellerId"=s.id AND o."marketplaceId"=market.id
+   AND o."externalItemId"=m.parts[2] AND o."externalVariantKey"='SINGLE_VERIFIED'
+ JOIN scc."AffiliateLink" l ON l."offerId"=o.id AND l."marketplaceId"=market.id AND l.status IN ('DRAFT','ACTIVE')
+ WHERE scc.a11_offer_reviewed(o.id)
+   AND NOT EXISTS (
+     SELECT 1 FROM scc."Offer" candidate
+     WHERE candidate."marketplaceId"=o."marketplaceId" AND candidate."sellerId"=o."sellerId"
+       AND candidate."externalItemId"=o."externalItemId" AND candidate."externalVariantKey"<>'SINGLE_VERIFIED'
+   )
+$$;
+REVOKE ALL ON FUNCTION scc.c01_public_listing_link(text) FROM PUBLIC;
+ALTER FUNCTION scc.c01_public_listing_link(text) OWNER TO scc_migration_login;
+
+CREATE FUNCTION scc.c01_bind_saved_public_link() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+ IF TG_OP='UPDATE' THEN
+   IF NEW."originalUrl" IS NOT DISTINCT FROM OLD."originalUrl" THEN RETURN NEW; END IF;
+ END IF;
+ NEW."affiliateLinkId":=scc.c01_public_listing_link(NEW."originalUrl");
+ RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION scc.c01_bind_saved_public_link() FROM PUBLIC;
+ALTER FUNCTION scc.c01_bind_saved_public_link() OWNER TO scc_migration_login;
+CREATE TRIGGER c01_bind_saved_public_link
+ BEFORE INSERT OR UPDATE OF "originalUrl" ON scc."SavedProduct"
+ FOR EACH ROW EXECUTE FUNCTION scc.c01_bind_saved_public_link();
+
+WITH bindings AS MATERIALIZED (
+ SELECT id,scc.c01_public_listing_link("originalUrl") AS link_id
+ FROM scc."SavedProduct"
+)
+UPDATE scc."SavedProduct" p SET "affiliateLinkId"=b.link_id
+FROM bindings b WHERE p.id=b.id AND b.link_id IS NOT NULL;
+
+-- Existing trusted variant bindings retain their precedence. Public single-listing
+-- bookmarks read their stored link ID and still require all existing release/evidence checks.
 CREATE OR REPLACE FUNCTION scc.a11_effective_saved(p_id uuid) RETURNS text
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
- SELECT CASE WHEN count(*)=1 THEN min(l.link_url) END
+ SELECT CASE WHEN count(*)=1 THEN min(e.link_url) END
  FROM scc.a11_policy_account() a
  JOIN scc."SavedProduct" p ON p.id=p_id
- LEFT JOIN LATERAL regexp_match(p."originalUrl",
-   '^https://(?:www\.)?shopee\.co\.th/product/([1-9][0-9]{0,29})/([1-9][0-9]{0,29})/?$') AS m(parts) ON true
- JOIN scc.a11_eligible_links() l ON (
-   (p."matchMarketplace"='SHOPEE_TH'
-     AND p."matchPolicyVersion"=a."authorizationPolicyVersion"
+ JOIN scc.a11_eligible_links() e ON (
+   (p."matchMarketplace"='SHOPEE_TH' AND p."matchPolicyVersion"=a."authorizationPolicyVersion"
      AND p."matchExpiresAt">statement_timestamp()
-     AND (l.seller,l.item,l.variant)=(p."matchSellerId",p."matchItemId",p."matchVariantId"))
+     AND (e.seller,e.item,e.variant)=(p."matchSellerId",p."matchItemId",p."matchVariantId"))
    OR
-   (p."matchMarketplace" IS NULL
-     AND (l.seller,l.item,l.variant)=(m.parts[1],m.parts[2],'SINGLE_VERIFIED')
+   (p."matchMarketplace" IS NULL AND e.variant='SINGLE_VERIFIED'
+     AND EXISTS (
+       SELECT 1 FROM scc."AffiliateLink" l
+       WHERE l.id=p."affiliateLinkId" AND l."accountId"=a.id AND l.status='ACTIVE'
+         AND l."offerId"=e.offer_id AND l."shortUrl"=e.link_url
+     )
      AND NOT EXISTS (
-       SELECT 1 FROM scc."Offer" other_offer
-       JOIN scc."Offer" matched_offer ON matched_offer.id=l.offer_id
-       WHERE other_offer."marketplaceId"=matched_offer."marketplaceId"
-         AND other_offer."sellerId"=matched_offer."sellerId"
-         AND other_offer."externalItemId"=matched_offer."externalItemId"
-         AND other_offer."externalVariantKey"<>'SINGLE_VERIFIED'
+       SELECT 1 FROM scc."Offer" candidate
+       JOIN scc."Offer" mapped ON mapped.id=e.offer_id
+       WHERE candidate."marketplaceId"=mapped."marketplaceId" AND candidate."sellerId"=mapped."sellerId"
+         AND candidate."externalItemId"=mapped."externalItemId" AND candidate."externalVariantKey"<>'SINGLE_VERIFIED'
      ))
  )
 $$;
@@ -242,6 +290,19 @@ BEGIN
    END IF;
    INSERT INTO scc."AuditEvent"(id,"actorId","platformOperatorId",action,"entityType","entityRef","occurredAt","requestId","safeMetadata","updatedAt")
    VALUES(rid,u,op,'PA02_publicListing','Offer',offer_id::text,now_at,rid::text,jsonb_build_object('digest',dig,'accountId',aid),now_at);
+   IF short_url<>'' AND variant_key='SINGLE_VERIFIED' THEN
+    WITH matching AS MATERIALIZED (
+     SELECT p.id,scc.c01_public_listing_link(p."originalUrl") AS link_id
+     FROM scc."SavedProduct" p
+     WHERE p."originalUrl" IN (
+       listing_url,listing_url||'/',
+       replace(listing_url,'https://shopee.co.th/','https://www.shopee.co.th/'),
+       replace(listing_url,'https://shopee.co.th/','https://www.shopee.co.th/')||'/'
+     )
+    )
+    UPDATE scc."SavedProduct" p SET "affiliateLinkId"=m.link_id
+    FROM matching m WHERE p.id=m.id AND p."affiliateLinkId" IS DISTINCT FROM m.link_id;
+   END IF;
   END IF;
   r:=scc.commerce_central_admin_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
  ELSIF act IN ('centralCategoryCreate','centralGroupCategory') THEN
@@ -417,6 +478,10 @@ BEGIN
   JOIN scc."AppUser" au ON au.id=p."userId" AND au.status='ACTIVE'
   CROSS JOIN LATERAL regexp_match(p."originalUrl",
     '^https://(?:www\.)?shopee\.co\.th/product/([1-9][0-9]{0,29})/([1-9][0-9]{0,29})/?$') AS m(parts)
+ WHERE NOT EXISTS (
+   SELECT 1 FROM scc."AffiliateLink" l
+   WHERE l.id=p."affiliateLinkId" AND l.status IN ('DRAFT','ACTIVE')
+ )
  ), public_identities AS (
   SELECT submitted.seller_key,submitted.item_key FROM submitted
   UNION

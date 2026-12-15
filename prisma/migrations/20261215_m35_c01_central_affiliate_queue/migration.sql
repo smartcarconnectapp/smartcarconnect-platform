@@ -404,9 +404,9 @@ BEGIN
   CROSS JOIN LATERAL regexp_match(p."originalUrl",
     '^https://(?:www\.)?shopee\.co\.th/product/([1-9][0-9]{0,29})/([1-9][0-9]{0,29})/?$') AS m(parts)
  ), public_identities AS (
-  SELECT seller_key,item_key FROM submitted
+  SELECT submitted.seller_key,submitted.item_key FROM submitted
   UNION
-  SELECT seller_key,item_key FROM saved_listings
+  SELECT saved_listings.seller_key,saved_listings.item_key FROM saved_listings
  ), classified AS (
   SELECT s.*,NULL::timestamptz AS queued_at,'MISSING'::text AS task_state
   FROM public_identities s

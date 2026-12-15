@@ -78,8 +78,7 @@ test('platform Owner can inspect a link issue report without member or private-o
  const menu=page.getByRole('button',{name:'เมนู',exact:true});
  const nav=page.getByRole('navigation',{name:'เมนูหลังบ้าน'});
  if(await menu.isVisible())await menu.click();
- await nav.getByRole('button',{name:'ร้านค้าและรายการจำหน่าย',exact:true}).click();
- await page.getByRole('button',{name:'จัดทำ Affiliate Link',exact:true}).click();
+ await nav.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
  const panel=page.getByRole('region',{name:'จัดการ Affiliate'});
  await expect(panel.getByRole('button',{name:'ความต้องการสินค้า',exact:true})).toBeVisible();
  await panel.getByRole('button',{name:'ความต้องการสินค้า',exact:true}).click();

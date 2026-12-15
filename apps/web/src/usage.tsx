@@ -23,7 +23,8 @@ type Draft={id:string;kind:Kind;when:string;amount:string;quantity:string;unitPr
 const fresh=(kind:Kind,record?:Odo):Draft=>({id:crypto.randomUUID(),kind,when:today(),amount:'',quantity:'',unitPrice:'',km:record?String(record.valueKm):'',fuelType:'',fullTank:'',station:'',note:'',resetReason:'',chargingMode:'',correctionOfId:record?.id});
 export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision=0,mode,readOnly=false,shared=false,captureEntry=false,ownedPeriodId}:{access:GarageAccess;ownedPeriodId?:string;vehicleId:string;vehicleName:string;onSaved?:(id?:string,kind?:'odometer'|'expense')=>void;refreshRevision?:number;mode:'odometer'|'energy';readOnly?:boolean;shared?:boolean;captureEntry?:boolean}){
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[advanced,setAdvanced]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- useNavigationGuard(!!draft);
+ const draftHasUserInput=!!draft&&(!!pendingPayload.current||draft.when!==today()||!!draft.amount.trim()||!!draft.quantity.trim()||!!draft.unitPrice.trim()||!!draft.km.trim()||!!draft.fuelType||!!draft.fullTank||!!draft.station.trim()||!!draft.note.trim()||!!draft.resetReason.trim()||!!draft.chargingMode||!!draft.correctionOfId);
+ useNavigationGuard(draftHasUserInput);
  const [evidenceRecord,setEvidenceRecord]=useState<string|null>(null);
  const seenRevision=useRef(refreshRevision);
  const choiceScope=JSON.stringify([access.accountId,access.token,vehicleId]),choiceReceipt=useRef('');

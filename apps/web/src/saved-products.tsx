@@ -79,7 +79,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  const [reading,setReading]=useState(false),[manual,setManual]=useState(false);
  const [purchasePrice,setPurchasePrice]=useState('');
  const [careReady,setCareReady]=useState(false),[showVerified,setShowVerified]=useState(false);
- const [selectedCategory,setSelectedCategory]=useState<string|null>(null),[naming,setNaming]=useState<Item|null>(null),[showTools,setShowTools]=useState(false),[affiliateDetailsOpen,setAffiliateDetailsOpen]=useState(false),[searchOpen,setSearchOpen]=useState(false);
+ const [selectedCategory,setSelectedCategory]=useState<string|null>(null),[naming,setNaming]=useState<Item|null>(null),[showTools,setShowTools]=useState(false),[affiliateDetailsOpen,setAffiliateDetailsOpen]=useState(false),[searchOpen,setSearchOpen]=useState(false),[reportConsentId,setReportConsentId]=useState<string|null>(null);
  const [loaded,setLoaded]=useState(false);
  const [persistentCategories,setPersistentCategories]=useState<SavedCategory[]|null>(null),[manageCategories,setManageCategories]=useState(false),[categoryDraft,setCategoryDraft]=useState<CategoryDraft|null>(null);
  const [ownedVehicles,setOwnedVehicles]=useState<OwnedVehicle[]>([]),[comparison,setComparison]=useState<{itemId:string;data:Comparison}|null>(null);
@@ -145,6 +145,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    if(payload.action==='autoIntakeGrant'||payload.action==='autoIntakeRevoke'){setAutoConfirmed(false);setIncludeExisting(false);setMessage('บันทึกการตั้งค่าความเป็นส่วนตัวแล้ว');}
    if(payload.action==='withdrawPublicListing')setMessage('ถอนคำขอแล้ว');
    if(payload.action==='confirmPurchase'){setPurchasePrice('');setEdit(null);setMessage('บันทึกการยืนยันซื้อแล้ว');}
+   if(payload.action==='reportLink'){setReportConsentId(null);setMessage(d.reportAlreadyOpen===true?'รายการนี้มีรายงานปัญหาที่กำลังตรวจสอบอยู่แล้ว':'ส่งรายงานปัญหาลิงก์แล้ว ทีมงานจะตรวจสอบ');}
    if(careContext){setCareReady(true);const admitted=careContext.accountId===access.accountId&&Array.isArray(d.ownedVehicles)&&d.ownedVehicles.some((v:OwnedVehicle)=>v?.periodId===careContext.periodId);if(!admitted)setShowVerified(false);if(payload.action==='click'&&(!admitted||!d.items.some((i:Item)=>i.id===payload.id&&matchesCare(careContext,i)))){setMessage('ไม่สามารถยืนยันสิทธิ์รถหรือสินค้ารายการนี้ กรุณาตรวจสอบรายการล่าสุด');return false;}}
    if(payload.action==='click')onResolved?.(d.reorder);
    if(payload.action==='compare'||payload.action==='compareOpen')onResolved?.(d.comparison);
@@ -324,12 +325,20 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     </section>}
    </>}
    {!visible.length&&<p className="rounded-xl bg-accent p-3 text-sm">{busy?'กำลังโหลด…':!loaded?'ยังไม่ได้รับรายการจากระบบ':items.length?'ไม่พบสินค้าที่ตรงกับตัวกรอง':'ยังไม่มีรายการ'}</p>}
-   <div className="divide-y divide-border rounded-xl border border-border bg-surface">{visible.map(i=>{const Icon=iconFor(i);return <article key={i.id} className="min-w-0">
+   <div className="divide-y divide-border rounded-xl border border-border bg-surface">{visible.map(i=>{const Icon=iconFor(i);return <article key={i.id} className={`min-w-0 ${i.affiliateAvailable===true?'bg-accent':'bg-slate-50'}`}>
     <div className="flex min-w-0 items-center gap-1 px-2">
      <a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} aria-label={'ซื้อซ้ำ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} onClick={e=>reorder(e,i)} className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-lg py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep"><Icon size={20} strokeWidth={1.75} className="shrink-0 text-action-ink" aria-hidden="true"/><span className="min-w-0 flex-1 truncate font-medium" title={i.title??undefined}>{i.title?.trim()||'กรุณาตั้งชื่อสินค้า'}</span><span className="shrink-0 text-action-ink font-semibold">ซื้อซ้ำ</span></a>
      {i.compareAvailable===true&&<button type="button" aria-label={'เปรียบเทียบ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!edit||!!naming||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>viewComparison(i)}><ArrowLeftRight size={18} aria-hidden="true"/></button>}
      <button type="button" aria-label={'แก้ไข '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!naming||!!edit||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>{setPurchasePrice('');setEdit(i);}}><Pencil size={18} aria-hidden="true"/></button>
     </div>
+    {i.affiliateAvailable===true&&<details className="border-t border-border px-3 py-1 text-xs">
+     <summary className="min-h-9 cursor-pointer py-2 text-action-ink">รายงานปัญหาลิงก์</summary>
+     <div className="space-y-2 pb-2">
+      <p>กรุณาลองเปิด “ซื้อซ้ำ” ก่อน หากปลายทางไม่ถูกต้องหรือเปิดไม่ได้จึงแจ้งทีมงานตรวจสอบ</p>
+      <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={reportConsentId===i.id} disabled={blocked} onChange={e=>setReportConsentId(e.target.checked?i.id:null)}/><span>ยินยอมส่งรายงานปัญหาลิงก์นี้ให้ทีมงาน โดยระบบจะส่งเฉพาะรหัสลิงก์ส่วนกลางที่เกี่ยวข้อง ไม่ส่งลิงก์ต้นฉบับหรือข้อมูลรถและประวัติส่วนตัว</span></label>
+      <Button type="button" className="min-h-9 px-3 py-1" disabled={blocked||reportConsentId!==i.id} onClick={()=>void call({action:'reportLink',id:i.id,requestId:crypto.randomUUID(),consent:true})}>ส่งรายงานปัญหา</Button>
+     </div>
+    </details>}
     {edit?.id===i.id&&<form className="space-y-2 border-t border-border p-3" onSubmit={e=>{e.preventDefault();if(blocked||clipboardLock.current)return;const next=edit.url.trim();if(next!==i.url&&(!next||copiedProductUrl(next)!==next)){setMessage('กรุณาระบุลิงก์ Shopee หรือ Lazada ที่ถูกต้อง');return;}void call({action:'edit',id:i.id,expectedRevision:edit.revision,title:edit.title??'',category:edit.category??'',scope:edit.scope,...(next!==i.url?{url:next}:{})});}}>
      <label className="block text-sm">ชื่อสินค้า<input disabled={blocked} className={control} maxLength={160} value={edit.title??''} onChange={e=>setEdit({...edit,title:e.target.value})}/></label>
      <CategoryPicker label="เลือกหมวดหมู่ที่แนะนำ" customLabel="หมวดหมู่ (ไม่บังคับ)" disabled={blocked} value={edit.category??''} options={[...suggestions.values()]} onChange={category=>setEdit({...edit,category})}/>

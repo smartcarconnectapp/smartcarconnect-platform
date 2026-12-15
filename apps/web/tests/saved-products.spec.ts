@@ -314,7 +314,7 @@ test('UX08 private discovery uses owner-confirmed purchases, combined current-ve
  expect(searchBox!.x+searchBox!.width).toBeLessThanOrEqual(categoryBox!.x+1);
  await panel.getByRole('button',{name:'ปิดช่องค้นหา'}).click();
  await expect(panel.getByLabel('ค้นหาสินค้าที่บันทึก')).toHaveCount(0);
- await expect(panel.getByRole('button',{name:'ค้นหสินค้า',exact:true})).toBeVisible();
+ await expect(panel.getByRole('button',{name:'ค้นหาสินค้า',exact:true})).toBeVisible();
 
  const eligibleRow=panel.locator('article').filter({has:panel.getByRole('link',{name:'ซื้อซ้ำ Café click only',exact:true})});
  const ineligibleRow=panel.locator('article').filter({has:panel.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง',exact:true})});

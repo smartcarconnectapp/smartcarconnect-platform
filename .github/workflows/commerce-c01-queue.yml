@@ -83,6 +83,8 @@ jobs:
         run: |
           set -euo pipefail
           psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
+          # Match the existing integrated driver and hosted ownership boundary.
+          psql_ci < prisma/tests/identity-role-ownership.sql
           psql_ci -c "ALTER ROLE scc_app_login LOGIN PASSWORD 'isolated-a04-driver';"
           trap 'psql_ci -c "ALTER ROLE scc_app_login NOLOGIN PASSWORD NULL;"' EXIT
           npm ci --prefix apps/api

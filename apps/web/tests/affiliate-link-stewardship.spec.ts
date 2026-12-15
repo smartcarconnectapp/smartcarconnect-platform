@@ -55,16 +55,17 @@ test('platform Owner can inspect a link issue report without member or private-o
  await page.route('**/api/catalog/curated',r=>r.fulfill({json:{status:'ready',items:[],categories:[],truncated:false}}));
  await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
  await page.route('**/api/admin/member-overview',r=>r.fulfill({json:{status:'ready',counts:{registered:8,enabled:8,newToday:2,new7d:8,new30d:8,activeVehicles:4,withPersonalVehicle:null,withCareRecord:null,withSavedProduct:null},asOf:'2026-12-15T00:00:00Z',minimumCohort:5}}));
- const linkReports=[{
-  linkId:'00000000-0000-4000-8000-000000000211',
-  title:'Synthetic oil filter',sellerName:'Synthetic seller',sellerId:'123',itemId:'456',variantId:'single',
-  listingUrl:'https://shopee.co.th/product/123/456',
-  affiliateUrl:'https://s.shopee.co.th/synthetic-affiliate-link',
-  reportedAt:'2026-12-15T01:00:00Z'
- }];
- const actions:string[]=[];
+ let linkReports=[
+  {linkId:'00000000-0000-4000-8000-000000000211',title:'Synthetic oil filter',sellerName:'Synthetic seller',sellerId:'123',itemId:'456',variantId:'single',listingUrl:'https://shopee.co.th/product/123/456',affiliateUrl:'https://s.shopee.co.th/synthetic-affiliate-link',reportedAt:'2026-12-15T01:00:00.000Z'},
+  {linkId:'00000000-0000-4000-8000-000000000212',title:'Synthetic brake pad',sellerName:'Second seller',sellerId:'124',itemId:'457',variantId:'front',listingUrl:'https://shopee.co.th/product/124/457',affiliateUrl:'https://s.shopee.co.th/synthetic-second-affiliate-link',reportedAt:'2026-12-15T01:05:00.000Z'}
+ ];
+ const actions:string[]=[];const reportDecisions:any[]=[];
  await page.route('**/api/admin/affiliate',async r=>{
   const payload=r.request().postDataJSON();actions.push(String(payload.action));
+  if(payload.action==='linkReportReview'){
+   reportDecisions.push(payload);
+   linkReports=linkReports.filter(x=>x.linkId!==payload.linkId);
+  }
   await r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}],offers:[],links:[],observations:[],activationEnabled:false,payoutEnabled:false,queueEnabled:true,missingCount:0,tasks:[],linkReports}});
  });
  await page.addInitScript(()=>{
@@ -83,12 +84,27 @@ test('platform Owner can inspect a link issue report without member or private-o
  await expect(panel.getByRole('button',{name:'ความต้องการสินค้า',exact:true})).toBeVisible();
  await panel.getByRole('button',{name:'ความต้องการสินค้า',exact:true}).click();
  const queue=panel.getByRole('region',{name:'รายงาน Affiliate Link'});
- await expect(queue.getByText('Synthetic oil filter · Synthetic seller',{exact:true})).toBeVisible();
- await expect(queue.getByRole('link',{name:'เปิด Affiliate Link'})).toHaveAttribute('href','https://s.shopee.co.th/synthetic-affiliate-link');
- await expect(queue.getByRole('link',{name:'เปิดสินค้าต้นฉบับ'})).toHaveAttribute('href','https://shopee.co.th/product/123/456');
- await expect(queue.getByText(/รายงานนี้เป็นรายการตรวจสอบเท่านั้น/)).toBeVisible();
- await expect(queue.getByRole('button')).toHaveCount(0);
+ const firstReport=queue.locator('article').filter({hasText:'Synthetic oil filter · Synthetic seller'});
+ const secondReport=queue.locator('article').filter({hasText:'Synthetic brake pad · Second seller'});
+ await expect(firstReport).toBeVisible();await expect(secondReport).toBeVisible();
+ await expect(firstReport.getByRole('link',{name:'เปิด Affiliate Link'})).toHaveAttribute('href','https://s.shopee.co.th/synthetic-affiliate-link');
+ await expect(firstReport.getByRole('link',{name:'เปิดสินค้าต้นฉบับ'})).toHaveAttribute('href','https://shopee.co.th/product/123/456');
+ await expect(queue.getByText(/รายงานเป็นสัญญาณให้ตรวจสอบ/)).toBeVisible();
  await expect(queue.getByText(/00000000-0000-4000-8000-000000000001/)).toHaveCount(0);
+ await page.once('dialog',dialog=>dialog.accept());
+ await firstReport.getByRole('button',{name:'ปิดรายงาน \(คงสถานะลิงก์\)',exact:true}).click();
+ await expect(firstReport).toHaveCount(0);await expect(secondReport).toBeVisible();
+ await expect(page.getByText('ปิดรายงานหลังตรวจสอบแล้ว — ไม่ได้เปลี่ยนสถานะลิงก์',{exact:true})).toBeVisible();
+ await page.once('dialog',dialog=>dialog.accept());
+ await secondReport.getByRole('button',{name:'ระงับลิงก์ในแอป',exact:true}).click();
+ await expect(secondReport).toHaveCount(0);
+ await expect(queue.getByText('ยังไม่มีรายงานที่รอตรวจสอบ',{exact:true})).toBeVisible();
+ await expect(page.getByText('ระงับลิงก์ใน SmartCarConnect แล้ว — ไม่ได้ยกเลิกลิงก์ใน Shopee Portal',{exact:true})).toBeVisible();
  expect(actions).toContain('list');
- expect(actions).not.toContain('linkReportResolve');
+ expect(actions.filter(x=>x==='linkReportReview')).toHaveLength(2);
+ expect(reportDecisions.map(x=>({linkId:x.linkId,decision:x.decision,confirmed:x.confirmed,expectedReportedAt:x.expectedReportedAt}))).toEqual([
+  {linkId:'00000000-0000-4000-8000-000000000211',decision:'ACKNOWLEDGE',confirmed:true,expectedReportedAt:'2026-12-15T01:00:00.000Z'},
+  {linkId:'00000000-0000-4000-8000-000000000212',decision:'RETIRE',confirmed:true,expectedReportedAt:'2026-12-15T01:05:00.000Z'}
+ ]);
+ expect(reportDecisions.every(x=>Object.keys(x).sort().join(',')==='action,confirmed,decision,expectedReportedAt,linkId,requestId')).toBe(true);
 });

@@ -289,7 +289,9 @@ try{
  purchased=await post(saved,{action:'list'},'vehicle');
  assert.equal(purchased.items.find(i=>i.id===ids.vehicle).purchaseCount,1,'same requestId replay must not duplicate the purchase event');
  const exportedPurchase=await post(saved,{action:'export'},'vehicle');
- assert.equal(exportedPurchase.items.find(i=>i.id===ids.vehicle).purchaseCount,1);
+ const exportedItem=exportedPurchase.items.find(i=>i.id===ids.vehicle);
+ assert.equal(exportedItem.originalUrl,urls.vehicle);
+ assert.equal(exportedItem.events.filter(e=>e.kind==='PURCHASE_CONFIRMED').length,1);
  assert.ok(!(await post(saved,{action:'list'},'personal')).items.some(i=>i.id===ids.vehicle));
  assert.ok(!JSON.stringify(await list()).includes('privatePurchasePriceThb'));
  const catRoot={action:'centralCategoryCreate',requestId:randomUUID(),name:'General fixture category',parentId:null};

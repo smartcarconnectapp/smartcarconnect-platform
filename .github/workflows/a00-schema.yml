@@ -50,7 +50,7 @@ jobs:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           # Match hosted DEV, where optional scc_runtime does not exist during migration replay.
-docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
       - name: Prepare isolated A01 provider boundary fixture
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}

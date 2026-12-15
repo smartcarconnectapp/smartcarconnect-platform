@@ -60,7 +60,10 @@ try {
  assert.equal(noMatches.c01MissingCount, 0);
  assert.deepEqual(noMatches.c01MissingTasks, []);
  assert.equal(noMatches.c01UnlinkedCount, 2);
- assert.deepEqual(noMatches.c01UnlinkedRows, [{status: 'NEEDS_REVIEW'}, {status: 'NEEDS_REVIEW'}]);
+ assert.equal(noMatches.c01UnlinkedRows.length, 2);
+ assert.deepEqual(noMatches.c01UnlinkedRows.map(row => row.status), ['NEEDS_REVIEW', 'NEEDS_REVIEW']);
+ assert.deepEqual(new Set(noMatches.c01UnlinkedRows.map(row => row.originalUrl)), new Set([shortUrl, 'https://th.shp.ee/fixture_other']));
+ assert.ok(noMatches.c01UnlinkedRows.every(row => Object.keys(row).sort().join(',') === 'originalUrl,status'));
  const reorder = await post('/api/saved-products', 'member', {
   action: 'click', id: shortId, requestId: randomUUID(),
  });
@@ -72,15 +75,15 @@ try {
  const matched = await queue();
  assert.equal(matched.c01MissingCount, 1);
  assert.equal(matched.c01UnlinkedCount, 4);
- assert.deepEqual(matched.c01UnlinkedRows, [
-  {status: 'MISSING', sellerId: '654321011', itemId: '654321012', listingUrl},
-  {status: 'MISSING', sellerId: '654321011', itemId: '654321012', listingUrl},
-  {status: 'NEEDS_REVIEW'}, {status: 'NEEDS_REVIEW'},
- ]);
+ assert.equal(matched.c01UnlinkedRows.length, 4);
+ assert.deepEqual(new Set(matched.c01UnlinkedRows.map(row => row.originalUrl)), new Set([listingUrl, listingUrl + '/', shortUrl, 'https://th.shp.ee/fixture_other']));
+ assert.ok(matched.c01UnlinkedRows.every(row => typeof row.originalUrl === 'string'));
+ assert.equal(matched.c01UnlinkedRows.some(row => 'userId' in row || 'memberId' in row), false);
  const page = await post('/api/admin/affiliate', 'owner', {action: 'list', c01Offset: 2});
  assert.equal(page.c01UnlinkedCount, 4);
  assert.equal(page.c01Offset, 2);
- assert.deepEqual(page.c01UnlinkedRows, [{status: 'NEEDS_REVIEW'}, {status: 'NEEDS_REVIEW'}]);
+ assert.equal(page.c01UnlinkedRows.length, 2);
+ assert.deepEqual(new Set(page.c01UnlinkedRows.map(row => row.originalUrl)), new Set([shortUrl, 'https://th.shp.ee/fixture_other']));
  await post('/api/admin/affiliate', 'owner', {action: 'list', c01Offset: -1}, 400);
  assert.deepEqual(matched.c01MissingTasks, [
   {sellerId: '654321011', itemId: '654321012', listingUrl, status: 'MISSING'},

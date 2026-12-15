@@ -486,4 +486,32 @@ try{
  assert.equal((await click('personal','personal')).reorder.effectiveUrl,replacement,'shared affiliate unaffected for other account');
  assert.equal(Number((await one(`SELECT count(*) n FROM scc."AffiliateLink" WHERE "shortUrl"=$1 AND status='ACTIVE'`,[replacement])).n),1);
  console.log('UX04 actual HTTP + PostgreSQL replacement, original fallback, stale-proof and shared-affiliate preservation PASS (synthetic only)');
+ // C01: qualify the manually saved mapping in disposable CI, never through the app.
+ const c01Fixture=await one(`SELECT l.id FROM scc."AffiliateLink" l
+   WHERE l."accountId"=$1 AND l."shortUrl"=$2 AND l.status='DRAFT'`,[draftId,c01Link.providerUrl]);
+ const originalC01=await post(saved,{action:'click',id:c01Bookmark.requestId,requestId:randomUUID()},'vehicle');
+ assert.equal(originalC01.reorder.effectiveUrl,c01Url,'a draft cannot become an affiliate destination');
+ const c01Evidence=randomUUID();
+ await q(`INSERT INTO scc."EvidenceSource"(id,title,reference,"observedAt","reviewStatus","updatedAt")
+   VALUES($1,'Synthetic C01 link verification',$2,now(),'VERIFIED',now())`,[c01Evidence,c01Link.providerUrl]);
+ await q(`UPDATE scc."AffiliateLink"
+   SET "accountId"=$2,status='ACTIVE',"channelRef"='fixture-channel',"linkPolicyVersion"='fixture-v1',
+       "linkEvidenceId"=$3,"linkExpiresAt"=now()+interval '1 day'
+   WHERE id=$1`,[c01Fixture.id,aid,c01Evidence]);
+ const assertC01Reorder=async(who,id)=>{
+  const r=await post(saved,{action:'click',id,requestId:randomUUID()},who);
+  assert.deepEqual([r.reorder.originalUrl,r.reorder.effectiveUrl,r.reorder.source],
+   [c01Url,c01Link.providerUrl,'AFFILIATE']);
+ };
+ await assertC01Reorder('vehicle',c01Bookmark.requestId);
+ const c01Later={...c01Bookmark,requestId:randomUUID(),url:c01Url+'/'};
+ await post(saved,c01Later,'owner');
+ const later=await post(saved,{action:'click',id:c01Later.requestId,requestId:randomUUID()},'owner');
+ assert.deepEqual([later.reorder.originalUrl,later.reorder.effectiveUrl,later.reorder.source],
+  [c01Later.url,c01Link.providerUrl,'AFFILIATE']);
+ assert.ok((await list()).c01MissingTasks.every(task=>task.listingUrl!==c01Url));
+ await q(`UPDATE scc."AffiliateLink" SET status='RETIRED' WHERE id=$1`,[c01Fixture.id]);
+ const c01Retired=await post(saved,{action:'click',id:c01Later.requestId,requestId:randomUUID()},'owner');
+ assert.equal(c01Retired.reorder.effectiveUrl,c01Later.url);
+ assert.equal(c01Retired.reorder.source,'ORIGINAL');
 }finally{if(api.listening)await new Promise(r=>api.close(r));await db.close();await admin.end();}

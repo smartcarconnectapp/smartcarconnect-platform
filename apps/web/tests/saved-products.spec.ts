@@ -48,7 +48,7 @@ test('save first via share worker, recover request, name and organize compact ro
  await page.getByRole('button',{name:'จัดการข้อมูล'}).click();await page.getByRole('button',{name:'โหลดใหม่'}).click();
  await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toBeVisible();
  await page.getByLabel('หมวดหมู่สินค้า').selectOption('category:งานอดิเรก');await expect(reorder).toBeVisible();await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toHaveCount(0);
- await page.getByLabel('หมวดหมู่สินค้า').selectOption('all');await page.getByLabel('ค้นหาสินค้าที่บันทึก').fill('น้ำมัน');await expect(reorder).toHaveCount(0);await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toBeVisible();
+ await page.getByLabel('หมวดหมู่สินค้า').selectOption('all');await page.getByRole('button',{name:'ค้นหาสินค้า',exact:true}).click();await page.getByLabel('ค้นหาสินค้าที่บันทึก').fill('น้ำมัน');await expect(reorder).toHaveCount(0);await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toBeVisible();
  await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  const m=await (await page.request.get('/manifest.webmanifest')).json();expect(m.share_target.method).toBe('POST');
 });
@@ -87,7 +87,8 @@ test('clipboard one action, duplicate legacy scope, fallback and uncertain retry
  await footer.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  const home=page.getByRole('region',{name:'สินค้าที่บันทึก',exact:true});
  const quick=home.getByRole('button',{name:'เพิ่มสินค้า',exact:true});
- await expect(home.getByRole('heading',{name:'เก็บไว้ก่อน พร้อมซื้อเมื่อสะดวก'})).toBeVisible();
+ await expect(home.getByRole('heading',{name:'บันทึกไว้ ซื้อซ้ำง่ายขึ้น'})).toBeVisible();
+ await home.getByRole('button',{name:'อ่านเพิ่มเติม'}).click();
  await expect(home.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
  await expect(quick).toBeVisible();
  await expect(footer.locator('button')).toHaveCount(2);
@@ -134,6 +135,7 @@ test('A11 deliberate reorder resolves latest central destination with visible or
  await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  const reorder=page.getByRole('link',{name:'ซื้อซ้ำ Synthetic recurring product',exact:true});
  await expect(reorder).toHaveAttribute('href',item.url);
+ await page.getByRole('button',{name:'อ่านเพิ่มเติม'}).click();
  await expect(page.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
  const open=async(link:any,expected:string)=>{
   const event=context.waitForEvent('page');await link.click();const popup=await event;await popup.waitForURL(expected);await popup.close();
@@ -275,7 +277,19 @@ test('UX08 private discovery uses owner-confirmed purchases, combined current-ve
  const links=panel.getByRole('link',{name:/^ซื้อซ้ำ /});
  const names=()=>links.evaluateAll(es=>es.map(e=>e.getAttribute('aria-label')));
  const category=panel.getByLabel('หมวดหมู่สินค้า');
+ const searchButton=panel.getByRole('button',{name:'ค้นหาสินค้า',exact:true});
+ const readMore=panel.getByRole('button',{name:'อ่านเพิ่มเติม',exact:true});
+ await expect(readMore).toBeVisible();
+ await expect(panel.getByText(/อาจได้รับค่าคอมมิชชัน/)).toHaveCount(0);
+ await readMore.click();
+ await expect(panel.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
+ await panel.getByRole('button',{name:'ซ่อนรายละเอียด',exact:true}).click();
+ await expect(panel.getByText(/อาจได้รับค่าคอมมิชชัน/)).toHaveCount(0);
+ await expect(searchButton).toBeVisible();
+ await expect(panel.getByLabel('ค้นหาสินค้าที่บันทึก')).toHaveCount(0);
+ await searchButton.click();
  const query=panel.getByLabel('ค้นหาสินค้าที่บันทึก');
+ await expect(query).toBeVisible();
  await expect(links).toHaveCount(4);
  // Confirmed purchase facts rank first by lastPurchase; saved-only items remain visible and follow by saved time.
  expect(await names()).toEqual(['ซื้อซ้ำ กรองน้ำมัน','ซื้อซ้ำ น้ำมันเครื่อง','ซื้อซ้ำ Café click only','ซื้อซ้ำ ไฟฉาย']);
@@ -291,6 +305,11 @@ test('UX08 private discovery uses owner-confirmed purchases, combined current-ve
  expect(calls).toHaveLength(requestsBefore);expect(calls.every(c=>c.action==='list')).toBe(true);
  await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  const searchBox=await query.boundingBox(),categoryBox=await category.boundingBox();
- expect(searchBox).not.toBeNull();expect(categoryBox).not.toBeNull();expect(searchBox!.x+searchBox!.width).toBeLessThanOrEqual(categoryBox!.x+1);
+ expect(searchBox).not.toBeNull();expect(categoryBox).not.toBeNull();
+ expect(searchBox!.height).toBeLessThanOrEqual(40);expect(categoryBox!.height).toBeLessThanOrEqual(40);
+ expect(searchBox!.x+searchBox!.width).toBeLessThanOrEqual(categoryBox!.x+1);
+ await panel.getByRole('button',{name:'ปิดช่องค้นหา'}).click();
+ await expect(panel.getByLabel('ค้นหาสินค้าที่บันทึก')).toHaveCount(0);
+ await expect(panel.getByRole('button',{name:'ค้นหาสินค้า',exact:true})).toBeVisible();
 
 });

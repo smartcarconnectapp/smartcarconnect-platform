@@ -77,9 +77,20 @@ test('clipboard one action, duplicate legacy scope, fallback and uncertain retry
  if(!prior)rows.push({id:p.requestId,url:p.url,title:null,category:null,scope:p.scope,revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:0,lastPurchase:null});
  if(uncertain){uncertain=false;return r.fulfill({status:503,json:{error:'saved_products_unavailable'}});}}
  await r.fulfill({json:{status:'ready',items:rows}});});
- await page.goto('/');const home=page.getByRole('region',{name:'บันทึกสินค้าด่วน'}),quick=page.locator('footer').getByRole('button',{name:'บันทึกสินค้าจากลิงก์ที่คัดลอก'});
- await expect(quick).toBeVisible();await expect(home).toHaveCount(0);await expect(page.getByRole('button',{name:'วางลิงก์ด้วยตนเอง'})).toHaveCount(0);
- await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);const rect=await quick.boundingBox();expect(rect).not.toBeNull();expect(Math.abs(rect!.x+rect!.width/2-180)).toBeLessThan(4);
+ await page.goto('/');
+ const footer=page.locator('footer');
+ await expect(footer.getByRole('button',{name:'หน้าหลัก',exact:true})).toHaveCount(1);
+ await expect(footer.getByRole('button',{name:'สินค้าที่บันทึก',exact:true})).toHaveCount(1);
+ await expect(footer.locator('button')).toHaveCount(2);
+ await expect(footer.getByRole('button',{name:/เพิ่มสินค้า|บันทึกสินค้า/})).toHaveCount(0);
+ await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await footer.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ const home=page.getByRole('region',{name:'สินค้าที่บันทึก',exact:true});
+ const quick=home.getByRole('button',{name:'เพิ่มสินค้า',exact:true});
+ await expect(home.getByRole('heading',{name:'เก็บไว้ก่อน พร้อมซื้อเมื่อสะดวก'})).toBeVisible();
+ await expect(home.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
+ await expect(quick).toBeVisible();
+ await expect(footer.locator('button')).toHaveCount(2);
  const reads=()=>page.evaluate(()=>((window as any).__clipboardFixture).reads);
  const change=(value:string,mode='ok')=>page.evaluate(({value,mode})=>Object.assign((window as any).__clipboardFixture,{value,mode}),{value,mode});
  const later=()=>home.getByRole('button',{name:'ไว้ภายหลัง'}).click();
@@ -90,7 +101,7 @@ test('clipboard one action, duplicate legacy scope, fallback and uncertain retry
  await change('do not read','denied');await quick.click();await expect(home.getByText(/อ่านลิงก์ที่คัดลอกไม่ได้/)).toBeVisible();await home.getByLabel('วางลิงก์สินค้า').fill(link);await home.getByRole('button',{name:'บันทึกสินค้า',exact:true}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();await later();
  await change('https://s.lazada.co.th/fixtureB');uncertain=true;await quick.click();await expect(home.getByRole('button',{name:'ลองคำขอเดิม'})).toBeVisible();const request=writes.at(-1).requestId;await home.getByRole('button',{name:'ลองคำขอเดิม'}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(writes.at(-1).requestId).toBe(request);expect(rows).toHaveLength(2);await later();
  const legacy='https://shopee.co.th/product/123/999';rows.push({...rows[0],id:'legacy',url:legacy,scope:'VEHICLE',title:'สินค้าเดิม'});await change(legacy);await quick.click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(rows).toHaveLength(3);expect(rows[2].scope).toBe('VEHICLE');
- await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();await expect(page.getByRole('link',{name:'ซื้อซ้ำ สินค้าเดิม'})).toBeVisible();await expect(page.getByRole('link',{name:'ซื้อซ้ำ สินค้าที่ยังไม่มีชื่อ'})).toHaveCount(2);
+ await expect(page.getByRole('link',{name:'ซื้อซ้ำ สินค้าเดิม'})).toBeVisible();await expect(page.getByRole('link',{name:'ซื้อซ้ำ สินค้าที่ยังไม่มีชื่อ'})).toHaveCount(2);
  expect(await reads()).toBe(7);
 });
 test('A11 deliberate reorder resolves latest central destination with visible original choice',async({page,context})=>{

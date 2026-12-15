@@ -23,11 +23,13 @@ type Draft={id:string;kind:Kind;when:string;amount:string;quantity:string;unitPr
 const fresh=(kind:Kind,record?:Odo):Draft=>({id:crypto.randomUUID(),kind,when:today(),amount:'',quantity:'',unitPrice:'',km:record?String(record.valueKm):'',fuelType:'',fullTank:'',station:'',note:'',resetReason:'',chargingMode:'',correctionOfId:record?.id});
 export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision=0,mode,readOnly=false,shared=false,captureEntry=false,ownedPeriodId}:{access:GarageAccess;ownedPeriodId?:string;vehicleId:string;vehicleName:string;onSaved?:(id?:string,kind?:'odometer'|'expense')=>void;refreshRevision?:number;mode:'odometer'|'energy';readOnly?:boolean;shared?:boolean;captureEntry?:boolean}){
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[advanced,setAdvanced]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- useNavigationGuard(!!draft);
+
  const [evidenceRecord,setEvidenceRecord]=useState<string|null>(null);
  const seenRevision=useRef(refreshRevision);
  const choiceScope=JSON.stringify([access.accountId,access.token,vehicleId]),choiceReceipt=useRef('');
  const request=useRef<AbortController|null>(null),seq=useRef(0),locked=useRef(false),pendingPayload=useRef<Record<string,unknown>|null>(null);
+ const draftHasUserInput=!!draft&&(!!pendingPayload.current||draft.when!==today()||!!draft.amount.trim()||!!draft.quantity.trim()||!!draft.unitPrice.trim()||!!draft.km.trim()||!!draft.fuelType||!!draft.fullTank||!!draft.station.trim()||!!draft.note.trim()||!!draft.resetReason.trim()||!!draft.chargingMode||!!draft.correctionOfId);
+ useNavigationGuard(draftHasUserInput);
  const recoveryScope=ownedPeriodId&&!shared&&!readOnly&&!captureEntry?{accountId:access.accountId,vehicleId,periodId:ownedPeriodId,kind:mode}:null;
  const admission=useRef(-1);
  function retain(d:Draft|null){keepOwnerDraft(recoveryScope,admission.current,d,pendingPayload.current);}
@@ -66,6 +68,13 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
  },[]);
  useEffect(()=>{if(seenRevision.current!==refreshRevision&&!draft&&!busy){seenRevision.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,busy]);
  function begin(kind:Kind,record?:Odo){if(evidenceRecord||locked.current||readOnly||(shared&&(kind==='reset'||kind==='correction'||kind==='estimate')))return;pendingPayload.current=null;setDraft(fresh(kind,record));setAdvanced(false);setError('');setNotice('');}
+ const autoStartEnergy=mode==='energy'&&!!ownedPeriodId&&!readOnly&&!shared&&!captureEntry;
+ const [energyEntryStarted,setEnergyEntryStarted]=useState(false);
+ useEffect(()=>{
+  if(!autoStartEnergy||!snapshot||busy||energyEntryStarted)return;
+  setEnergyEntryStarted(true);
+  if(!draft)begin('fuel');
+ },[autoStartEnergy,snapshot,busy,energyEntryStarted,draft]);
  const captureStarted=useRef(false);
  useEffect(()=>{if(captureEntry&&mode==='odometer'&&snapshot&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin('odometer');}},[captureEntry,mode,snapshot,busy,draft]);
  function change<K extends keyof Draft>(key:K,value:Draft[K]){if(pendingPayload.current)return;setDraft(d=>d?{...d,[key]:value}:d);}
@@ -102,7 +111,8 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
   {notice&&<p role="status" className="text-sm text-emerald-700">{notice}</p>}
   {!snapshot&&!draft&&<Button disabled={busy} onClick={()=>void call({action:'list'})}>{busy?'กำลังโหลด':'โหลดข้อมูลการใช้งาน'}</Button>}
   {snapshot&&<>{mode==='odometer'&&<div className="grid grid-cols-2 gap-2"><div className="rounded-xl bg-accent p-3"><p className="text-xs text-muted-foreground">เลขไมล์ล่าสุดที่บันทึก</p><p className="font-semibold text-xl">{snapshot.latestActual?number(snapshot.latestActual.valueKm)+' กม.':'ยังไม่มี'}</p></div><div className="rounded-xl border border-border p-3"><p className="text-xs text-muted-foreground">ค่าประมาณ (ไม่ใช่เลขไมล์จริง)</p><p className="font-semibold">{snapshot.latestEstimate?number(snapshot.latestEstimate.estimatedKm)+' กม.':'ยังไม่มี'}</p></div></div>}
-   {!readOnly&&!draft&&<><div className="grid grid-cols-1 gap-2">{mode==='energy'&&<Button className="w-full" disabled={busy} onClick={()=>begin('fuel')}><Fuel size={18}/> เติมน้ำมัน</Button>}{mode==='odometer'&&<Button className="col-span-2 bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>begin('odometer')}><Gauge size={18}/> บันทึกเลขไมล์</Button>}</div>{mode==='odometer'&&!shared&&!captureEntry&&<details className="text-sm"><summary className="cursor-pointer font-medium text-action-ink">ตัวเลือกเลขไมล์เพิ่มเติม</summary><div className="mt-2 flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>begin('estimate')}>บันทึกค่าประมาณ</Button>{!shared&&<Button disabled={busy} onClick={()=>begin('reset')}>เปลี่ยน / รีเซ็ตมิเตอร์</Button>}</div></details>}</>}
+   {!readOnly&&!draft&&mode==='odometer'&&<><div className="grid grid-cols-1 gap-2"><Button className="col-span-2 bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>begin('odometer')}><Gauge size={18}/> บันทึกเลขไมล์</Button></div>{!shared&&!captureEntry&&<details className="text-sm"><summary className="cursor-pointer font-medium text-action-ink">ตัวเลือกเลขไมล์เพิ่มเติม</summary><div className="mt-2 flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>begin('estimate')}>บันทึกค่าประมาณ</Button><Button disabled={busy} onClick={()=>begin('reset')}>เปลี่ยน / รีเซ็ตมิเตอร์</Button></div></details>}</>}
+   {autoStartEnergy&&energyEntryStarted&&!draft&&snapshot&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>begin('fuel')}>เติมน้ำมันรายการใหม่</Button>}
    {draft&&<form onSubmit={save} className="space-y-3 border-t border-border pt-3">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{labels[draft.kind]}</h3>
      {isEnergy&&<button type="button" aria-label={draft.kind==='fuel'?'บันทึกค่าไฟแทน':'กลับไปบันทึกน้ำมัน'} className="min-h-9 px-2 text-xs font-medium text-action-ink underline underline-offset-2" disabled={busy||!!pendingPayload.current} onClick={switchEnergyMode}>{draft.kind==='fuel'?'บันทึกค่าไฟแทน':'กลับไปบันทึกน้ำมัน'}</button>}

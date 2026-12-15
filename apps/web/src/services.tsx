@@ -18,7 +18,7 @@ const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{
 const freshLine=():Line=>({id:crypto.randomUUID(),type:'PART',description:'',brand:'',code:'',quantity:'',unitCost:''});
 const freshWarranty=():Warranty=>({lineId:'',startsOn:'',endsOn:'',terms:'',providerRef:''});
 const categories=[['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','ซ่อมและอะไหล่'],['LABOR','ค่าแรง']];
-export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false,captureEntry=false,fleetUseId}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;readOnly?:boolean;shared?:boolean;captureEntry?:boolean;fleetUseId?:string}){
+export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false,captureEntry=true,fleetUseId}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;readOnly?:boolean;shared?:boolean;captureEntry?:boolean;fleetUseId?:string}){
  const [data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  useNavigationGuard(!!draft);
  const locked=useRef(false),seq=useRef(0),abort=useRef<AbortController|null>(null),pending=useRef<Record<string,unknown>|null>(null),seen=useRef(refreshRevision);

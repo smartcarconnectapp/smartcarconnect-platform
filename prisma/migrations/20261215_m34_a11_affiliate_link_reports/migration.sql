@@ -217,11 +217,19 @@ END $$;
 CREATE OR REPLACE FUNCTION scc.a11_central_admin(p_subject uuid,p_session uuid,p_payload jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE u uuid; op uuid; act text; r jsonb; rid uuid; gid uuid; oid uuid; mid uuid; evidence uuid; chosen_variant uuid;
+ category_id uuid; parent_id uuid; category_name text;
  label text; basis text; brand_value text; spec text; dig text; prior scc."AuditEvent"%ROWTYPE;
- report_target uuid; report_decision text; expected_reported_at timestamptz; latest_reported_at timestamptz;
- latest_action text; review_at timestamptz; link_status text;
- groups jsonb; members jsonb; demand jsonb; link_reports jsonb; now_at timestamptz:=date_trunc('milliseconds',statement_timestamp());
+ groups jsonb; members jsonb; demand jsonb; public_tasks jsonb; public_missing bigint; submitted_tasks jsonb; submitted_missing bigint;
+ aid uuid; market_id uuid; seller_id uuid; product_id uuid; offer_id uuid; se_id uuid; oe_id uuid; link_id uuid;
+ seller_key text; item_key text; variant_key text; public_title text; seller_name text; listing_url text; short_url text;
+ report_target uuid; report_decision text; expected_reported_at timestamptz; latest_reported_at timestamptz; latest_action text; review_at timestamptz; link_status text; link_reports jsonb;
+ now_at timestamptz:=date_trunc('milliseconds',statement_timestamp());
 BEGIN
+ -- Route the owner device operations before acquiring the legacy shared account lock.
+ IF p_payload->>'action' IN ('pushStatus','pushRegister','pushRevoke','pushRetry','pushOwnerFinish') THEN
+  r:=scc.a11_pa02_owner_push(p_subject,p_session,p_payload);
+  RETURN r||jsonb_build_object('accounts','[]'::jsonb,'offers','[]'::jsonb,'links','[]'::jsonb,'observations','[]'::jsonb,'activationEnabled',false,'payoutEnabled',false);
+ END IF;
  IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
  SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE' FOR SHARE;
  IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
@@ -284,6 +292,94 @@ BEGIN
    INSERT INTO scc."AuditEvent"(id,"actorId","platformOperatorId",action,"entityType","entityRef","occurredAt","requestId","safeMetadata","updatedAt")
    VALUES(rid,u,op,'A11_LINK_REPORT_REVIEWED','AffiliateLink',report_target::text,review_at,rid::text,
     jsonb_build_object('digest',dig,'decision',report_decision,'policyVersion','A11_LINK_REPORT_REVIEW_V1'),now_at);
+  END IF;
+  r:=scc.commerce_central_admin_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
+ ELSIF act='publicListing' THEN
+  -- Independent OWNER public-source intake, never a SavedProduct lookup or provider qualification.
+  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId','accountId','sellerId','itemId','variantId','publicTitle','sellerName','providerUrl','confirmed'))
+   OR p_payload->'confirmed' IS DISTINCT FROM 'true'::jsonb
+   OR EXISTS(SELECT 1 FROM unnest(ARRAY['requestId','accountId','sellerId','itemId','variantId','publicTitle','sellerName','providerUrl']) k WHERE jsonb_typeof(p_payload->k) IS DISTINCT FROM 'string')
+   OR (p_payload->>'requestId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+   OR (p_payload->>'accountId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+   THEN RETURN jsonb_build_object('status','invalid');END IF;
+  rid:=(p_payload->>'requestId')::uuid;aid:=(p_payload->>'accountId')::uuid;
+  seller_key:=p_payload->>'sellerId';item_key:=p_payload->>'itemId';variant_key:=p_payload->>'variantId';
+  public_title:=btrim(p_payload->>'publicTitle');seller_name:=btrim(p_payload->>'sellerName');short_url:=btrim(p_payload->>'providerUrl');
+  IF seller_key !~ '^[1-9][0-9]{0,29}$' OR item_key !~ '^[1-9][0-9]{0,29}$' OR NOT (variant_key='SINGLE_VERIFIED' OR variant_key~'^[1-9][0-9]{0,29}$')
+   OR length(public_title) NOT BETWEEN 1 AND 160 OR length(seller_name) NOT BETWEEN 1 AND 160
+   OR (short_url<>'' AND short_url !~ '^https://(s\.shopee\.co\.th|th\.shp\.ee)/[A-Za-z0-9_-]{1,200}$') THEN RETURN jsonb_build_object('status','invalid');END IF;
+  listing_url:='https://shopee.co.th/product/'||seller_key||'/'||item_key;
+  SELECT a."marketplaceId" INTO market_id FROM scc."AffiliateAccount" a JOIN scc."Marketplace" m ON m.id=a."marketplaceId" WHERE a.id=aid AND a.status='DRAFT' AND a."channelAuthorizationStatus"='UNVERIFIED' AND m.code='SHOPEE_TH' AND m.status='ACTIVE' FOR UPDATE OF a;
+  IF NOT FOUND THEN RETURN jsonb_build_object('status','conflict');END IF;
+  dig:=encode(sha256(convert_to(p_payload::text,'UTF8')),'hex');
+  SELECT * INTO prior FROM scc."AuditEvent" WHERE id=rid;
+  IF FOUND THEN
+   IF prior."actorId" IS DISTINCT FROM u OR prior."platformOperatorId" IS DISTINCT FROM op OR prior.action IS DISTINCT FROM 'PA02_publicListing' OR prior."safeMetadata"->>'digest' IS DISTINCT FROM dig THEN RETURN jsonb_build_object('status','conflict');END IF;
+  ELSE
+   SELECT id INTO seller_id FROM scc."Seller" WHERE "marketplaceId"=market_id AND "externalSellerId"=seller_key FOR UPDATE;
+   IF seller_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM scc."Seller" WHERE id=seller_id AND status='ACTIVE') THEN RETURN jsonb_build_object('status','conflict');END IF;
+   IF seller_id IS NULL THEN
+    INSERT INTO scc."Seller"(id,"marketplaceId","externalSellerId","displayName",status,"updatedAt") VALUES(gen_random_uuid(),market_id,seller_key,seller_name,'ACTIVE',now_at) RETURNING id INTO seller_id;
+   END IF;
+   SELECT o.id,o."productId" INTO offer_id,product_id FROM scc."Offer" o WHERE o."marketplaceId"=market_id AND o."sellerId"=seller_id AND o."externalItemId"=item_key AND o."externalVariantKey"=variant_key FOR UPDATE;
+   IF offer_id IS NULL THEN
+    -- Neutral product, no false automotive fitment or merchant price.
+    INSERT INTO scc."Product"(id,title,"updatedAt") VALUES(gen_random_uuid(),public_title,now_at) RETURNING id INTO product_id;
+    INSERT INTO scc."Offer"(id,"marketplaceId","sellerId","productId","externalItemId","externalVariantKey",currency,url,availability,"observedAt","updatedAt")
+    VALUES(gen_random_uuid(),market_id,seller_id,product_id,item_key,variant_key,'THB',listing_url,'AVAILABLE',now_at,now_at) RETURNING id INTO offer_id;
+    INSERT INTO scc."EvidenceSource"(id,title,publisher,reference,"observedAt","rightsNote","reviewStatus","updatedAt")
+    VALUES(gen_random_uuid(),'PA02 manual public seller review','Shopee Thailand','https://shopee.co.th/shop/'||seller_key,now_at,'Owner reviewed public seller; no private source','VERIFIED',now_at) RETURNING id INTO se_id;
+    INSERT INTO scc."SellerEvidence"(id,"sellerId","evidenceId",status,"updatedAt") VALUES(gen_random_uuid(),seller_id,se_id,'VERIFIED',now_at);
+    INSERT INTO scc."CatalogReview"(id,"sellerId","evidenceId","reviewerId",state,"targetDigest",reason,"decidedAt","updatedAt")
+    VALUES(gen_random_uuid(),seller_id,se_id,op,'APPROVED',dig,'Owner reviewed public seller',now_at,now_at);
+    INSERT INTO scc."EvidenceSource"(id,title,publisher,reference,"observedAt","rightsNote","reviewStatus","updatedAt")
+    VALUES(gen_random_uuid(),'PA02 manual public offer review','Shopee Thailand',listing_url,now_at,'Owner reviewed exact listing and variant; no fitment','VERIFIED',now_at) RETURNING id INTO oe_id;
+    INSERT INTO scc."CatalogReview"(id,"offerId","evidenceId","reviewerId",state,"targetDigest",reason,"decidedAt","updatedAt")
+    VALUES(gen_random_uuid(),offer_id,oe_id,op,'APPROVED',scc.a10_offer_digest(product_id,0,seller_id,item_key,variant_key,listing_url,now_at),'Owner reviewed exact public offer',now_at,now_at);
+   ELSIF NOT scc.a11_offer_reviewed(offer_id) THEN RETURN jsonb_build_object('status','conflict');END IF;
+   IF short_url<>'' THEN
+    SELECT l.id INTO link_id FROM scc."AffiliateLink" l WHERE l."accountId"=aid AND l."offerId"=offer_id AND l.status='DRAFT' AND l."shortUrl"=short_url;
+    IF link_id IS NULL THEN
+     IF EXISTS(SELECT 1 FROM scc."AffiliateLink" l WHERE l."accountId"=aid AND l.status<>'RETIRED' AND (l."offerId"=offer_id OR l."shortUrl"=short_url)) THEN RAISE EXCEPTION 'PA02 conflicting link' USING ERRCODE='23505';END IF;
+     INSERT INTO scc."AffiliateLink"(id,"accountId","marketplaceId","offerId","shortUrl","opaqueTrackingCode",status,"updatedAt")
+     VALUES(gen_random_uuid(),aid,market_id,offer_id,short_url,gen_random_uuid()::text,'DRAFT',now_at) RETURNING id INTO link_id;
+    END IF;
+   END IF;
+   INSERT INTO scc."AuditEvent"(id,"actorId","platformOperatorId",action,"entityType","entityRef","occurredAt","requestId","safeMetadata","updatedAt")
+   VALUES(rid,u,op,'PA02_publicListing','Offer',offer_id::text,now_at,rid::text,jsonb_build_object('digest',dig,'accountId',aid),now_at);
+  END IF;
+  r:=scc.commerce_central_admin_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
+ ELSIF act IN ('centralCategoryCreate','centralGroupCategory') THEN
+  IF jsonb_typeof(p_payload->'requestId') IS DISTINCT FROM 'string' OR (p_payload->>'requestId')!~*'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
+  rid:=(p_payload->>'requestId')::uuid;dig:=encode(sha256(convert_to(p_payload::text,'UTF8')),'hex');
+  SELECT * INTO prior FROM scc."AuditEvent" WHERE id=rid;
+  IF FOUND THEN
+   IF prior."actorId" IS DISTINCT FROM u OR prior."platformOperatorId" IS DISTINCT FROM op OR prior.action IS DISTINCT FROM act OR prior."safeMetadata"->>'digest' IS DISTINCT FROM dig THEN RETURN jsonb_build_object('status','conflict');END IF;
+  ELSE
+   IF act='centralCategoryCreate' THEN
+    IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) AS fields(k) WHERE fields.k NOT IN ('action','requestId','name','parentId')) OR jsonb_typeof(p_payload->'name') IS DISTINCT FROM 'string' OR NOT (p_payload?'parentId') THEN RETURN jsonb_build_object('status','invalid');END IF;
+    category_name:=btrim(p_payload->>'name');
+    IF length(category_name) NOT BETWEEN 1 AND 80 OR category_name~'[[:cntrl:]]' THEN RETURN jsonb_build_object('status','invalid');END IF;
+    IF p_payload->'parentId'<>'null'::jsonb THEN
+     IF jsonb_typeof(p_payload->'parentId') IS DISTINCT FROM 'string' OR (p_payload->>'parentId')!~*'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
+     parent_id:=(p_payload->>'parentId')::uuid;
+     IF NOT EXISTS(SELECT 1 FROM scc."CommerceCentralCategory" c WHERE c.id=parent_id AND c."parentId" IS NULL) THEN RETURN jsonb_build_object('status','conflict');END IF;
+    END IF;
+    IF (SELECT count(*) FROM scc."CommerceCentralCategory")>=200 THEN RETURN jsonb_build_object('status','conflict');END IF;
+    INSERT INTO scc."CommerceCentralCategory"(id,name,"normalizedName","parentId") VALUES(rid,category_name,lower(normalize(category_name,NFC)),parent_id);
+    category_id:=rid;
+   ELSE
+    IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) AS fields(k) WHERE fields.k NOT IN ('action','requestId','groupId','categoryId','expectedCategoryId'))
+     OR jsonb_typeof(p_payload->'groupId') IS DISTINCT FROM 'string' OR (p_payload->>'groupId')!~*'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     OR NOT (p_payload?'categoryId') OR NOT (p_payload?'expectedCategoryId') THEN RETURN jsonb_build_object('status','invalid');END IF;
+    IF EXISTS(SELECT 1 FROM unnest(ARRAY['categoryId','expectedCategoryId']) AS fields(k) WHERE p_payload->fields.k<>'null'::jsonb AND (jsonb_typeof(p_payload->fields.k) IS DISTINCT FROM 'string' OR (p_payload->>fields.k)!~*'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')) THEN RETURN jsonb_build_object('status','invalid');END IF;
+    gid:=(p_payload->>'groupId')::uuid;category_id:=(p_payload->>'categoryId')::uuid;
+    IF category_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM scc."CommerceCentralCategory" WHERE id=category_id) THEN RETURN jsonb_build_object('status','conflict');END IF;
+    UPDATE scc."CommerceComparisonGroup" SET "centralCategoryId"=category_id,"updatedAt"=now_at WHERE id=gid AND active AND "centralCategoryId" IS NOT DISTINCT FROM (p_payload->>'expectedCategoryId')::uuid;
+    IF NOT FOUND THEN RETURN jsonb_build_object('status','conflict');END IF;
+   END IF;
+   INSERT INTO scc."AuditEvent"(id,"actorId","platformOperatorId",action,"entityType","entityRef","occurredAt","requestId","safeMetadata","updatedAt")
+   VALUES(rid,u,op,act,'CommerceCentralCategory',coalesce(gid,category_id)::text,now_at,rid::text,jsonb_build_object('digest',dig),now_at);
   END IF;
   r:=scc.commerce_central_admin_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
  ELSIF act IN ('comparisonGroupCreate','comparisonMemberDraft','comparisonMemberEdit','comparisonMemberReview','comparisonMemberDisable','comparisonGroupDisable') THEN
@@ -353,7 +449,7 @@ BEGIN
   r:=scc.commerce_central_admin_m18(p_subject,p_session,p_payload);
  END IF;
  IF r->>'status' IS DISTINCT FROM 'ready' THEN RETURN r;END IF;
- SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'basis',"comparisonBasis",'variantId',"vehicleVariantId",'active',active) ORDER BY name,id),'[]'::jsonb) INTO groups FROM (SELECT * FROM scc."CommerceComparisonGroup" ORDER BY name,id LIMIT 200) g;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'basis',"comparisonBasis",'variantId',"vehicleVariantId",'active',active,'centralCategoryId',"centralCategoryId") ORDER BY name,id),'[]'::jsonb) INTO groups FROM (SELECT * FROM scc."CommerceComparisonGroup" ORDER BY name,id LIMIT 200) g;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',m.id,'groupId',m."groupId",'offerId',m."offerId",'evidenceId',m."evidenceId",'brand',m.brand,'specification',m.specification,'active',m.active,'digest',m."targetDigest",'expiresAt',m."expiresAt") ORDER BY m.id),'[]'::jsonb) INTO members FROM (SELECT * FROM scc."CommerceComparableOffer" ORDER BY id LIMIT 400) m;
  -- Only verified, currently authorized exact identities; fixed threshold, no member filters.
  WITH cohort AS (
@@ -378,16 +474,51 @@ BEGIN
  ORDER BY band_rank DESC,c.seller,c.item,c.variant LIMIT 200
  )
  SELECT coalesce(jsonb_agg(jsonb_build_object('taskKey',task_key,'sellerId',seller,'itemId',item,'variantId',variant,'savedBand',CASE WHEN savers>=50 THEN '50+' WHEN savers>=20 THEN '20–49' WHEN savers>=10 THEN '10–19' ELSE '5–9' END,'reorderBand',CASE WHEN reorderers>=50 AND savers-reorderers>=5 THEN '50+' WHEN reorderers>=20 AND savers-reorderers>=5 THEN '20–49' WHEN reorderers>=10 AND savers-reorderers>=5 THEN '10–19' WHEN reorderers>=5 AND savers-reorderers>=5 THEN '5–9' ELSE NULL END,'linkStatus',task_status,'comparisonStatus',comparison_status) ORDER BY band_rank DESC,seller,item,variant),'[]'::jsonb) INTO demand FROM ranked;
- r:=r||jsonb_build_object('comparisonGroups',groups,'comparisonMembers',members,'demandOpportunities',demand,
- 'comparisonEvidence',coalesce((SELECT jsonb_agg(x ORDER BY x->>'offerId',x->>'evidenceId') FROM (SELECT DISTINCT jsonb_build_object('offerId',c."offerId",'evidenceId',e.id,'reference',e.reference) x FROM scc."CatalogReview" c JOIN scc."EvidenceSource" e ON e.id=c."evidenceId" WHERE c."offerId" IS NOT NULL AND scc.commerce_offer_evidence(c."offerId",e.id) ORDER BY x LIMIT 400) evidence_rows),'[]'::jsonb),
- 'comparisonVariants',coalesce((SELECT jsonb_agg(x) FROM (SELECT jsonb_build_object('id',v.id,'title',concat_ws(' ',mk.name,mo.name,v.code,v."yearFrom"||'–'||v."yearTo")) x FROM scc."VehicleVariant" v JOIN scc."VehicleModel" mo ON mo.id=v."modelId" AND mo.status='ACTIVE' JOIN scc."VehicleMake" mk ON mk.id=mo."makeId" AND mk.status='ACTIVE' JOIN scc."EvidenceSource" e ON e.id=v."evidenceId" AND e."reviewStatus"='VERIFIED' WHERE v.status='ACTIVE' ORDER BY mk.name,mo.name,v.code,v.id LIMIT 200) variants),'[]'::jsonb));
+ -- Only explicitly owner-submitted public offers, independent from private demand.
+ WITH intake AS (
+ SELECT a.id account_id,o.id offer_id,min(ev."occurredAt") queued_at
+ FROM scc."AuditEvent" ev JOIN scc."Offer" o ON ev."entityRef"=o.id::text
+ JOIN scc."AffiliateAccount" a ON ev."safeMetadata"->>'accountId'=a.id::text AND a."marketplaceId"=o."marketplaceId"
+ JOIN scc."Marketplace" m ON m.id=a."marketplaceId"
+ WHERE ev.action='PA02_publicListing' AND ev."entityType"='Offer' AND a.status='DRAFT' AND a."channelAuthorizationStatus"='UNVERIFIED' AND m.code='SHOPEE_TH' AND m.status='ACTIVE'
+ GROUP BY a.id,o.id
+ ), classified AS (
+ SELECT i.*,p.title,s."displayName" seller_name,s."externalSellerId" seller_key,o."externalItemId" item_key,o."externalVariantKey" variant_key,'https://shopee.co.th/product/'||s."externalSellerId"||'/'||o."externalItemId" url,
+ CASE WHEN NOT scc.a11_offer_reviewed(o.id) THEN 'BLOCKED'
+ WHEN NOT EXISTS(SELECT 1 FROM scc."AffiliateLink" l WHERE l."accountId"=i.account_id AND l."offerId"=o.id AND l.status<>'RETIRED') THEN 'MISSING'
+ ELSE 'UNDER_REVIEW' END task_state
+ FROM intake i JOIN scc."Offer" o ON o.id=i.offer_id JOIN scc."Seller" s ON s.id=o."sellerId" JOIN scc."Product" p ON p.id=o."productId"
+ WHERE s."externalSellerId"~'^[1-9][0-9]{0,29}$' AND o."externalItemId"~'^[1-9][0-9]{0,29}$' AND (o."externalVariantKey"='SINGLE_VERIFIED' OR o."externalVariantKey"~'^[1-9][0-9]{0,29}$')
+ )
+ SELECT (SELECT count(*) FROM classified WHERE task_state='MISSING'),
+ coalesce((SELECT jsonb_agg(jsonb_build_object('accountId',page.account_id,'offerId',page.offer_id,'title',page.title,'sellerName',page.seller_name,'sellerId',page.seller_key,'itemId',page.item_key,'variantId',page.variant_key,'listingUrl',page.url,'status',page.task_state,'queuedAt',page.queued_at) ORDER BY page.queued_at DESC,page.offer_id,page.account_id)
+ FROM (SELECT c.* FROM classified c ORDER BY CASE WHEN c.task_state='MISSING' THEN 0 ELSE 1 END,c.queued_at DESC,c.offer_id,c.account_id LIMIT 200) page),'[]'::jsonb)
+ INTO public_missing,public_tasks;
+ -- Explicit public submissions are not private demand and never expose the submitter, saved URL or variant.
+ -- Expired identifiers are removed on authenticated Owner queue reads as well as the member's own reads.
+ DELETE FROM scc."CommerceListingSubmission" WHERE "expiresAt"<=now_at;
+ WITH submitted AS (
+  SELECT x."sellerId" seller_key,x."itemId" item_key,min(x."createdAt") queued_at
+  FROM scc."CommerceListingSubmission" x JOIN scc."Consent" c ON c.id=x.id JOIN scc."AppUser" au ON au.id=c."userId" AND au.status='ACTIVE'
+  WHERE c.purpose='COMMERCE_PUBLIC_LISTING' AND c."policyVersion"='PA02_PUBLIC_LISTING_V1' AND c."revokedAt" IS NULL AND c."grantedAt"<=now_at AND x."expiresAt">now_at
+  GROUP BY x."sellerId",x."itemId"
+ ), classified AS (
+  SELECT s.*, CASE WHEN scc.a11_pa02_public_missing(s.seller_key,s.item_key) THEN 'MISSING' ELSE 'UNDER_REVIEW' END task_state
+  FROM submitted s
+ )
+ SELECT (SELECT count(*) FROM classified c WHERE c.task_state='MISSING'),
+ coalesce((SELECT jsonb_agg(jsonb_build_object('sellerId',p.seller_key,'itemId',p.item_key,'listingUrl','https://shopee.co.th/product/'||p.seller_key||'/'||p.item_key,'status',p.task_state) ORDER BY p.queued_at DESC,p.seller_key,p.item_key)
+ FROM (SELECT c.* FROM classified c ORDER BY CASE WHEN c.task_state='MISSING' THEN 0 ELSE 1 END,c.queued_at DESC,c.seller_key,c.item_key LIMIT 200) p),'[]'::jsonb)
+ INTO submitted_missing,submitted_tasks;
  SELECT coalesce(jsonb_agg(jsonb_build_object(
   'linkId',x.link_id,'title',x.title,'sellerName',x.seller_name,'sellerId',x.seller_id,
   'itemId',x.item_id,'variantId',x.variant_id,'listingUrl',x.listing_url,
   'affiliateUrl',x.affiliate_url,'reportedAt',x.reported_at
- ) ORDER BY x.reported_at DESC,x.link_id),'[]'::jsonb)
+ ) ORDER BY x.reported_at,x.link_id),'[]'::jsonb)
  INTO link_reports FROM scc.a11_link_reports() x;
- RETURN r||jsonb_build_object('linkReports',link_reports);
+ RETURN r||jsonb_build_object('submittedTasks',submitted_tasks,'submittedMissingCount',submitted_missing,'publicTasks',public_tasks,'publicMissingCount',public_missing,'publicQueueAvailable',EXISTS(SELECT 1 FROM scc."AffiliateAccount" a JOIN scc."Marketplace" m ON m.id=a."marketplaceId" WHERE a.status='DRAFT' AND a."channelAuthorizationStatus"='UNVERIFIED' AND m.code='SHOPEE_TH' AND m.status='ACTIVE'),'centralCategories',coalesce((SELECT jsonb_agg(jsonb_build_object('id',c.id,'name',c.name,'parentId',c."parentId") ORDER BY c."parentId" NULLS FIRST,c.name,c.id) FROM scc."CommerceCentralCategory" c),'[]'::jsonb),'comparisonGroups',groups,'comparisonMembers',members,'demandOpportunities',demand,
+ 'comparisonEvidence',coalesce((SELECT jsonb_agg(x ORDER BY x->>'offerId',x->>'evidenceId') FROM (SELECT DISTINCT jsonb_build_object('offerId',c."offerId",'evidenceId',e.id,'reference',e.reference) x FROM scc."CatalogReview" c JOIN scc."EvidenceSource" e ON e.id=c."evidenceId" WHERE c."offerId" IS NOT NULL AND scc.commerce_offer_evidence(c."offerId",e.id) ORDER BY x LIMIT 400) evidence_rows),'[]'::jsonb),
+ 'comparisonVariants',coalesce((SELECT jsonb_agg(x) FROM (SELECT jsonb_build_object('id',v.id,'title',concat_ws(' ',mk.name,mo.name,v.code,v."yearFrom"||'–'||v."yearTo")) x FROM scc."VehicleVariant" v JOIN scc."VehicleModel" mo ON mo.id=v."modelId" AND mo.status='ACTIVE' JOIN scc."VehicleMake" mk ON mk.id=mo."makeId" AND mk.status='ACTIVE' JOIN scc."EvidenceSource" e ON e.id=v."evidenceId" AND e."reviewStatus"='VERIFIED' WHERE v.status='ACTIVE' ORDER BY mk.name,mo.name,v.code,v.id LIMIT 200) variants),'[]'::jsonb), 'linkReports',link_reports);
 EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
 END $$;
 

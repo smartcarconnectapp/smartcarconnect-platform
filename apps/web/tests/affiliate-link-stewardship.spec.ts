@@ -98,7 +98,7 @@ test('platform Owner can acknowledge or retire a reported link without member or
  await expect(firstReport).toBeVisible();await expect(secondReport).toBeVisible();
  await expect(firstReport.getByRole('link',{name:'เปิด Affiliate Link'})).toHaveAttribute('href','https://s.shopee.co.th/synthetic-affiliate-link');
  await expect(firstReport.getByRole('link',{name:'เปิดสินค้าต้นฉบับ'})).toHaveAttribute('href','https://shopee.co.th/product/123/456');
- await expect(queue.getByText(/รายงานเป็นสัญญาณให้ตรวจสอบ/)).toBeVisible();
+ await expect(firstReport.getByText(/รายงานเป็นสัญญาณให้ตรวจสอบ/)).toBeVisible();
  await expect(queue.getByText(/00000000-0000-4000-8000-000000000001/)).toHaveCount(0);
  await page.once('dialog',dialog=>dialog.accept());
  await firstReport.getByRole('button',{name:'ปิดรายงาน (คงสถานะลิงก์)',exact:true}).click();

@@ -100,6 +100,8 @@ CREATE OR REPLACE FUNCTION scc.a11_saved_products(p_subject uuid,p_session uuid,
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE u uuid; act text; target uuid; rid uuid; expected int; label text; icon text; k text;
  c scc."SavedProductCategory"%ROWTYPE; r jsonb; categories jsonb; enriched jsonb; vehicles jsonb; chosen_period uuid; bookmark scc."SavedProduct"%ROWTYPE; comparison jsonb; selected_offer uuid; destination text;
+ purchase_amount numeric(12,2); purchase_event scc."SavedProductEvent"%ROWTYPE;
+ submission_id uuid; submitted_seller text; submitted_item text; submissions jsonb; prior_consent scc."Consent"%ROWTYPE;
  now_at timestamptz:=date_trunc('milliseconds',statement_timestamp());
 BEGIN
  IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
@@ -108,7 +110,43 @@ BEGIN
  IF p_payload IS NULL OR jsonb_typeof(p_payload)<>'object' OR jsonb_typeof(p_payload->'action') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status','invalid');END IF;
  act:=p_payload->>'action';
  IF act='reportLink' THEN RETURN scc.a11_report_saved_link(p_subject,p_session,p_payload);END IF;
- IF act IN ('compare','compareOpen') THEN
+
+ IF act IN ('pushClaim','pushFinish') THEN
+  RETURN scc.a11_pa02_owner_push(p_subject,p_session,p_payload)||jsonb_build_object('items','[]'::jsonb);
+ END IF;
+ -- A voluntary public listing suggestion is not a bookmark transfer. No private bookmark is read for this action.
+ IF act='submitPublicListing' THEN
+  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) AS payload_key(key_name) WHERE payload_key.key_name NOT IN ('action','requestId','sellerId','itemId','consentVersion','confirmed'))
+   OR p_payload->'confirmed' IS DISTINCT FROM 'true'::jsonb OR p_payload->>'consentVersion' IS DISTINCT FROM 'PA02_PUBLIC_LISTING_V1'
+   OR EXISTS(SELECT 1 FROM unnest(ARRAY['requestId','sellerId','itemId']) AS required_key(key_name) WHERE jsonb_typeof(p_payload->required_key.key_name) IS DISTINCT FROM 'string')
+   OR (p_payload->>'requestId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+   OR (p_payload->>'sellerId') !~ '^[1-9][0-9]{0,29}$' OR (p_payload->>'itemId') !~ '^[1-9][0-9]{0,29}$'
+   THEN RETURN jsonb_build_object('status','invalid');END IF;
+  submission_id:=(p_payload->>'requestId')::uuid;submitted_seller:=p_payload->>'sellerId';submitted_item:=p_payload->>'itemId';
+  SELECT * INTO prior_consent FROM scc."Consent" WHERE id=submission_id;
+  IF FOUND THEN
+   IF prior_consent."userId"<>u OR prior_consent.purpose<>'COMMERCE_PUBLIC_LISTING' OR prior_consent."policyVersion"<>'PA02_PUBLIC_LISTING_V1' OR prior_consent."revokedAt" IS NOT NULL
+    OR NOT EXISTS(SELECT 1 FROM scc."CommerceListingSubmission" x WHERE x.id=submission_id AND x."sellerId"=submitted_seller AND x."itemId"=submitted_item AND x."expiresAt">now_at)
+    THEN RETURN jsonb_build_object('status','conflict');END IF;
+  ELSE
+   -- Serialize submissions under the existing member lock; exact duplicate is a conflict, not another request.
+   IF EXISTS(SELECT 1 FROM scc."CommerceListingSubmission" x JOIN scc."Consent" consent_row ON consent_row.id=x.id WHERE consent_row."userId"=u AND consent_row.purpose='COMMERCE_PUBLIC_LISTING' AND consent_row."revokedAt" IS NULL AND x."expiresAt">now_at AND x."sellerId"=submitted_seller AND x."itemId"=submitted_item)
+    THEN RETURN jsonb_build_object('status','conflict');END IF;
+   IF (SELECT count(*) FROM scc."CommerceListingSubmission" x JOIN scc."Consent" consent_row ON consent_row.id=x.id WHERE consent_row."userId"=u AND consent_row.purpose='COMMERCE_PUBLIC_LISTING' AND consent_row."revokedAt" IS NULL AND x."expiresAt">now_at)>=200
+    THEN RETURN jsonb_build_object('status','limit');END IF;
+   INSERT INTO scc."Consent"(id,"userId",purpose,"policyVersion","grantedAt","updatedAt") VALUES(submission_id,u,'COMMERCE_PUBLIC_LISTING','PA02_PUBLIC_LISTING_V1',now_at,now_at);
+   INSERT INTO scc."CommerceListingSubmission"(id,"sellerId","itemId","createdAt","expiresAt") VALUES(submission_id,submitted_seller,submitted_item,now_at,now_at+interval '30 days');
+  END IF;
+  r:=scc.commerce_saved_products_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
+ ELSIF act='withdrawPublicListing' THEN
+  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) AS payload_key(key_name) WHERE payload_key.key_name NOT IN ('action','id')) OR jsonb_typeof(p_payload->'id') IS DISTINCT FROM 'string' OR (p_payload->>'id') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
+  submission_id:=(p_payload->>'id')::uuid;
+  SELECT * INTO prior_consent FROM scc."Consent" WHERE id=submission_id AND "userId"=u AND purpose='COMMERCE_PUBLIC_LISTING' AND "policyVersion"='PA02_PUBLIC_LISTING_V1' FOR UPDATE;
+  IF NOT FOUND THEN RETURN jsonb_build_object('status','denied');END IF;
+  UPDATE scc."Consent" SET "revokedAt"=now_at,"updatedAt"=now_at WHERE id=submission_id AND "revokedAt" IS NULL;
+  DELETE FROM scc."CommerceListingSubmission" WHERE id=submission_id;
+  r:=scc.commerce_saved_products_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
+ ELSIF act IN ('compare','compareOpen') THEN
   IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) key WHERE key NOT IN ('action','id','offerId'))
    OR jsonb_typeof(p_payload->'id') IS DISTINCT FROM 'string' OR (p_payload->>'id') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
   target:=(p_payload->>'id')::uuid;
@@ -123,6 +161,20 @@ BEGIN
    comparison:=jsonb_build_object('destination',destination,'disclosure','แพลตฟอร์มอาจได้รับค่าคอมมิชชันจากลิงก์นี้');
   ELSIF p_payload?'offerId' THEN RETURN jsonb_build_object('status','invalid');END IF;
   r:=scc.commerce_saved_products_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
+ ELSIF act='confirmPurchase' THEN
+  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) AS fields(k) WHERE fields.k NOT IN ('action','id','requestId','privatePurchasePriceThb'))
+   OR EXISTS(SELECT 1 FROM unnest(ARRAY['id','requestId']) AS fields(k) WHERE jsonb_typeof(p_payload->fields.k) IS DISTINCT FROM 'string' OR (p_payload->>fields.k)!~*'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') THEN RETURN jsonb_build_object('status','invalid');END IF;
+  target:=(p_payload->>'id')::uuid;rid:=(p_payload->>'requestId')::uuid;
+  IF NOT EXISTS(SELECT 1 FROM scc."SavedProduct" WHERE id=target AND "userId"=u) THEN RETURN jsonb_build_object('status','denied');END IF;
+  IF p_payload?'privatePurchasePriceThb' AND p_payload->'privatePurchasePriceThb'<>'null'::jsonb THEN
+   IF jsonb_typeof(p_payload->'privatePurchasePriceThb') IS DISTINCT FROM 'string' OR (p_payload->>'privatePurchasePriceThb')!~'^(0|[1-9][0-9]{0,9})([.][0-9]{1,2})?$' THEN RETURN jsonb_build_object('status','invalid');END IF;
+   purchase_amount:=(p_payload->>'privatePurchasePriceThb')::numeric(12,2);
+  END IF;
+  SELECT * INTO purchase_event FROM scc."SavedProductEvent" WHERE id=rid;
+  IF FOUND AND (purchase_event."savedProductId"<>target OR purchase_event.kind<>'PURCHASE_CONFIRMED' OR purchase_event."privatePurchasePriceThb" IS DISTINCT FROM purchase_amount) THEN RETURN jsonb_build_object('status','conflict');END IF;
+  r:=scc.commerce_saved_products_m18(p_subject,p_session,p_payload-'privatePurchasePriceThb');
+  IF r->>'status' IS DISTINCT FROM 'ready' THEN RETURN r;END IF;
+  UPDATE scc."SavedProductEvent" SET "privatePurchasePriceThb"=purchase_amount WHERE id=rid AND "savedProductId"=target AND kind='PURCHASE_CONFIRMED';
  ELSIF act='vehicleAssociation' THEN
   IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) key WHERE key NOT IN ('action','id','expectedRevision','periodId'))
    OR jsonb_typeof(p_payload->'id') IS DISTINCT FROM 'string' OR (p_payload->>'id') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
@@ -207,10 +259,14 @@ BEGIN
  FROM scc."VehicleOwnershipPeriod" op JOIN scc."Vehicle" v ON v.id=op."vehicleId" AND v."garageId"=op."garageId" AND v.status='ACTIVE'
  JOIN scc."Garage" g ON g.id=op."garageId" AND g.kind='PERSONAL' AND g."createdById"=u
  JOIN scc."GarageMembership" gm ON gm."garageId"=g.id AND gm."userId"=u AND gm.role='OWNER' AND gm.status='ACTIVE' AND gm."revokedAt" IS NULL WHERE op."endedAt" IS NULL;
- SELECT coalesce(jsonb_agg(x.item||jsonb_build_object('categoryId',p."categoryId",'compareAvailable',CASE WHEN act='export' THEN false ELSE scc.commerce_compare_options(p.id,u,p_subject,p_session) IS NOT NULL END,'vehiclePeriodId',CASE WHEN act='export' OR EXISTS(SELECT 1 FROM jsonb_array_elements(vehicles) a WHERE a->>'periodId'=p."vehiclePeriodId"::text) THEN p."vehiclePeriodId" ELSE NULL END) ORDER BY x.ord),'[]'::jsonb)
+ SELECT coalesce(jsonb_agg(x.item||jsonb_build_object('categoryId',p."categoryId",'privatePurchaseHistory',coalesce((SELECT jsonb_agg(jsonb_build_object('id',h.id,'amountThb',h."privatePurchasePriceThb"::text,'occurredAt',h."occurredAt") ORDER BY h."occurredAt" DESC,h.id) FROM (SELECT e.id,e."privatePurchasePriceThb",e."occurredAt" FROM scc."SavedProductEvent" e WHERE e."savedProductId"=p.id AND e.kind='PURCHASE_CONFIRMED' AND e."privatePurchasePriceThb" IS NOT NULL ORDER BY e."occurredAt" DESC,e.id LIMIT CASE WHEN act='export' THEN NULL ELSE 20 END) h),'[]'::jsonb),'compareAvailable',CASE WHEN act='export' THEN false ELSE scc.commerce_compare_options(p.id,u,p_subject,p_session) IS NOT NULL END,'vehiclePeriodId',CASE WHEN act='export' OR EXISTS(SELECT 1 FROM jsonb_array_elements(vehicles) a WHERE a->>'periodId'=p."vehiclePeriodId"::text) THEN p."vehiclePeriodId" ELSE NULL END) ORDER BY x.ord),'[]'::jsonb)
  INTO enriched FROM jsonb_array_elements(r->'items') WITH ORDINALITY x(item,ord)
  JOIN scc."SavedProduct" p ON p.id=(x.item->>'id')::uuid AND p."userId"=u;
- RETURN jsonb_set(r,'{items}',enriched)||jsonb_build_object('categories',categories,'ownedVehicles',vehicles)||CASE WHEN act IN ('compare','compareOpen') THEN jsonb_build_object('comparison',comparison) ELSE '{}'::jsonb END;
+ -- Remove expired identifiers when the member returns; expired requests never appear in any queue.
+ DELETE FROM scc."CommerceListingSubmission" x USING scc."Consent" consent_row WHERE consent_row.id=x.id AND consent_row."userId"=u AND x."expiresAt"<=now_at;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'listingUrl','https://shopee.co.th/product/'||x."sellerId"||'/'||x."itemId",'expiresAt',x."expiresAt") ORDER BY x."createdAt" DESC,x.id),'[]'::jsonb)
+ INTO submissions FROM scc."CommerceListingSubmission" x JOIN scc."Consent" consent_row ON consent_row.id=x.id WHERE consent_row."userId"=u AND consent_row.purpose='COMMERCE_PUBLIC_LISTING' AND consent_row."policyVersion"='PA02_PUBLIC_LISTING_V1' AND consent_row."revokedAt" IS NULL AND x."expiresAt">now_at;
+ RETURN jsonb_set(r,'{items}',enriched)||jsonb_build_object('publicSubmissions',submissions,'categories',categories,'ownedVehicles',vehicles)||CASE WHEN act IN ('compare','compareOpen') THEN jsonb_build_object('comparison',comparison) ELSE '{}'::jsonb END;
 EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
 END $$;
 

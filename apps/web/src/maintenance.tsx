@@ -19,7 +19,7 @@ export function MaintenancePanel({access,vehicleId,vehicleName,refreshRevision,o
  const [personal,setPersonal]=useState<{code:string;revision:number;requestId:string;mode:'INTERVAL'|'TARGET';km:string;months:string;nextKm:string;nextDate:string}|null>(null);
  const [data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const draftDirty=useRef(false);
- useNavigationGuard(!!personal||!!draft&&(draftDirty.current||!!pending.current));
+ useNavigationGuard(!!personal||!!draft&&draftDirty.current);
  const allowed=(type:string)=>mode==='insurance'?type==='VOLUNTARY_INSURANCE':type!=='VOLUNTARY_INSURANCE';
  const documents=data?.documents.filter(d=>allowed(d.type))??[];
  const lock=useRef(false),seq=useRef(0),abort=useRef<AbortController|null>(null),pending=useRef<Record<string,unknown>|null>(null),seen=useRef(refreshRevision);

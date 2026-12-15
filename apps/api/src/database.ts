@@ -1,4 +1,5 @@
 import {createPa03Service} from './platform-support.js';
+import {createAccountRightsService} from './account-rights-route.js';
 import type {CaptureResult} from './pending-capture.js';
 import pg from 'pg';
 import type {EvidenceResult,EvidenceRow} from './temporary-evidence.js';
@@ -45,7 +46,7 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
   }
   const pool=new Pool({connectionString:url,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000,query_timeout:5000,statement_timeout:5000,ssl:env.SCC_ENV==='dev'?{ca:env.DATABASE_CA_PEM,rejectUnauthorized:true}:undefined});
   pool.on('error',()=>console.error('Idle database connection failed'));
-  return {pa03:createPa03Service((text,values)=>pool.query(text,values)),health:async():Promise<DatabaseHealth>=>{
+  return {accountRights:createAccountRightsService(pool),pa03:createPa03Service((text,values)=>pool.query(text,values)),health:async():Promise<DatabaseHealth>=>{
     try {const r=await pool.query('SELECT 1 AS ok');return {status:r.rows[0]?.ok===1?'ready':'unavailable'};}
     catch {return {status:'unavailable'};}
   },

@@ -6,6 +6,8 @@ on:
     paths:
       - 'prisma/migrations/**'
       - 'apps/api/tests/c01-queue-driver-integration.mjs'
+      - 'apps/web/src/affiliate-admin.tsx'
+      - 'apps/web/tests/affiliate-admin.spec.ts'
       - '.github/workflows/commerce-c01-queue.yml'
   workflow_dispatch:
 permissions:

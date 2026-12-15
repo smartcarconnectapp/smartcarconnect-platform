@@ -18,7 +18,7 @@ test('owner affiliate management links to provider reports, prevents redundant d
  if(p.action==='comparisonGroupCreate')groups.push({id:p.requestId,name:p.name,basis:p.basis,variantId:p.variantId,active:true});
  if(p.action==='comparisonMemberDraft')members.push({id:p.requestId,groupId:p.groupId,offerId:p.offerId,evidenceId:p.evidenceId,brand:p.brand,specification:p.specification,active:false,digest:'a'.repeat(64),expiresAt:'2027-01-01T00:00:00Z'});
  if(p.action==='comparisonMemberReview'){const m=members.find(m=>m.id===p.memberId);expect(p.expectedDigest).toBe(m.digest);m.active=true;}
- return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}],offers,links,observations:[],activationEnabled:false,payoutEnabled:false,centralCategories,comparisonGroups:groups,comparisonMembers:members,comparisonVariants:[{id:'variant-1',title:'Synthetic verified vehicle'}],comparisonEvidence:[{offerId:'offer-1',evidenceId:'evidence-1',reference:'https://example.test/public-review'}],queueEnabled:true,demandOpportunities:[{taskKey:'fixture-task',sellerId:'123',itemId:'456',variantId:'789',savedBand:'5–9',reorderBand:null,linkStatus:'MISSING',comparisonStatus:'MISSING'}]}});});
+ return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}],offers,links,observations:[],activationEnabled:false,payoutEnabled:false,centralCategories,comparisonGroups:groups,comparisonMembers:members,comparisonVariants:[{id:'variant-1',title:'Synthetic verified vehicle'}],comparisonEvidence:[{offerId:'offer-1',evidenceId:'evidence-1',reference:'https://example.test/public-review'}],queueEnabled:true,c01UnlinkedCount:1,c01Offset:0,c01UnlinkedRows:[{status:'NEEDS_REVIEW',originalUrl:'https://s.shopee.co.th/fixture_private?utm_source=scc'}],publicQueueAvailable:true,demandOpportunities:[{taskKey:'fixture-task',sellerId:'123',itemId:'456',variantId:'789',savedBand:'5–9',reorderBand:null,linkStatus:'MISSING',comparisonStatus:'MISSING'}]}});});
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
   const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated',session_id:'10000000-0000-4000-8000-000000000001'})).replace(/=/g,'')+'.fixture';
@@ -97,6 +97,13 @@ test('A11 pinned missing-link task switches safely and submits only the selected
 
  await page.goto('/admin');const menu=page.getByRole('button',{name:'เมนู',exact:true});const nav=page.locator('#platform-navigation');await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();if(await menu.isVisible())await menu.click();await nav.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
  await page.getByRole('button',{name:'ความต้องการสินค้า',exact:true}).click();
+ const urgent=page.getByRole('region',{name:'งาน Affiliate เร่งด่วน'});
+ const sourceUrl='https://s.shopee.co.th/fixture_private?utm_source=scc';
+ const sourceLink=urgent.getByRole('link',{name:'เปิดลิงก์เดิมเพื่อตรวจสินค้า'});
+ await expect(urgent.getByText(sourceUrl,{exact:false})).toBeVisible();
+ await expect(sourceLink).toHaveAttribute('href',sourceUrl);
+ await expect(sourceLink).toHaveAttribute('target','_blank');
+ await expect(sourceLink).toHaveAttribute('rel','noopener noreferrer nofollow');
  const queue=page.getByRole('region',{name:'รายการรอสร้าง Affiliate Link'});
  await expect(queue.getByRole('heading',{name:'รอสร้าง Affiliate Link 2'})).toBeVisible();
  await queue.getByRole('button',{name:'จัดการสินค้า 456'}).click();

@@ -364,6 +364,18 @@ try{
  manual=await post(aff,manualLink);assert.equal(manual.publicMissingCount,0);assert.equal(manual.publicTasks[0].status,'UNDER_REVIEW');assert.equal(manual.submittedMissingCount,0);assert.equal(manual.submittedTasks[0].status,'UNDER_REVIEW');assert.equal(manual.links.find(l=>l.offerId===manualOffer).status,'DRAFT');assert.equal(manual.activationEnabled,false);
  await post(aff,{...manualLink,requestId:randomUUID(),providerUrl:'https://s.shopee.co.th/fixture_pa02_conflict'},'owner',409);
  await post(saved,{action:'withdrawPublicListing',id:otherSuggestion.requestId},'personal');assert.deepEqual((await list()).submittedTasks,[]);assert.equal((await list()).publicTasks[0].status,'UNDER_REVIEW');
+ // C01: plain public listings are deduplicated without a PA02 grant or member metadata.
+ const c01Url='https://shopee.co.th/product/654321011/654321012';
+ const c01Bookmark={action:'save',requestId:randomUUID(),url:c01Url,scope:'UNCLASSIFIED'};
+ await post(saved,c01Bookmark,'vehicle');
+ await post(saved,{...c01Bookmark,requestId:randomUUID()},'personal');
+ const queued=(await list()).c01MissingTasks.filter(task=>task.listingUrl===c01Url);
+ assert.deepEqual(queued,[{sellerId:'654321011',itemId:'654321012',listingUrl:c01Url,status:'MISSING'}]);
+ assert.equal((await list()).submittedMissingCount,0,'C01 must not add PA02 consent records');
+ const c01Link={...manualLink,requestId:randomUUID(),sellerId:'654321011',itemId:'654321012',providerUrl:'https://s.shopee.co.th/fixture_c01_public'};
+ const mapped=await post(aff,c01Link);
+ assert.ok(mapped.c01MissingTasks.every(task=>task.listingUrl!==c01Url));
+ assert.equal(mapped.activationEnabled,false);
  // Automatic public intake after save, with one account-level permission and no per-item submission.
  const autoGrant={action:'autoIntakeGrant',requestId:randomUUID(),policyVersion:'PA02_AUTO_INTAKE_V1',confirmed:true,includeExisting:false};
  const oldBookmark={action:'save',requestId:randomUUID(),url:'https://shopee.co.th/product/765432101/765432102?private=fixture',scope:'UNCLASSIFIED'};

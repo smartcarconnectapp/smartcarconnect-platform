@@ -88,3 +88,8 @@ jobs:
           npm ci --prefix apps/api
           npm run build --prefix apps/api
           node apps/api/tests/c01-queue-driver-integration.mjs
+      - name: Show isolated PostgreSQL errors if queue verification fails
+        if: failure()
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker logs --tail 120 "$PG_CONTAINER"

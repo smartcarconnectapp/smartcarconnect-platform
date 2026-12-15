@@ -76,6 +76,7 @@ test('owner affiliate management links to provider reports, prevents redundant d
  await expect(reports.getByText('Synthetic oil filter · Fixture shop',{exact:true})).toBeVisible();
  await expect(reports.getByRole('link',{name:'เปิด Affiliate Link'})).toHaveAttribute('href','https://s.shopee.co.th/fixture-report');
  await expect(reports.getByRole('link',{name:'เปิดสินค้าต้นฉบับ'})).toHaveAttribute('href','https://shopee.co.th/product/123/456');
+ page.once('dialog',d=>d.accept());
  await reports.getByRole('button',{name:'บันทึกว่าตรวจสอบแล้ว',exact:true}).click();
  await expect(reports.getByText('ยังไม่มีรายงานที่รอตรวจสอบ',{exact:true})).toBeVisible();
  expect(actions.filter(x=>x!=='list'&&x!=='pushStatus')).toEqual(['comparisonGroupCreate','comparisonMemberDraft','comparisonMemberReview','centralCategoryCreate','centralGroupCategory','linkReportResolve']);

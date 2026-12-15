@@ -113,7 +113,7 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
    <p>สินค้า {report.itemId} · ตัวเลือก {report.variantId||'ไม่ระบุตัวเลือก'} · ร้าน {report.sellerId}</p>
    <p>รับรายงานเมื่อ {new Date(report.reportedAt).toLocaleString('th-TH')}</p>
    <div className="flex flex-wrap gap-3"><a href={report.affiliateUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิด Affiliate Link</a><a href={report.listingUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิดสินค้าต้นฉบับ</a></div>
-   <Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>{if(window.confirm('ยืนยันว่าตรวจสอบและจัดการรายงานปัญหาลิงก์นี้แล้ว?'))void call({action:'linkReportResolve',requestId:crypto.randomUUID(),linkId:report.linkId,confirmed:true});}}>บันทึกว่าตรวจสอบแล้ว</Button>
+   <p className="text-xs text-muted-foreground">รายงานนี้เป็นรายการตรวจสอบเท่านั้น ระบบจะไม่ปิดลิงก์หรือรับรองผลโดยอัตโนมัติ</p>
   </article>)}
  </section>}
  {section==='tasks'&&data.queueEnabled===true&&data.demandOpportunities&&<section aria-label="โอกาสจากความต้องการสินค้า" className="space-y-2 rounded-xl border border-border p-3">

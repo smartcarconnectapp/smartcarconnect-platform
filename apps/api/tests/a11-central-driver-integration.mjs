@@ -374,6 +374,10 @@ try{
  assert.equal((await list()).submittedMissingCount,0,'C01 must not add PA02 consent records');
  const c01Link={...manualLink,requestId:randomUUID(),sellerId:'654321011',itemId:'654321012',providerUrl:'https://s.shopee.co.th/fixture_c01_public'};
  const mapped=await post(aff,c01Link);
+ const c01PersistedId=mapped.links.find(link=>link.shortUrl===c01Link.providerUrl).id;
+ const storedC01=await q(`SELECT "affiliateLinkId" FROM scc."SavedProduct" WHERE "originalUrl"=$1`,[c01Url]);
+ assert.deepEqual(storedC01.rows.map(x=>x.affiliateLinkId),[c01PersistedId,c01PersistedId]);
+
  assert.ok(mapped.c01MissingTasks.every(task=>task.listingUrl!==c01Url));
  assert.equal(mapped.activationEnabled,false);
  // Automatic public intake after save, with one account-level permission and no per-item submission.
@@ -506,6 +510,7 @@ try{
  await assertC01Reorder('vehicle',c01Bookmark.requestId);
  const c01Later={...c01Bookmark,requestId:randomUUID(),url:c01Url+'/'};
  await post(saved,c01Later,'owner');
+ assert.equal((await one(`SELECT "affiliateLinkId" FROM scc."SavedProduct" WHERE id=$1`,[c01Later.requestId])).affiliateLinkId,c01Fixture.id);
  const later=await post(saved,{action:'click',id:c01Later.requestId,requestId:randomUUID()},'owner');
  assert.deepEqual([later.reorder.originalUrl,later.reorder.effectiveUrl,later.reorder.source],
   [c01Later.url,c01Link.providerUrl,'AFFILIATE']);

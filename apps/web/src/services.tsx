@@ -38,7 +38,7 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
   }catch(e){if(n===seq.current)setError(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่ยืนยันผล');return false;}
   finally{if(n===seq.current){locked.current=false;setBusy(false);}}
  }
- useEffect(()=>{setData(null);setDraft(null);pending.current=null;void call({action:'list'});return()=>{++seq.current;abort.current?.abort();locked.current=false;};},[access.accountId,access.token,vehicleId,fleetUseId]);
+ useEffect(()=>{directStarted.current=false;setData(null);setDraft(null);pending.current=null;void call({action:'list'});return()=>{++seq.current;abort.current?.abort();locked.current=false;};},[access.accountId,access.token,vehicleId,fleetUseId]);
  useEffect(()=>{if(seen.current!==refreshRevision&&!draft&&!busy){seen.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,busy]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  const update=(p:Partial<Draft>)=>{if(!pending.current)setDraft(d=>d?{...d,...p}:d);};

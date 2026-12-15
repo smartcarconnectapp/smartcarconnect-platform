@@ -117,6 +117,58 @@ try{
   assert.equal(r.items.find(i=>i.id===ids[k]).purchaseCount,0);
   assert.equal((await click(k,k,true)).reorder.effectiveUrl,urls[k]);
  }
+ // Member issue reports are voluntary, consented, owner-resolved and scoped to a centrally eligible link.
+ const vehicleReport={action:'reportLink',id:ids.vehicle,requestId:randomUUID(),consent:true};
+ const personalReport={action:'reportLink',id:ids.personal,requestId:randomUUID(),consent:true};
+ await post(saved,{...vehicleReport,consent:false},'vehicle',400);
+ await post(saved,{...vehicleReport,originalUrl:urls.vehicle},'vehicle',400);
+ await post(saved,vehicleReport,'personal',403);
+ const concurrentReports=await Promise.all([
+  post(saved,vehicleReport,'vehicle'),
+  post(saved,personalReport,'personal')
+ ]);
+ assert.ok(concurrentReports.every(x=>x.reportRecorded===true));
+ assert.deepEqual(concurrentReports.map(x=>x.reportAlreadyOpen).sort(),[false,true]);
+ const replayedReport=await post(saved,vehicleReport,'vehicle');
+ assert.equal(replayedReport.reportAlreadyOpen,true);
+ assert.equal(replayedReport.items.find(i=>i.id===ids.vehicle).affiliateAvailable,true);
+ const ownerReportView=await post(aff,{action:'list'},'owner');
+ const ownerReport=ownerReportView.linkReports.find(x=>x.linkId===row.id);
+ assert.ok(ownerReport);
+ const ownerReportJson=JSON.stringify(ownerReportView.linkReports);
+ assert.ok(ownerReportJson.includes(row.id));
+ assert.ok(ownerReportJson.includes(central));
+ assert.ok(!ownerReportJson.includes(ids.vehicle));
+ assert.ok(!ownerReportJson.includes(ids.personal));
+ assert.ok(!ownerReportJson.includes(urls.vehicle));
+ assert.ok(!ownerReportJson.includes(urls.personal));
+ assert.ok(!ownerReportJson.includes(actors.vehicle.subject));
+ assert.equal(Number((await one(`SELECT count(*) n FROM scc."AuditEvent" WHERE "entityType"='AffiliateLink' AND "entityRef"=$1 AND action='A11_LINK_REPORT'`,[row.id])).n),1);
+ const acknowledge={action:'linkReportReview',requestId:randomUUID(),linkId:row.id,expectedReportedAt:ownerReport.reportedAt,decision:'ACKNOWLEDGE',confirmed:true};
+ await post(aff,{...acknowledge,confirmed:false},'owner',400);
+ await post(aff,{...acknowledge,expectedReportedAt:'2026-01-01T00:00:00.000Z'},'owner',409);
+ await post(aff,acknowledge,'personal',403);
+ let reviewed=await post(aff,acknowledge,'owner');
+ assert.ok(!reviewed.linkReports.some(x=>x.linkId===row.id));
+ assert.equal((await one(`SELECT status FROM scc."AffiliateLink" WHERE id=$1`,[row.id])).status,'ACTIVE');
+ await post(aff,acknowledge,'owner'); // Exact idempotent replay.
+ assert.equal(Number((await one(`SELECT count(*) n FROM scc."AuditEvent" WHERE "entityType"='AffiliateLink' AND "entityRef"=$1 AND action='A11_LINK_REPORT_REVIEWED'`,[row.id])).n),1);
+ // A later report is a new issue; explicit retirement disables this link only inside the app.
+ const secondReport=await post(saved,{action:'reportLink',id:ids.personal,requestId:randomUUID(),consent:true},'personal');
+ assert.equal(secondReport.reportAlreadyOpen,false);
+ const secondOwnerView=await post(aff,{action:'list'},'owner');
+ const secondOwnerReport=secondOwnerView.linkReports.find(x=>x.linkId===row.id);
+ assert.ok(secondOwnerReport);
+ const retireDecision={action:'linkReportReview',requestId:randomUUID(),linkId:row.id,expectedReportedAt:secondOwnerReport.reportedAt,decision:'RETIRE',confirmed:true};
+ const retired=await post(aff,retireDecision,'owner');
+ assert.ok(!retired.linkReports.some(x=>x.linkId===row.id));
+ assert.equal((await one(`SELECT status FROM scc."AffiliateLink" WHERE id=$1`,[row.id])).status,'RETIRED');
+ assert.equal((await click('vehicle','vehicle')).reorder.effectiveUrl,urls.vehicle,'retired app link must fall back to original');
+ await post(saved,{action:'reportLink',id:ids.vehicle,requestId:randomUUID(),consent:true},'vehicle',409);
+ // Restore only the disposable integration fixture for later independent comparisons; never a live operation.
+ await q(`UPDATE scc."AffiliateLink" SET status='ACTIVE' WHERE id=$1`,[row.id]);
+ assert.equal((await click('vehicle','vehicle')).reorder.effectiveUrl,central);
+ assert.equal(Number((await one(`SELECT count(*) n FROM scc."AuditEvent" WHERE "entityType"='AffiliateLink' AND "entityRef"=$1 AND action='A11_LINK_REPORT_REVIEWED'`,[row.id])).n),2);
  assert.equal((await click('personal','unknown')).reorder.effectiveUrl,urls.unknown);
  assert.equal((await click('personal','other')).reorder.effectiveUrl,urls.other);
  assert.ok(!(await list()).tasks.some(t=>t.taskKey===task.taskKey));

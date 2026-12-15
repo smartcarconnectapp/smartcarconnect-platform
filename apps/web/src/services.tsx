@@ -45,6 +45,8 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  const begin=()=>{if(readOnly)return;setDraft({id:crypto.randomUUID(),when:now(),work:'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:[]});setError('');setNotice('');};
  const captureStarted=useRef(false);
  useEffect(()=>{if(captureEntry&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin();}},[captureEntry,data,busy,draft]);
+ const directStarted=useRef(false);
+ useEffect(()=>{if(!captureEntry&&data?.vehicleId===vehicleId&&!busy&&!draft&&!directStarted.current){directStarted.current=true;begin();}},[captureEntry,data,busy,draft,vehicleId]);
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||locked.current||readOnly)return;
   if(!pending.current){try{
    const paidAt=iso(draft.when);const payments=draft.payments.map(p=>p.mode==='existing'?{id:p.id,mode:p.mode}:{...p,paidAt:iso(p.paidAt||draft.when)});

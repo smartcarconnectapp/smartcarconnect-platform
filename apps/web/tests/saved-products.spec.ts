@@ -265,13 +265,17 @@ test('UX08 private discovery uses owner-confirmed purchases, combined current-ve
  const base={scope:'UNCLASSIFIED',revision:1,category:'ดูแลรถ',purchaseCount:0,lastPurchase:null,clickCount:0};
  const item=(id:string,title:string,createdAt:string,vehiclePeriodId:string|null,purchaseCount:number,lastPurchase:string|null,clickCount:number,category='ดูแลรถ')=>({...base,id,title,createdAt,vehiclePeriodId,purchaseCount,lastPurchase,clickCount,category,url:'https://shopee.co.th/product/123/'+id});
  const rows=[
-  item('101','Café click only','2026-12-14T00:00:00Z','period-a',0,null,99),
-  item('102','น้ำมันเครื่อง','2026-12-10T00:00:00Z','period-a',4,'2026-12-11T00:00:00Z',1),
-  item('103','กรองน้ำมัน','2026-12-12T00:00:00Z','period-b',1,'2026-12-13T00:00:00Z',2),
-  item('104','ไฟฉาย','2026-12-13T00:00:00Z',null,0,null,3,'ของใช้')
+  {...item('101','Café click only','2026-12-14T00:00:00Z','period-a',0,null,99),affiliateAvailable:true},
+  {...item('102','น้ำมันเครื่อง','2026-12-10T00:00:00Z','period-a',4,'2026-12-11T00:00:00Z',1),affiliateAvailable:false},
+  {...item('103','กรองน้ำมัน','2026-12-12T00:00:00Z','period-b',1,'2026-12-13T00:00:00Z',2),affiliateAvailable:true},
+  {...item('104','ไฟฉาย','2026-12-13T00:00:00Z',null,0,null,3,'ของใช้'),affiliateAvailable:false}
  ];
- const calls:any[]=[];
- await page.route('**/api/saved-products',async r=>{calls.push(r.request().postDataJSON());await r.fulfill({json:{status:'ready',items:rows,categories:[]}});});
+ const calls:any[]=[];let reportPayload:any=null;
+ await page.route('**/api/saved-products',async r=>{
+  const payload=r.request().postDataJSON();calls.push(payload);
+  if(payload.action==='reportLink'){reportPayload=payload;return r.fulfill({json:{status:'ready',items:rows,categories:[],reportRecorded:true,reportAlreadyOpen:false}});}
+  await r.fulfill({json:{status:'ready',items:rows,categories:[]}});
+ });
  await page.goto('/');await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  const panel=page.getByRole('region',{name:'สินค้าที่บันทึก',exact:true});
  const links=panel.getByRole('link',{name:/^ซื้อซ้ำ /});
@@ -310,6 +314,20 @@ test('UX08 private discovery uses owner-confirmed purchases, combined current-ve
  expect(searchBox!.x+searchBox!.width).toBeLessThanOrEqual(categoryBox!.x+1);
  await panel.getByRole('button',{name:'ปิดช่องค้นหา'}).click();
  await expect(panel.getByLabel('ค้นหาสินค้าที่บันทึก')).toHaveCount(0);
- await expect(panel.getByRole('button',{name:'ค้นหาสินค้า',exact:true})).toBeVisible();
+ await expect(panel.getByRole('button',{name:'ค้นหสินค้า',exact:true})).toBeVisible();
 
+ const eligibleRow=panel.locator('article').filter({has:panel.getByRole('link',{name:'ซื้อซ้ำ Café click only',exact:true})});
+ const ineligibleRow=panel.locator('article').filter({has:panel.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง',exact:true})});
+ await expect(eligibleRow).toHaveClass(/bg-accent/);
+ await expect(ineligibleRow).toHaveClass(/bg-slate-50/);
+ await eligibleRow.getByText('รายงานปัญหาลิงก์',{exact:true}).click();
+ const consent=eligibleRow.getByRole('checkbox');
+ const report=eligibleRow.getByRole('button',{name:'ส่งรายงานปัญหา',exact:true});
+ await expect(report).toBeDisabled();
+ await consent.check();
+ await report.click();
+ await expect(panel.getByText('ส่งรายงานปัญหาลิงก์แล้ว ทีมงานจะตรวจสอบ',{exact:true})).toBeVisible();
+ expect(reportPayload).toMatchObject({action:'reportLink',id:'101',consent:true});
+ expect(Object.keys(reportPayload).sort()).toEqual(['action','consent','id','requestId']);
+ expect(String(reportPayload.requestId)).toMatch(/^[0-9a-f-]{36}$/i);
 });

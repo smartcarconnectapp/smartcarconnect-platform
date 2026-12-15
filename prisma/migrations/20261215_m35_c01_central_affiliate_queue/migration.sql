@@ -108,7 +108,7 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE u uuid; op uuid; act text; r jsonb; rid uuid; gid uuid; oid uuid; mid uuid; evidence uuid; chosen_variant uuid;
  category_id uuid; parent_id uuid; category_name text;
  label text; basis text; brand_value text; spec text; dig text; prior scc."AuditEvent"%ROWTYPE;
- groups jsonb; members jsonb; demand jsonb; public_tasks jsonb; public_missing bigint; submitted_tasks jsonb; submitted_missing bigint;
+ groups jsonb; members jsonb; demand jsonb; public_tasks jsonb; public_missing bigint; submitted_tasks jsonb; submitted_missing bigint; c01_tasks jsonb; c01_missing bigint;
  aid uuid; market_id uuid; seller_id uuid; product_id uuid; offer_id uuid; se_id uuid; oe_id uuid; link_id uuid;
  seller_key text; item_key text; variant_key text; public_title text; seller_name text; listing_url text; short_url text; now_at timestamptz:=date_trunc('milliseconds',statement_timestamp());
  report_target uuid;
@@ -397,6 +397,20 @@ BEGIN
   FROM scc."CommerceListingSubmission" x JOIN scc."Consent" c ON c.id=x.id JOIN scc."AppUser" au ON au.id=c."userId" AND au.status='ACTIVE'
   WHERE c.purpose='COMMERCE_PUBLIC_LISTING' AND scc.pa02_listing_permission(c."userId",c."policyVersion",c."grantedAt",now_at) AND c."revokedAt" IS NULL AND c."grantedAt"<=now_at AND x."expiresAt">now_at
   GROUP BY x."sellerId",x."itemId"
+ ), classified AS (
+  SELECT s.*, CASE WHEN scc.a11_pa02_public_missing(s.seller_key,s.item_key) THEN 'MISSING' ELSE 'UNDER_REVIEW' END task_state
+  FROM submitted s
+ )
+ SELECT (SELECT count(*) FROM classified c WHERE c.task_state='MISSING'),
+ coalesce((SELECT jsonb_agg(jsonb_build_object('sellerId',p.seller_key,'itemId',p.item_key,'listingUrl','https://shopee.co.th/product/'||p.seller_key||'/'||p.item_key,'status',p.task_state) ORDER BY p.queued_at DESC,p.seller_key,p.item_key)
+ FROM (SELECT c.* FROM classified c ORDER BY CASE WHEN c.task_state='MISSING' THEN 0 ELSE 1 END,c.queued_at DESC,c.seller_key,c.item_key LIMIT 200) p),'[]'::jsonb)
+ INTO submitted_missing,submitted_tasks;
+ -- Keep the PA02 consent-based feed unchanged; the Owner workbench uses the C01 public listing projection.
+ WITH submitted AS (
+  SELECT x."sellerId" seller_key,x."itemId" item_key,min(x."createdAt") queued_at
+  FROM scc."CommerceListingSubmission" x JOIN scc."Consent" c ON c.id=x.id JOIN scc."AppUser" au ON au.id=c."userId" AND au.status='ACTIVE'
+  WHERE c.purpose='COMMERCE_PUBLIC_LISTING' AND scc.pa02_listing_permission(c."userId",c."policyVersion",c."grantedAt",now_at) AND c."revokedAt" IS NULL AND c."grantedAt"<=now_at AND x."expiresAt">now_at
+  GROUP BY x."sellerId",x."itemId"
  ), saved_listings AS (
   SELECT m.parts[1] AS seller_key, m.parts[2] AS item_key
   FROM scc."SavedProduct" p
@@ -419,14 +433,14 @@ BEGIN
  SELECT (SELECT count(*) FROM classified c WHERE c.task_state='MISSING'),
  coalesce((SELECT jsonb_agg(jsonb_build_object('sellerId',p.seller_key,'itemId',p.item_key,'listingUrl','https://shopee.co.th/product/'||p.seller_key||'/'||p.item_key,'status',p.task_state) ORDER BY p.queued_at DESC,p.seller_key,p.item_key)
  FROM (SELECT c.* FROM classified c ORDER BY CASE WHEN c.task_state='MISSING' THEN 0 ELSE 1 END,c.queued_at DESC,c.seller_key,c.item_key LIMIT 200) p),'[]'::jsonb)
- INTO submitted_missing,submitted_tasks;
+ INTO c01_missing,c01_tasks;
  SELECT coalesce(jsonb_agg(jsonb_build_object(
   'linkId',x.link_id,'title',x.title,'sellerName',x.seller_name,'sellerId',x.seller_id,
   'itemId',x.item_id,'variantId',x.variant_id,'listingUrl',x.listing_url,
   'affiliateUrl',x.affiliate_url,'reportedAt',x.reported_at
  ) ORDER BY x.reported_at,x.link_id),'[]'::jsonb)
  INTO link_reports FROM scc.a11_link_reports() x;
- RETURN r||jsonb_build_object('submittedTasks',submitted_tasks,'submittedMissingCount',submitted_missing,'publicTasks',public_tasks,'publicMissingCount',public_missing,'publicQueueAvailable',EXISTS(SELECT 1 FROM scc."AffiliateAccount" a JOIN scc."Marketplace" m ON m.id=a."marketplaceId" WHERE a.status='DRAFT' AND a."channelAuthorizationStatus"='UNVERIFIED' AND m.code='SHOPEE_TH' AND m.status='ACTIVE'),'centralCategories',coalesce((SELECT jsonb_agg(jsonb_build_object('id',c.id,'name',c.name,'parentId',c."parentId") ORDER BY c."parentId" NULLS FIRST,c.name,c.id) FROM scc."CommerceCentralCategory" c),'[]'::jsonb),'comparisonGroups',groups,'comparisonMembers',members,'demandOpportunities',demand,
+ RETURN r||jsonb_build_object('c01MissingTasks',c01_tasks,'c01MissingCount',c01_missing,'submittedTasks',submitted_tasks,'submittedMissingCount',submitted_missing,'publicTasks',public_tasks,'publicMissingCount',public_missing,'publicQueueAvailable',EXISTS(SELECT 1 FROM scc."AffiliateAccount" a JOIN scc."Marketplace" m ON m.id=a."marketplaceId" WHERE a.status='DRAFT' AND a."channelAuthorizationStatus"='UNVERIFIED' AND m.code='SHOPEE_TH' AND m.status='ACTIVE'),'centralCategories',coalesce((SELECT jsonb_agg(jsonb_build_object('id',c.id,'name',c.name,'parentId',c."parentId") ORDER BY c."parentId" NULLS FIRST,c.name,c.id) FROM scc."CommerceCentralCategory" c),'[]'::jsonb),'comparisonGroups',groups,'comparisonMembers',members,'demandOpportunities',demand,
  'comparisonEvidence',coalesce((SELECT jsonb_agg(x ORDER BY x->>'offerId',x->>'evidenceId') FROM (SELECT DISTINCT jsonb_build_object('offerId',c."offerId",'evidenceId',e.id,'reference',e.reference) x FROM scc."CatalogReview" c JOIN scc."EvidenceSource" e ON e.id=c."evidenceId" WHERE c."offerId" IS NOT NULL AND scc.commerce_offer_evidence(c."offerId",e.id) ORDER BY x LIMIT 400) evidence_rows),'[]'::jsonb),
  'comparisonVariants',coalesce((SELECT jsonb_agg(x) FROM (SELECT jsonb_build_object('id',v.id,'title',concat_ws(' ',mk.name,mo.name,v.code,v."yearFrom"||'–'||v."yearTo")) x FROM scc."VehicleVariant" v JOIN scc."VehicleModel" mo ON mo.id=v."modelId" AND mo.status='ACTIVE' JOIN scc."VehicleMake" mk ON mk.id=mo."makeId" AND mk.status='ACTIVE' JOIN scc."EvidenceSource" e ON e.id=v."evidenceId" AND e."reviewStatus"='VERIFIED' WHERE v.status='ACTIVE' ORDER BY mk.name,mo.name,v.code,v.id LIMIT 200) variants),'[]'::jsonb), 'linkReports',link_reports);
 EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');

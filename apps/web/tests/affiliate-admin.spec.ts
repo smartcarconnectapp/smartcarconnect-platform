@@ -25,7 +25,7 @@ test('owner affiliate management links to provider reports, prevents redundant d
   localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'custom:line'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
  });
  await page.goto('/admin');
- await expect(page.getByRole('region',{name:'ภาพรวมแพลตฟอร์ม'}).getByText('บัญชีที่ลงทะเบียน')).toBeVisible();
+ await expect(page.getByRole('region',{name:'ภาพรวมแพลตฟอร์ม'}).getByText('บัญชีที่ลงทะเบียน')).toBeVisible();const urgent=page.getByRole('region',{name:'งานเร่งด่วน Affiliate'});await expect(urgent.getByText(/สินค้าที่สมาชิกบันทึกไว้และยังไม่มี Affiliate Link:/)).toContainText('1');await expect(urgent.getByText('สินค้าที่พบและได้รับอนุญาต:')).toHaveCount(0);await expect(urgent.getByText('รายการสาธารณะ:')).toHaveCount(0);await expect(urgent.getByText('ความต้องการรวมที่ได้รับอนุญาต:')).toHaveCount(0);
  await expect(page.getByRole('button',{name:'เปิดแจ้งเตือน',exact:true})).toBeDisabled();
  await page.setViewportSize({width:390,height:844});
  const menu=page.getByRole('button',{name:'เมนู',exact:true}),nav=page.getByRole('navigation',{name:'เมนูหลังบ้าน'});await expect(menu).toHaveAttribute('aria-expanded','false');await expect(nav).not.toBeVisible();await menu.click();await expect(menu).toHaveAttribute('aria-expanded','true');await expect(nav.getByRole('button')).toHaveCount(8);

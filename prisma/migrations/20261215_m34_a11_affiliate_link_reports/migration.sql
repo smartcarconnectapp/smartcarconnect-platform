@@ -42,6 +42,8 @@ BEGIN
  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
  pid:=(p_payload->>'id')::uuid;rid:=(p_payload->>'requestId')::uuid;
  dig:=encode(sha256(convert_to(p_payload::text,'UTF8')),'hex');
+ -- Serialize retries sharing the same idempotency key before checking the audit ledger.
+ PERFORM pg_advisory_xact_lock(hashtextextended('a11-link-report-request:'||rid::text,0));
  SELECT * INTO saved FROM scc."SavedProduct" WHERE id=pid AND "userId"=u FOR SHARE;
  IF NOT FOUND OR saved."matchMarketplace"<>'SHOPEE_TH' OR scc.a11_effective_saved(pid) IS NULL THEN
   RETURN jsonb_build_object('status','conflict');
@@ -53,6 +55,8 @@ BEGIN
  IF link_count<>1 OR lid IS NULL THEN RETURN jsonb_build_object('status','conflict');END IF;
  PERFORM 1 FROM scc."AffiliateLink" WHERE id=lid AND status='ACTIVE' FOR SHARE;
  IF NOT FOUND OR scc.a11_effective_saved(pid) IS NULL THEN RETURN jsonb_build_object('status','conflict');END IF;
+ -- Different members may report the same central link concurrently. Keep one open queue item.
+ PERFORM pg_advisory_xact_lock(hashtextextended('a11-link-report-link:'||lid::text,0));
  SELECT * INTO prior FROM scc."AuditEvent" WHERE id=rid;
  IF FOUND THEN
   IF prior."actorId" IS DISTINCT FROM u OR prior."platformOperatorId" IS NOT NULL

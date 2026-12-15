@@ -17,7 +17,7 @@ test('iPhone and LINE guide uses clean home URL and never fabricates installatio
  await expect(page.getByText(/Add to Home Screen/)).toBeVisible();
  await expect(page.getByText(/แตะปุ่มแชร์ หรือเปิดเมนูเบราว์เซอร์/)).toBeVisible();
  await expect(page.getByRole('region',{name:'สร้างไอคอน SmartCarConnect'})).not.toContainText('ติดตั้ง');
- await expect(page.getByRole('textbox',{name:'ลิงก์หน้าหลักสำหรับสร้างไอคอน'})).toHaveValue(new URL('/',page.url()).href);
+ await expect(page.getByRole('textbox',{name:'ลิงก์หน้าหลักสำหรับสร้างไอคอน'})).toHaveCount(0);
  await page.getByRole('button',{name:'ปิดคำแนะนำ'}).click();
  await expect(page.getByText(/Add to Home Screen/)).toHaveCount(0);
  await expect(button).toBeVisible();

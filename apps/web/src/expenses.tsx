@@ -18,7 +18,8 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  const recoveryScope=ownedPeriodId&&!shared&&!readOnly&&!captureEntry&&!fleet&&!fleetUseId?{accountId:access.accountId,vehicleId,periodId:ownedPeriodId,kind:'expense' as const}:null;
  const initial=readOwnerDraft<Draft>(recoveryScope)?.view;
  const [month,setMonth]=useState(initial?.month??now().slice(0,7)),[yearMode,setYearMode]=useState(initial?.yearMode??false),[scope,setScope]=useState<'vehicle'|'all'>(initial?.scope??'vehicle'),[data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- useNavigationGuard(!!draft);
+ const draftDirty=useRef(false),draftStartedAt=useRef('');
+ useNavigationGuard(!!draft&&(draftDirty.current||draft.when!==draftStartedAt.current||!!draft.amount||!!draft.note||!!draft.km));
  const seenRevision=useRef(refreshRevision);
  const pending=useRef<Record<string,unknown>|null>(null),seq=useRef(0),lock=useRef(false),abort=useRef<AbortController|null>(null);
  const period=yearMode?month.slice(0,4):month;
@@ -68,10 +69,17 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  useEffect(()=>{admission.current=-1;setData(null);setDraft(null);pending.current=null;void call({action:'list',period,scope});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.accountId,access.token,vehicleId,period,scope,fleetUseId,ownedPeriodId]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  useEffect(()=>{if(seenRevision.current!==refreshRevision&&!draft&&!busy){seenRevision.current=refreshRevision;void call({action:'list',period,scope});}},[refreshRevision,draft,busy,period,scope]);
- function begin(){if(!data||busy||readOnly)return;setDraft({id:crypto.randomUUID(),category:data.categories.find(c=>c.code==='OTHER')?.code??'',amount:'',when:now(),note:'',km:''});setNotice('');setError('');}
+ function begin(){if(!data||busy||readOnly)return;const when=now();draftDirty.current=false;draftStartedAt.current=when;setDraft({id:crypto.randomUUID(),category:data.categories.find(c=>c.code==='OTHER')?.code??'',amount:'',when,note:'',km:''});setNotice('');setError('');}
  const captureStarted=useRef(false);
  useEffect(()=>{if(captureEntry&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin();}},[captureEntry,data,busy,draft]);
- function edit(k:keyof Draft,v:string){if(!pending.current)setDraft(d=>d?{...d,[k]:v}:d);}
+ const directEntryScope=JSON.stringify([access.accountId,vehicleId,fleetUseId]);
+ const directEntryStarted=useRef('');
+ useEffect(()=>{
+  if(captureEntry||readOnly||!data||data.vehicleId!==vehicleId||busy||draft||choiceReceipt.current!==choiceScope||directEntryStarted.current===directEntryScope)return;
+  directEntryStarted.current=directEntryScope;
+  begin();
+ },[captureEntry,readOnly,data,busy,draft,choiceScope,directEntryScope,vehicleId]);
+ function edit(k:keyof Draft,v:string){if(!pending.current){draftDirty.current=true;setDraft(d=>d?{...d,[k]:v}:d);}}
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current||readOnly||!navigator.onLine){setError('กรุณาเชื่อมต่อก่อนบันทึก');return;}
   const retry=!!pending.current;if(!pending.current){const when=new Date(draft.when+':00+07:00');if(!Number.isFinite(when.valueOf())){setError('ตรวจสอบวันเวลา');return;}
   pending.current={action:'record',period,scope,requestId:draft.id,category:draft.category,amount:draft.amount.trim(),occurredAt:when.toISOString(),note:draft.note.trim()||null,...(draft.km.trim()?{odometerKm:draft.km.trim()}:{})};retain(draft);}

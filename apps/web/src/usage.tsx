@@ -75,6 +75,14 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
   setEnergyEntryStarted(true);
   if(!draft)begin('fuel');
  },[autoStartEnergy,snapshot,busy,energyEntryStarted,draft]);
+ const autoStartOdometer=mode==='odometer'&&!!ownedPeriodId&&!readOnly&&!captureEntry;
+ const odometerStartedScope=useRef('');
+ const odometerScope=JSON.stringify([access.accountId,vehicleId,ownedPeriodId]);
+ useEffect(()=>{
+  if(!autoStartOdometer||!snapshot||snapshot.vehicleId!==vehicleId||busy||draft||choiceReceipt.current!==choiceScope||odometerStartedScope.current===odometerScope)return;
+  odometerStartedScope.current=odometerScope;
+  begin('odometer');
+ },[autoStartOdometer,snapshot,busy,draft,vehicleId,choiceScope,odometerScope]);
  const captureStarted=useRef(false);
  useEffect(()=>{if(captureEntry&&mode==='odometer'&&snapshot&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin('odometer');}},[captureEntry,mode,snapshot,busy,draft]);
  function change<K extends keyof Draft>(key:K,value:Draft[K]){if(pendingPayload.current)return;setDraft(d=>d?{...d,[key]:value}:d);}

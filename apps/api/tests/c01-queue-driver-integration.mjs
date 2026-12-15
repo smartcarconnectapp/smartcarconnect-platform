@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import pg from 'pg';
+import {createDatabase} from '../dist/database.js';
+import {createApi} from '../dist/server.js';
+
+const adminUrl = 'postgresql://scc:isolated-ci-only@127.0.0.1:5432/scc';
+const runtimeUrl = 'postgresql://scc_app_login:isolated-a04-driver@127.0.0.1:5432/scc';
+assert.equal(process.env.MIGRATION_DATABASE_URL, adminUrl + '?schema=public');
+assert.equal(process.env.SCC_ISOLATED_EXPENSE_URL, runtimeUrl);
+
+const admin = new pg.Pool({connectionString: adminUrl});
+const db = createDatabase({DATABASE_URL: runtimeUrl});
+const actors = Object.fromEntries(['owner', 'member', 'other'].map(key => [
+ key, {subject: randomUUID(), sessionId: randomUUID()},
+]));
+const identity = {
+ config: () => null,
+ verify: async bearer => {
+  const actor = actors[bearer?.replace('Bearer ', '')];
+  return actor ? {kind: 'verified', ...actor, providers: ['google']} : {kind: 'unauthorized'};
+ },
+};
+const api = createApi(db, 'isolated-c01-queue', identity);
+
+try {
+ for (const actor of Object.values(actors)) {
+  await admin.query('INSERT INTO auth.users(id) VALUES($1)', [actor.subject]);
+  await admin.query('INSERT INTO auth.sessions(id,user_id) VALUES($1,$2)', [actor.sessionId, actor.subject]);
+  assert.equal((await db.establishIdentity(actor.subject, actor.sessionId)).status, 'active');
+ }
+ await admin.query(`INSERT INTO scc."PlatformOperator"
+  (id,"userId","authorityKind",status,"activatedAt","updatedAt")
+  SELECT $1,id,'OWNER','ACTIVE',now(),now() FROM scc."AppUser" WHERE "authSubject"=$2`,
+  [randomUUID(), actors.owner.subject]);
+
+ await new Promise(resolve => api.listen(0, '127.0.0.1', resolve));
+ const base = 'http://127.0.0.1:' + api.address().port;
+ async function post(path, actor, body, expected = 200) {
+  const response = await fetch(base + path, {
+   method: 'POST',
+   headers: {Authorization: 'Bearer ' + actor, 'Content-Type': 'application/json'},
+   body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  assert.equal(response.status, expected, JSON.stringify({path, action: body.action, data}));
+  return data;
+ }
+ const queue = () => post('/api/admin/affiliate', 'owner', {action: 'list'});
+ const save = (actor, url, requestId = randomUUID()) => post('/api/saved-products', actor, {
+  action: 'save', requestId, url, scope: 'UNCLASSIFIED',
+ });
+
+ assert.equal((await queue()).c01MissingCount, 0);
+ const shortUrl = 'https://s.shopee.co.th/fixture_unrecognized';
+ const shortId = randomUUID();
+ await save('member', shortUrl, shortId);
+ await save('other', 'https://th.shp.ee/fixture_other');
+ const noMatches = await queue();
+ assert.equal(noMatches.c01MissingCount, 0);
+ assert.deepEqual(noMatches.c01MissingTasks, []);
+ const reorder = await post('/api/saved-products', 'member', {
+  action: 'click', id: shortId, requestId: randomUUID(),
+ });
+ assert.deepEqual([reorder.reorder.source, reorder.reorder.effectiveUrl], ['ORIGINAL', shortUrl]);
+
+ const listingUrl = 'https://shopee.co.th/product/654321011/654321012';
+ await save('member', listingUrl);
+ await save('other', listingUrl + '/');
+ const matched = await queue();
+ assert.equal(matched.c01MissingCount, 1);
+ assert.deepEqual(matched.c01MissingTasks, [
+  {sellerId: '654321011', itemId: '654321012', listingUrl, status: 'MISSING'},
+ ]);
+ await post('/api/admin/affiliate', 'member', {action: 'list'}, 403);
+ console.log('C01 queue PASS: no phantom rows, canonical deduplication, original fallback, Owner-only projection.');
+} finally {
+ if (api.listening) await new Promise(resolve => api.close(resolve));
+ await db.close();
+ await admin.end();
+}

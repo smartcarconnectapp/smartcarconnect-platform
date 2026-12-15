@@ -87,7 +87,8 @@ test('clipboard one action, duplicate legacy scope, fallback and uncertain retry
  await footer.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  const home=page.getByRole('region',{name:'สินค้าที่บันทึก',exact:true});
  const quick=home.getByRole('button',{name:'เพิ่มสินค้า',exact:true});
- await expect(home.getByRole('heading',{name:'เก็บไว้ก่อน พร้อมซื้อเมื่อสะดวก'})).toBeVisible();
+ await expect(home.getByRole('heading',{name:'บันทึกไว้ ซื้อซ้ำง่ายขึ้น'})).toBeVisible();
+ await home.getByRole('button',{name:'อ่านเพิ่มเติม'}).click();
  await expect(home.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
  await expect(quick).toBeVisible();
  await expect(footer.locator('button')).toHaveCount(2);
@@ -134,6 +135,7 @@ test('A11 deliberate reorder resolves latest central destination with visible or
  await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  const reorder=page.getByRole('link',{name:'ซื้อซ้ำ Synthetic recurring product',exact:true});
  await expect(reorder).toHaveAttribute('href',item.url);
+ await page.getByRole('button',{name:'อ่านเพิ่มเติม'}).click();
  await expect(page.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
  const open=async(link:any,expected:string)=>{
   const event=context.waitForEvent('page');await link.click();const popup=await event;await popup.waitForURL(expected);await popup.close();

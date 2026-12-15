@@ -226,7 +226,7 @@ BEGIN
  IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN jsonb_build_object('status','denied');END IF;
  IF jsonb_typeof(p_payload) IS DISTINCT FROM 'object' OR jsonb_typeof(p_payload->'action') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status','invalid');END IF;
  act:=p_payload->>'action';
- IF act='linkReportReview' THEN
+ IF act='retireLink' AND p_payload?'expectedReportedAt' THEN
   -- Owner-only, audited disposition. A report is a signal, not proof of link health.
   IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId','linkId','expectedReportedAt','decision','confirmed'))
    OR jsonb_typeof(p_payload->'requestId') IS DISTINCT FROM 'string'

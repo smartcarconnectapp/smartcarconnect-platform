@@ -381,7 +381,7 @@ BEGIN
  THEN RAISE EXCEPTION 'M34 runtime grants are not wrapper-only'; END IF;
  FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime'] LOOP
   FOREACH f IN ARRAY funcs LOOP
-   IF has_function_privilege(role_name,fn_oid,'EXECUTE') THEN
+   IF has_function_privilege(role_name,to_regprocedure(f),'EXECUTE') THEN
     RAISE EXCEPTION 'M34 unexpected % execute on %',role_name,f;
    END IF;
   END LOOP;

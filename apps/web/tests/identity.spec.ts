@@ -26,7 +26,7 @@ test('OAuth error descriptions are not reflected into the page',async({page})=>{
 });
 
 test('verified session keeps account controls out of home and accessible in profile',async({page,context})=>{
- test.setTimeout(120000); // Combined journey includes worker activation, recovery and all predecessor flows.
+ test.setTimeout(240000); // Extended combined journey covers worker activation, recovery, and direct-entry regressions across desktop and mobile.
  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  // Isolated UI fixture: no real OAuth credentials or live account writes.
  await page.route('**/api/identity/config',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true})}));

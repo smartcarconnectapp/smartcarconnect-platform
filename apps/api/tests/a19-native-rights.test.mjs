@@ -24,16 +24,21 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   await client.query(await read('scripts/a01-auth-provider-boundary.sql'));
   const dirs=(await readdir(new URL('prisma/migrations/',root),{withFileTypes:true})).filter(e=>e.isDirectory()).map(e=>e.name).sort();
   const m33='20261214_m33_a19_account_rights';
-  assert.equal(dirs.length,35);
-  assert.equal(dirs.at(-1),m33);
-  assert.deepEqual(dirs.slice(-5),[
+  const m34='20261215_m34_a11_affiliate_link_reports';
+  assert.equal(dirs.length,36);
+  assert.equal(dirs.at(-2),m33);
+  assert.equal(dirs.at(-1),m34);
+  assert.deepEqual(dirs.slice(-6),[
    '20261214_m30a_pa02_automatic_intake',
    '20261214_m30b_pa03_partner_support',
    '20261214_m31_ux02_activity_recording',
    '20261214_m32_ux04_saved_link_replacement',
    m33,
+   m34,
   ]);
-  for(const dir of dirs.slice(0,-1))await client.query(await read('prisma/migrations/'+dir+'/migration.sql'));
+  // Rehearse A19's M33 against its exact 34-migration predecessor baseline.
+  // M34 is the downstream Commerce candidate and is intentionally not applied here.
+  for(const dir of dirs.filter(x=>x!==m33&&x!==m34))await client.query(await read('prisma/migrations/'+dir+'/migration.sql'));
   // Same restricted catalog ownership as the existing isolated PA02 rehearsal.
   await client.query(`ALTER SCHEMA scc OWNER TO scc_migration_login;
   DO $parity$ DECLARE q record; BEGIN

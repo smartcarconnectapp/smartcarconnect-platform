@@ -42,7 +42,7 @@ DO $$
 DECLARE r text; t record;
 BEGIN
  IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity)<>130 THEN RAISE EXCEPTION 'RLS inventory'; END IF;
- FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime'] LOOP
+ FOR r IN SELECT rolname FROM pg_roles WHERE rolname=ANY(ARRAY['anon','authenticated','service_role','scc_runtime']) LOOP
    IF has_schema_privilege(r,'scc','USAGE') OR has_schema_privilege(r,'scc','CREATE') THEN RAISE EXCEPTION 'schema grant to %',r; END IF;
    FOR t IN SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' LOOP
      IF has_table_privilege(r,t.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') THEN RAISE EXCEPTION 'table grant to %',r; END IF;

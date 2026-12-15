@@ -1498,6 +1498,7 @@ model AffiliateLink {
   marketplace Marketplace @relation("AffiliateLink_marketplaceId", fields: [marketplaceId], references: [id], onDelete: Restrict)
   offer Offer @relation("AffiliateLink_offerId", fields: [offerId], references: [id], onDelete: Restrict)
   clickEventViaLink ClickEvent[] @relation("ClickEvent_linkId")
+  savedProducts SavedProduct[]
   @@index([offerId, status])
   @@schema("scc")
 }
@@ -2967,6 +2968,8 @@ model SavedProduct {
   id String @id @default(uuid()) @db.Uuid
   userId String @db.Uuid
   originalUrl String
+  affiliateLinkId String? @db.Uuid
+  affiliateLink AffiliateLink? @relation(fields: [affiliateLinkId], references: [id], onDelete: SetNull)
   matchMarketplace String?
   matchSellerId String?
   matchItemId String?
@@ -2986,6 +2989,7 @@ model SavedProduct {
   events SavedProductEvent[]
   categoryRef SavedProductCategory? @relation(fields: [categoryId, userId], references: [id, userId], onDelete: NoAction, onUpdate: Cascade)
   vehiclePeriod VehicleOwnershipPeriod? @relation(fields: [vehiclePeriodId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  @@index([affiliateLinkId])
   @@index([userId, categoryId])
   @@index([userId, scope, createdAt])
   @@schema("scc")

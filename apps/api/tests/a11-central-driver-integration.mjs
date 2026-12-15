@@ -364,6 +364,22 @@ try{
  manual=await post(aff,manualLink);assert.equal(manual.publicMissingCount,0);assert.equal(manual.publicTasks[0].status,'UNDER_REVIEW');assert.equal(manual.submittedMissingCount,0);assert.equal(manual.submittedTasks[0].status,'UNDER_REVIEW');assert.equal(manual.links.find(l=>l.offerId===manualOffer).status,'DRAFT');assert.equal(manual.activationEnabled,false);
  await post(aff,{...manualLink,requestId:randomUUID(),providerUrl:'https://s.shopee.co.th/fixture_pa02_conflict'},'owner',409);
  await post(saved,{action:'withdrawPublicListing',id:otherSuggestion.requestId},'personal');assert.deepEqual((await list()).submittedTasks,[]);assert.equal((await list()).publicTasks[0].status,'UNDER_REVIEW');
+ // C01: plain public listings are deduplicated without a PA02 grant or member metadata.
+ const c01Url='https://shopee.co.th/product/654321011/654321012';
+ const c01Bookmark={action:'save',requestId:randomUUID(),url:c01Url,scope:'UNCLASSIFIED'};
+ await post(saved,c01Bookmark,'vehicle');
+ await post(saved,{...c01Bookmark,requestId:randomUUID()},'personal');
+ const queued=(await list()).c01MissingTasks.filter(task=>task.listingUrl===c01Url);
+ assert.deepEqual(queued,[{sellerId:'654321011',itemId:'654321012',listingUrl:c01Url,status:'MISSING'}]);
+ assert.equal((await list()).submittedMissingCount,0,'C01 must not add PA02 consent records');
+ const c01Link={...manualLink,requestId:randomUUID(),sellerId:'654321011',itemId:'654321012',providerUrl:'https://s.shopee.co.th/fixture_c01_public'};
+ const mapped=await post(aff,c01Link);
+ const c01PersistedId=mapped.links.find(link=>link.shortUrl===c01Link.providerUrl).id;
+ const storedC01=await q(`SELECT "affiliateLinkId" FROM scc."SavedProduct" WHERE "originalUrl"=$1`,[c01Url]);
+ assert.deepEqual(storedC01.rows.map(x=>x.affiliateLinkId),[c01PersistedId,c01PersistedId]);
+
+ assert.ok(mapped.c01MissingTasks.every(task=>task.listingUrl!==c01Url));
+ assert.equal(mapped.activationEnabled,false);
  // Automatic public intake after save, with one account-level permission and no per-item submission.
  const autoGrant={action:'autoIntakeGrant',requestId:randomUUID(),policyVersion:'PA02_AUTO_INTAKE_V1',confirmed:true,includeExisting:false};
  const oldBookmark={action:'save',requestId:randomUUID(),url:'https://shopee.co.th/product/765432101/765432102?private=fixture',scope:'UNCLASSIFIED'};
@@ -474,4 +490,33 @@ try{
  assert.equal((await click('personal','personal')).reorder.effectiveUrl,replacement,'shared affiliate unaffected for other account');
  assert.equal(Number((await one(`SELECT count(*) n FROM scc."AffiliateLink" WHERE "shortUrl"=$1 AND status='ACTIVE'`,[replacement])).n),1);
  console.log('UX04 actual HTTP + PostgreSQL replacement, original fallback, stale-proof and shared-affiliate preservation PASS (synthetic only)');
+ // C01: qualify the manually saved mapping in disposable CI, never through the app.
+ const c01Fixture=await one(`SELECT l.id FROM scc."AffiliateLink" l
+   WHERE l."accountId"=$1 AND l."shortUrl"=$2 AND l.status='DRAFT'`,[draftId,c01Link.providerUrl]);
+ const originalC01=await post(saved,{action:'click',id:c01Bookmark.requestId,requestId:randomUUID()},'vehicle');
+ assert.equal(originalC01.reorder.effectiveUrl,c01Url,'a draft cannot become an affiliate destination');
+ const c01Evidence=randomUUID();
+ await q(`INSERT INTO scc."EvidenceSource"(id,title,reference,"observedAt","reviewStatus","updatedAt")
+   VALUES($1,'Synthetic C01 link verification',$2,now(),'VERIFIED',now())`,[c01Evidence,c01Link.providerUrl]);
+ await q(`UPDATE scc."AffiliateLink"
+   SET "accountId"=$2,status='ACTIVE',"channelRef"='fixture-channel',"linkPolicyVersion"='fixture-v1',
+       "linkEvidenceId"=$3,"linkExpiresAt"=now()+interval '1 day'
+   WHERE id=$1`,[c01Fixture.id,aid,c01Evidence]);
+ const assertC01Reorder=async(who,id)=>{
+  const r=await post(saved,{action:'click',id,requestId:randomUUID()},who);
+  assert.deepEqual([r.reorder.originalUrl,r.reorder.effectiveUrl,r.reorder.source],
+   [c01Url,c01Link.providerUrl,'AFFILIATE']);
+ };
+ await assertC01Reorder('vehicle',c01Bookmark.requestId);
+ const c01Later={...c01Bookmark,requestId:randomUUID(),url:c01Url+'/'};
+ await post(saved,c01Later,'owner');
+ assert.equal((await one(`SELECT "affiliateLinkId" FROM scc."SavedProduct" WHERE id=$1`,[c01Later.requestId])).affiliateLinkId,c01Fixture.id);
+ const later=await post(saved,{action:'click',id:c01Later.requestId,requestId:randomUUID()},'owner');
+ assert.deepEqual([later.reorder.originalUrl,later.reorder.effectiveUrl,later.reorder.source],
+  [c01Later.url,c01Link.providerUrl,'AFFILIATE']);
+ assert.ok((await list()).c01MissingTasks.every(task=>task.listingUrl!==c01Url));
+ await q(`UPDATE scc."AffiliateLink" SET status='RETIRED' WHERE id=$1`,[c01Fixture.id]);
+ const c01Retired=await post(saved,{action:'click',id:c01Later.requestId,requestId:randomUUID()},'owner');
+ assert.equal(c01Retired.reorder.effectiveUrl,c01Later.url);
+ assert.equal(c01Retired.reorder.source,'ORIGINAL');
 }finally{if(api.listening)await new Promise(r=>api.close(r));await db.close();await admin.end();}

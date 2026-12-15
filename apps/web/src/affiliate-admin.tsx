@@ -15,7 +15,8 @@ type ReviewEvidence={offerId:string;evidenceId:string;reference:string};
 type PublicTask={accountId:string;offerId:string;title:string;sellerName:string;sellerId:string;itemId:string;variantId:string;listingUrl:string;status:'MISSING'|'UNDER_REVIEW'|'BLOCKED';queuedAt:string};
 const emptyPublic={accountId:'',sellerId:'',itemId:'',variantId:'',publicTitle:'',sellerName:'',providerUrl:'',confirmed:false};
 type SubmittedTask={sellerId:string;itemId:string;listingUrl:string;status:'MISSING'|'UNDER_REVIEW'};
-type Data={centralCategories?:CentralCategory[];submittedTasks?:SubmittedTask[];submittedMissingCount?:number;publicTasks?:PublicTask[];publicMissingCount?:number;publicQueueAvailable?:boolean;comparisonVariants?:{id:string;title:string}[];comparisonGroups?:Group[];comparisonMembers?:Member[];demandOpportunities?:Opportunity[];comparisonEvidence?:ReviewEvidence[];queueEnabled?:boolean;missingCount?:number;tasks?:Task[];status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
+type LinkReport={linkId:string;title:string;sellerName:string;sellerId:string;itemId:string;variantId:string;listingUrl:string;affiliateUrl:string;reportedAt:string};
+type Data={centralCategories?:CentralCategory[];submittedTasks?:SubmittedTask[];submittedMissingCount?:number;publicTasks?:PublicTask[];publicMissingCount?:number;publicQueueAvailable?:boolean;comparisonVariants?:{id:string;title:string}[];comparisonGroups?:Group[];comparisonMembers?:Member[];demandOpportunities?:Opportunity[];comparisonEvidence?:ReviewEvidence[];queueEnabled?:boolean;missingCount?:number;tasks?:Task[];linkReports?:LinkReport[];status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
 type Payload=Record<string,unknown>;
 // Local revenue collection is retained as dormant source; Shopee is the reporting authority for this release.
 const LOCAL_REVENUE_ENABLED:boolean=false;
@@ -104,6 +105,17 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  </form>}
  </section>
  <nav aria-label="งาน Commerce" className="flex flex-wrap gap-2">{([['links','ลิงก์ฉบับร่าง'],['tasks','ความต้องการสินค้า'],['compare','สินค้าเปรียบเทียบ']] as const).map(([key,label])=><Button key={key} type="button" className={section===key?'admin-nav-active':'admin-secondary'} aria-pressed={section===key} disabled={busy||!!pending} onClick={()=>{if(section!==key&&canLeave())setSection(key);}}>{label}</Button>)}</nav>
+ {section==='tasks'&&Array.isArray(data.linkReports)&&<section aria-label="รายงาน Affiliate Link" className="space-y-2 rounded-xl border border-border p-3">
+  <h3 className="font-semibold">รายงานปัญหา Affiliate Link</h3>
+  {!data.linkReports.length&&<p className="text-sm text-muted-foreground">ยังไม่มีรายงานที่รอตรวจสอบ</p>}
+  {data.linkReports.map(report=><article key={report.linkId} className="space-y-1 rounded-lg border border-border p-3 text-sm">
+   <p className="font-semibold">{report.title} · {report.sellerName}</p>
+   <p>สินค้า {report.itemId} · ตัวเลือก {report.variantId||'ไม่ระบุตัวเลือก'} · ร้าน {report.sellerId}</p>
+   <p>รับรายงานเมื่อ {new Date(report.reportedAt).toLocaleString('th-TH')}</p>
+   <div className="flex flex-wrap gap-3"><a href={report.affiliateUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิด Affiliate Link</a><a href={report.listingUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิดสินค้าต้นฉบับ</a></div>
+   <Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>{if(window.confirm('ยืนยันว่าตรวจสอบและจัดการรายงานปัญหาลิงก์นี้แล้ว?'))void call({action:'linkReportResolve',requestId:crypto.randomUUID(),linkId:report.linkId,confirmed:true});}}>บันทึกว่าตรวจสอบแล้ว</Button>
+  </article>)}
+ </section>}
  {section==='tasks'&&data.queueEnabled===true&&data.demandOpportunities&&<section aria-label="โอกาสจากความต้องการสินค้า" className="space-y-2 rounded-xl border border-border p-3">
  <h3 className="font-semibold">สินค้าที่สมาชิกต้องการ</h3><p className="text-sm">จัดลำดับตามช่วงจำนวนสมาชิกที่บันทึก เมื่อมีสมาชิกอย่างน้อย 5 คน ไม่ใช่ยอดสั่งซื้อหรือรายได้ สถานะทางเลือกกลางไม่ใช่การยืนยันความเหมาะสมกับรถของสมาชิกแต่ละคน</p>
  {!data.demandOpportunities.length&&<p className="text-sm">ยังไม่มีข้อมูลรวมที่เข้าเงื่อนไขและได้รับอนุญาต</p>}

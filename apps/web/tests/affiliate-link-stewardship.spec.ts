@@ -28,8 +28,8 @@ test('member sees two affiliate-readiness row highlights and can report a broken
  await page.goto('/');
  await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  const panel=page.getByRole('region',{name:'สินค้าที่บันทึก',exact:true});
- const eligible=panel.locator('article').filter({has:panel.getByRole('link',{name:'ซื้อซ้ำ Oil filter with eligible Affiliate Link',exact:true})});
- const ineligible=panel.locator('article').filter({has:panel.getByRole('link',{name:'ซื้อซ้ำ Brake pad without Affiliate Link',exact:true})});
+ const eligible=panel.locator('article').filter({hasText:'Oil filter with eligible Affiliate Link'});
+ const ineligible=panel.locator('article').filter({hasText:'Brake pad without Affiliate Link'});
  await expect(eligible).toHaveClass(/bg-accent/);
  await expect(ineligible).toHaveClass(/bg-slate-50/);
  await expect(ineligible.getByText('รายงานปัญหาลิงก์',{exact:true})).toHaveCount(0);

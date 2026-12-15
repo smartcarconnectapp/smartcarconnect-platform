@@ -57,6 +57,7 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
    if(p.action==='comparisonGroupCreate'){setGroupName('');setBasis('');setVariantId('');setGroupId(String(p.requestId));}
    if(p.action==='comparisonMemberDraft'||p.action==='comparisonMemberEdit'){setEditMember(null);setBrand('');setSpec('');setEvidenceId('');setMemberOffer('');}
    if(p.action==='taskDraft')setMessage('บันทึกลิงก์ฉบับร่างแล้ว — รอตรวจสอบก่อนใช้จริง');
+   else if(p.action==='linkReportReview')setMessage(p.decision==='RETIRE'?'ระงับลิงก์ใน SmartCarConnect แล้ว — ไม่ได้ยกเลิกลิงก์ใน Shopee Portal':'ปิดรายงานหลังตรวจสอบแล้ว — ไม่ได้เปลี่ยนสถานะลิงก์');
    else if(p.action!=='list')setMessage('บันทึกข้อมูลแล้ว — ไม่ได้เปิด Affiliate หรือรับเงินจริง');
   }catch{if(n===sequence.current)setMessage(p.action==='list'?'โหลดข้อมูลไม่ได้ กรุณาลองใหม่':'ยังยืนยันผลไม่ได้ กรุณาลองคำขอเดิม');}
   finally{clearTimeout(timer);if(n===sequence.current){lock.current=false;setBusy(false);}}
@@ -113,7 +114,11 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
    <p>สินค้า {report.itemId} · ตัวเลือก {report.variantId||'ไม่ระบุตัวเลือก'} · ร้าน {report.sellerId}</p>
    <p>รับรายงานเมื่อ {new Date(report.reportedAt).toLocaleString('th-TH')}</p>
    <div className="flex flex-wrap gap-3"><a href={report.affiliateUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิด Affiliate Link</a><a href={report.listingUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิดสินค้าต้นฉบับ</a></div>
-   <p className="text-xs text-muted-foreground">รายงานนี้เป็นรายการตรวจสอบเท่านั้น ระบบจะไม่ปิดลิงก์หรือรับรองผลโดยอัตโนมัติ</p>
+   <p className="text-xs text-muted-foreground">รายงานเป็นสัญญาณให้ตรวจสอบ ไม่ใช่หลักฐานว่าสินค้าหรือลิงก์ใช้งานได้หรือไม่ได้ การปิดรายงานไม่ยืนยันสุขภาพของลิงก์</p>
+   <div className="flex flex-wrap gap-2">
+    <Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>{if(window.confirm('ยืนยันว่าตรวจสอบรายงานแล้ว และปิดเฉพาะรายงานโดยไม่เปลี่ยนสถานะลิงก์?'))void call({action:'linkReportReview',requestId:crypto.randomUUID(),linkId:report.linkId,expectedReportedAt:report.reportedAt,decision:'ACKNOWLEDGE',confirmed:true});}}>ปิดรายงาน (คงสถานะลิงก์)</Button>
+    <Button type="button" variant="destructive" disabled={blocked} onClick={()=>{if(window.confirm('ระงับ Affiliate Link นี้เฉพาะใน SmartCarConnect หรือไม่? ลิงก์ใน Shopee Portal จะไม่ถูกยกเลิก'))void call({action:'linkReportReview',requestId:crypto.randomUUID(),linkId:report.linkId,expectedReportedAt:report.reportedAt,decision:'RETIRE',confirmed:true});}}>ระงับลิงก์ในแอป</Button>
+   </div>
   </article>)}
  </section>}
  {section==='tasks'&&data.queueEnabled===true&&data.demandOpportunities&&<section aria-label="โอกาสจากความต้องการสินค้า" className="space-y-2 rounded-xl border border-border p-3">

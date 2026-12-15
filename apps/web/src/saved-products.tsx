@@ -79,7 +79,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  const [reading,setReading]=useState(false),[manual,setManual]=useState(false);
  const [purchasePrice,setPurchasePrice]=useState('');
  const [careReady,setCareReady]=useState(false),[showVerified,setShowVerified]=useState(false);
- const [selectedCategory,setSelectedCategory]=useState<string|null>(null),[naming,setNaming]=useState<Item|null>(null),[showTools,setShowTools]=useState(false),[affiliateDetailsOpen,setAffiliateDetailsOpen]=useState(false),[searchOpen,setSearchOpen]=useState(false),[reportConsentId,setReportConsentId]=useState<string|null>(null);
+ const [selectedCategory,setSelectedCategory]=useState<string|null>(null),[naming,setNaming]=useState<Item|null>(null),[showTools,setShowTools]=useState(false),[affiliateDetailsOpen,setAffiliateDetailsOpen]=useState(false),[searchOpen,setSearchOpen]=useState(false),[reportConsentId,setReportConsentId]=useState<string|null>(null),[attemptedAffiliateIds,setAttemptedAffiliateIds]=useState<Set<string>>(()=>new Set());
  const [loaded,setLoaded]=useState(false);
  const [persistentCategories,setPersistentCategories]=useState<SavedCategory[]|null>(null),[manageCategories,setManageCategories]=useState(false),[categoryDraft,setCategoryDraft]=useState<CategoryDraft|null>(null);
  const [ownedVehicles,setOwnedVehicles]=useState<OwnedVehicle[]>([]),[comparison,setComparison]=useState<{itemId:string;data:Comparison}|null>(null);
@@ -154,7 +154,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   finally{clearTimeout(timer);if(n===generation.current){lock.current=false;setBusy(false);}}
  }
  // Keep the same account-scoped component mounted when moving between Home and Saved.
- useEffect(()=>{if(retained?.accountId===access.accountId)setMessage('มีคำขอก่อนหน้าที่ยังต้องตรวจผล');return()=>{generation.current++;controller.current?.abort();lock.current=false;clipboardLock.current=false;};},[access.accountId]);
+ useEffect(()=>{setAttemptedAffiliateIds(new Set());setReportConsentId(null);if(retained?.accountId===access.accountId)setMessage('มีคำขอก่อนหน้าที่ยังต้องตรวจผล');return()=>{generation.current++;controller.current?.abort();lock.current=false;clipboardLock.current=false;};},[access.accountId]);
  useEffect(()=>{if(!compact&&retained?.accountId!==access.accountId)void call({action:'list'});},[access.accountId,compact]);
  async function readEditLink(){
   if(lock.current||clipboardLock.current||pending||!edit)return;
@@ -200,6 +200,8 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    if(!payload.preferOriginal&&r.source==='AFFILIATE'&&typeof r.effectiveUrl==='string'
     &&/^https:\/\/(s\.shopee\.co\.th|th\.shp\.ee)\/[A-Za-z0-9_-]{1,200}$/.test(r.effectiveUrl)&&typeof r.disclosure==='string'&&r.disclosure.trim())destination=r.effectiveUrl;
    if(!destination){if(popup&&!popup.closed)popup.close();setMessage('ไม่สามารถยืนยันปลายทางซื้อซ้ำ กรุณาลองอีกครั้ง');return;}
+   // Only reveal the report action after the current server resolver has actually sent this item through an eligible Affiliate route.
+   if(r.source==='AFFILIATE')setAttemptedAffiliateIds(current=>new Set(current).add(item.id));
    const doc=popup?.document??document;
    const a=doc.createElement('a');a.href=destination;a.rel='noopener noreferrer';a.referrerPolicy='no-referrer';a.target='_self';doc.body.append(a);a.click();a.remove();
   }).then(ok=>{if(!ok&&popup&&!popup.closed)popup.close();});
@@ -331,7 +333,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
      {i.compareAvailable===true&&<button type="button" aria-label={'เปรียบเทียบ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!edit||!!naming||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>viewComparison(i)}><ArrowLeftRight size={18} aria-hidden="true"/></button>}
      <button type="button" aria-label={'แก้ไข '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!naming||!!edit||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>{setPurchasePrice('');setEdit(i);}}><Pencil size={18} aria-hidden="true"/></button>
     </div>
-    {i.affiliateAvailable===true&&<details className="border-t border-border px-3 py-1 text-xs">
+    {i.affiliateAvailable===true&&attemptedAffiliateIds.has(i.id)&&<details className="border-t border-border px-3 py-1 text-xs">
      <summary className="min-h-9 cursor-pointer py-2 text-action-ink">รายงานปัญหาลิงก์</summary>
      <div className="space-y-2 pb-2">
       <p>กรุณาลองเปิด “ซื้อซ้ำ” ก่อน หากปลายทางไม่ถูกต้องหรือเปิดไม่ได้จึงแจ้งทีมงานตรวจสอบ</p>

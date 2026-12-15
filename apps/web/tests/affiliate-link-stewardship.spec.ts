@@ -71,7 +71,7 @@ test('platform Owner can acknowledge or retire a reported link without member or
  const actions:string[]=[];const reportDecisions:any[]=[];
  await page.route('**/api/admin/affiliate',async r=>{
   const payload=r.request().postDataJSON();actions.push(String(payload.action));
-  if(payload.action==='linkReportReview'){
+  if(payload.action==='retireLink'){
    reportDecisions.push(payload);
    linkReports=linkReports.filter(x=>x.linkId!==payload.linkId);
   }
@@ -110,7 +110,7 @@ test('platform Owner can acknowledge or retire a reported link without member or
  await expect(queue.getByText('ยังไม่มีรายงานที่รอตรวจสอบ',{exact:true})).toBeVisible();
  await expect(page.getByText('ระงับลิงก์ใน SmartCarConnect แล้ว — ไม่ได้ยกเลิกลิงก์ใน Shopee Portal',{exact:true})).toBeVisible();
  expect(actions).toContain('list');
- expect(actions.filter(x=>x==='linkReportReview')).toHaveLength(2);
+ expect(actions.filter(x=>x==='retireLink')).toHaveLength(2);
  expect(reportDecisions.map(x=>({linkId:x.linkId,decision:x.decision,confirmed:x.confirmed,expectedReportedAt:x.expectedReportedAt}))).toEqual([
   {linkId:'00000000-0000-4000-8000-000000000211',decision:'ACKNOWLEDGE',confirmed:true,expectedReportedAt:'2026-12-15T01:00:00.000Z'},
   {linkId:'00000000-0000-4000-8000-000000000212',decision:'RETIRE',confirmed:true,expectedReportedAt:'2026-12-15T01:05:00.000Z'}

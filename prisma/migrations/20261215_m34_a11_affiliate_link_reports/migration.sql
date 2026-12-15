@@ -194,7 +194,13 @@ BEGIN
  SELECT count(*) FILTER(WHERE task_status='MISSING') INTO count_missing FROM scc.a11_tasks();
  SELECT coalesce(jsonb_agg(jsonb_build_object('taskKey',t.task_key,'accountId',t.account_id,'channelRef',t.channel_ref,'sellerId',t.seller,'itemId',t.item,'variantId',t.variant,'listingUrl',t.listing,'status',t.task_status) ORDER BY t.task_status,t.task_key),'[]'::jsonb)
  INTO tasks FROM (SELECT * FROM scc.a11_tasks() WHERE task_status<>'READY' ORDER BY CASE WHEN task_status='MISSING' THEN 0 ELSE 1 END,task_key LIMIT 200) t;
- RETURN r||jsonb_build_object('queueEnabled',EXISTS(SELECT 1 FROM scc.a11_policy_account()),'missingCount',count_missing,'tasks',tasks);
+ SELECT coalesce(jsonb_agg(jsonb_build_object(
+  'linkId',x.link_id,'title',x.title,'sellerName',x.seller_name,'sellerId',x.seller_id,
+  'itemId',x.item_id,'variantId',x.variant_id,'listingUrl',x.listing_url,
+  'affiliateUrl',x.affiliate_url,'reportedAt',x.reported_at
+ ) ORDER BY x.reported_at DESC,x.link_id),'[]'::jsonb)
+ INTO link_reports FROM scc.a11_link_reports() x;
+ RETURN r||jsonb_build_object('queueEnabled',EXISTS(SELECT 1 FROM scc.a11_policy_account()),'missingCount',count_missing,'tasks',tasks,'linkReports',link_reports);
 EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
 END $$;
 

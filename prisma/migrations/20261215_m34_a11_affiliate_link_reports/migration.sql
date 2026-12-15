@@ -57,6 +57,11 @@ BEGIN
  IF NOT FOUND OR scc.a11_effective_saved(pid) IS NULL THEN RETURN jsonb_build_object('status','conflict');END IF;
  -- Different members may report the same central link concurrently. Keep one open queue item.
  PERFORM pg_advisory_xact_lock(hashtextextended('a11-link-report-link:'||lid::text,0));
+ -- AuditEvent timestamps have millisecond precision; preserve strict ordering under the link lock.
+ SELECT greatest(now_at,coalesce(max(e."occurredAt")+interval '1 millisecond',now_at))
+ INTO now_at FROM scc."AuditEvent" e
+ WHERE e."entityType"='AffiliateLink' AND e."entityRef"=lid::text
+ AND e.action IN ('A11_LINK_REPORT','A11_LINK_REPORT_REVIEWED');
  SELECT * INTO prior FROM scc."AuditEvent" WHERE id=rid;
  IF FOUND THEN
   IF prior."actorId" IS DISTINCT FROM u OR prior."platformOperatorId" IS NOT NULL
@@ -268,6 +273,12 @@ END $$;
   THEN RETURN jsonb_build_object('status','invalid');END IF;
   rid:=(p_payload->>'requestId')::uuid;link_id_to_resolve:=(p_payload->>'linkId')::uuid;
   dig:=encode(sha256(convert_to(p_payload::text,'UTF8')),'hex');
+  -- Serialize report resolution with new member reports for the same central link.
+  PERFORM pg_advisory_xact_lock(hashtextextended('a11-link-report-link:'||link_id_to_resolve::text,0));
+  SELECT greatest(now_at,coalesce(max(e."occurredAt")+interval '1 millisecond',now_at))
+  INTO now_at FROM scc."AuditEvent" e
+  WHERE e."entityType"='AffiliateLink' AND e."entityRef"=link_id_to_resolve::text
+  AND e.action IN ('A11_LINK_REPORT','A11_LINK_REPORT_REVIEWED');
   SELECT * INTO prior FROM scc."AuditEvent" WHERE id=rid;
   IF FOUND THEN
    IF prior."actorId" IS DISTINCT FROM u OR prior."platformOperatorId" IS DISTINCT FROM op

@@ -349,7 +349,7 @@ GRANT EXECUTE ON FUNCTION scc.a11_saved_products(uuid,uuid,jsonb),scc.a11_centra
 
 DO $proof$
 DECLARE
- f text; oid regprocedure; owner_name text; owner_role oid;
+ f text; fn_oid regprocedure; owner_name text; owner_role oid;
  secdef boolean; cfg text[]; role_name text;
  funcs text[]:=ARRAY[
   'scc.a11_report_saved_link(uuid,uuid,jsonb)',
@@ -361,16 +361,16 @@ BEGIN
  SELECT oid INTO owner_role FROM pg_roles WHERE rolname='scc_migration_login';
  IF owner_role IS NULL THEN RAISE EXCEPTION 'M34 requires restricted migration owner'; END IF;
  FOREACH f IN ARRAY funcs LOOP
-  oid:=to_regprocedure(f);
-  IF oid IS NULL THEN RAISE EXCEPTION 'M34 function missing: %',f; END IF;
+  fn_oid:=to_regprocedure(f);
+  IF fn_oid IS NULL THEN RAISE EXCEPTION 'M34 function missing: %',f; END IF;
   SELECT pg_get_userbyid(p.proowner),p.prosecdef,p.proconfig
-   INTO owner_name,secdef,cfg FROM pg_proc p WHERE p.oid=oid;
+   INTO owner_name,secdef,cfg FROM pg_proc p WHERE p.oid=fn_oid;
   IF owner_name IS DISTINCT FROM 'scc_migration_login'
    OR secdef IS DISTINCT FROM true
    OR NOT coalesce(cfg @> ARRAY['search_path=pg_catalog'],false)
   THEN RAISE EXCEPTION 'M34 function owner/security/search_path mismatch: %',f; END IF;
   IF EXISTS(
-   SELECT 1 FROM aclexplode(coalesce((SELECT p.proacl FROM pg_proc p WHERE p.oid=oid),acldefault('f',owner_role))) a
+   SELECT 1 FROM aclexplode(coalesce((SELECT p.proacl FROM pg_proc p WHERE p.oid=fn_oid),acldefault('f',owner_role))) a
    WHERE a.grantee=0 AND a.privilege_type='EXECUTE'
   ) THEN RAISE EXCEPTION 'M34 PUBLIC execute remains: %',f; END IF;
  END LOOP;
@@ -381,7 +381,7 @@ BEGIN
  THEN RAISE EXCEPTION 'M34 runtime grants are not wrapper-only'; END IF;
  FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime'] LOOP
   FOREACH f IN ARRAY funcs LOOP
-   IF has_function_privilege(role_name,to_regprocedure(f),'EXECUTE') THEN
+   IF has_function_privilege(role_name,fn_oid,'EXECUTE') THEN
     RAISE EXCEPTION 'M34 unexpected % execute on %',role_name,f;
    END IF;
   END LOOP;

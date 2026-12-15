@@ -77,20 +77,31 @@ test('clipboard one action, duplicate legacy scope, fallback and uncertain retry
  if(!prior)rows.push({id:p.requestId,url:p.url,title:null,category:null,scope:p.scope,revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:0,lastPurchase:null});
  if(uncertain){uncertain=false;return r.fulfill({status:503,json:{error:'saved_products_unavailable'}});}}
  await r.fulfill({json:{status:'ready',items:rows}});});
- await page.goto('/');const home=page.getByRole('region',{name:'บันทึกสินค้าด่วน'}),quick=page.locator('footer').getByRole('button',{name:'บันทึกสินค้าจากลิงก์ที่คัดลอก'});
- await expect(quick).toBeVisible();await expect(home).toHaveCount(0);await expect(page.getByRole('button',{name:'วางลิงก์ด้วยตนเอง'})).toHaveCount(0);
- await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);const rect=await quick.boundingBox();expect(rect).not.toBeNull();expect(Math.abs(rect!.x+rect!.width/2-180)).toBeLessThan(4);
+ await page.goto('/');
+ const footer=page.locator('footer');
+ await expect(footer.getByRole('button',{name:'หน้าหลัก',exact:true})).toHaveCount(1);
+ await expect(footer.getByRole('button',{name:'สินค้าที่บันทึก',exact:true})).toHaveCount(1);
+ await expect(footer.locator('button')).toHaveCount(2);
+ await expect(footer.getByRole('button',{name:/เพิ่มสินค้า|บันทึกสินค้า/})).toHaveCount(0);
+ await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await footer.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ const home=page.getByRole('region',{name:'สินค้าที่บันทึก',exact:true});
+ const quick=home.getByRole('button',{name:'เพิ่มสินค้า',exact:true});
+ await expect(home.getByRole('heading',{name:'เก็บไว้ก่อน พร้อมซื้อเมื่อสะดวก'})).toBeVisible();
+ await expect(home.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
+ await expect(quick).toBeVisible();
+ await expect(footer.locator('button')).toHaveCount(2);
  const reads=()=>page.evaluate(()=>((window as any).__clipboardFixture).reads);
  const change=(value:string,mode='ok')=>page.evaluate(({value,mode})=>Object.assign((window as any).__clipboardFixture,{value,mode}),{value,mode});
  const later=()=>home.getByRole('button',{name:'ไว้ภายหลัง'}).click();
  expect(await reads()).toBe(0);expect(writes).toHaveLength(0);await quick.click();await expect(home.getByRole('form',{name:'ตั้งชื่อหลังบันทึกสินค้า'})).toBeVisible();expect(writes).toHaveLength(1);expect(writes[0].url).toBe(link);await later();
  await quick.click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(rows).toHaveLength(1);await later();
- await change('ข้อความส่วนตัว https://evil.example/private');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);await expect(home.getByLabel('วางลิงก์สินค้า')).toBeVisible();await home.getByRole('button',{name:'ยกเลิก'}).click();await expect(home).toHaveCount(0);
+ await change('ข้อความส่วนตัว https://evil.example/private');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);await expect(home.getByLabel('วางลิงก์สินค้า')).toBeVisible();await home.getByRole('button',{name:'ยกเลิก'}).click();await expect(home.getByLabel('วางลิงก์สินค้า')).toHaveCount(0);await expect(quick).toBeVisible();
  await change(link+' https://s.lazada.co.th/another');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);
  await change('do not read','denied');await quick.click();await expect(home.getByText(/อ่านลิงก์ที่คัดลอกไม่ได้/)).toBeVisible();await home.getByLabel('วางลิงก์สินค้า').fill(link);await home.getByRole('button',{name:'บันทึกสินค้า',exact:true}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();await later();
  await change('https://s.lazada.co.th/fixtureB');uncertain=true;await quick.click();await expect(home.getByRole('button',{name:'ลองคำขอเดิม'})).toBeVisible();const request=writes.at(-1).requestId;await home.getByRole('button',{name:'ลองคำขอเดิม'}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(writes.at(-1).requestId).toBe(request);expect(rows).toHaveLength(2);await later();
  const legacy='https://shopee.co.th/product/123/999';rows.push({...rows[0],id:'legacy',url:legacy,scope:'VEHICLE',title:'สินค้าเดิม'});await change(legacy);await quick.click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(rows).toHaveLength(3);expect(rows[2].scope).toBe('VEHICLE');
- await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();await expect(page.getByRole('link',{name:'ซื้อซ้ำ สินค้าเดิม'})).toBeVisible();await expect(page.getByRole('link',{name:'ซื้อซ้ำ สินค้าที่ยังไม่มีชื่อ'})).toHaveCount(2);
+ await expect(page.getByRole('link',{name:'ซื้อซ้ำ สินค้าเดิม'})).toBeVisible();await expect(page.getByRole('link',{name:'ซื้อซ้ำ สินค้าที่ยังไม่มีชื่อ'})).toHaveCount(2);
  expect(await reads()).toBe(7);
 });
 test('A11 deliberate reorder resolves latest central destination with visible original choice',async({page,context})=>{
@@ -123,7 +134,7 @@ test('A11 deliberate reorder resolves latest central destination with visible or
  await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  const reorder=page.getByRole('link',{name:'ซื้อซ้ำ Synthetic recurring product',exact:true});
  await expect(reorder).toHaveAttribute('href',item.url);
- await expect(page.getByText(/ปุ่มซื้อซ้ำอาจเปิดผ่านลิงก์ Affiliate/)).toBeVisible();
+ await expect(page.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
  const open=async(link:any,expected:string)=>{
   const event=context.waitForEvent('page');await link.click();const popup=await event;await popup.waitForURL(expected);await popup.close();
  };
@@ -257,34 +268,29 @@ test('UX08 private discovery uses owner-confirmed purchases, combined current-ve
   item('103','กรองน้ำมัน','2026-12-12T00:00:00Z','period-b',1,'2026-12-13T00:00:00Z',2),
   item('104','ไฟฉาย','2026-12-13T00:00:00Z',null,0,null,3,'ของใช้')
  ];
- let vehicles=[{periodId:'period-a',title:'รถ A'},{periodId:'period-b',title:'รถ B'}];
  const calls:any[]=[];
- await page.route('**/api/saved-products',async r=>{calls.push(r.request().postDataJSON());await r.fulfill({json:{status:'ready',items:rows,ownedVehicles:vehicles,categories:[]}});});
+ await page.route('**/api/saved-products',async r=>{calls.push(r.request().postDataJSON());await r.fulfill({json:{status:'ready',items:rows,categories:[]}});});
  await page.goto('/');await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  const panel=page.getByRole('region',{name:'สินค้าที่บันทึก',exact:true});
  const links=panel.getByRole('link',{name:/^ซื้อซ้ำ /});
  const names=()=>links.evaluateAll(es=>es.map(e=>e.getAttribute('aria-label')));
- const order=panel.getByLabel('จัดเรียงสินค้าที่บันทึก');
- const vehicle=panel.getByLabel('กรองสินค้าตามรถ');
  const category=panel.getByLabel('หมวดหมู่สินค้า');
  const query=panel.getByLabel('ค้นหาสินค้าที่บันทึก');
  await expect(links).toHaveCount(4);
- expect(await names()).toEqual(['ซื้อซ้ำ Café click only','ซื้อซ้ำ ไฟฉาย','ซื้อซ้ำ กรองน้ำมัน','ซื้อซ้ำ น้ำมันเครื่อง']);
- const requestsBefore=calls.length;
- await order.selectOption('frequent');
- expect(await names()).toEqual(['ซื้อซ้ำ น้ำมันเครื่อง','ซื้อซ้ำ กรองน้ำมัน','ซื้อซ้ำ Café click only','ซื้อซ้ำ ไฟฉาย']);
- await order.selectOption('lastPurchase');
+ // Confirmed purchase facts rank first by lastPurchase; saved-only items remain visible and follow by saved time.
  expect(await names()).toEqual(['ซื้อซ้ำ กรองน้ำมัน','ซื้อซ้ำ น้ำมันเครื่อง','ซื้อซ้ำ Café click only','ซื้อซ้ำ ไฟฉาย']);
- await vehicle.selectOption('vehicle:period-a');await category.selectOption('category:ดูแลรถ');await expect(links).toHaveCount(2);
+ await expect(panel.getByLabel('กรองสินค้าตามรถ')).toHaveCount(0);
+ await expect(panel.getByLabel('จัดเรียงสินค้าที่บันทึก')).toHaveCount(0);
+ await expect(panel.getByRole('button',{name:'ล้างตัวกรองและการจัดเรียง'})).toHaveCount(0);
+ const requestsBefore=calls.length;
+ await category.selectOption('category:ของใช้');await expect(links).toHaveCount(1);await expect(links.first()).toHaveAttribute('aria-label','ซื้อซ้ำ ไฟฉาย');
+ await query.fill('CAFE\u0301');await expect(links).toHaveCount(0);
+ await category.selectOption('all');await expect(links).toHaveCount(1);
  await query.fill('CAFE\u0301');await expect(links).toHaveCount(1);await expect(links.first()).toHaveAttribute('aria-label','ซื้อซ้ำ Café click only');
- await category.selectOption('category:ของใช้');await expect(links).toHaveCount(0);await expect(panel.getByText('ไม่พบสินค้าที่ตรงกับตัวกรอง',{exact:true})).toBeVisible();
- await expect(panel.getByRole('button',{name:'ล้างตัวกรองและการจัดเรียง'})).toHaveCount(0);await panel.getByRole('button',{name:'ล้างคำค้น',exact:true}).click();await expect(query).toHaveValue('');await expect(category).toHaveValue('category:ของใช้');await expect(vehicle).toHaveValue('vehicle:period-a');await expect(order).toHaveValue('lastPurchase');await category.selectOption('all');await vehicle.selectOption('all');await order.selectOption('recent');await expect(links).toHaveCount(4);await expect(order).toHaveValue('recent');
+ await query.fill('');await expect(links).toHaveCount(4);
  expect(calls).toHaveLength(requestsBefore);expect(calls.every(c=>c.action==='list')).toBe(true);
- await vehicle.selectOption('vehicle:period-b');await expect(links).toHaveCount(1);
- vehicles=vehicles.filter(v=>v.periodId!=='period-b');rows[2].vehiclePeriodId=null;
- await panel.getByRole('button',{name:'จัดการข้อมูล'}).click();await panel.getByRole('button',{name:'โหลดใหม่'}).click();
- await expect(panel.getByText('รถที่เลือกไม่อยู่ในรายการที่มีสิทธิ์ปัจจุบัน กรุณาเลือกใหม่')).toBeVisible();await expect(links).toHaveCount(0);
- await vehicle.selectOption('all');await expect(links).toHaveCount(4);
- expect(calls.every(c=>c.action==='list')).toBe(true);
  await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ const searchBox=await query.boundingBox(),categoryBox=await category.boundingBox();
+ expect(searchBox).not.toBeNull();expect(categoryBox).not.toBeNull();expect(searchBox!.x+searchBox!.width).toBeLessThanOrEqual(categoryBox!.x+1);
+
 });

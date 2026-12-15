@@ -301,7 +301,7 @@ test('verified session keeps account controls out of home and accessible in prof
  await home();await page.reload();await expect(first).toBeVisible();await expect(menu).toHaveCount(0);
  await first.click();await go('ค่าใช้จ่าย');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย'}).click();await expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)').fill('987.65');admissionStatus=401;await repeatAdmission();await expect(expenses).toHaveCount(0);await expect(page.getByText(/เซสชันไม่ผ่านการตรวจสอบ/)).toBeVisible();expect(await page.evaluate(()=>sessionStorage.getItem('scc-work-location-v1'))).toBeNull();
  // A later successful admission of the same account must not resurrect a revoked draft.
- admissionStatus=200;await context.setOffline(true);await context.setOffline(false);await expect(first).toBeVisible();await first.click();await go('ค่าใช้จ่าย');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();await expect(expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)')).toHaveCount(0);
+ admissionStatus=200;await context.setOffline(true);await context.setOffline(false);await expect(first).toBeVisible();await first.click();await go('ค่าใช้จ่าย');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();await expect(expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)')).toHaveValue('');
 });
 
 test('curated owner draft retry preserves exact request across page reload; ordinary owner hidden',async({page})=>{

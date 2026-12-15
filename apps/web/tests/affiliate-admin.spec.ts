@@ -11,14 +11,16 @@ test('owner affiliate management links to provider reports, prevents redundant d
  const offers=[{id:'offer-1',title:'Fixture lamp',seller:'Fixture shop',variant:'Blue',url:'https://shopee.co.th/product/123/456',availability:'AVAILABLE'},{id:'offer-2',title:'Fixture filter',seller:'Other shop',variant:'Small',url:'https://shopee.co.th/product/222/333',availability:'AVAILABLE'}];
  const links=[{id:'link-1',accountId:'account-1',offerId:'offer-1',shortUrl:'https://s.shopee.co.th/fixtureOnly',status:'DRAFT',title:offers[0].title,seller:offers[0].seller,variant:offers[0].variant,originalUrl:offers[0].url}];
  const actions:string[]=[];const groups:any[]=[],members:any[]=[],centralCategories:any[]=[];
+ const linkReports:any[]=[{linkId:'link-issue-1',title:'Synthetic oil filter',sellerName:'Fixture shop',sellerId:'123',itemId:'456',variantId:'single',listingUrl:'https://shopee.co.th/product/123/456',affiliateUrl:'https://s.shopee.co.th/fixture-report',reportedAt:'2026-12-15T01:00:00Z'}];
  await page.route('**/api/admin/affiliate',r=>{const p=r.request().postDataJSON();actions.push(p.action);
+  if(p.action==='linkReportResolve'){expect(p.confirmed).toBe(true);const idx=linkReports.findIndex(x=>x.linkId===p.linkId);if(idx>=0)linkReports.splice(idx,1);}
  if(p.action==='pushStatus')return r.fulfill({json:{status:'ready',available:false,registered:false,publicKey:null}});
  if(p.action==='centralCategoryCreate')centralCategories.push({id:p.requestId,name:p.name,parentId:p.parentId});
  if(p.action==='centralGroupCategory'){const g=groups.find(g=>g.id===p.groupId);expect(g.centralCategoryId??null).toBe(p.expectedCategoryId);g.centralCategoryId=p.categoryId;}
  if(p.action==='comparisonGroupCreate')groups.push({id:p.requestId,name:p.name,basis:p.basis,variantId:p.variantId,active:true});
  if(p.action==='comparisonMemberDraft')members.push({id:p.requestId,groupId:p.groupId,offerId:p.offerId,evidenceId:p.evidenceId,brand:p.brand,specification:p.specification,active:false,digest:'a'.repeat(64),expiresAt:'2027-01-01T00:00:00Z'});
  if(p.action==='comparisonMemberReview'){const m=members.find(m=>m.id===p.memberId);expect(p.expectedDigest).toBe(m.digest);m.active=true;}
- return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}],offers,links,observations:[],activationEnabled:false,payoutEnabled:false,centralCategories,comparisonGroups:groups,comparisonMembers:members,comparisonVariants:[{id:'variant-1',title:'Synthetic verified vehicle'}],comparisonEvidence:[{offerId:'offer-1',evidenceId:'evidence-1',reference:'https://example.test/public-review'}],queueEnabled:true,demandOpportunities:[{taskKey:'fixture-task',sellerId:'123',itemId:'456',variantId:'789',savedBand:'5–9',reorderBand:null,linkStatus:'MISSING',comparisonStatus:'MISSING'}]}});});
+ return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}],offers,links,observations:[],activationEnabled:false,payoutEnabled:false,centralCategories,comparisonGroups:groups,comparisonMembers:members,comparisonVariants:[{id:'variant-1',title:'Synthetic verified vehicle'}],comparisonEvidence:[{offerId:'offer-1',evidenceId:'evidence-1',reference:'https://example.test/public-review'}],linkReports,queueEnabled:true,demandOpportunities:[{taskKey:'fixture-task',sellerId:'123',itemId:'456',variantId:'789',savedBand:'5–9',reorderBand:null,linkStatus:'MISSING',comparisonStatus:'MISSING'}]}});});
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
   const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated',session_id:'10000000-0000-4000-8000-000000000001'})).replace(/=/g,'')+'.fixture';
@@ -69,7 +71,14 @@ test('owner affiliate management links to provider reports, prevents redundant d
  expect(groups[0].variantId).toBe('variant-1');
  await groupsPanel.getByText('หมวดหมู่สินค้ากลาง (แยกจากหมวดส่วนตัว)',{exact:true}).click();await groupsPanel.getByLabel('ชื่อหมวดกลาง').fill('Fixture central');await groupsPanel.getByRole('button',{name:'สร้างหมวดกลาง'}).click();await expect(groupsPanel.getByLabel('หมวดหลัก').getByRole('option',{name:'Fixture central'})).toBeAttached();
  await groupsPanel.getByLabel('หมวดกลางของกลุ่ม').selectOption({label:'Fixture central'});await expect.poll(()=>groups[0].centralCategoryId).toBe(centralCategories[0].id);
- expect(actions.filter(x=>x!=='list'&&x!=='pushStatus')).toEqual(['comparisonGroupCreate','comparisonMemberDraft','comparisonMemberReview','centralCategoryCreate','centralGroupCategory']);
+ await panel.getByRole('button',{name:'ความต้องการสินค้า',exact:true}).click();
+ const reports=panel.getByRole('region',{name:'รายงาน Affiliate Link'});
+ await expect(reports.getByText('Synthetic oil filter · Fixture shop',{exact:true})).toBeVisible();
+ await expect(reports.getByRole('link',{name:'เปิด Affiliate Link'})).toHaveAttribute('href','https://s.shopee.co.th/fixture-report');
+ await expect(reports.getByRole('link',{name:'เปิดสินค้าต้นฉบับ'})).toHaveAttribute('href','https://shopee.co.th/product/123/456');
+ await reports.getByRole('button',{name:'บันทึกว่าตรวจสอบแล้ว',exact:true}).click();
+ await expect(reports.getByText('ยังไม่มีรายงานที่รอตรวจสอบ',{exact:true})).toBeVisible();
+ expect(actions.filter(x=>x!=='list'&&x!=='pushStatus')).toEqual(['comparisonGroupCreate','comparisonMemberDraft','comparisonMemberReview','centralCategoryCreate','centralGroupCategory','linkReportResolve']);
 });
 
 

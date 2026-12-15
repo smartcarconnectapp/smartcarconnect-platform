@@ -45,7 +45,10 @@ BEGIN
  -- Serialize retries sharing the same idempotency key before checking the audit ledger.
  PERFORM pg_advisory_xact_lock(hashtextextended('a11-link-report-request:'||rid::text,0));
  SELECT * INTO saved FROM scc."SavedProduct" WHERE id=pid AND "userId"=u FOR SHARE;
- IF NOT FOUND OR saved."matchMarketplace"<>'SHOPEE_TH' OR scc.a11_effective_saved(pid) IS NULL THEN
+ IF NOT FOUND THEN
+  RETURN jsonb_build_object('status','denied');
+ END IF;
+ IF saved."matchMarketplace"<>'SHOPEE_TH' OR scc.a11_effective_saved(pid) IS NULL THEN
   RETURN jsonb_build_object('status','conflict');
  END IF;
  SELECT count(*),(array_agg(l.id))[1] INTO link_count,lid

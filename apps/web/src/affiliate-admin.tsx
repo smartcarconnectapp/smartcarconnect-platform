@@ -82,8 +82,8 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  <section aria-label="งาน Affiliate เร่งด่วน" className="space-y-3 rounded-xl border border-border bg-accent p-3">
  <h3 className="text-lg font-bold">รอสร้าง Affiliate Link</h3>
  <p aria-live="polite" className="font-semibold">{data.publicQueueAvailable===true&&Number.isSafeInteger(data.publicMissingCount)?'รายการสาธารณะรอจัดทำ '+data.publicMissingCount+' รายการ':data.publicQueueAvailable===false?'ยังไม่มีบัญชีฉบับร่างสำหรับจัดการ':'ยังไม่พร้อมแสดงคิวสาธารณะ'}</p>
- <p aria-live="polite" className="font-semibold">สินค้าที่พบและได้รับอนุญาต รอจัดทำ: {Number.isSafeInteger(data.submittedMissingCount)?data.submittedMissingCount:'ยังไม่พร้อม'}</p>
- <p className="text-xs">ระบบรับเฉพาะรหัสสินค้าสาธารณะที่ได้รับอนุญาต ไม่แสดงสมาชิกหรือข้อมูลส่วนตัว ต้องตรวจสอบตัวเลือกและสิทธิ์ร้านค้าก่อนจัดทำลิงก์</p>
+ <p aria-live="polite" className="font-semibold">สินค้ารอสร้าง Affiliate Link: {Number.isSafeInteger(data.submittedMissingCount)?data.submittedMissingCount:'ยังไม่พร้อม'}</p>
+ <p className="text-xs">คิวแสดงเฉพาะสินค้าสาธารณะที่ยังไม่มีลิงก์กลาง ตรวจสอบสินค้าและตัวเลือกก่อนบันทึกลิงก์</p>
  {(data.submittedTasks??[]).map(t=><article key={'submitted:'+t.sellerId+':'+t.itemId} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
  <p className="font-semibold">ร้าน {t.sellerId} · สินค้า {t.itemId}</p><p>{t.status==='MISSING'?'รอจัดทำ Affiliate Link':'มีฉบับร่างรอตรวจสอบ (ยังต้องตรวจสอบตัวเลือก)'}</p>
  <a href={t.listingUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิดรายการสาธารณะ</a>

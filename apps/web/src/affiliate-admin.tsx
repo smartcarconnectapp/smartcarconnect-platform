@@ -23,7 +23,7 @@ type Payload=Record<string,unknown>;
 const LOCAL_REVENUE_ENABLED:boolean=false;
 const blank={reportRef:'',orderKey:'',lineKey:'',eventKey:'',orderStatus:'',commissionStatus:'PENDING',amount:'',occurredAt:''};
 const labels={ESTIMATED:'ประมาณการ',PENDING:'รอตรวจสอบ',APPROVED:'อนุมัติโดยผู้ให้บริการ',REVERSED:'กลับรายการ',PAID:'จ่ายแล้ว'};
-function safeSavedUrl(value:string):string|null{try{const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password?value:null;}catch{return null;}}
+function safeSavedUrl(value:string):string|null{try{const url=new URL(value),host=url.hostname.toLowerCase(),trusted=['shopee.co.th','shp.ee','lazada.co.th'].some(domain=>host===domain||host.endsWith('.'+domain));return url.protocol==='https:'&&!url.username&&!url.password&&(!url.port||url.port==='443')&&trusted?value:null;}catch{return null;}}
 export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;initialOfferId?:string}){
  const [data,setData]=useState<Data|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[pending,setPending]=useState<Payload|null>(null);
  const [tab,setTab]=useState<'links'|'revenue'>('links'),[accountRef,setAccountRef]=useState(''),[accountId,setAccountId]=useState(''),[offerId,setOfferId]=useState(initialOfferId),[providerUrl,setProviderUrl]=useState(''),[confirmed,setConfirmed]=useState(false),[record,setRecord]=useState(blank),[sourceConfirmed,setSourceConfirmed]=useState(false),[offerQuery,setOfferQuery]=useState(''),[linkQuery,setLinkQuery]=useState('');
@@ -89,7 +89,7 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  {(data.c01UnlinkedRows??[]).map((t,i)=><article key={(data.c01Offset??0)+i} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
  <p className="font-semibold">รายการที่ {(data.c01Offset??0)+i+1}</p>
  <p className="break-all">URL ที่บันทึกไว้: <code>{t.originalUrl}</code></p>
- {safeSavedUrl(t.originalUrl)?<a href={safeSavedUrl(t.originalUrl)!} target="_blank" rel="noopener noreferrer nofollow" className="underline text-action-ink">เปิดลิงก์เดิมเพื่อตรวจสินค้า</a>:<p className="text-xs">URL นี้เปิดจากคิวไม่ได้ เพราะไม่ใช่ HTTPS ที่ปลอดภัย</p>}
+ {safeSavedUrl(t.originalUrl)?<a href={safeSavedUrl(t.originalUrl)!} target="_blank" rel="noopener noreferrer nofollow" className="underline text-action-ink">เปิดลิงก์เดิมเพื่อตรวจสินค้า</a>:<p className="text-xs">URL นี้เปิดจากคิวไม่ได้ เพราะไม่ใช่ HTTPS ของร้านค้าที่รองรับ</p>}
  {t.status==='NEEDS_REVIEW'?<><p>รอตรวจสอบรหัสสินค้าและตัวเลือกจากหน้าสินค้า</p>
  <Button type="button" className="admin-secondary" disabled={blocked||!!publicForm||data.publicQueueAvailable!==true} onClick={()=>setPublicForm({...emptyPublic,accountId:data.accounts.find(x=>x.status==='DRAFT'&&x.channelAuthorizationStatus==='UNVERIFIED')?.id??''})}>ตรวจสอบและจัดทำลิงก์</Button>
  {data.publicQueueAvailable!==true&&<p className="text-xs">ตั้งค่าบัญชีฉบับร่างก่อนจัดทำลิงก์</p>}

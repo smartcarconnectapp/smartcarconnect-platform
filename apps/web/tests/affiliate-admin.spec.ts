@@ -87,7 +87,7 @@ test('A11 pinned missing-link task switches safely and submits only the selected
  await page.route('**/api/admin/affiliate',r=>{
   const p=r.request().postDataJSON();
   if(p.action==='taskDraft'){submitted=p;tasks=tasks.map(t=>t.taskKey===p.taskKey?{...t,status:'UNDER_REVIEW'}:t);}
-  return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'ACTIVE',channelAuthorizationStatus:'VERIFIED'}],offers:[],links:[],observations:[],activationEnabled:false,payoutEnabled:false,queueEnabled:true,c01UnlinkedCount:1,c01Offset:0,c01UnlinkedRows:[{status:'NEEDS_REVIEW',originalUrl:'https://s.shopee.co.th/fixture_private?utm_source=scc'}],publicQueueAvailable:true,missingCount:tasks.filter(t=>t.status==='MISSING').length,tasks}});
+  return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'ACTIVE',channelAuthorizationStatus:'VERIFIED'}],offers:[],links:[],observations:[],activationEnabled:false,payoutEnabled:false,queueEnabled:true,c01UnlinkedCount:2,c01Offset:0,c01UnlinkedRows:[{status:'NEEDS_REVIEW',originalUrl:'https://s.shopee.co.th/fixture_private?utm_source=scc'},{status:'NEEDS_REVIEW',originalUrl:'https://evil.example/fixture_unsafe'}],publicQueueAvailable:true,missingCount:tasks.filter(t=>t.status==='MISSING').length,tasks}});
  });
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
@@ -101,6 +101,8 @@ test('A11 pinned missing-link task switches safely and submits only the selected
  const sourceUrl='https://s.shopee.co.th/fixture_private?utm_source=scc';
  const sourceLink=urgent.getByRole('link',{name:'เปิดลิงก์เดิมเพื่อตรวจสินค้า'});
  await expect(urgent.getByText(sourceUrl,{exact:false})).toBeVisible();
+ await expect(urgent.getByText('https://evil.example/fixture_unsafe',{exact:false})).toBeVisible();
+ await expect(urgent.locator('a[href="https://evil.example/fixture_unsafe"]')).toHaveCount(0);
  await expect(sourceLink).toHaveAttribute('href',sourceUrl);
  await expect(sourceLink).toHaveAttribute('target','_blank');
  await expect(sourceLink).toHaveAttribute('rel','noopener noreferrer nofollow');

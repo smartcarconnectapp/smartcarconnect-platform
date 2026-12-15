@@ -463,7 +463,8 @@ try{
  const finalAutoQueue=await list();
  assert.equal(finalAutoQueue.submittedMissingCount,1,'only the other active authorization remains');
  assert.equal(finalAutoQueue.activationEnabled,false);
- assert.ok(!JSON.stringify(finalAutoQueue).includes('private=fixture'));
+ assert.ok(finalAutoQueue.c01UnlinkedRows.some(row=>row.originalUrl===revoked.url),'Owner retains access to saved URLs for conversion review');
+ assert.ok(finalAutoQueue.c01UnlinkedRows.every(row=>!('userId' in row)&&!('memberId' in row)),'Owner queue keeps member identity private');
  await post(saved,autoRevoke,'personal');
  assert.equal((await list()).submittedMissingCount,0);
  assert.equal((await post(aff,{action:'pushRevoke',endpoint:autoEndpoint})).registered,false);

@@ -33,12 +33,14 @@ export function MaintenancePanel({access,vehicleId,vehicleName,refreshRevision,o
   }catch(e){if(n===seq.current)setError(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่ยืนยันผล');return false;}
   finally{if(n===seq.current){lock.current=false;setBusy(false);}}
  }
- useEffect(()=>{setData(null);setDraft(null);setPersonal(null);pending.current=null;void call({action:'list'});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.accountId,access.token,vehicleId,fleetUseId]);
+ useEffect(()=>{directStarted.current=false;setData(null);setDraft(null);setPersonal(null);pending.current=null;void call({action:'list'});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.accountId,access.token,vehicleId,fleetUseId]);
  useEffect(()=>{if(seen.current!==refreshRevision&&!draft&&!personal&&!busy){seen.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,personal,busy]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  const update=(p:Partial<Draft>)=>{if(!pending.current)setDraft(d=>d?{...d,...p}:d);};
  const captureStarted=useRef(false);
  useEffect(()=>{if(captureEntry&&mode!=='plan'&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;setDraft({...fresh(),type:mode==='insurance'?'VOLUNTARY_INSURANCE':'ROAD_TAX'});}},[captureEntry,mode,data,busy,draft]);
+ const directStarted=useRef(false);
+ useEffect(()=>{if(!captureEntry&&mode!=='plan'&&data?.vehicleId===vehicleId&&!busy&&!draft&&!directStarted.current){directStarted.current=true;setDraft({...fresh(),type:mode==='insurance'?'VOLUNTARY_INSURANCE':'ROAD_TAX'});}},[captureEntry,mode,data,busy,draft,vehicleId]);
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current)return;if(!pending.current){const {requestId,type,odometerKm,odometerObservedAt,...fields}=draft;const payload:Record<string,unknown>={action:'record',requestId,type};for(const [k,v] of Object.entries(fields))if(v.trim()&&!(k==='outcome'&&type!=='INSPECTION'))payload[k]=v.trim();if(odometerKm.trim()){const at=odometerObservedAt?new Date(odometerObservedAt+':00+07:00'):new Date();if(!/^[0-9]{1,9}$/.test(odometerKm.trim())||!Number.isFinite(at.getTime())||at.getTime()>Date.now()+60000){setError('ตรวจสอบเลขไมล์และวันเวลาที่อ่านจริง');return;}payload.odometerKm=odometerKm.trim();payload.odometerObservedAt=at.toISOString();}pending.current=payload;}if(await call(pending.current)){const id=draft.requestId;pending.current=null;setDraft(null);onSaved(id);setNotice('บันทึกข้อมูลกำหนดหมดอายุสำเร็จ');}}
  async function savePersonal(clear=false){
   if(!personal||lock.current)return;

@@ -20,7 +20,8 @@ const freshWarranty=():Warranty=>({lineId:'',startsOn:'',endsOn:'',terms:'',prov
 const categories=[['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','ซ่อมและอะไหล่'],['LABOR','ค่าแรง']];
 export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false,captureEntry=false,fleetUseId}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;readOnly?:boolean;shared?:boolean;captureEntry?:boolean;fleetUseId?:string}){
  const [data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- useNavigationGuard(!!draft);
+ const draftDirty=useRef(false);
+ useNavigationGuard(!!draft&&(draftDirty.current||!!pending.current));
  const locked=useRef(false),seq=useRef(0),abort=useRef<AbortController|null>(null),pending=useRef<Record<string,unknown>|null>(null),seen=useRef(refreshRevision);
  const choiceScope=JSON.stringify([access.accountId,access.token,vehicleId,fleetUseId]),choiceReceipt=useRef('');
  async function call(payload:Record<string,unknown>){
@@ -41,8 +42,8 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  useEffect(()=>{directStarted.current=false;setData(null);setDraft(null);pending.current=null;void call({action:'list'});return()=>{++seq.current;abort.current?.abort();locked.current=false;};},[access.accountId,access.token,vehicleId,fleetUseId]);
  useEffect(()=>{if(seen.current!==refreshRevision&&!draft&&!busy){seen.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,busy]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
- const update=(p:Partial<Draft>)=>{if(!pending.current)setDraft(d=>d?{...d,...p}:d);};
- const begin=()=>{if(readOnly)return;setDraft({id:crypto.randomUUID(),when:now(),work:'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:[]});setError('');setNotice('');};
+ const update=(p:Partial<Draft>)=>{if(!pending.current){draftDirty.current=true;setDraft(d=>d?{...d,...p}:d);}};
+ const begin=()=>{if(readOnly)return;draftDirty.current=false;setDraft({id:crypto.randomUUID(),when:now(),work:'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:[]});setError('');setNotice('');};
  const captureStarted=useRef(false);
  useEffect(()=>{if(captureEntry&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin();}},[captureEntry,data,busy,draft]);
  const directStarted=useRef(false);

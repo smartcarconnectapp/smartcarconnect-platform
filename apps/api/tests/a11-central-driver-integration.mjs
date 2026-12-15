@@ -38,6 +38,8 @@ try{
  const click=async(who,k,preferOriginal=false,requestId=randomUUID())=>post(saved,{action:'click',id:ids[k],requestId,preferOriginal},who);
  await save('vehicle','vehicle','VEHICLE');await save('personal','personal','PERSONAL');await save('personal','unknown','PERSONAL');await save('personal','other','PERSONAL');
  let result=await list();assert.equal(result.queueEnabled,false);assert.equal(result.missingCount,0);assert.deepEqual(result.tasks,[]);
+ assert.equal(result.c01MissingCount,0,'short links with no exact public identity do not create empty queue rows');
+ assert.deepEqual(result.c01MissingTasks,[]);
  await post(aff,{action:'list'},'personal',403);
  await post(saved,{action:'click',id:ids.vehicle,requestId:randomUUID()},'personal',403);
  await post(saved,{action:'bindIdentity',id:ids.vehicle,verified:true},'vehicle',400);

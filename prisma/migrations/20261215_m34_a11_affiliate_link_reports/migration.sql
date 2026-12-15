@@ -684,6 +684,7 @@ BEGIN
  IF has_function_privilege('scc_app_login','scc.a11_link_reports()','EXECUTE') THEN
   RAISE EXCEPTION 'M34 report reader must not be directly executable by app role';
  END IF;
+ -- Optional runtime roles vary by deployment; assert grants only for provisioned roles.
  FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime'] LOOP
   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=role_name) THEN
    FOREACH f IN ARRAY funcs LOOP

@@ -227,343 +227,12 @@ BEGIN
  IF jsonb_typeof(p_payload) IS DISTINCT FROM 'object' OR jsonb_typeof(p_payload->'action') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status','invalid');END IF;
  act:=p_payload->>'action';
  IF act='linkReportReview' THEN
-  -- The platform Owner explicitly acknowledges a report or retires only this app-side link.
-  -- A member report is a signal, never proof of broken/healthy destination or provider status.
+  -- Owner-only, audited disposition. A report is a signal, not proof of link health.
   IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId','linkId','expectedReportedAt','decision','confirmed'))
    OR jsonb_typeof(p_payload->'requestId') IS DISTINCT FROM 'string'
-   OR (p_payload->>'requestId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
-  IF jsonb_typeof(p_payload->'requestId') IS DISTINCT FROM 'string' OR (p_payload->>'requestId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
-  rid:=(p_payload->>'requestId')::uuid;dig:=encode(sha256(convert_to(p_payload::text,'UTF8')),'hex');
-  SELECT * INTO prior FROM scc."AuditEvent" WHERE id=rid;
-  IF FOUND THEN
-   IF prior."actorId" IS DISTINCT FROM u OR prior."platformOperatorId" IS DISTINCT FROM op OR prior.action IS DISTINCT FROM act OR prior."safeMetadata"->>'digest' IS DISTINCT FROM dig THEN RETURN jsonb_build_object('status','conflict');END IF;
-  ELSE
-   IF act='comparisonGroupCreate' THEN
-    IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId','name','basis','variantId')) OR jsonb_typeof(p_payload->'name') IS DISTINCT FROM 'string' OR jsonb_typeof(p_payload->'basis') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status','invalid');END IF;
-    label:=btrim(p_payload->>'name');basis:=btrim(p_payload->>'basis');
-    IF length(label) NOT BETWEEN 1 AND 120 OR length(basis) NOT BETWEEN 1 AND 500 THEN RETURN jsonb_build_object('status','invalid');END IF;
-    IF p_payload->>'variantId' IS NOT NULL THEN
-     IF (p_payload->>'variantId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
-     chosen_variant:=(p_payload->>'variantId')::uuid;
-     IF NOT EXISTS(SELECT 1 FROM scc."VehicleVariant" WHERE id=chosen_variant AND status='ACTIVE') THEN RETURN jsonb_build_object('status','conflict');END IF;
-    END IF;
-    gid:=rid;
-    INSERT INTO scc."CommerceComparisonGroup"(id,name,"comparisonBasis","vehicleVariantId",active,"updatedAt") VALUES(gid,label,basis,chosen_variant,true,now_at);
-   ELSIF act IN ('comparisonMemberDraft','comparisonMemberEdit') THEN
-    IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId','groupId','offerId','evidenceId','brand','specification','memberId','expectedDigest')) OR EXISTS(SELECT 1 FROM unnest(ARRAY['groupId','offerId','evidenceId']) k WHERE jsonb_typeof(p_payload->k) IS DISTINCT FROM 'string' OR (p_payload->>k) !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') OR jsonb_typeof(p_payload->'brand') IS DISTINCT FROM 'string' OR jsonb_typeof(p_payload->'specification') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status','invalid');END IF;
-    gid:=(p_payload->>'groupId')::uuid;oid:=(p_payload->>'offerId')::uuid;evidence:=(p_payload->>'evidenceId')::uuid;
-    brand_value:=btrim(p_payload->>'brand');spec:=btrim(p_payload->>'specification');
-    IF length(brand_value) NOT BETWEEN 1 AND 120 OR length(spec) NOT BETWEEN 1 AND 500 THEN RETURN jsonb_build_object('status','invalid');END IF;
-    IF NOT EXISTS(SELECT 1 FROM scc."CommerceComparisonGroup" WHERE id=gid AND active) OR NOT scc.a11_offer_reviewed(oid)
-      OR NOT scc.commerce_offer_evidence(oid,evidence) THEN RETURN jsonb_build_object('status','conflict');END IF;
-    IF act='comparisonMemberEdit' THEN
-     IF coalesce(p_payload->>'memberId','') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR coalesce(p_payload->>'expectedDigest','') !~ '^[a-f0-9]{64}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
-     mid:=(p_payload->>'memberId')::uuid;
-     UPDATE scc."CommerceComparableOffer" SET "groupId"=gid,"evidenceId"=evidence,"reviewerId"=op,brand=brand_value,specification=spec,active=false,"reviewedAt"=now_at,"expiresAt"=now_at+interval '7 days',"updatedAt"=now_at
-     WHERE id=mid AND "offerId"=oid AND "targetDigest"=p_payload->>'expectedDigest';
-     IF NOT FOUND THEN RETURN jsonb_build_object('status','conflict');END IF;
-    ELSE
-     IF p_payload?'memberId' OR p_payload?'expectedDigest' THEN RETURN jsonb_build_object('status','invalid');END IF;
-     mid:=rid;
-     INSERT INTO scc."CommerceComparableOffer"(id,"groupId","offerId","evidenceId","reviewerId",brand,specification,"targetDigest","reviewedAt","expiresAt",active,"updatedAt")
-    VALUES(mid,gid,oid,evidence,op,brand_value,spec,repeat('0',64),now_at,now_at+interval '7 days',false,now_at);
-    END IF;
-    UPDATE scc."CommerceComparableOffer" SET "targetDigest"=scc.commerce_comparison_digest(mid) WHERE id=mid;
-   ELSIF act='comparisonGroupDisable' THEN
-    IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId','groupId')) OR (p_payload->>'groupId') IS NULL OR (p_payload->>'groupId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
-    gid:=(p_payload->>'groupId')::uuid;
-    UPDATE scc."CommerceComparisonGroup" SET active=false,"updatedAt"=now_at WHERE id=gid AND active;
-    IF NOT FOUND THEN RETURN jsonb_build_object('status','conflict');END IF;
-   ELSE
-    IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId','memberId','expectedDigest','confirmed')) OR (p_payload->>'memberId') IS NULL OR (p_payload->>'memberId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
-    mid:=(p_payload->>'memberId')::uuid;
-    IF act='comparisonMemberDisable' THEN
-     UPDATE scc."CommerceComparableOffer" SET active=false,"updatedAt"=now_at WHERE id=mid AND active;
-     IF NOT FOUND THEN RETURN jsonb_build_object('status','conflict');END IF;
-    ELSE
-     IF p_payload->'confirmed' IS DISTINCT FROM 'true'::jsonb OR coalesce(p_payload->>'expectedDigest','') !~ '^[0-9a-f]{64}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
-     UPDATE scc."CommerceComparableOffer" m SET active=true,"reviewerId"=op,"reviewedAt"=now_at,"expiresAt"=now_at+interval '7 days',"updatedAt"=now_at
-     WHERE m.id=mid AND (NOT m.active OR m."expiresAt"<=now_at) AND m."targetDigest"=p_payload->>'expectedDigest' AND m."targetDigest"=scc.commerce_comparison_digest(mid)
-     AND scc.commerce_offer_evidence(m."offerId",m."evidenceId")
-     AND EXISTS(SELECT 1 FROM scc."CommerceComparisonGroup" g WHERE g.id=m."groupId" AND g.active);
-     IF NOT FOUND THEN RETURN jsonb_build_object('status','conflict');END IF;
-     UPDATE scc."CommerceComparableOffer" SET "targetDigest"=scc.commerce_comparison_digest(mid) WHERE id=mid;
-    END IF;
-   END IF;
-   INSERT INTO scc."AuditEvent"(id,"actorId","platformOperatorId",action,"entityType","entityRef","occurredAt","requestId","safeMetadata","updatedAt")
-   VALUES(rid,u,op,act,'CommerceComparison',coalesce(mid,gid)::text,now_at,rid::text,jsonb_build_object('digest',dig),now_at);
-  END IF;
-  r:=scc.commerce_central_admin_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
- ELSE
-  r:=scc.commerce_central_admin_m18(p_subject,p_session,p_payload);
- END IF;
- IF r->>'status' IS DISTINCT FROM 'ready' THEN RETURN r;END IF;
- SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'basis',"comparisonBasis",'variantId',"vehicleVariantId",'active',active) ORDER BY name,id),'[]'::jsonb) INTO groups FROM (SELECT * FROM scc."CommerceComparisonGroup" ORDER BY name,id LIMIT 200) g;
- SELECT coalesce(jsonb_agg(jsonb_build_object('id',m.id,'groupId',m."groupId",'offerId',m."offerId",'evidenceId',m."evidenceId",'brand',m.brand,'specification',m.specification,'active',m.active,'digest',m."targetDigest",'expiresAt',m."expiresAt") ORDER BY m.id),'[]'::jsonb) INTO members FROM (SELECT * FROM scc."CommerceComparableOffer" ORDER BY id LIMIT 400) m;
- -- Only verified, currently authorized exact identities; fixed threshold, no member filters.
- WITH cohort AS (
- SELECT p."matchSellerId" seller,p."matchItemId" item,p."matchVariantId" variant,
- count(DISTINCT p."userId") savers,
- count(DISTINCT p."userId") FILTER(WHERE EXISTS(SELECT 1 FROM scc."SavedProductEvent" e WHERE e."savedProductId"=p.id AND e.kind='REORDER_CLICK')) reorderers
- FROM scc.a11_policy_account() a JOIN scc."SavedProduct" p ON p."matchMarketplace"='SHOPEE_TH' AND p."matchPolicyVersion"=a."authorizationPolicyVersion" AND p."matchExpiresAt">now_at
- JOIN scc."AppUser" au ON au.id=p."userId" AND au.status='ACTIVE'
- GROUP BY 1,2,3 HAVING count(DISTINCT p."userId")>=5
- ), ranked AS (
- SELECT c.*,t.task_key,t.task_status,
- CASE WHEN EXISTS(
- SELECT 1 FROM scc.a11_policy_account() a JOIN scc."Seller" seller_row ON seller_row."marketplaceId"=a."marketplaceId" AND seller_row."externalSellerId"=c.seller
- JOIN scc."Offer" o ON o."marketplaceId"=a."marketplaceId" AND o."sellerId"=seller_row.id AND o."externalItemId"=c.item AND o."externalVariantKey"=c.variant
- JOIN scc."CommerceComparableOffer" m ON m."offerId"=o.id JOIN scc."CommerceComparisonGroup" g ON g.id=m."groupId"
- JOIN LATERAL scc.commerce_comparison_members(g.id,g."vehicleVariantId") original ON original.offer_id=o.id
- JOIN LATERAL scc.commerce_comparison_members(g.id,g."vehicleVariantId") alt ON alt.product_id<>original.product_id AND lower(btrim(alt.brand))<>lower(btrim(original.brand))
- WHERE (SELECT count(*) FROM scc.a11_eligible_links() l WHERE l.offer_id=alt.offer_id)=1
- ) THEN 'CENTRAL_AVAILABLE' ELSE 'MISSING' END comparison_status,
- CASE WHEN c.savers>=50 THEN 4 WHEN c.savers>=20 THEN 3 WHEN c.savers>=10 THEN 2 ELSE 1 END band_rank
- FROM cohort c JOIN scc.a11_tasks() t ON (t.seller,t.item,t.variant)=(c.seller,c.item,c.variant)
- ORDER BY band_rank DESC,c.seller,c.item,c.variant LIMIT 200
- )
- SELECT coalesce(jsonb_agg(jsonb_build_object('taskKey',task_key,'sellerId',seller,'itemId',item,'variantId',variant,'savedBand',CASE WHEN savers>=50 THEN '50+' WHEN savers>=20 THEN '20–49' WHEN savers>=10 THEN '10–19' ELSE '5–9' END,'reorderBand',CASE WHEN reorderers>=50 AND savers-reorderers>=5 THEN '50+' WHEN reorderers>=20 AND savers-reorderers>=5 THEN '20–49' WHEN reorderers>=10 AND savers-reorderers>=5 THEN '10–19' WHEN reorderers>=5 AND savers-reorderers>=5 THEN '5–9' ELSE NULL END,'linkStatus',task_status,'comparisonStatus',comparison_status) ORDER BY band_rank DESC,seller,item,variant),'[]'::jsonb) INTO demand FROM ranked;
- r:=r||jsonb_build_object('comparisonGroups',groups,'comparisonMembers',members,'demandOpportunities',demand,
- 'comparisonEvidence',coalesce((SELECT jsonb_agg(x ORDER BY x->>'offerId',x->>'evidenceId') FROM (SELECT DISTINCT jsonb_build_object('offerId',c."offerId",'evidenceId',e.id,'reference',e.reference) x FROM scc."CatalogReview" c JOIN scc."EvidenceSource" e ON e.id=c."evidenceId" WHERE c."offerId" IS NOT NULL AND scc.commerce_offer_evidence(c."offerId",e.id) ORDER BY x LIMIT 400) evidence_rows),'[]'::jsonb),
- 'comparisonVariants',coalesce((SELECT jsonb_agg(x) FROM (SELECT jsonb_build_object('id',v.id,'title',concat_ws(' ',mk.name,mo.name,v.code,v."yearFrom"||'–'||v."yearTo")) x FROM scc."VehicleVariant" v JOIN scc."VehicleModel" mo ON mo.id=v."modelId" AND mo.status='ACTIVE' JOIN scc."VehicleMake" mk ON mk.id=mo."makeId" AND mk.status='ACTIVE' JOIN scc."EvidenceSource" e ON e.id=v."evidenceId" AND e."reviewStatus"='VERIFIED' WHERE v.status='ACTIVE' ORDER BY mk.name,mo.name,v.code,v.id LIMIT 200) variants),'[]'::jsonb));
- SELECT coalesce(jsonb_agg(jsonb_build_object(
-  'linkId',x.link_id,'title',x.title,'sellerName',x.seller_name,'sellerId',x.seller_id,
-  'itemId',x.item_id,'variantId',x.variant_id,'listingUrl',x.listing_url,
-  'affiliateUrl',x.affiliate_url,'reportedAt',x.reported_at
- ) ORDER BY x.reported_at DESC,x.link_id),'[]'::jsonb)
- INTO link_reports FROM scc.a11_link_reports() x;
- RETURN r||jsonb_build_object('linkReports',link_reports);
-EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
-END $$;
-
--- Private report helpers are called only by the existing session-checked SECURITY DEFINER wrappers.
-DO $acl$ DECLARE r text; f text; funcs text[]:=ARRAY[
- 'scc.a11_report_saved_link(uuid,uuid,jsonb)','scc.a11_link_reports()',
- 'scc.a11_saved_products(uuid,uuid,jsonb)','scc.a11_central_admin(uuid,uuid,jsonb)'];
-BEGIN
- FOREACH f IN ARRAY funcs LOOP
-  EXECUTE 'REVOKE ALL ON FUNCTION '||f||' FROM PUBLIC';
-  FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime','scc_app_login'] LOOP
-   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN EXECUTE 'REVOKE ALL ON FUNCTION '||f||' FROM '||quote_ident(r);END IF;
-  END LOOP;
- END LOOP;
-END $acl$;
-ALTER FUNCTION scc.a11_report_saved_link(uuid,uuid,jsonb) OWNER TO scc_migration_login;
-ALTER FUNCTION scc.a11_link_reports() OWNER TO scc_migration_login;
-ALTER FUNCTION scc.a11_saved_products(uuid,uuid,jsonb) OWNER TO scc_migration_login;
-ALTER FUNCTION scc.a11_central_admin(uuid,uuid,jsonb) OWNER TO scc_migration_login;
-GRANT EXECUTE ON FUNCTION scc.a11_saved_products(uuid,uuid,jsonb),scc.a11_central_admin(uuid,uuid,jsonb) TO scc_app_login;
-
-DO $proof$
-DECLARE
- f text; fn_oid regprocedure; owner_name text; owner_role oid;
- secdef boolean; cfg text[]; role_name text;
- funcs text[]:=ARRAY[
-  'scc.a11_report_saved_link(uuid,uuid,jsonb)',
-  'scc.a11_link_reports()',
-  'scc.a11_saved_products(uuid,uuid,jsonb)',
-  'scc.a11_central_admin(uuid,uuid,jsonb)'
- ];
-BEGIN
- SELECT oid INTO owner_role FROM pg_roles WHERE rolname='scc_migration_login';
- IF owner_role IS NULL THEN RAISE EXCEPTION 'M34 requires restricted migration owner'; END IF;
- FOREACH f IN ARRAY funcs LOOP
-  fn_oid:=to_regprocedure(f);
-  IF fn_oid IS NULL THEN RAISE EXCEPTION 'M34 function missing: %',f; END IF;
-  SELECT pg_get_userbyid(p.proowner),p.prosecdef,p.proconfig
-   INTO owner_name,secdef,cfg FROM pg_proc p WHERE p.oid=fn_oid;
-  IF owner_name IS DISTINCT FROM 'scc_migration_login'
-   OR secdef IS DISTINCT FROM true
-   OR NOT coalesce(cfg @> ARRAY['search_path=pg_catalog'],false)
-  THEN RAISE EXCEPTION 'M34 function owner/security/search_path mismatch: %',f; END IF;
-  IF EXISTS(
-   SELECT 1 FROM aclexplode(coalesce((SELECT p.proacl FROM pg_proc p WHERE p.oid=fn_oid),acldefault('f',owner_role))) a
-   WHERE a.grantee=0 AND a.privilege_type='EXECUTE'
-  ) THEN RAISE EXCEPTION 'M34 PUBLIC execute remains: %',f; END IF;
- END LOOP;
- IF NOT has_function_privilege('scc_app_login','scc.a11_saved_products(uuid,uuid,jsonb)','EXECUTE')
-  OR NOT has_function_privilege('scc_app_login','scc.a11_central_admin(uuid,uuid,jsonb)','EXECUTE')
-  OR has_function_privilege('scc_app_login','scc.a11_report_saved_link(uuid,uuid,jsonb)','EXECUTE')
-  OR has_function_privilege('scc_app_login','scc.a11_link_reports()','EXECUTE')
- THEN RAISE EXCEPTION 'M34 runtime grants are not wrapper-only'; END IF;
- FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime'] LOOP
-  FOREACH f IN ARRAY funcs LOOP
-   IF has_function_privilege(role_name,to_regprocedure(f),'EXECUTE') THEN
-    RAISE EXCEPTION 'M34 unexpected % execute on %',role_name,f;
-   END IF;
-  END LOOP;
- END LOOP;
-END $proof$;
-
-COMMIT;
-
+   OR (p_payload->>'requestId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
    OR jsonb_typeof(p_payload->'linkId') IS DISTINCT FROM 'string'
-   OR (p_payload->>'linkId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
-  IF jsonb_typeof(p_payload->'requestId') IS DISTINCT FROM 'string' OR (p_payload->>'requestId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
-  rid:=(p_payload->>'requestId')::uuid;dig:=encode(sha256(convert_to(p_payload::text,'UTF8')),'hex');
-  SELECT * INTO prior FROM scc."AuditEvent" WHERE id=rid;
-  IF FOUND THEN
-   IF prior."actorId" IS DISTINCT FROM u OR prior."platformOperatorId" IS DISTINCT FROM op OR prior.action IS DISTINCT FROM act OR prior."safeMetadata"->>'digest' IS DISTINCT FROM dig THEN RETURN jsonb_build_object('status','conflict');END IF;
-  ELSE
-   IF act='comparisonGroupCreate' THEN
-    IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId','name','basis','variantId')) OR jsonb_typeof(p_payload->'name') IS DISTINCT FROM 'string' OR jsonb_typeof(p_payload->'basis') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status','invalid');END IF;
-    label:=btrim(p_payload->>'name');basis:=btrim(p_payload->>'basis');
-    IF length(label) NOT BETWEEN 1 AND 120 OR length(basis) NOT BETWEEN 1 AND 500 THEN RETURN jsonb_build_object('status','invalid');END IF;
-    IF p_payload->>'variantId' IS NOT NULL THEN
-     IF (p_payload->>'variantId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
-     chosen_variant:=(p_payload->>'variantId')::uuid;
-     IF NOT EXISTS(SELECT 1 FROM scc."VehicleVariant" WHERE id=chosen_variant AND status='ACTIVE') THEN RETURN jsonb_build_object('status','conflict');END IF;
-    END IF;
-    gid:=rid;
-    INSERT INTO scc."CommerceComparisonGroup"(id,name,"comparisonBasis","vehicleVariantId",active,"updatedAt") VALUES(gid,label,basis,chosen_variant,true,now_at);
-   ELSIF act IN ('comparisonMemberDraft','comparisonMemberEdit') THEN
-    IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId','groupId','offerId','evidenceId','brand','specification','memberId','expectedDigest')) OR EXISTS(SELECT 1 FROM unnest(ARRAY['groupId','offerId','evidenceId']) k WHERE jsonb_typeof(p_payload->k) IS DISTINCT FROM 'string' OR (p_payload->>k) !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') OR jsonb_typeof(p_payload->'brand') IS DISTINCT FROM 'string' OR jsonb_typeof(p_payload->'specification') IS DISTINCT FROM 'string' THEN RETURN jsonb_build_object('status','invalid');END IF;
-    gid:=(p_payload->>'groupId')::uuid;oid:=(p_payload->>'offerId')::uuid;evidence:=(p_payload->>'evidenceId')::uuid;
-    brand_value:=btrim(p_payload->>'brand');spec:=btrim(p_payload->>'specification');
-    IF length(brand_value) NOT BETWEEN 1 AND 120 OR length(spec) NOT BETWEEN 1 AND 500 THEN RETURN jsonb_build_object('status','invalid');END IF;
-    IF NOT EXISTS(SELECT 1 FROM scc."CommerceComparisonGroup" WHERE id=gid AND active) OR NOT scc.a11_offer_reviewed(oid)
-      OR NOT scc.commerce_offer_evidence(oid,evidence) THEN RETURN jsonb_build_object('status','conflict');END IF;
-    IF act='comparisonMemberEdit' THEN
-     IF coalesce(p_payload->>'memberId','') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR coalesce(p_payload->>'expectedDigest','') !~ '^[a-f0-9]{64}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
-     mid:=(p_payload->>'memberId')::uuid;
-     UPDATE scc."CommerceComparableOffer" SET "groupId"=gid,"evidenceId"=evidence,"reviewerId"=op,brand=brand_value,specification=spec,active=false,"reviewedAt"=now_at,"expiresAt"=now_at+interval '7 days',"updatedAt"=now_at
-     WHERE id=mid AND "offerId"=oid AND "targetDigest"=p_payload->>'expectedDigest';
-     IF NOT FOUND THEN RETURN jsonb_build_object('status','conflict');END IF;
-    ELSE
-     IF p_payload?'memberId' OR p_payload?'expectedDigest' THEN RETURN jsonb_build_object('status','invalid');END IF;
-     mid:=rid;
-     INSERT INTO scc."CommerceComparableOffer"(id,"groupId","offerId","evidenceId","reviewerId",brand,specification,"targetDigest","reviewedAt","expiresAt",active,"updatedAt")
-    VALUES(mid,gid,oid,evidence,op,brand_value,spec,repeat('0',64),now_at,now_at+interval '7 days',false,now_at);
-    END IF;
-    UPDATE scc."CommerceComparableOffer" SET "targetDigest"=scc.commerce_comparison_digest(mid) WHERE id=mid;
-   ELSIF act='comparisonGroupDisable' THEN
-    IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId','groupId')) OR (p_payload->>'groupId') IS NULL OR (p_payload->>'groupId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
-    gid:=(p_payload->>'groupId')::uuid;
-    UPDATE scc."CommerceComparisonGroup" SET active=false,"updatedAt"=now_at WHERE id=gid AND active;
-    IF NOT FOUND THEN RETURN jsonb_build_object('status','conflict');END IF;
-   ELSE
-    IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) k WHERE k NOT IN ('action','requestId','memberId','expectedDigest','confirmed')) OR (p_payload->>'memberId') IS NULL OR (p_payload->>'memberId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
-    mid:=(p_payload->>'memberId')::uuid;
-    IF act='comparisonMemberDisable' THEN
-     UPDATE scc."CommerceComparableOffer" SET active=false,"updatedAt"=now_at WHERE id=mid AND active;
-     IF NOT FOUND THEN RETURN jsonb_build_object('status','conflict');END IF;
-    ELSE
-     IF p_payload->'confirmed' IS DISTINCT FROM 'true'::jsonb OR coalesce(p_payload->>'expectedDigest','') !~ '^[0-9a-f]{64}$' THEN RETURN jsonb_build_object('status','invalid');END IF;
-     UPDATE scc."CommerceComparableOffer" m SET active=true,"reviewerId"=op,"reviewedAt"=now_at,"expiresAt"=now_at+interval '7 days',"updatedAt"=now_at
-     WHERE m.id=mid AND (NOT m.active OR m."expiresAt"<=now_at) AND m."targetDigest"=p_payload->>'expectedDigest' AND m."targetDigest"=scc.commerce_comparison_digest(mid)
-     AND scc.commerce_offer_evidence(m."offerId",m."evidenceId")
-     AND EXISTS(SELECT 1 FROM scc."CommerceComparisonGroup" g WHERE g.id=m."groupId" AND g.active);
-     IF NOT FOUND THEN RETURN jsonb_build_object('status','conflict');END IF;
-     UPDATE scc."CommerceComparableOffer" SET "targetDigest"=scc.commerce_comparison_digest(mid) WHERE id=mid;
-    END IF;
-   END IF;
-   INSERT INTO scc."AuditEvent"(id,"actorId","platformOperatorId",action,"entityType","entityRef","occurredAt","requestId","safeMetadata","updatedAt")
-   VALUES(rid,u,op,act,'CommerceComparison',coalesce(mid,gid)::text,now_at,rid::text,jsonb_build_object('digest',dig),now_at);
-  END IF;
-  r:=scc.commerce_central_admin_m18(p_subject,p_session,'{"action":"list"}'::jsonb);
- ELSE
-  r:=scc.commerce_central_admin_m18(p_subject,p_session,p_payload);
- END IF;
- IF r->>'status' IS DISTINCT FROM 'ready' THEN RETURN r;END IF;
- SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'basis',"comparisonBasis",'variantId',"vehicleVariantId",'active',active) ORDER BY name,id),'[]'::jsonb) INTO groups FROM (SELECT * FROM scc."CommerceComparisonGroup" ORDER BY name,id LIMIT 200) g;
- SELECT coalesce(jsonb_agg(jsonb_build_object('id',m.id,'groupId',m."groupId",'offerId',m."offerId",'evidenceId',m."evidenceId",'brand',m.brand,'specification',m.specification,'active',m.active,'digest',m."targetDigest",'expiresAt',m."expiresAt") ORDER BY m.id),'[]'::jsonb) INTO members FROM (SELECT * FROM scc."CommerceComparableOffer" ORDER BY id LIMIT 400) m;
- -- Only verified, currently authorized exact identities; fixed threshold, no member filters.
- WITH cohort AS (
- SELECT p."matchSellerId" seller,p."matchItemId" item,p."matchVariantId" variant,
- count(DISTINCT p."userId") savers,
- count(DISTINCT p."userId") FILTER(WHERE EXISTS(SELECT 1 FROM scc."SavedProductEvent" e WHERE e."savedProductId"=p.id AND e.kind='REORDER_CLICK')) reorderers
- FROM scc.a11_policy_account() a JOIN scc."SavedProduct" p ON p."matchMarketplace"='SHOPEE_TH' AND p."matchPolicyVersion"=a."authorizationPolicyVersion" AND p."matchExpiresAt">now_at
- JOIN scc."AppUser" au ON au.id=p."userId" AND au.status='ACTIVE'
- GROUP BY 1,2,3 HAVING count(DISTINCT p."userId")>=5
- ), ranked AS (
- SELECT c.*,t.task_key,t.task_status,
- CASE WHEN EXISTS(
- SELECT 1 FROM scc.a11_policy_account() a JOIN scc."Seller" seller_row ON seller_row."marketplaceId"=a."marketplaceId" AND seller_row."externalSellerId"=c.seller
- JOIN scc."Offer" o ON o."marketplaceId"=a."marketplaceId" AND o."sellerId"=seller_row.id AND o."externalItemId"=c.item AND o."externalVariantKey"=c.variant
- JOIN scc."CommerceComparableOffer" m ON m."offerId"=o.id JOIN scc."CommerceComparisonGroup" g ON g.id=m."groupId"
- JOIN LATERAL scc.commerce_comparison_members(g.id,g."vehicleVariantId") original ON original.offer_id=o.id
- JOIN LATERAL scc.commerce_comparison_members(g.id,g."vehicleVariantId") alt ON alt.product_id<>original.product_id AND lower(btrim(alt.brand))<>lower(btrim(original.brand))
- WHERE (SELECT count(*) FROM scc.a11_eligible_links() l WHERE l.offer_id=alt.offer_id)=1
- ) THEN 'CENTRAL_AVAILABLE' ELSE 'MISSING' END comparison_status,
- CASE WHEN c.savers>=50 THEN 4 WHEN c.savers>=20 THEN 3 WHEN c.savers>=10 THEN 2 ELSE 1 END band_rank
- FROM cohort c JOIN scc.a11_tasks() t ON (t.seller,t.item,t.variant)=(c.seller,c.item,c.variant)
- ORDER BY band_rank DESC,c.seller,c.item,c.variant LIMIT 200
- )
- SELECT coalesce(jsonb_agg(jsonb_build_object('taskKey',task_key,'sellerId',seller,'itemId',item,'variantId',variant,'savedBand',CASE WHEN savers>=50 THEN '50+' WHEN savers>=20 THEN '20–49' WHEN savers>=10 THEN '10–19' ELSE '5–9' END,'reorderBand',CASE WHEN reorderers>=50 AND savers-reorderers>=5 THEN '50+' WHEN reorderers>=20 AND savers-reorderers>=5 THEN '20–49' WHEN reorderers>=10 AND savers-reorderers>=5 THEN '10–19' WHEN reorderers>=5 AND savers-reorderers>=5 THEN '5–9' ELSE NULL END,'linkStatus',task_status,'comparisonStatus',comparison_status) ORDER BY band_rank DESC,seller,item,variant),'[]'::jsonb) INTO demand FROM ranked;
- r:=r||jsonb_build_object('comparisonGroups',groups,'comparisonMembers',members,'demandOpportunities',demand,
- 'comparisonEvidence',coalesce((SELECT jsonb_agg(x ORDER BY x->>'offerId',x->>'evidenceId') FROM (SELECT DISTINCT jsonb_build_object('offerId',c."offerId",'evidenceId',e.id,'reference',e.reference) x FROM scc."CatalogReview" c JOIN scc."EvidenceSource" e ON e.id=c."evidenceId" WHERE c."offerId" IS NOT NULL AND scc.commerce_offer_evidence(c."offerId",e.id) ORDER BY x LIMIT 400) evidence_rows),'[]'::jsonb),
- 'comparisonVariants',coalesce((SELECT jsonb_agg(x) FROM (SELECT jsonb_build_object('id',v.id,'title',concat_ws(' ',mk.name,mo.name,v.code,v."yearFrom"||'–'||v."yearTo")) x FROM scc."VehicleVariant" v JOIN scc."VehicleModel" mo ON mo.id=v."modelId" AND mo.status='ACTIVE' JOIN scc."VehicleMake" mk ON mk.id=mo."makeId" AND mk.status='ACTIVE' JOIN scc."EvidenceSource" e ON e.id=v."evidenceId" AND e."reviewStatus"='VERIFIED' WHERE v.status='ACTIVE' ORDER BY mk.name,mo.name,v.code,v.id LIMIT 200) variants),'[]'::jsonb));
- SELECT coalesce(jsonb_agg(jsonb_build_object(
-  'linkId',x.link_id,'title',x.title,'sellerName',x.seller_name,'sellerId',x.seller_id,
-  'itemId',x.item_id,'variantId',x.variant_id,'listingUrl',x.listing_url,
-  'affiliateUrl',x.affiliate_url,'reportedAt',x.reported_at
- ) ORDER BY x.reported_at DESC,x.link_id),'[]'::jsonb)
- INTO link_reports FROM scc.a11_link_reports() x;
- RETURN r||jsonb_build_object('linkReports',link_reports);
-EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
-END $$;
-
--- Private report helpers are called only by the existing session-checked SECURITY DEFINER wrappers.
-DO $acl$ DECLARE r text; f text; funcs text[]:=ARRAY[
- 'scc.a11_report_saved_link(uuid,uuid,jsonb)','scc.a11_link_reports()',
- 'scc.a11_saved_products(uuid,uuid,jsonb)','scc.a11_central_admin(uuid,uuid,jsonb)'];
-BEGIN
- FOREACH f IN ARRAY funcs LOOP
-  EXECUTE 'REVOKE ALL ON FUNCTION '||f||' FROM PUBLIC';
-  FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime','scc_app_login'] LOOP
-   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN EXECUTE 'REVOKE ALL ON FUNCTION '||f||' FROM '||quote_ident(r);END IF;
-  END LOOP;
- END LOOP;
-END $acl$;
-ALTER FUNCTION scc.a11_report_saved_link(uuid,uuid,jsonb) OWNER TO scc_migration_login;
-ALTER FUNCTION scc.a11_link_reports() OWNER TO scc_migration_login;
-ALTER FUNCTION scc.a11_saved_products(uuid,uuid,jsonb) OWNER TO scc_migration_login;
-ALTER FUNCTION scc.a11_central_admin(uuid,uuid,jsonb) OWNER TO scc_migration_login;
-GRANT EXECUTE ON FUNCTION scc.a11_saved_products(uuid,uuid,jsonb),scc.a11_central_admin(uuid,uuid,jsonb) TO scc_app_login;
-
-DO $proof$
-DECLARE
- f text; fn_oid regprocedure; owner_name text; owner_role oid;
- secdef boolean; cfg text[]; role_name text;
- funcs text[]:=ARRAY[
-  'scc.a11_report_saved_link(uuid,uuid,jsonb)',
-  'scc.a11_link_reports()',
-  'scc.a11_saved_products(uuid,uuid,jsonb)',
-  'scc.a11_central_admin(uuid,uuid,jsonb)'
- ];
-BEGIN
- SELECT oid INTO owner_role FROM pg_roles WHERE rolname='scc_migration_login';
- IF owner_role IS NULL THEN RAISE EXCEPTION 'M34 requires restricted migration owner'; END IF;
- FOREACH f IN ARRAY funcs LOOP
-  fn_oid:=to_regprocedure(f);
-  IF fn_oid IS NULL THEN RAISE EXCEPTION 'M34 function missing: %',f; END IF;
-  SELECT pg_get_userbyid(p.proowner),p.prosecdef,p.proconfig
-   INTO owner_name,secdef,cfg FROM pg_proc p WHERE p.oid=fn_oid;
-  IF owner_name IS DISTINCT FROM 'scc_migration_login'
-   OR secdef IS DISTINCT FROM true
-   OR NOT coalesce(cfg @> ARRAY['search_path=pg_catalog'],false)
-  THEN RAISE EXCEPTION 'M34 function owner/security/search_path mismatch: %',f; END IF;
-  IF EXISTS(
-   SELECT 1 FROM aclexplode(coalesce((SELECT p.proacl FROM pg_proc p WHERE p.oid=fn_oid),acldefault('f',owner_role))) a
-   WHERE a.grantee=0 AND a.privilege_type='EXECUTE'
-  ) THEN RAISE EXCEPTION 'M34 PUBLIC execute remains: %',f; END IF;
- END LOOP;
- IF NOT has_function_privilege('scc_app_login','scc.a11_saved_products(uuid,uuid,jsonb)','EXECUTE')
-  OR NOT has_function_privilege('scc_app_login','scc.a11_central_admin(uuid,uuid,jsonb)','EXECUTE')
-  OR has_function_privilege('scc_app_login','scc.a11_report_saved_link(uuid,uuid,jsonb)','EXECUTE')
-  OR has_function_privilege('scc_app_login','scc.a11_link_reports()','EXECUTE')
- THEN RAISE EXCEPTION 'M34 runtime grants are not wrapper-only'; END IF;
- FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime'] LOOP
-  FOREACH f IN ARRAY funcs LOOP
-   IF has_function_privilege(role_name,to_regprocedure(f),'EXECUTE') THEN
-    RAISE EXCEPTION 'M34 unexpected % execute on %',role_name,f;
-   END IF;
-  END LOOP;
- END LOOP;
-END $proof$;
-
-COMMIT;
-
+   OR (p_payload->>'linkId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
    OR jsonb_typeof(p_payload->'expectedReportedAt') IS DISTINCT FROM 'string'
    OR jsonb_typeof(p_payload->'decision') IS DISTINCT FROM 'string'
    OR p_payload->>'decision' NOT IN ('ACKNOWLEDGE','RETIRE')
@@ -581,7 +250,8 @@ COMMIT;
   PERFORM pg_advisory_xact_lock(hashtextextended('a11-link-report-review-request:'||rid::text,0));
   SELECT * INTO prior FROM scc."AuditEvent" WHERE id=rid;
   IF FOUND THEN
-   IF prior."actorId" IS DISTINCT FROM u OR prior."platformOperatorId" IS DISTINCT FROM op
+   IF prior."actorId" IS DISTINCT FROM u
+    OR prior."platformOperatorId" IS DISTINCT FROM op
     OR prior.action IS DISTINCT FROM 'A11_LINK_REPORT_REVIEWED'
     OR prior."entityType" IS DISTINCT FROM 'AffiliateLink'
     OR prior."entityRef" IS DISTINCT FROM report_target::text
@@ -601,7 +271,6 @@ COMMIT;
    SELECT l.status INTO link_status FROM scc."AffiliateLink" l WHERE l.id=report_target FOR UPDATE;
    IF link_status IS DISTINCT FROM 'ACTIVE' THEN RETURN jsonb_build_object('status','conflict');END IF;
    IF report_decision='RETIRE' THEN
-    -- Retires this destination only in SmartCarConnect; it never calls or mutates the provider portal.
     UPDATE scc."AffiliateLink" SET status='RETIRED',"updatedAt"=now_at WHERE id=report_target AND status='ACTIVE';
     IF NOT FOUND THEN RETURN jsonb_build_object('status','conflict');END IF;
    END IF;
@@ -764,11 +433,18 @@ BEGIN
    WHERE a.grantee=0 AND a.privilege_type='EXECUTE'
   ) THEN RAISE EXCEPTION 'M34 PUBLIC execute remains: %',f; END IF;
  END LOOP;
- IF NOT has_function_privilege('scc_app_login','scc.a11_saved_products(uuid,uuid,jsonb)','EXECUTE')
-  OR NOT has_function_privilege('scc_app_login','scc.a11_central_admin(uuid,uuid,jsonb)','EXECUTE')
-  OR has_function_privilege('scc_app_login','scc.a11_report_saved_link(uuid,uuid,jsonb)','EXECUTE')
-  OR has_function_privilege('scc_app_login','scc.a11_link_reports()','EXECUTE')
- THEN RAISE EXCEPTION 'M34 runtime grants are not wrapper-only'; END IF;
+ IF NOT has_function_privilege('scc_app_login','scc.a11_saved_products(uuid,uuid,jsonb)','EXECUTE') THEN
+  RAISE EXCEPTION 'M34 saved-product wrapper runtime grant is missing';
+ END IF;
+ IF NOT has_function_privilege('scc_app_login','scc.a11_central_admin(uuid,uuid,jsonb)','EXECUTE') THEN
+  RAISE EXCEPTION 'M34 central-admin wrapper runtime grant is missing';
+ END IF;
+ IF has_function_privilege('scc_app_login','scc.a11_report_saved_link(uuid,uuid,jsonb)','EXECUTE') THEN
+  RAISE EXCEPTION 'M34 report helper must not be directly executable by app role';
+ END IF;
+ IF has_function_privilege('scc_app_login','scc.a11_link_reports()','EXECUTE') THEN
+  RAISE EXCEPTION 'M34 report reader must not be directly executable by app role';
+ END IF;
  FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role','scc_runtime'] LOOP
   FOREACH f IN ARRAY funcs LOOP
    IF has_function_privilege(role_name,to_regprocedure(f),'EXECUTE') THEN

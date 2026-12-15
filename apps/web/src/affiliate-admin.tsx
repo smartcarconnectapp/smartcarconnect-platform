@@ -16,7 +16,8 @@ type PublicTask={accountId:string;offerId:string;title:string;sellerName:string;
 const emptyPublic={accountId:'',sellerId:'',itemId:'',variantId:'',publicTitle:'',sellerName:'',providerUrl:'',confirmed:false};
 type SubmittedTask={sellerId:string;itemId:string;listingUrl:string;status:'MISSING'|'UNDER_REVIEW'};
 type LinkReport={linkId:string;title:string;sellerName:string;sellerId:string;itemId:string;variantId:string;listingUrl:string;affiliateUrl:string;reportedAt:string};
-type Data={centralCategories?:CentralCategory[];c01MissingTasks?:SubmittedTask[];c01MissingCount?:number;publicTasks?:PublicTask[];publicMissingCount?:number;publicQueueAvailable?:boolean;comparisonVariants?:{id:string;title:string}[];comparisonGroups?:Group[];comparisonMembers?:Member[];demandOpportunities?:Opportunity[];comparisonEvidence?:ReviewEvidence[];queueEnabled?:boolean;missingCount?:number;tasks?:Task[];linkReports?:LinkReport[];status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
+type UnlinkedRow={status:'NEEDS_REVIEW'}|{status:'MISSING';sellerId:string;itemId:string;listingUrl:string};
+type Data={c01UnlinkedCount?:number;c01UnlinkedRows?:UnlinkedRow[];c01Offset?:number;centralCategories?:CentralCategory[];c01MissingTasks?:SubmittedTask[];c01MissingCount?:number;publicTasks?:PublicTask[];publicMissingCount?:number;publicQueueAvailable?:boolean;comparisonVariants?:{id:string;title:string}[];comparisonGroups?:Group[];comparisonMembers?:Member[];demandOpportunities?:Opportunity[];comparisonEvidence?:ReviewEvidence[];queueEnabled?:boolean;missingCount?:number;tasks?:Task[];linkReports?:LinkReport[];status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
 type Payload=Record<string,unknown>;
 // Local revenue collection is retained as dormant source; Shopee is the reporting authority for this release.
 const LOCAL_REVENUE_ENABLED:boolean=false;
@@ -82,14 +83,21 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  <section aria-label="งาน Affiliate เร่งด่วน" className="space-y-3 rounded-xl border border-border bg-accent p-3">
  <h3 className="text-lg font-bold">รอสร้าง Affiliate Link</h3>
  <p aria-live="polite" className="font-semibold">{data.publicQueueAvailable===true&&Number.isSafeInteger(data.publicMissingCount)?'รายการสาธารณะรอจัดทำ '+data.publicMissingCount+' รายการ':data.publicQueueAvailable===false?'ยังไม่มีบัญชีฉบับร่างสำหรับจัดการ':'ยังไม่พร้อมแสดงคิวสาธารณะ'}</p>
- <p aria-live="polite" className="font-semibold">สินค้ารอสร้าง Affiliate Link: {Number.isSafeInteger(data.c01MissingCount)?data.c01MissingCount:'ยังไม่พร้อม'}</p>
- <p className="text-xs">คิวแสดงเฉพาะสินค้าสาธารณะที่ยังไม่มีลิงก์กลาง ตรวจสอบสินค้าและตัวเลือกก่อนบันทึกลิงก์</p>
- {(data.c01MissingTasks??[]).map(t=><article key={'submitted:'+t.sellerId+':'+t.itemId} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
- <p className="font-semibold">ร้าน {t.sellerId} · สินค้า {t.itemId}</p><p>{t.status==='MISSING'?'รอจัดทำ Affiliate Link':'มีฉบับร่างรอตรวจสอบ (ยังต้องตรวจสอบตัวเลือก)'}</p>
+ <p aria-live="polite" className="font-semibold">สินค้าที่บันทึกและยังไม่ผูก Affiliate Link: {Number.isSafeInteger(data.c01UnlinkedCount)?data.c01UnlinkedCount:'ยังไม่พร้อม'}</p>
+ <p className="text-xs">รายการที่ระบุสินค้าได้เริ่มจัดทำลิงก์ได้ทันที ส่วนรายการที่ยังระบุไม่ได้จะแสดงสถานะรอตรวจสอบ</p>
+ {(data.c01UnlinkedRows??[]).map((t,i)=><article key={(data.c01Offset??0)+i} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
+ <p className="font-semibold">รายการที่ {(data.c01Offset??0)+i+1}</p>
+ {t.status==='NEEDS_REVIEW'?<p>รอตรวจสอบสินค้า · ยังไม่มีหน้าสินค้าสาธารณะที่ยืนยันได้</p>:<>
+ <p>ร้าน {t.sellerId} · สินค้า {t.itemId}</p>
  <a href={t.listingUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิดรายการสาธารณะ</a>
- {t.status==='MISSING'&&<Button type="button" className="admin-secondary" disabled={blocked||!!publicForm||data.publicQueueAvailable!==true} onClick={()=>setPublicForm({...emptyPublic,accountId:data.accounts.find(x=>x.status==='DRAFT'&&x.channelAuthorizationStatus==='UNVERIFIED')?.id??'',sellerId:t.sellerId,itemId:t.itemId})}>ตรวจสอบและจัดทำลิงก์</Button>}
- {t.status==='MISSING'&&data.publicQueueAvailable!==true&&<p className="text-xs">ตั้งค่าบัญชีฉบับร่างก่อนจัดทำลิงก์</p>}
+ <Button type="button" className="admin-secondary" disabled={blocked||!!publicForm||data.publicQueueAvailable!==true} onClick={()=>setPublicForm({...emptyPublic,accountId:data.accounts.find(x=>x.status==='DRAFT'&&x.channelAuthorizationStatus==='UNVERIFIED')?.id??'',sellerId:t.sellerId,itemId:t.itemId})}>ตรวจสอบและจัดทำลิงก์</Button>
+ {data.publicQueueAvailable!==true&&<p className="text-xs">ตั้งค่าบัญชีฉบับร่างก่อนจัดทำลิงก์</p>}
+ </>}
  </article>)}
+ {((data.c01Offset??0)>0||(data.c01UnlinkedCount??0)>50)&&<div className="flex gap-2">
+ <Button type="button" className="admin-secondary" disabled={blocked||!!publicForm||(data.c01Offset??0)===0} onClick={()=>void call({action:'list',c01Offset:Math.max(0,(data.c01Offset??0)-50)})}>หน้าก่อนหน้า</Button>
+ <Button type="button" className="admin-secondary" disabled={blocked||!!publicForm||(data.c01Offset??0)+50>=(data.c01UnlinkedCount??0)} onClick={()=>void call({action:'list',c01Offset:(data.c01Offset??0)+50})}>หน้าถัดไป</Button>
+ </div>}
  <p className="text-xs">งานจากหน้าร้านสาธารณะที่เจ้าของตรวจสอบเอง ไม่ใช่รายการส่วนตัวของสมาชิก</p>
  {data.publicQueueAvailable===true&&<Button type="button" disabled={blocked||!!publicForm} onClick={()=>setPublicForm({...emptyPublic,accountId:data.accounts.find(x=>x.status==='DRAFT'&&x.channelAuthorizationStatus==='UNVERIFIED')?.id??''})}>เพิ่มรายการสาธารณะ</Button>}
  {(data.publicTasks??[]).map(t=><article key={t.accountId+':'+t.offerId} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">

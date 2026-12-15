@@ -47,7 +47,7 @@ test('member sees two affiliate-readiness row highlights and can report a broken
  expect(calls.filter(x=>x.action==='reportLink')).toHaveLength(1);
 });
 
-test('platform Owner can inspect a link issue report without member or private-order details and without resolving it in this cycle',async({page})=>{
+test('platform Owner can acknowledge or retire a reported link without member or private-order details',async({page})=>{
  await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['custom:line'],manualLinking:true}}));
  await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
  await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'stewardship-owner-fixture',providers:['custom:line']}}));

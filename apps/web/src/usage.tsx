@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {readOwnerDraft,keepOwnerDraft,discardOwnerDraft,recoveryEpoch,clearOwnerDraft} from './owner-draft-recovery';
-import {BatteryCharging,Fuel,Gauge,History,Pencil} from 'lucide-react';
+import {Fuel,Gauge,History,Pencil} from 'lucide-react';
 import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
@@ -88,17 +88,25 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
  }
  const field=(label:string,key:keyof Draft,options:{required?:boolean;numeric?:boolean;maxLength?:number}={})=><label className="block space-y-1"><span className="text-sm">{label}</span><input className={inputClass} value={String(draft?.[key]??'')} required={options.required} maxLength={options.maxLength??120} inputMode={options.numeric?'decimal':'text'} disabled={busy||!!pendingPayload.current} onChange={e=>change(key,e.target.value)}/></label>;
  const isEnergy=draft?.kind==='fuel'||draft?.kind==='charging';
+ function switchEnergyMode(){
+  if(!draft||!isEnergy||busy||pendingPayload.current||locked.current)return;
+  setDraft(current=>current?{...current,kind:current.kind==='fuel'?'charging':'fuel',quantity:'',unitPrice:'',fuelType:'',fullTank:'',chargingMode:''}:current);
+  setAdvanced(false);setError('');setNotice('');
+ }
  const history=choiceReceipt.current===choiceScope&&snapshot?.vehicleId===vehicleId?snapshot:null;
  const sameEnergy=history?.energy.filter(x=>x.kind===(draft?.kind==='fuel'?'FUEL':'CHARGING'))??[];
  const fuelChoices=textChoices(sameEnergy.map(x=>x.fuelType)).filter(x=>Object.hasOwn(fuelTypes,x.value)).map(x=>({...x,label:fuelTypes[x.value]}));
  return <section className="rounded-2xl border border-border bg-surface p-4 space-y-4" aria-label="บันทึกการใช้งานรถ">
-  <div><p className="text-xs text-muted-foreground">รถที่เลือก · {vehicleName}</p><h2 className="font-semibold text-lg">{mode==='odometer'?'เลขไมล์':'เติมน้ำมัน / ชาร์จไฟ'}</h2></div>
+  <div><p className="text-xs text-muted-foreground">รถที่เลือก · {vehicleName}</p><h2 className="font-semibold text-lg">{mode==='odometer'?'เลขไมล์':'เติมน้ำมัน'}</h2></div>
   {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
   {notice&&<p role="status" className="text-sm text-emerald-700">{notice}</p>}
   {!snapshot&&!draft&&<Button disabled={busy} onClick={()=>void call({action:'list'})}>{busy?'กำลังโหลด':'โหลดข้อมูลการใช้งาน'}</Button>}
   {snapshot&&<>{mode==='odometer'&&<div className="grid grid-cols-2 gap-2"><div className="rounded-xl bg-accent p-3"><p className="text-xs text-muted-foreground">เลขไมล์ล่าสุดที่บันทึก</p><p className="font-semibold text-xl">{snapshot.latestActual?number(snapshot.latestActual.valueKm)+' กม.':'ยังไม่มี'}</p></div><div className="rounded-xl border border-border p-3"><p className="text-xs text-muted-foreground">ค่าประมาณ (ไม่ใช่เลขไมล์จริง)</p><p className="font-semibold">{snapshot.latestEstimate?number(snapshot.latestEstimate.estimatedKm)+' กม.':'ยังไม่มี'}</p></div></div>}
-   {!readOnly&&!draft&&<><div className="grid grid-cols-2 gap-2">{mode==='energy'&&<><Button disabled={busy} onClick={()=>begin('fuel')}><Fuel size={18}/> เติมน้ำมัน</Button><Button disabled={busy} onClick={()=>begin('charging')}><BatteryCharging size={18}/> ชาร์จไฟ</Button></>}{mode==='odometer'&&<Button className="col-span-2 bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>begin('odometer')}><Gauge size={18}/> บันทึกเลขไมล์</Button>}</div>{mode==='odometer'&&!shared&&!captureEntry&&<details className="text-sm"><summary className="cursor-pointer font-medium text-action-ink">ตัวเลือกเลขไมล์เพิ่มเติม</summary><div className="mt-2 flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>begin('estimate')}>บันทึกค่าประมาณ</Button>{!shared&&<Button disabled={busy} onClick={()=>begin('reset')}>เปลี่ยน / รีเซ็ตมิเตอร์</Button>}</div></details>}</>}
-   {draft&&<form onSubmit={save} className="space-y-3 border-t border-border pt-3"><h3 className="font-semibold">{labels[draft.kind]}</h3>
+   {!readOnly&&!draft&&<><div className="grid grid-cols-1 gap-2">{mode==='energy'&&<Button className="w-full" disabled={busy} onClick={()=>begin('fuel')}><Fuel size={18}/> เติมน้ำมัน</Button>}{mode==='odometer'&&<Button className="col-span-2 bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>begin('odometer')}><Gauge size={18}/> บันทึกเลขไมล์</Button>}</div>{mode==='odometer'&&!shared&&!captureEntry&&<details className="text-sm"><summary className="cursor-pointer font-medium text-action-ink">ตัวเลือกเลขไมล์เพิ่มเติม</summary><div className="mt-2 flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>begin('estimate')}>บันทึกค่าประมาณ</Button>{!shared&&<Button disabled={busy} onClick={()=>begin('reset')}>เปลี่ยน / รีเซ็ตมิเตอร์</Button>}</div></details>}</>}
+   {draft&&<form onSubmit={save} className="space-y-3 border-t border-border pt-3">
+    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{labels[draft.kind]}</h3>
+     {isEnergy&&<button type="button" aria-label={draft.kind==='fuel'?'บันทึกค่าไฟแทน':'กลับไปบันทึกน้ำมัน'} className="min-h-9 px-2 text-xs font-medium text-action-ink underline underline-offset-2" disabled={busy||!!pendingPayload.current} onClick={switchEnergyMode}>{draft.kind==='fuel'?'บันทึกค่าไฟแทน':'กลับไปบันทึกน้ำมัน'}</button>}
+    </div>
     {isEnergy&&field('ยอดเงิน (บาท)', 'amount',{required:true,numeric:true,maxLength:14})}
     {isEnergy&&field('เลขไมล์จริง (กม.) — ไม่บังคับ','km',{numeric:true,maxLength:9})}
     {draft.kind==='fuel'&&<ActivityChoices label="ชนิดเชื้อเพลิงที่เคยใช้" choices={fuelChoices} disabled={busy||!!pendingPayload.current} onChoose={v=>{if(pendingPayload.current)return;setDraft(d=>d?{...d,fuelType:v,...(v==='CNG'?{quantity:'',unitPrice:''}:{})}:d);setAdvanced(true);}}/>}

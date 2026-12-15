@@ -59,6 +59,8 @@ try {
  const noMatches = await queue();
  assert.equal(noMatches.c01MissingCount, 0);
  assert.deepEqual(noMatches.c01MissingTasks, []);
+ assert.equal(noMatches.c01UnlinkedCount, 2);
+ assert.deepEqual(noMatches.c01UnlinkedRows, [{status: 'NEEDS_REVIEW'}, {status: 'NEEDS_REVIEW'}]);
  const reorder = await post('/api/saved-products', 'member', {
   action: 'click', id: shortId, requestId: randomUUID(),
  });
@@ -69,6 +71,17 @@ try {
  await save('other', listingUrl + '/');
  const matched = await queue();
  assert.equal(matched.c01MissingCount, 1);
+ assert.equal(matched.c01UnlinkedCount, 4);
+ assert.deepEqual(matched.c01UnlinkedRows, [
+  {status: 'MISSING', sellerId: '654321011', itemId: '654321012', listingUrl},
+  {status: 'MISSING', sellerId: '654321011', itemId: '654321012', listingUrl},
+  {status: 'NEEDS_REVIEW'}, {status: 'NEEDS_REVIEW'},
+ ]);
+ const page = await post('/api/admin/affiliate', 'owner', {action: 'list', c01Offset: 2});
+ assert.equal(page.c01UnlinkedCount, 4);
+ assert.equal(page.c01Offset, 2);
+ assert.deepEqual(page.c01UnlinkedRows, [{status: 'NEEDS_REVIEW'}, {status: 'NEEDS_REVIEW'}]);
+ await post('/api/admin/affiliate', 'owner', {action: 'list', c01Offset: -1}, 400);
  assert.deepEqual(matched.c01MissingTasks, [
   {sellerId: '654321011', itemId: '654321012', listingUrl, status: 'MISSING'},
  ]);

@@ -18,7 +18,8 @@ const fresh=(doc?:Doc):Draft=>({requestId:crypto.randomUUID(),type:doc?.type??'R
 export function MaintenancePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,mode,captureEntry=false,fleetUseId,ownedPeriodId,onOpenCare}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;mode:'plan'|'tax'|'insurance';captureEntry?:boolean;fleetUseId?:string;ownedPeriodId?:string;onOpenCare?:(context:CareContext)=>void}){
  const [personal,setPersonal]=useState<{code:string;revision:number;requestId:string;mode:'INTERVAL'|'TARGET';km:string;months:string;nextKm:string;nextDate:string}|null>(null);
  const [data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- useNavigationGuard(!!draft||!!personal);
+ const draftDirty=useRef(false);
+ useNavigationGuard(!!personal||!!draft&&(draftDirty.current||!!pending.current));
  const allowed=(type:string)=>mode==='insurance'?type==='VOLUNTARY_INSURANCE':type!=='VOLUNTARY_INSURANCE';
  const documents=data?.documents.filter(d=>allowed(d.type))??[];
  const lock=useRef(false),seq=useRef(0),abort=useRef<AbortController|null>(null),pending=useRef<Record<string,unknown>|null>(null),seen=useRef(refreshRevision);
@@ -36,9 +37,9 @@ export function MaintenancePanel({access,vehicleId,vehicleName,refreshRevision,o
  useEffect(()=>{directStarted.current=false;setData(null);setDraft(null);setPersonal(null);pending.current=null;void call({action:'list'});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.accountId,access.token,vehicleId,fleetUseId]);
  useEffect(()=>{if(seen.current!==refreshRevision&&!draft&&!personal&&!busy){seen.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,personal,busy]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
- const update=(p:Partial<Draft>)=>{if(!pending.current)setDraft(d=>d?{...d,...p}:d);};
+ const update=(p:Partial<Draft>)=>{if(!pending.current){draftDirty.current=true;setDraft(d=>d?{...d,...p}:d);}};
  const captureStarted=useRef(false);
- useEffect(()=>{if(captureEntry&&mode!=='plan'&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;setDraft({...fresh(),type:mode==='insurance'?'VOLUNTARY_INSURANCE':'ROAD_TAX'});}},[captureEntry,mode,data,busy,draft]);
+ useEffect(()=>{if(captureEntry&&mode!=='plan'&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;draftDirty.current=false;setDraft({...fresh(),type:mode==='insurance'?'VOLUNTARY_INSURANCE':'ROAD_TAX'});}},[captureEntry,mode,data,busy,draft]);
  const directStarted=useRef(false);
  useEffect(()=>{if(!captureEntry&&mode!=='plan'&&data?.vehicleId===vehicleId&&!busy&&!draft&&!directStarted.current){directStarted.current=true;setDraft({...fresh(),type:mode==='insurance'?'VOLUNTARY_INSURANCE':'ROAD_TAX'});}},[captureEntry,mode,data,busy,draft,vehicleId]);
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current)return;if(!pending.current){const {requestId,type,odometerKm,odometerObservedAt,...fields}=draft;const payload:Record<string,unknown>={action:'record',requestId,type};for(const [k,v] of Object.entries(fields))if(v.trim()&&!(k==='outcome'&&type!=='INSPECTION'))payload[k]=v.trim();if(odometerKm.trim()){const at=odometerObservedAt?new Date(odometerObservedAt+':00+07:00'):new Date();if(!/^[0-9]{1,9}$/.test(odometerKm.trim())||!Number.isFinite(at.getTime())||at.getTime()>Date.now()+60000){setError('ตรวจสอบเลขไมล์และวันเวลาที่อ่านจริง');return;}payload.odometerKm=odometerKm.trim();payload.odometerObservedAt=at.toISOString();}pending.current=payload;}if(await call(pending.current)){const id=draft.requestId;pending.current=null;setDraft(null);onSaved(id);setNotice('บันทึกข้อมูลกำหนดหมดอายุสำเร็จ');}}

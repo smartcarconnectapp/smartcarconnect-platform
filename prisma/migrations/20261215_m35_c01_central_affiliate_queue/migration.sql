@@ -292,7 +292,7 @@ BEGIN
    VALUES(rid,u,op,'PA02_publicListing','Offer',offer_id::text,now_at,rid::text,jsonb_build_object('digest',dig,'accountId',aid),now_at);
    IF short_url<>'' AND variant_key='SINGLE_VERIFIED' THEN
     WITH matching AS MATERIALIZED (
-     SELECT p.id,scc.c01_public_listing_link(p."originalUrl") AS link_id
+     SELECT p.id,p."originalUrl",scc.c01_public_listing_link(p."originalUrl") AS link_id
      FROM scc."SavedProduct" p
      WHERE p."originalUrl" IN (
        listing_url,listing_url||'/',
@@ -301,7 +301,8 @@ BEGIN
      )
     )
     UPDATE scc."SavedProduct" p SET "affiliateLinkId"=m.link_id
-    FROM matching m WHERE p.id=m.id AND p."affiliateLinkId" IS DISTINCT FROM m.link_id;
+    FROM matching m WHERE p.id=m.id AND p."originalUrl"=m."originalUrl"
+      AND p."affiliateLinkId" IS DISTINCT FROM m.link_id;
    END IF;
   END IF;
   r:=scc.commerce_central_admin_m18(p_subject,p_session,'{"action":"list"}'::jsonb);

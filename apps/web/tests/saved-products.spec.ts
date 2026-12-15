@@ -284,9 +284,9 @@ test('UX08 private discovery uses owner-confirmed purchases, combined current-ve
  await expect(panel.getByRole('button',{name:'ล้างตัวกรองและการจัดเรียง'})).toHaveCount(0);
  const requestsBefore=calls.length;
  await category.selectOption('category:ของใช้');await expect(links).toHaveCount(1);await expect(links.first()).toHaveAttribute('aria-label','ซื้อซ้ำ ไฟฉาย');
- await query.fill('CAFE\\u0301');await expect(links).toHaveCount(0);
+ await query.fill('CAFE\u0301');await expect(links).toHaveCount(0);
  await category.selectOption('all');await expect(links).toHaveCount(1);
- await query.fill('CAFE\\u0301');await expect(links).toHaveCount(1);await expect(links.first()).toHaveAttribute('aria-label','ซื้อซ้ำ Café click only');
+ await query.fill('CAFE\u0301');await expect(links).toHaveCount(1);await expect(links.first()).toHaveAttribute('aria-label','ซื้อซ้ำ Café click only');
  await query.fill('');await expect(links).toHaveCount(4);
  expect(calls).toHaveLength(requestsBefore);expect(calls.every(c=>c.action==='list')).toBe(true);
  await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

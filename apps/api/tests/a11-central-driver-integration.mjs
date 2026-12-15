@@ -144,7 +144,7 @@ try{
  assert.ok(!ownerReportJson.includes(urls.personal));
  assert.ok(!ownerReportJson.includes(actors.vehicle.subject));
  assert.equal(Number((await one(`SELECT count(*) n FROM scc."AuditEvent" WHERE "entityType"='AffiliateLink' AND "entityRef"=$1 AND action='A11_LINK_REPORT'`,[row.id])).n),1);
- const acknowledge={action:'linkReportReview',requestId:randomUUID(),linkId:row.id,expectedReportedAt:ownerReport.reportedAt,decision:'ACKNOWLEDGE',confirmed:true};
+ const acknowledge={action:'retireLink',requestId:randomUUID(),linkId:row.id,expectedReportedAt:ownerReport.reportedAt,decision:'ACKNOWLEDGE',confirmed:true};
  await post(aff,{...acknowledge,confirmed:false},'owner',400);
  await post(aff,{...acknowledge,expectedReportedAt:'2026-01-01T00:00:00.000Z'},'owner',409);
  await post(aff,acknowledge,'personal',403);
@@ -159,7 +159,7 @@ try{
  const secondOwnerView=await post(aff,{action:'list'},'owner');
  const secondOwnerReport=secondOwnerView.linkReports.find(x=>x.linkId===row.id);
  assert.ok(secondOwnerReport);
- const retireDecision={action:'linkReportReview',requestId:randomUUID(),linkId:row.id,expectedReportedAt:secondOwnerReport.reportedAt,decision:'RETIRE',confirmed:true};
+ const retireDecision={action:'retireLink',requestId:randomUUID(),linkId:row.id,expectedReportedAt:secondOwnerReport.reportedAt,decision:'RETIRE',confirmed:true};
  const retired=await post(aff,retireDecision,'owner');
  assert.ok(!retired.linkReports.some(x=>x.linkId===row.id));
  assert.equal((await one(`SELECT status FROM scc."AffiliateLink" WHERE id=$1`,[row.id])).status,'RETIRED');

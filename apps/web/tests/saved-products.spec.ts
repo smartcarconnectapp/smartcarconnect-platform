@@ -96,7 +96,7 @@ test('clipboard one action, duplicate legacy scope, fallback and uncertain retry
  const later=()=>home.getByRole('button',{name:'ไว้ภายหลัง'}).click();
  expect(await reads()).toBe(0);expect(writes).toHaveLength(0);await quick.click();await expect(home.getByRole('form',{name:'ตั้งชื่อหลังบันทึกสินค้า'})).toBeVisible();expect(writes).toHaveLength(1);expect(writes[0].url).toBe(link);await later();
  await quick.click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(rows).toHaveLength(1);await later();
- await change('ข้อความส่วนตัว https://evil.example/private');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);await expect(home.getByLabel('วางลิงก์สินค้า')).toBeVisible();await home.getByRole('button',{name:'ยกเลิก'}).click();await expect(home).toHaveCount(0);
+ await change('ข้อความส่วนตัว https://evil.example/private');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);await expect(home.getByLabel('วางลิงก์สินค้า')).toBeVisible();await home.getByRole('button',{name:'ยกเลิก'}).click();await expect(home.getByLabel('วางลิงก์สินค้า')).toHaveCount(0);await expect(quick).toBeVisible();
  await change(link+' https://s.lazada.co.th/another');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);
  await change('do not read','denied');await quick.click();await expect(home.getByText(/อ่านลิงก์ที่คัดลอกไม่ได้/)).toBeVisible();await home.getByLabel('วางลิงก์สินค้า').fill(link);await home.getByRole('button',{name:'บันทึกสินค้า',exact:true}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();await later();
  await change('https://s.lazada.co.th/fixtureB');uncertain=true;await quick.click();await expect(home.getByRole('button',{name:'ลองคำขอเดิม'})).toBeVisible();const request=writes.at(-1).requestId;await home.getByRole('button',{name:'ลองคำขอเดิม'}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(writes.at(-1).requestId).toBe(request);expect(rows).toHaveLength(2);await later();
@@ -134,7 +134,7 @@ test('A11 deliberate reorder resolves latest central destination with visible or
  await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  const reorder=page.getByRole('link',{name:'ซื้อซ้ำ Synthetic recurring product',exact:true});
  await expect(reorder).toHaveAttribute('href',item.url);
- await expect(page.getByText(/ปุ่มซื้อซ้ำอาจเปิดผ่านลิงก์ Affiliate/)).toBeVisible();
+ await expect(page.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
  const open=async(link:any,expected:string)=>{
   const event=context.waitForEvent('page');await link.click();const popup=await event;await popup.waitForURL(expected);await popup.close();
  };

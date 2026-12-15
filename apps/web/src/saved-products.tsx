@@ -283,7 +283,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    <section aria-label="เพิ่มสินค้า" className="space-y-3 rounded-2xl border border-border bg-accent p-4">
     <div className="space-y-1"><h2 className="text-lg font-semibold">เก็บไว้ก่อน พร้อมซื้อเมื่อสะดวก</h2><p className="text-sm leading-relaxed">บันทึกลิงก์สินค้าที่สนใจไว้ แล้วกลับมาซื้อภายหลังหรือซื้อซ้ำได้สะดวก ไม่ต้องค้นหาใหม่</p></div>
     <p className="text-xs leading-relaxed text-muted-foreground">เมื่อคุณเลือกซื้อซ้ำผ่านลิงก์ Affiliate ที่ระบบแสดง SmartCarConnect อาจได้รับค่าคอมมิชชันจากร้านค้าหรือแพลตฟอร์ม รายได้นี้ช่วยสนับสนุนการพัฒนาแอป การบันทึกสินค้าไม่ใช่การสั่งซื้อ และคุณเป็นผู้ตัดสินใจเองว่าจะซื้อหรือไม่</p>
-    <Button type="button" className="w-full" disabled={captureDisabled} onClick={()=>void quickCapture()}><ClipboardPlus size={20}/>{reading?'กำลังอ่านลิงก์…':'＋ เพิ่มสินค้า'}</Button>
+    <Button type="button" aria-label="เพิ่มสินค้า" className="w-full" disabled={captureDisabled} onClick={()=>void quickCapture()}><ClipboardPlus size={20}/>{reading?'กำลังอ่านลิงก์…':'＋ เพิ่มสินค้า'}</Button>
    </section>
   </>}
   {(manual||!!url)&&<form className="space-y-2 rounded-xl border border-border bg-surface p-3" onSubmit={e=>{e.preventDefault();void saveLink(url.trim());}}>

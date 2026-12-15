@@ -396,7 +396,9 @@ try{
  assert.equal(autoSaved.autoIntakeEnabled,true);assert.equal(autoSaved.autoIntakeDeferred,false);assert.equal(autoSaved.autoPublicSubmissions.length,1);assert.deepEqual(autoSaved.publicSubmissions,[]);
  let autoQueue=await list();assert.equal(autoQueue.submittedMissingCount,1);
  assert.deepEqual(autoQueue.submittedTasks,[{sellerId:'765432101',itemId:'765432103',listingUrl:'https://shopee.co.th/product/765432101/765432103',status:'MISSING'}]);
- assert.ok(!JSON.stringify(autoQueue).includes('private=fixture'));
+ assert.ok(autoQueue.c01UnlinkedRows.some(row=>row.originalUrl===oldBookmark.url),'Owner queue must expose the saved URL for product review');
+ assert.ok(autoQueue.c01UnlinkedRows.some(row=>row.originalUrl===newBookmark.url),'Owner queue must expose newly saved URLs without per-item consent');
+ assert.ok(autoQueue.c01UnlinkedRows.every(row=>!('userId' in row)&&!('memberId' in row)),'Owner queue must not expose member identity');
  await post(saved,newBookmark,'vehicle');assert.equal((await list()).submittedMissingCount,1);
  await post(saved,{...newBookmark,requestId:randomUUID()},'personal');assert.equal((await list()).submittedMissingCount,1,'unconsenting member not admitted');
  await post(saved,{...autoGrant,requestId:randomUUID(),includeExisting:true},'personal');assert.equal((await list()).submittedMissingCount,1,'same listing deduped across accounts');

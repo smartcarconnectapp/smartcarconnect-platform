@@ -110,6 +110,9 @@ test('A11 pinned missing-link task switches safely and submits only the selected
  await expect(queue.getByRole('heading',{name:'รอสร้าง Affiliate Link 2'})).toBeVisible();
  await queue.getByRole('button',{name:'จัดการสินค้า 456'}).click();
  const form=queue.getByRole('form',{name:'สร้างลิงก์สำหรับรายการที่เลือก'});
+ await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{}}}));
+ await form.getByRole('button',{name:'คัดลอกลิงก์ต้นฉบับ'}).click();await expect(form.getByRole('button',{name:'คัดลอกแล้ว ✓'})).toBeVisible();
+ await expect(form.getByLabel('วาง Affiliate Link ที่สร้างแล้ว')).toHaveAttribute('rows','3');
  await expect(form.getByRole('link',{name:'สร้างลิงก์ใน Shopee Portal'})).toHaveAttribute('target','_blank');
  await expect(form.getByRole('link',{name:'ตรวจสินค้าต้นทาง'})).toHaveAttribute('href',first.listingUrl);
  await form.getByLabel('วาง Affiliate Link ที่สร้างแล้ว').fill('https://s.shopee.co.th/fixture_wrong');

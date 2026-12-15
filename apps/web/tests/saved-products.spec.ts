@@ -257,34 +257,29 @@ test('UX08 private discovery uses owner-confirmed purchases, combined current-ve
   item('103','กรองน้ำมัน','2026-12-12T00:00:00Z','period-b',1,'2026-12-13T00:00:00Z',2),
   item('104','ไฟฉาย','2026-12-13T00:00:00Z',null,0,null,3,'ของใช้')
  ];
- let vehicles=[{periodId:'period-a',title:'รถ A'},{periodId:'period-b',title:'รถ B'}];
  const calls:any[]=[];
- await page.route('**/api/saved-products',async r=>{calls.push(r.request().postDataJSON());await r.fulfill({json:{status:'ready',items:rows,ownedVehicles:vehicles,categories:[]}});});
+ await page.route('**/api/saved-products',async r=>{calls.push(r.request().postDataJSON());await r.fulfill({json:{status:'ready',items:rows,categories:[]}});});
  await page.goto('/');await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  const panel=page.getByRole('region',{name:'สินค้าที่บันทึก',exact:true});
  const links=panel.getByRole('link',{name:/^ซื้อซ้ำ /});
  const names=()=>links.evaluateAll(es=>es.map(e=>e.getAttribute('aria-label')));
- const order=panel.getByLabel('จัดเรียงสินค้าที่บันทึก');
- const vehicle=panel.getByLabel('กรองสินค้าตามรถ');
  const category=panel.getByLabel('หมวดหมู่สินค้า');
  const query=panel.getByLabel('ค้นหาสินค้าที่บันทึก');
  await expect(links).toHaveCount(4);
- expect(await names()).toEqual(['ซื้อซ้ำ Café click only','ซื้อซ้ำ ไฟฉาย','ซื้อซ้ำ กรองน้ำมัน','ซื้อซ้ำ น้ำมันเครื่อง']);
- const requestsBefore=calls.length;
- await order.selectOption('frequent');
- expect(await names()).toEqual(['ซื้อซ้ำ น้ำมันเครื่อง','ซื้อซ้ำ กรองน้ำมัน','ซื้อซ้ำ Café click only','ซื้อซ้ำ ไฟฉาย']);
- await order.selectOption('lastPurchase');
+ // Confirmed purchase facts rank first by lastPurchase; saved-only items remain visible and follow by saved time.
  expect(await names()).toEqual(['ซื้อซ้ำ กรองน้ำมัน','ซื้อซ้ำ น้ำมันเครื่อง','ซื้อซ้ำ Café click only','ซื้อซ้ำ ไฟฉาย']);
- await vehicle.selectOption('vehicle:period-a');await category.selectOption('category:ดูแลรถ');await expect(links).toHaveCount(2);
- await query.fill('CAFE\u0301');await expect(links).toHaveCount(1);await expect(links.first()).toHaveAttribute('aria-label','ซื้อซ้ำ Café click only');
- await category.selectOption('category:ของใช้');await expect(links).toHaveCount(0);await expect(panel.getByText('ไม่พบสินค้าที่ตรงกับตัวกรอง',{exact:true})).toBeVisible();
- await expect(panel.getByRole('button',{name:'ล้างตัวกรองและการจัดเรียง'})).toHaveCount(0);await panel.getByRole('button',{name:'ล้างคำค้น',exact:true}).click();await expect(query).toHaveValue('');await expect(category).toHaveValue('category:ของใช้');await expect(vehicle).toHaveValue('vehicle:period-a');await expect(order).toHaveValue('lastPurchase');await category.selectOption('all');await vehicle.selectOption('all');await order.selectOption('recent');await expect(links).toHaveCount(4);await expect(order).toHaveValue('recent');
+ await expect(panel.getByLabel('กรองสินค้าตามรถ')).toHaveCount(0);
+ await expect(panel.getByLabel('จัดเรียงสินค้าที่บันทึก')).toHaveCount(0);
+ await expect(panel.getByRole('button',{name:'ล้างตัวกรองและการจัดเรียง'})).toHaveCount(0);
+ const requestsBefore=calls.length;
+ await category.selectOption('category:ของใช้');await expect(links).toHaveCount(1);await expect(links.first()).toHaveAttribute('aria-label','ซื้อซ้ำ ไฟฉาย');
+ await query.fill('CAFE\\u0301');await expect(links).toHaveCount(0);
+ await category.selectOption('all');await expect(links).toHaveCount(1);
+ await query.fill('CAFE\\u0301');await expect(links).toHaveCount(1);await expect(links.first()).toHaveAttribute('aria-label','ซื้อซ้ำ Café click only');
+ await query.fill('');await expect(links).toHaveCount(4);
  expect(calls).toHaveLength(requestsBefore);expect(calls.every(c=>c.action==='list')).toBe(true);
- await vehicle.selectOption('vehicle:period-b');await expect(links).toHaveCount(1);
- vehicles=vehicles.filter(v=>v.periodId!=='period-b');rows[2].vehiclePeriodId=null;
- await panel.getByRole('button',{name:'จัดการข้อมูล'}).click();await panel.getByRole('button',{name:'โหลดใหม่'}).click();
- await expect(panel.getByText('รถที่เลือกไม่อยู่ในรายการที่มีสิทธิ์ปัจจุบัน กรุณาเลือกใหม่')).toBeVisible();await expect(links).toHaveCount(0);
- await vehicle.selectOption('all');await expect(links).toHaveCount(4);
- expect(calls.every(c=>c.action==='list')).toBe(true);
  await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ const searchBox=await query.boundingBox(),categoryBox=await category.boundingBox();
+ expect(searchBox).not.toBeNull();expect(categoryBox).not.toBeNull();expect(searchBox!.x+searchBox!.width).toBeLessThanOrEqual(categoryBox!.x+1);
+
 });

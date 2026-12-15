@@ -31,7 +31,10 @@ function readPublicSubmissions(value:unknown):PublicSubmission[]|null{
 type Payload=Record<string,unknown>;
 const validCount=(n:number)=>Number.isSafeInteger(n)&&n>=0?n:0;
 const timestamp=(value:string|null)=>{const n=value?Date.parse(value):NaN;return Number.isFinite(n)?n:0;};
-const savedOrder=(a:Item,b:Item)=>timestamp(validCount(b.purchaseCount)>0?b.lastPurchase:null)-timestamp(validCount(a.purchaseCount)>0?a.lastPurchase:null)||timestamp(b.createdAt)-timestamp(a.createdAt)||a.id.localeCompare(b.id);
+const savedOrder=(a:Item,b:Item)=>{
+ const aPurchased=validCount(a.purchaseCount)>0,bPurchased=validCount(b.purchaseCount)>0;
+ return Number(bPurchased)-Number(aPurchased)||(aPurchased?timestamp(b.lastPurchase)-timestamp(a.lastPurchase):0)||timestamp(b.createdAt)-timestamp(a.createdAt)||a.id.localeCompare(b.id);
+};
 // Only transient memory; never persist URLs or private mutations in web storage.
 let retained:{accountId:string;payload:Payload}|null=null;
 export function clearSavedProductPending(){retained=null;}
@@ -305,7 +308,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
       </div>
       <select className="h-11 w-36 max-w-[42%] min-w-0 shrink-0 rounded-full border border-border bg-surface px-2 text-xs text-action-ink" aria-label="หมวดหมู่สินค้า" value={activeCategory===null?'all':'category:'+activeCategory} disabled={blocked||!!edit} onChange={e=>setSelectedCategory(e.target.value==='all'?null:e.target.value.slice(9))}><option value="all">ทุกหมวด</option><option value="category:">ยังไม่จัดหมวด</option>{categories.map(([key,label])=><option key={key} value={'category:'+key}>{label}</option>)}</select>
      </div>
-     {loaded&&<div className="flex items-center justify-between gap-2 text-xs text-muted-foreground" aria-live="polite"><span>{visible.length} / {items.length} รายการ</span><span>สินค้าที่ซื้อล่าสุดขึ้นก่อน</span></div>}
+     {loaded&&<div className="flex items-center justify-between gap-2 text-xs text-muted-foreground" aria-live="polite"><span>{visible.length} / {items.length} รายการ</span><span>สินค้าที่ซื้อและยืนยันแล้วขึ้นก่อน</span></div>}
     </div>
    {persistentCategories!==null&&<><button type="button" aria-expanded={manageCategories} disabled={blocked||!!edit||!!naming||!!categoryDraft} className="min-h-11 text-sm text-action-ink underline" onClick={()=>setManageCategories(!manageCategories)}>จัดการหมวดหมู่</button>
     {manageCategories&&<section aria-label="จัดการหมวดหมู่ส่วนตัว" className="space-y-2 rounded-xl border border-border bg-surface p-3">

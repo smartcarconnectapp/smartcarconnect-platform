@@ -26,7 +26,7 @@ test('OAuth error descriptions are not reflected into the page',async({page})=>{
 });
 
 test('verified session keeps account controls out of home and accessible in profile',async({page,context})=>{
- test.setTimeout(240000); // Extended combined journey covers worker activation, recovery, and direct-entry regressions across desktop and mobile.
+ test.setTimeout(120000); // Combined journey includes worker activation, recovery and all predecessor flows.
  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  // Isolated UI fixture: no real OAuth credentials or live account writes.
  await page.route('**/api/identity/config',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true})}));
@@ -262,6 +262,8 @@ test('verified session keeps account controls out of home and accessible in prof
  await context.route('https://shopee.co.th/**',r=>r.fulfill({body:'original care fixture'}));
  await page.route('**/api/saved-products',async r=>{const p=r.request().postDataJSON();careCalls.push(p);const item=careItems.find(i=>i.id===p.id);await r.fulfill({json:{status:'ready',items:careAdmitted?careItems:careItems.map(i=>({...i,vehiclePeriodId:i.vehiclePeriodId==='period-'+cars[0].id?null:i.vehiclePeriodId})),ownedVehicles:careAdmitted?[{periodId:'period-'+cars[0].id,title:'รถหลัก'},{periodId:'period-'+cars[1].id,title:'รถคันที่สอง'}]:[{periodId:'period-'+cars[1].id,title:'รถคันที่สอง'}],categories:[],...(p.action==='click'&&item?{reorder:{originalUrl:item.url,effectiveUrl:item.url,source:'ORIGINAL',disclosure:null}}:{})}});});
  await go('แผนดูแลรถ');await expect(plan.getByText('รอบส่วนตัว · 7,500 กม.')).toBeVisible();expect(careCalls).toHaveLength(0);expect(offerPulls).toBe(1);
+ // The menu opens the plan editor for direct entry; close it before view-only product management.
+ await plan.getByRole('button',{name:'ยกเลิก',exact:true}).click();console.log('UX_DIRECT_ENTRY_PROGRESS: plan editor canceled before viewing saved products');
  await plan.getByRole('button',{name:'ดูสินค้าที่บันทึกสำหรับงานนี้'}).click();
  const care=page.getByRole('region',{name:'สินค้าที่บันทึกสำหรับงานดูแลรถ'});
  await expect(care.getByRole('button',{name:/^ซื้อซ้ำ /})).toHaveCount(2);

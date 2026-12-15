@@ -48,7 +48,7 @@ test('save first via share worker, recover request, name and organize compact ro
  await page.getByRole('button',{name:'จัดการข้อมูล'}).click();await page.getByRole('button',{name:'โหลดใหม่'}).click();
  await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toBeVisible();
  await page.getByLabel('หมวดหมู่สินค้า').selectOption('category:งานอดิเรก');await expect(reorder).toBeVisible();await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toHaveCount(0);
- await page.getByLabel('หมวดหมู่สินค้า').selectOption('all');await page.getByLabel('ค้นหาสินค้าที่บันทึก').fill('น้ำมัน');await expect(reorder).toHaveCount(0);await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toBeVisible();
+ await page.getByLabel('หมวดหมู่สินค้า').selectOption('all');await page.getByRole('button',{name:'ค้นหาสินค้า',exact:true}).click();await page.getByLabel('ค้นหาสินค้าที่บันทึก').fill('น้ำมัน');await expect(reorder).toHaveCount(0);await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toBeVisible();
  await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  const m=await (await page.request.get('/manifest.webmanifest')).json();expect(m.share_target.method).toBe('POST');
 });

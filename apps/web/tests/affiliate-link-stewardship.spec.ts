@@ -101,7 +101,7 @@ test('platform Owner can acknowledge or retire a reported link without member or
  await expect(queue.getByText(/รายงานเป็นสัญญาณให้ตรวจสอบ/)).toBeVisible();
  await expect(queue.getByText(/00000000-0000-4000-8000-000000000001/)).toHaveCount(0);
  await page.once('dialog',dialog=>dialog.accept());
- await firstReport.getByRole('button',{name:'ปิดรายงาน \(คงสถานะลิงก์\)',exact:true}).click();
+ await firstReport.getByRole('button',{name:'ปิดรายงาน (คงสถานะลิงก์)',exact:true}).click();
  await expect(firstReport).toHaveCount(0);await expect(secondReport).toBeVisible();
  await expect(page.getByText('ปิดรายงานหลังตรวจสอบแล้ว — ไม่ได้เปลี่ยนสถานะลิงก์',{exact:true})).toBeVisible();
  await page.once('dialog',dialog=>dialog.accept());

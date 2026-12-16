@@ -166,6 +166,47 @@ try {
   "authorizationExpiresAt"=now()+interval '1 day' WHERE id=$1`, [accountId, accountEvidence]);
  await admin.query(`UPDATE scc."AffiliateLink" SET status='ACTIVE',"channelRef"='c01-ci-channel',
   "linkPolicyVersion"='c01-ci-v1',"linkEvidenceId"=$2,"linkExpiresAt"=now()+interval '1 day' WHERE id=$1`, [linkId, linkEvidence]);
+ // Only the Owner's selected bookmark and exact eligible link can be released.
+ const ownerBookmarkId=randomUUID();
+ const otherOwnerBookmarkId=randomUUID();
+ await save('owner',listingUrl,ownerBookmarkId);
+ await save('owner',newListingUrl,otherOwnerBookmarkId);
+ const releaseKey='C01_DEV_OWNER_HANDOFF:'+ownerBookmarkId+':'+linkId;
+ const releaseId=randomUUID();
+ const insertScoped=async()=>admin.query(`INSERT INTO scc."FeatureRelease"
+  (id,"featureKey",environment,version,state,"rolloutPercent","startsAt","endsAt","changedById","updatedAt")
+  VALUES($1,$2,'DEV',1,'ACTIVE',100,now()-interval '1 minute',now()+interval '1 hour',$3,now())`,[releaseId,releaseKey,ownerOperatorId]);
+ assert.equal((await buyAgain('owner',ownerBookmarkId)).source,'ORIGINAL','no scope means no handoff');
+ await insertScoped();
+ const scoped=await buyAgain('owner',ownerBookmarkId);
+ assert.deepEqual([scoped.source,scoped.originalUrl,scoped.effectiveUrl],['AFFILIATE',listingUrl,routedUrl]);
+ assert.ok(scoped.disclosure);
+ assert.equal((await buyAgain('owner',otherOwnerBookmarkId)).source,'ORIGINAL','not the selected bookmark');
+ assert.equal((await buyAgain('member',existingBookmarkId)).source,'ORIGINAL','not the Owner');
+ assert.equal((await buyAgain('other',duplicateBookmarkId)).source,'ORIGINAL','not the Owner');
+ const original=await post('/api/saved-products','owner',{action:'click',id:ownerBookmarkId,requestId:randomUUID(),preferOriginal:true});
+ assert.deepEqual([original.reorder.source,original.reorder.effectiveUrl],['ORIGINAL',listingUrl]);
+ await post('/api/saved-products','member',{action:'click',id:ownerBookmarkId,requestId:randomUUID()},403);
+ const acl=await admin.query(`SELECT count(*)::int AS leaks FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+  WHERE n.nspname='scc' AND p.proname IN ('c01_scoped_dev_link','a11_qualified_accounts','a11_qualified_links')
+    AND (has_function_privilege('scc_app_login',p.oid,'EXECUTE') OR has_function_privilege('anon',p.oid,'EXECUTE') OR has_function_privilege('authenticated',p.oid,'EXECUTE'))`);
+ assert.equal(acl.rows[0].leaks,0);
+ const scopedReport=await post('/api/saved-products','owner',{action:'reportLink',id:ownerBookmarkId,requestId:randomUUID(),consent:true});
+ assert.equal(scopedReport.reportRecorded,true);
+ // Revocation, expiry, invalid evidence and draft link all fail closed without global flags.
+ await admin.query(`UPDATE scc."AffiliateLink" SET status='DRAFT' WHERE id=$1`,[linkId]);
+ assert.equal((await buyAgain('owner',ownerBookmarkId)).source,'ORIGINAL');
+ await admin.query(`UPDATE scc."AffiliateLink" SET status='ACTIVE' WHERE id=$1`,[linkId]);
+ await admin.query(`UPDATE scc."EvidenceSource" SET "reviewStatus"='UNVERIFIED' WHERE id=$1`,[linkEvidence]);
+ assert.equal((await buyAgain('owner',ownerBookmarkId)).source,'ORIGINAL');
+ await admin.query(`UPDATE scc."EvidenceSource" SET "reviewStatus"='VERIFIED' WHERE id=$1`,[linkEvidence]);
+ await admin.query(`UPDATE scc."FeatureRelease" SET "startsAt"=now()-interval '2 hours',"endsAt"=now()-interval '1 hour' WHERE id=$1`,[releaseId]);
+ assert.equal((await buyAgain('owner',ownerBookmarkId)).source,'ORIGINAL');
+ await admin.query(`UPDATE scc."FeatureRelease" SET "startsAt"=now()-interval '1 minute',"endsAt"=now()+interval '1 hour' WHERE id=$1`,[releaseId]);
+ await admin.query(`UPDATE scc."FeatureRelease" SET state='DRAFT' WHERE id=$1`,[releaseId]);
+ assert.equal((await buyAgain('owner',ownerBookmarkId)).source,'ORIGINAL');
+ console.log('C01 scoped DEV handoff: exact Owner bookmark only, provider gates, fallback, report and ACL verified on disposable fixtures.');
+
  await admin.query(`INSERT INTO scc."FeatureRelease"
   (id,"featureKey",environment,version,state,"rolloutPercent","startsAt","endsAt","changedById","updatedAt")
   SELECT gen_random_uuid(),key,'DEV',1,'ACTIVE',100,now()-interval '1 minute',now()+interval '1 day',$1,now()

@@ -155,8 +155,9 @@ test('C01 saved URL card copies, pastes, saves a non-routable draft and checks f
  });
  await page.goto('/admin');
  const menu=page.getByRole('button',{name:'เมนู',exact:true}),nav=page.locator('#platform-navigation');
- if(await menu.isVisible())await menu.click();
- await nav.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
+ await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
+ if(await nav.isVisible())await nav.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
+ else{await menu.click();await nav.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();}
  const urgent=page.getByRole('region',{name:'งาน Affiliate เร่งด่วน'}),card=urgent.locator('article').filter({hasText:sourceUrl});
  await expect(card.getByText(sourceUrl,{exact:false})).toBeVisible();
  await page.evaluate((value)=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{},readText:async()=>value}}),affiliateUrl);
@@ -174,5 +175,7 @@ test('C01 saved URL card copies, pastes, saves a non-routable draft and checks f
  await testLink.click();
  await expect(card.getByText('รูปแบบลิงก์ผ่าน — ไม่ได้เปิด URL หรือสร้างคลิก Affiliate')).toBeVisible();
  await expect(page).toHaveURL(/\/admin$/);
- await expect(card.getByText('https://evil.example/private_fixture',{exact:false})).toBeVisible();
+ const unsafeCard=urgent.locator('article').filter({hasText:'https://evil.example/private_fixture'});
+ await expect(unsafeCard.getByText('https://evil.example/private_fixture',{exact:false})).toBeVisible();
+ await expect(unsafeCard.locator('a[href="https://evil.example/private_fixture"]')).toHaveCount(0);
 });

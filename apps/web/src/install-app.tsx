@@ -16,7 +16,7 @@ function appleMobile(){
 }
 function lineBrowser(){return /\bLine\//i.test(navigator.userAgent);}
 
-export function InstallApp({visible}:{visible:boolean}){
+export function InstallApp({visible,openSignal=0}:{visible:boolean;openSignal?:number}){
  const [installed,setInstalled]=useState(standalone);
  const [expanded,setExpanded]=useState(false);
  const [notice,setNotice]=useState('');
@@ -27,6 +27,7 @@ export function InstallApp({visible}:{visible:boolean}){
  const externalUrl=new URL('/',window.location.origin);
  externalUrl.searchParams.set('openExternalBrowser','1');
  const nextStep=new URLSearchParams(window.location.search).get('openExternalBrowser')==='1';
+ useEffect(()=>{if(openSignal>0)setExpanded(true);},[openSignal]);
  useEffect(()=>{
   const display=window.matchMedia('(display-mode: standalone)');
   const sync=()=>setInstalled(standalone());

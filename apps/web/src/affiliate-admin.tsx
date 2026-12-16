@@ -28,7 +28,7 @@ function isShopeeAffiliateDraftUrl(value:string):boolean{try{const url=new URL(v
 export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;initialOfferId?:string}){
  const [data,setData]=useState<Data|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[pending,setPending]=useState<Payload|null>(null);
  const [tab,setTab]=useState<'links'|'revenue'>('links'),[accountRef,setAccountRef]=useState(''),[accountId,setAccountId]=useState(''),[offerId,setOfferId]=useState(initialOfferId),[providerUrl,setProviderUrl]=useState(''),[confirmed,setConfirmed]=useState(false),[record,setRecord]=useState(blank),[sourceConfirmed,setSourceConfirmed]=useState(false),[offerQuery,setOfferQuery]=useState(''),[linkQuery,setLinkQuery]=useState('');
- const [publicForm,setPublicForm]=useState<typeof emptyPublic|null>(null);
+ const [publicForm,setPublicForm]=useState<(typeof emptyPublic & {sourceUrl?:string})|null>(null);
  const [taskKey,setTaskKey]=useState(''),[taskUrl,setTaskUrl]=useState(''),[taskTitle,setTaskTitle]=useState(''),[taskSeller,setTaskSeller]=useState(''),[taskConfirmed,setTaskConfirmed]=useState(false);const [copiedTaskUrl,setCopiedTaskUrl]=useState('');
  const [c01DraftValues,setC01DraftValues]=useState<Record<string,string>>({}),[c01TestedValues,setC01TestedValues]=useState<Record<string,string>>({}),[c01CopiedUrl,setC01CopiedUrl]=useState('');
  function setC01DraftValue(sourceUrl:string,value:string){setC01DraftValues(old=>({...old,[sourceUrl]:value}));setC01TestedValues(old=>({...old,[sourceUrl]:''}));}
@@ -58,7 +58,7 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
    setOfferId(old=>d.offers.some((o:Offer)=>o.id===old)?old:'');
    if(p.action==='taskDraft'||!d.queueEnabled||(taskKey&&!d.tasks?.some((t:Task)=>t.taskKey===taskKey&&t.status==='MISSING')))clearTask();
    setAccountId(old=>d.accounts.some((a:Account)=>a.id===old&&a.status==='DRAFT')?old:d.accounts.find((a:Account)=>a.status==='DRAFT')?.id??'');
-   if(p.action==='publicListing'){setPublicForm(null);setMessage('บันทึกรายการกลางแล้ว — ลิงก์ยังไม่เปิดใช้งาน');}
+   if(p.action==='publicListing'){setPublicForm(null);setMessage(p.providerUrl?'บันทึกรายการกลางและลิงก์ฉบับร่างแล้ว':'บันทึกรายการกลางแล้ว — ลิงก์ยังไม่เปิดใช้งาน');}
    if(p.action==='c01SavedUrlDraft'&&typeof p.sourceUrl==='string'){setC01DraftValues(old=>{const next={...old};delete next[p.sourceUrl as string];return next;});setC01TestedValues(old=>{const next={...old};delete next[p.sourceUrl as string];return next;});}
    if(p.action==='draftAccount')setAccountRef('');
    if(p.action==='draftLink'){setProviderUrl('');setConfirmed(false);}
@@ -83,6 +83,14 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  const visibleOffers=(data?.offers??[]).filter(o=>o.id===offerId||matches(offerQuery,o.title,o.seller,o.variant,o.url));
  const visibleLinks=(data?.links??[]).filter(l=>matches(linkQuery,l.title,l.seller,l.variant,l.originalUrl,l.shortUrl,l.status));
  const input=(key:keyof typeof blank,label:string,placeholder='')=><label className="block text-sm">{label}<input required className="admin-input mt-1" value={record[key]} placeholder={placeholder} disabled={blocked} onChange={e=>setRecord({...record,[key]:e.target.value})}/></label>;
+ const draftAccounts=(data?.accounts??[]).filter(account=>account.status==='DRAFT'&&account.channelAuthorizationStatus==='UNVERIFIED');
+ const publicDraftForm=publicForm&&<form aria-label="จัดทำรายการสาธารณะ" className="space-y-2 rounded-lg bg-surface p-3" onSubmit={e=>{e.preventDefault();if(blocked||!publicForm.confirmed)return;const {sourceUrl,...fields}=publicForm;void call({action:'publicListing',requestId:crypto.randomUUID(),...fields});}}>
+ <label className="block text-sm">บัญชีสำหรับรายการสาธารณะ<select required className="admin-input" disabled={blocked} value={publicForm.accountId} onChange={e=>setPublicForm({...publicForm,accountId:e.target.value,confirmed:false})}>{draftAccounts.map(x=><option key={x.id} value={x.id}>{x.externalAccountRef}</option>)}</select></label>
+ {([['sellerId','รหัสร้านค้า'],['itemId','รหัสสินค้า'],['variantId','รหัสตัวเลือก (SINGLE_VERIFIED หากยืนยันว่ามีตัวเลือกเดียว)'],['publicTitle','ชื่อสินค้าสาธารณะ'],['sellerName','ชื่อร้านค้าสาธารณะ'],['providerUrl','Affiliate Link ที่สร้างแล้ว (ไม่บังคับ)']] as const).filter(([key])=>!publicForm.sourceUrl||key==='publicTitle'||key==='sellerName').map(([key,label])=><label key={key} className="block text-sm">{label}<input required={key!=='providerUrl'} className="admin-input" maxLength={key==='providerUrl'?250:key==='publicTitle'||key==='sellerName'?160:30} disabled={blocked} value={publicForm[key]} onChange={e=>setPublicForm({...publicForm,[key]:e.target.value.trimStart(),confirmed:false})}/></label>)}
+ {!publicForm.sourceUrl&&<a href="https://affiliate.shopee.co.th/" target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิด Shopee Affiliate เพื่อสร้างลิงก์</a>}
+ <label className="flex gap-2 text-sm"><input type="checkbox" checked={publicForm.confirmed} disabled={blocked} onChange={e=>setPublicForm({...publicForm,confirmed:e.target.checked})}/>{publicForm.sourceUrl?'ตรวจแล้วว่าลิงก์นี้ตรงกับร้านและสินค้าต้นฉบับ และสินค้ามีตัวเลือกเดียว':'ตรวจสอบหน้าร้านสาธารณะ ร้าน สินค้า ตัวเลือก และบัญชีแล้ว ไม่ใช่ข้อมูลส่วนตัวของสมาชิก'}</label>
+ <div className="flex flex-wrap gap-2"><Button disabled={blocked||!publicForm.confirmed}>{publicForm.sourceUrl?'ผูกลิงก์ฉบับร่าง':'บันทึกรายการ / ลิงก์ฉบับร่าง'}</Button><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>setPublicForm(null)}>ยกเลิก</Button></div>
+ </form>;
  return <section aria-label="จัดการ Affiliate" className="admin-panel space-y-4">
  <h2 className="text-xl font-bold">จัดการ Affiliate Link</h2>
  <div className="rounded-xl border border-border p-3 space-y-1"><p className="font-semibold">รายงานคำสั่งซื้อและค่าคอมมิชชัน</p><p className="text-sm text-muted-foreground">Shopee เป็นผู้จัดทำรายงานและจ่ายค่าคอมมิชชัน ไม่ต้องบันทึกซ้ำใน SmartCarConnect</p><a href="https://affiliate.shopee.co.th/" target="_blank" rel="noopener noreferrer" className="underline text-action-ink">ดูรายงานใน Shopee Affiliate Portal</a></div>
@@ -103,6 +111,12 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  <label className="block text-sm">Affiliate Link ใหม่<div className="mt-1 flex flex-wrap items-end gap-2"><textarea rows={2} inputMode="url" autoComplete="off" autoCapitalize="off" spellCheck={false} className="admin-input min-w-0 flex-1 resize-y" value={c01DraftValues[t.originalUrl]??t.draftAffiliateUrl??''} disabled={blocked} onChange={e=>setC01DraftValue(t.originalUrl,e.target.value)} placeholder="วางลิงก์จาก Shopee Affiliate Portal"/><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>void pasteC01AffiliateUrl(t.originalUrl)}>วาง</Button></div></label>
  <div className="flex flex-wrap gap-2"><Button type="button" disabled={blocked||!isShopeeAffiliateDraftUrl(c01DraftValues[t.originalUrl]??t.draftAffiliateUrl??'')||((c01DraftValues[t.originalUrl]??t.draftAffiliateUrl??'')===t.draftAffiliateUrl)} onClick={()=>void call({action:'c01SavedUrlDraft',requestId:crypto.randomUUID(),sourceUrl:t.originalUrl,affiliateUrl:(c01DraftValues[t.originalUrl]??'').trim()})}>บันทึก</Button><Button type="button" className="admin-secondary" disabled={blocked||!(c01DraftValues[t.originalUrl]??t.draftAffiliateUrl??'').trim()} onClick={()=>testC01AffiliateUrl(t.originalUrl,c01DraftValues[t.originalUrl]??t.draftAffiliateUrl??'')}>ทดสอบลิงก์ใหม่</Button></div>
  {t.draftAffiliateUrl&&<p className="text-xs">บันทึกเป็นฉบับร่างแล้ว — ยังไม่ผูกกับสินค้า/ตัวเลือกเพื่อซื้อซ้ำ</p>}
+ {t.status==='MISSING'&&/^https:\/\/(?:www\.)?shopee\.co\.th\/product\/[1-9][0-9]{0,29}\/[1-9][0-9]{0,29}\/?$/.test(t.originalUrl)&&
+ t.draftAffiliateUrl&&/^https:\/\/(?:s\.shopee\.co\.th|th\.shp\.ee)\/[A-Za-z0-9_-]{1,200}$/.test(t.draftAffiliateUrl)&&
+ data.publicQueueAvailable===true&&draftAccounts.length>0&&c01DraftValues[t.originalUrl]===undefined&&
+ <Button type="button" className="admin-secondary" disabled={blocked||!!publicForm}
+ onClick={()=>setPublicForm({...emptyPublic,sourceUrl:t.originalUrl,accountId:draftAccounts[0].id,sellerId:t.sellerId,itemId:t.itemId,variantId:'SINGLE_VERIFIED',providerUrl:t.draftAffiliateUrl??''})}>ตรวจและผูกลิงก์</Button>}
+ {publicForm?.sourceUrl===t.originalUrl&&publicDraftForm}
  {c01TestedValues[t.originalUrl]===(c01DraftValues[t.originalUrl]??t.draftAffiliateUrl??'')&&<p role="status" className="text-xs">รูปแบบลิงก์ผ่าน — ไม่ได้เปิด URL หรือสร้างคลิก Affiliate</p>}
  </article>)}
  {((data.c01Offset??0)>0||(data.c01UnlinkedCount??0)>50)&&<div className="flex gap-2">
@@ -110,19 +124,13 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  <Button type="button" className="admin-secondary" disabled={blocked||!!publicForm||(data.c01Offset??0)+50>=(data.c01UnlinkedCount??0)} onClick={()=>void call({action:'list',c01Offset:(data.c01Offset??0)+50})}>หน้าถัดไป</Button>
  </div>}
  <p className="text-xs">URL เดิมใช้ได้เฉพาะผู้ดูแลแพลตฟอร์มที่ได้รับสิทธิ์ และยังต้องตรวจสอบสินค้า/ตัวเลือกก่อนบันทึกลิงก์ฉบับร่าง</p>
- {data.publicQueueAvailable===true&&<Button type="button" disabled={blocked||!!publicForm} onClick={()=>setPublicForm({...emptyPublic,accountId:data.accounts.find(x=>x.status==='DRAFT'&&x.channelAuthorizationStatus==='UNVERIFIED')?.id??''})}>เพิ่มรายการสาธารณะ</Button>}
+ {data.publicQueueAvailable===true&&<Button type="button" disabled={blocked||!!publicForm} onClick={()=>setPublicForm({...emptyPublic,accountId:draftAccounts[0]?.id??''})}>เพิ่มรายการสาธารณะ</Button>}
  {(data.publicTasks??[]).map(t=><article key={t.accountId+':'+t.offerId} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
  <p className="font-semibold break-words">{t.title} · {t.sellerName}</p><p>ตัวเลือก {t.variantId} · {t.status==='MISSING'?'รอสร้างลิงก์':t.status==='UNDER_REVIEW'?'รอตรวจสอบ':'ต้องตรวจหลักฐาน'}</p>
  <a href={t.listingUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิดหน้าร้านสาธารณะ</a>
  {t.status==='MISSING'&&<Button type="button" className="admin-secondary" disabled={blocked||!!publicForm} onClick={()=>setPublicForm({accountId:t.accountId,sellerId:t.sellerId,itemId:t.itemId,variantId:t.variantId,publicTitle:t.title,sellerName:t.sellerName,providerUrl:'',confirmed:false})}>จัดทำลิงก์รายการนี้</Button>}
  </article>)}
- {publicForm&&<form aria-label="จัดทำรายการสาธารณะ" className="space-y-2 rounded-lg bg-surface p-3" onSubmit={e=>{e.preventDefault();if(!blocked&&publicForm.confirmed)void call({action:'publicListing',requestId:crypto.randomUUID(),...publicForm});}}>
- <label className="block text-sm">บัญชีสำหรับรายการสาธารณะ<select required className="admin-input" disabled={blocked} value={publicForm.accountId} onChange={e=>setPublicForm({...publicForm,accountId:e.target.value,confirmed:false})}>{data.accounts.filter(x=>x.status==='DRAFT'&&x.channelAuthorizationStatus==='UNVERIFIED').map(x=><option key={x.id} value={x.id}>{x.externalAccountRef}</option>)}</select></label>
- {([['sellerId','รหัสร้านค้า'],['itemId','รหัสสินค้า'],['variantId','รหัสตัวเลือก (SINGLE_VERIFIED หากยืนยันว่ามีตัวเลือกเดียว)'],['publicTitle','ชื่อสินค้าสาธารณะ'],['sellerName','ชื่อร้านค้าสาธารณะ'],['providerUrl','Affiliate Link ที่สร้างแล้ว (ไม่บังคับ)']] as const).map(([key,label])=><label key={key} className="block text-sm">{label}<input required={key!=='providerUrl'} className="admin-input" maxLength={key==='providerUrl'?250:key==='publicTitle'||key==='sellerName'?160:30} disabled={blocked} value={publicForm[key]} onChange={e=>setPublicForm({...publicForm,[key]:e.target.value.trimStart(),confirmed:false})}/></label>)}
- <a href="https://affiliate.shopee.co.th/" target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิด Shopee Affiliate เพื่อสร้างลิงก์</a>
- <label className="flex gap-2 text-sm"><input type="checkbox" checked={publicForm.confirmed} disabled={blocked} onChange={e=>setPublicForm({...publicForm,confirmed:e.target.checked})}/>ตรวจสอบหน้าร้านสาธารณะ ร้าน สินค้า ตัวเลือก และบัญชีแล้ว ไม่ใช่ข้อมูลส่วนตัวของสมาชิก</label>
- <div className="flex flex-wrap gap-2"><Button disabled={blocked||!publicForm.confirmed}>บันทึกรายการ / ลิงก์ฉบับร่าง</Button><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>setPublicForm(null)}>ยกเลิก</Button></div>
- </form>}
+ {!publicForm?.sourceUrl&&publicDraftForm}
  </section>
  <nav aria-label="งาน Commerce" className="flex flex-wrap gap-2">{([['links','ลิงก์ฉบับร่าง'],['tasks','ความต้องการสินค้า'],['compare','สินค้าเปรียบเทียบ']] as const).map(([key,label])=><Button key={key} type="button" className={section===key?'admin-nav-active':'admin-secondary'} aria-pressed={section===key} disabled={busy||!!pending} onClick={()=>{if(section!==key&&canLeave())setSection(key);}}>{label}</Button>)}</nav>
  {section==='tasks'&&Array.isArray(data.linkReports)&&<section aria-label="รายงาน Affiliate Link" className="space-y-2 rounded-xl border border-border p-3">

@@ -79,7 +79,7 @@ jobs:
           set -euo pipefail
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'SELECT version();'
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c "SELECT count(*) AS tables FROM pg_tables WHERE schemaname='scc';"
-          test "$(docker exec "$PG_CONTAINER" psql -X -At -U scc -d scc -c "SELECT count(*) FROM pg_tables WHERE schemaname='scc';")" = 130
+          test "$(docker exec "$PG_CONTAINER" psql -X -At -U scc -d scc -c "SELECT count(*) FROM pg_tables WHERE schemaname='scc';")" = 132
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c "SELECT contype,count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace WHERE n.nspname='scc' GROUP BY contype ORDER BY contype;"
       - name: Test existing financial and vehicle scope constraints
         env:
@@ -107,7 +107,7 @@ jobs:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
-          migration=prisma/migrations/20261216_m39_a12_analytics_reporting/migration.sql
+          migration=prisma/migrations/20261216_m41_a12_analytics_reporting/migration.sql
           image=$(docker inspect --format '{{.Image}}' "$PG_CONTAINER")
           sandbox=$(docker run --pull=never --network none -d -e POSTGRES_USER=scc -e POSTGRES_DB=scc -e POSTGRES_PASSWORD=isolated-ci-only "$image")
           trap 'docker rm -f "$sandbox" >/dev/null' EXIT
@@ -121,7 +121,7 @@ jobs:
           replay < prisma/tests/identity-provider-fixture.sql
           replay < scripts/a01-auth-provider-boundary.sql
           mapfile -t ordered < <(printf '%s\n' prisma/migrations/*/migration.sql | LC_ALL=C sort)
-          test "${#ordered[@]}" = 41
+          test "${#ordered[@]}" = 43
           test "${ordered[-1]}" = "$migration"
           for file in "${ordered[@]}"; do
             if [[ "$file" != "$migration" ]]; then replay < "$file" > /dev/null; fi
@@ -144,8 +144,8 @@ jobs:
           DO $proof$
           BEGIN
             IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-                WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity) <> 130
-              OR (SELECT count(*) FROM pg_tables WHERE schemaname='scc') <> 130
+                WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity) <> 132
+              OR (SELECT count(*) FROM pg_tables WHERE schemaname='scc') <> 132
             THEN RAISE EXCEPTION 'A12 RLS inventory changed'; END IF;
             IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
               WHERE n.nspname='scc' AND p.proname IN ('personal_analytics','a12_care_analytics')
@@ -159,7 +159,7 @@ jobs:
             THEN RAISE EXCEPTION 'Deferred care release is unexpectedly enabled'; END IF;
           END $proof$;
           SQL
-          echo 'A12 M39 exact SQL applied as scc_migration_login in isolated PostgreSQL; row counts, ACL and 130/130 RLS preserved.'
+          echo 'A12 M41 exact SQL applied as scc_migration_login in isolated PostgreSQL; row counts, ACL and 132/132 RLS preserved.'
 
       - name: Test A01 provider session and private identity operations
         env:

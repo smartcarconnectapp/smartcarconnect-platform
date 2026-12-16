@@ -1,6 +1,8 @@
 import React,{useEffect,useState,useRef,useCallback} from 'react';
 import {createRoot} from 'react-dom/client';
-import {CarFront,ShieldCheck,WifiOff,RefreshCw,Home,ArrowLeft,Bookmark,Ellipsis} from 'lucide-react';
+import {CarFront,ShieldCheck,WifiOff,RefreshCw,Home,ArrowLeft,Bookmark,Ellipsis,CircleHelp} from 'lucide-react';
+import {QuickGuide,type GuideAction} from './quick-guide';
+import type {GarageWorkRequest} from './garage';
 import {Button} from './components/ui/button';
 import {ScreenHeader,ScreenStatus,SkipToContent} from './components/ui/screen';
 import {IdentityPanel,type GarageAccess,type Phase} from './identity';
@@ -28,6 +30,8 @@ type Entry={session:string;state:'checking'|'personal'|'choice'|'error';role?:Ro
 function App(){
  const [status,setStatus]=useState<Status>('checking'),[revision,setRevision]=useState(''),[waiting,setWaiting]=useState<ServiceWorker|null>(null),[attempt,setAttempt]=useState(0),[profileOpen,setProfileOpen]=useState(false),[savedOpen,setSavedOpen]=useState(shareFragment&&!adminPath),[moreOpen,setMoreOpen]=useState(false),[sharedUrl,setSharedUrl]=useState(initialShare),[sharedError,setSharedError]=useState(shareError);
  const [careContext,setCareContext]=useState<CareContext|null>(null);
+ const [guideOpen,setGuideOpen]=useState(false),[installGuideSignal,setInstallGuideSignal]=useState(0),[guideWork,setGuideWork]=useState<GarageWorkRequest|null>(null);
+ const guideRequestId=useRef(0);
  const [identityPhase,setIdentityPhase]=useState<Phase>('loading');
  const [updateActive,setUpdateActive]=useState(false),[updateNotice,setUpdateNotice]=useState('');
  const updateRequested=useRef(false);
@@ -40,6 +44,26 @@ function App(){
  const register=useCallback((check:()=>boolean)=>{guards.current.add(check);return()=>{guards.current.delete(check);};},[]);
  const canLeave=useCallback(()=>{if([...guards.current].some(check=>check())){setNavNotice('กรุณาบันทึก ตรวจสอบรายการเดิม หรือยกเลิกก่อนออกจากหน้านี้');return false;}setNavNotice('');return true;},[]);
  const navigate=(open:boolean,home=false)=>{if(!canLeave())return;setCareContext(null);setProfileOpen(open);setSavedOpen(false);setMoreOpen(false);setSharedUrl('');setSharedError(false);if(home){clearWorkLocation();setHomeRevision(n=>n+1);}window.scrollTo(0,0);};
+ function runGuideAction(action:GuideAction){
+  if(!canLeave())return false;
+  setGuideOpen(false);
+  if(action.type==='work'){
+   setGuideWork({id:++guideRequestId.current,work:action.work});setCareContext(null);setProfileOpen(false);setSavedOpen(false);setMoreOpen(false);window.scrollTo(0,0);return true;
+  }
+  if(action.type==='more'){
+   clearWorkLocation();setHomeRevision(n=>n+1);setCareContext(null);setProfileOpen(false);setSavedOpen(false);setMoreOpen(true);window.scrollTo(0,0);return true;
+  }
+  if(action.type==='saved'){
+   setCareContext(null);setProfileOpen(false);setMoreOpen(false);setSavedOpen(true);window.scrollTo(0,0);return true;
+  }
+  if(action.type==='profile'||action.type==='help'){
+   setCareContext(null);setProfileOpen(true);setSavedOpen(false);setMoreOpen(false);window.scrollTo(0,0);return true;
+  }
+  setCareContext(null);setProfileOpen(false);setSavedOpen(false);setMoreOpen(false);
+  if(action.type==='home'){clearWorkLocation();setHomeRevision(n=>n+1);}
+  if(action.type==='install')setInstallGuideSignal(n=>n+1);
+  window.scrollTo(0,0);return true;
+ }
  const [entry,setEntry]=useState<Entry|null>(null),[entryRetry,setEntryRetry]=useState(0),[personalOverride,setPersonalOverride]=useState<string|null>(null);
  // Stable session key avoids re-prompting during normal access-token rotation.
  const sessionKey=garageAccess?(workspaceSession(garageAccess)??garageAccess.accountId+':'+garageAccess.token):null;
@@ -95,7 +119,7 @@ function App(){
  const copy={checking:'กำลังตรวจสอบการเชื่อมต่อ',ready:'เชื่อมต่อฐานข้อมูลแล้ว',unavailable:'ยังเชื่อมต่อระบบไม่ได้',offline:'ออฟไลน์ — เปิดหน้าจอที่บันทึกไว้'};
  if(adminPath)return <NavigationContext.Provider value={{register,canLeave}}><div className="admin-shell scc-shell bg-background"><SkipToContent/>
  <header className="border-b border-border bg-surface"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-7">
- <div className="flex min-w-0 items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><CarFront size={23}/></div><div className="min-w-0"><p className="text-sm font-bold tracking-tight sm:text-base">SmartCarConnect</p><p className="text-xs text-muted-foreground">จัดการแพลตฟอร์ม · DEV</p></div></div>
+ <div className="scc-home-brand flex min-w-0 items-center gap-3"><div className="scc-home-brand-mark grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><CarFront size={23}/></div><div className="min-w-0"><p className="text-sm font-bold tracking-tight sm:text-base">SmartCarConnect</p><p className="text-xs text-muted-foreground">จัดการแพลตฟอร์ม · DEV</p></div></div>
  <Button className="border border-border bg-surface px-3 text-xs text-action-ink hover:bg-accent" onClick={()=>{if(canLeave()){if(garageAccess)choosePersonal(garageAccess);window.location.assign('/');}}}><ArrowLeft size={16}/>กลับ User App</Button></div></header>
  <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-7xl space-y-3 px-4 py-4 lg:px-7 lg:py-6">
  {navNotice&&<ScreenStatus tone="error" className="sticky top-2 z-20">{navNotice}</ScreenStatus>}
@@ -104,12 +128,13 @@ function App(){
  {garageAccess&&<AdminWorkspace key={garageAccess.accountId} access={garageAccess}/>}
  </main></div></NavigationContext.Provider>;
  return <NavigationContext.Provider value={{register,canLeave}}><div className="scc-shell mx-auto max-w-2xl bg-background"><SkipToContent/>
-  <header className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-4"><div className="flex min-w-0 items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><CarFront size={23}/></div><div><p className="text-lg font-bold tracking-tight">SmartCarConnect</p><p className="text-xs text-muted-foreground">พื้นที่ทดสอบส่วนตัว · DEV</p></div></div><div className="flex shrink-0 items-center gap-2"><span className="rounded-full bg-accent px-2 py-1 text-xs font-semibold text-action-ink">DEV</span><button type="button" aria-label="เพิ่มเติม" disabled={resolving||!!garageAccess&&(!activeEntry||activeEntry.state==='checking')} aria-pressed={moreOpen||profileOpen} onClick={()=>{if(!garageAccess||selectWorkspace){navigate(!profileOpen);return;}if(moreOpen){navigate(false,true);return;}if(canLeave()){clearWorkLocation();setHomeRevision(n=>n+1);setCareContext(null);setProfileOpen(false);setSavedOpen(false);setMoreOpen(true);window.scrollTo(0,0);}}} className="grid size-11 place-items-center rounded-full bg-accent text-action-ink ring-1 ring-border focus-visible:outline-2 focus-visible:outline-offset-2"><Ellipsis size={24}/></button></div></header>
+  <header className="scc-home-header flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-4"><div className="flex min-w-0 items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><CarFront size={23}/></div><div className="scc-home-brand-copy"><p className="scc-home-brand-title text-lg font-bold tracking-tight">SmartCarConnect</p><p className="scc-home-brand-subtitle text-xs text-muted-foreground">พื้นที่ทดสอบส่วนตัว · DEV</p></div></div><div className="flex shrink-0 items-center gap-2"><button type="button" aria-label="ⓘ วิธีใช้งาน" aria-haspopup="dialog" onClick={()=>setGuideOpen(true)} className="quick-guide-trigger inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-accent px-3 text-sm font-semibold text-action-ink ring-1 ring-border focus-visible:outline-2 focus-visible:outline-offset-2"><CircleHelp size={18}/><span className="quick-guide-trigger-label">วิธีใช้งาน</span></button><button type="button" aria-label="เพิ่มเติม" disabled={resolving||!!garageAccess&&(!activeEntry||activeEntry.state==='checking')} aria-pressed={moreOpen||profileOpen} onClick={()=>{if(!garageAccess||selectWorkspace){navigate(!profileOpen);return;}if(moreOpen){navigate(false,true);return;}if(canLeave()){clearWorkLocation();setHomeRevision(n=>n+1);setCareContext(null);setProfileOpen(false);setSavedOpen(false);setMoreOpen(true);window.scrollTo(0,0);}}} className="grid size-11 place-items-center rounded-full bg-accent text-action-ink ring-1 ring-border focus-visible:outline-2 focus-visible:outline-offset-2"><Ellipsis size={24}/></button></div></header>
+  <QuickGuide open={guideOpen} hasGarageAccess={!!garageAccess&&!selectWorkspace} onClose={()=>setGuideOpen(false)} onAction={runGuideAction}/>
   <main id="main-content" tabIndex={-1} className="space-y-4 px-4 pt-5">
    {navNotice&&<ScreenStatus tone="error" className="sticky top-2 z-20">{navNotice}</ScreenStatus>}
    {updateBanner()}
    {profileOpen?<ScreenHeader title="โปรไฟล์ของฉัน" backLabel="กลับหน้าหลัก" onBack={()=>navigate(false)}/>:null}
-   <InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen))}/>
+   <InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen))} openSignal={installGuideSignal}/>
    <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
    {profileOpen&&garageAccess&&!selectWorkspace&&<><AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/><RouteLoading key={garageAccess.accountId}><SupportCases key={garageAccess.accountId} access={garageAccess}/></RouteLoading></>}
    {selectWorkspace&&<section aria-label="เลือกพื้นที่ใช้งาน" className="space-y-4 rounded-2xl border border-border bg-surface p-5">
@@ -122,7 +147,7 @@ function App(){
    {!garageAccess&&savedOpen&&(sharedUrl||sharedError)&&<p role="status" className="rounded-xl border border-border bg-surface p-3 text-sm">เข้าสู่ระบบเพื่อบันทึกสินค้าที่แชร์ หรือคัดลอกลิงก์มาวางใหม่ภายหลัง</p>}
    {!profileOpen&&resolving&&<ScreenStatus tone="loading" className="text-center">กำลังเปิดแอป…</ScreenStatus>}
    {!profileOpen&&!resolving&&!selectWorkspace&&<>{!garageAccess&&<section><p className="text-sm text-muted-foreground">โรงรถของคุณ</p><h1 className="mt-1 text-2xl font-bold tracking-tight">ดูแลรถในที่เดียว</h1><p className="mt-2 text-sm leading-relaxed text-muted-foreground">บันทึกเลขไมล์ เติมเชื้อเพลิง และค่าใช้จ่ายของรถที่เลือก</p></section>}
-   {garageAccess?(<>{!moreOpen&&<SavedProducts key={garageAccess.accountId+(activeCare?':care:'+activeCare.periodId+':'+activeCare.taskCode:'')} careContext={activeCare??undefined} onCloseCare={()=>navigate(false)} compact={!savedOpen} access={garageAccess} initialUrl={priorAccount.current&&priorAccount.current!==garageAccess.accountId?'':sharedUrl} shareError={sharedError&&(!priorAccount.current||priorAccount.current===garageAccess.accountId)} onShareConsumed={()=>{setSharedUrl('');setSharedError(false);}}/>}{!savedOpen&&<RouteLoading key={garageAccess.accountId+':'+homeRevision+':'+moreOpen}><GaragePanel access={garageAccess} moreMode={moreOpen} onExitMore={()=>navigate(false,true)} onOpenProfile={()=>navigate(true)} onOpenCare={openCare}/></RouteLoading>}</>):<section className="rounded-3xl border border-border bg-accent p-6"><CarFront className="text-action-ink" size={42} strokeWidth={1.5}/><h2 className="mt-4 text-xl font-semibold">โรงรถของคุณ</h2><p className="mt-2 text-sm text-muted-foreground">เข้าสู่ระบบและเชื่อมต่ออินเทอร์เน็ตเพื่อเพิ่มหรือจัดการรถของคุณ</p></section>}
+   {garageAccess?(<>{!moreOpen&&<SavedProducts key={garageAccess.accountId+(activeCare?':care:'+activeCare.periodId+':'+activeCare.taskCode:'')} careContext={activeCare??undefined} onCloseCare={()=>navigate(false)} compact={!savedOpen} access={garageAccess} initialUrl={priorAccount.current&&priorAccount.current!==garageAccess.accountId?'':sharedUrl} shareError={sharedError&&(!priorAccount.current||priorAccount.current===garageAccess.accountId)} onShareConsumed={()=>{setSharedUrl('');setSharedError(false);}}/>}{!savedOpen&&<RouteLoading key={garageAccess.accountId+':'+homeRevision+':'+moreOpen}><GaragePanel access={garageAccess} moreMode={moreOpen} onExitMore={()=>navigate(false,true)} onOpenProfile={()=>navigate(true)} onOpenCare={openCare} guideWork={guideWork} onGuideWorkHandled={()=>setGuideWork(null)}/></RouteLoading>}</>):<section className="rounded-3xl border border-border bg-accent p-6"><CarFront className="text-action-ink" size={42} strokeWidth={1.5}/><h2 className="mt-4 text-xl font-semibold">โรงรถของคุณ</h2><p className="mt-2 text-sm text-muted-foreground">เข้าสู่ระบบและเชื่อมต่ออินเทอร์เน็ตเพื่อเพิ่มหรือจัดการรถของคุณ</p></section>}
    </>}
    {(profileOpen||(!garageAccess&&!resolving))&&<section aria-label="สถานะการเชื่อมต่อ" className="rounded-2xl border border-border bg-surface p-4"><div className="flex items-start gap-3"><div className="rounded-xl bg-accent p-3 text-action-ink">{status==='offline'?<WifiOff/>:<ShieldCheck/>}</div><div className="min-w-0 flex-1"><h2 className="font-semibold">สถานะระบบ</h2><p role="status" className="mt-1 text-sm text-muted-foreground">{copy[status]}</p>{revision&&<p className="mt-1 text-xs text-muted-foreground">API {revision}</p>}</div></div><Button className="mt-4 w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={status==='checking'} onClick={()=>setAttempt(a=>a+1)}><RefreshCw size={16}/> ตรวจสอบอีกครั้ง</Button></section>}
   </main><footer className="scc-bottom-nav border-t border-border bg-surface px-2 py-2"><nav aria-label="การนำทางหลัก" className="flex min-w-0">

@@ -60,3 +60,19 @@ html{scroll-padding-block-end:calc(7rem + env(safe-area-inset-bottom,0px));scrol
  html{scroll-padding-block-start:1rem;scroll-padding-block-end:calc(7rem + env(safe-area-inset-bottom,0px));}
  input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=range]):not([type=color]),select,textarea{font-size:16px;max-width:100%;min-width:0;scroll-margin-block:1rem;}
 }
+
+/* Keep the home header on one line on phones; the help icon retains its accessible name. */
+@media(max-width:420px){
+ .scc-home-header{flex-wrap:nowrap;}
+ .scc-home-brand{min-width:0;}
+ .scc-home-brand-copy{min-width:0;overflow:hidden;}
+ .scc-home-brand-title,.scc-home-brand-subtitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+ .quick-guide-trigger{width:2.75rem;justify-content:center;gap:0;padding-inline:0;}
+ .quick-guide-trigger-label{display:none;}
+}
+@media(max-width:360px){
+ .scc-home-header{gap:.5rem;padding-inline:.75rem;}
+ .scc-home-brand{gap:.5rem;}
+ .scc-home-brand-mark{width:2rem;height:2rem;}
+ .scc-home-brand-title{font-size:1rem;}
+}

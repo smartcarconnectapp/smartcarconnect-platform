@@ -28,7 +28,7 @@ function memberOverview(r:unknown):MemberOverviewResult{
  return {status:'ready',counts,asOf:v.asOf,minimumCohort:5};
 }
 export type BackofficeResult={status:'ready';role:'OWNER'|'ADMIN'|'STAFF';members:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
-export type AffiliateResult={status:'ready';accounts:unknown[];offers:unknown[];links:unknown[];observations:unknown[];activationEnabled:false;payoutEnabled:false;queueEnabled?:boolean;missingCount?:number;tasks?:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
+export type AffiliateResult={status:'ready';accounts:unknown[];offers:unknown[];links:unknown[];observations:unknown[];activationEnabled:false;payoutEnabled:false;queueEnabled?:boolean;missingCount?:number;tasks?:unknown[];c01UnlinkedRows?:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export type SavedResult={status:'ready';items:unknown[];autoListingNoticeIds?:string[];autoIntakeDeferred?:boolean;reorder?:{originalUrl:string;effectiveUrl:string;source:'ORIGINAL'|'AFFILIATE';disclosure:string|null}}|{status:'invalid'|'denied'|'conflict'|'limit'|'unavailable'};
 export type CuratedResult={status:'ready';items:unknown[];categories:unknown[];truncated:boolean}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export type ProductMatchResult={status:'ready';vehicleId:string;periodId:string;category:string;variantKnown:boolean;matches:unknown[];requirements:unknown[];truncated:boolean}|{status:'invalid'|'denied'|'unavailable'};
@@ -148,10 +148,30 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':r?.status==='conflict'?'conflict':'unavailable'};
    }catch(e){const code=e&&typeof e==='object'&&'code' in e&&typeof e.code==='string'&&/^[0-9A-Z]{5}$/.test(e.code)?e.code:'UNKNOWN';console.warn('A09 backoffice database failure code='+code);return {status:'unavailable'};}
   },affiliateAdmin:async(subject:string,session:string,payload:unknown):Promise<AffiliateResult>=>{
-   try{const {rows}=await pool.query('SELECT scc.a11_central_admin($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);
-    const r=rows[0]?.result;
-    if(r?.status==='ready'&&Array.isArray(r.accounts)&&Array.isArray(r.offers)&&Array.isArray(r.links)&&Array.isArray(r.observations)&&r.activationEnabled===false&&r.payoutEnabled===false)return r as AffiliateResult;
-    return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':r?.status==='conflict'?'conflict':'unavailable'};
+   try{
+    const action=payload&&typeof payload==='object'&&!Array.isArray(payload)?(payload as {action?:unknown}).action:undefined;
+    let r:any;
+    if(action==='c01SavedUrlDraft'||action==='c01ConfirmSavedAlias'){
+     const sql=action==='c01ConfirmSavedAlias'?'SELECT scc.c01_confirm_saved_alias($1::uuid,$2::uuid,$3::jsonb) AS result':'SELECT scc.c01_save_saved_url_affiliate_draft($1::uuid,$2::uuid,$3::jsonb) AS result';
+     const saved=await pool.query(sql,[subject,session,JSON.stringify(payload)]);
+     const outcome=saved.rows[0]?.result;
+     if(outcome?.status!=='ready')return {status:outcome?.status==='denied'?'denied':outcome?.status==='invalid'?'invalid':outcome?.status==='conflict'?'conflict':'unavailable'};
+     const listed=await pool.query('SELECT scc.a11_central_admin($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify({action:'list'})]);
+     r=listed.rows[0]?.result;
+    }else{
+     const listed=await pool.query('SELECT scc.a11_central_admin($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);
+     r=listed.rows[0]?.result;
+    }
+    if(r?.status!=='ready'||!Array.isArray(r.accounts)||!Array.isArray(r.offers)||!Array.isArray(r.links)||!Array.isArray(r.observations)||r.activationEnabled!==false||r.payoutEnabled!==false)return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':r?.status==='conflict'?'conflict':'unavailable'};
+    if(action==='list'||action==='c01SavedUrlDraft'||action==='c01ConfirmSavedAlias'||action==='publicListing'){
+     const draftRead=await pool.query('SELECT scc.c01_saved_url_affiliate_drafts($1::uuid,$2::uuid) AS result',[subject,session]);
+     const draftResult=draftRead.rows[0]?.result;
+     if(draftResult?.status!=='ready'||!Array.isArray(draftResult.drafts))return {status:draftResult?.status==='denied'?'denied':'unavailable'};
+     const bySource=new Map<string,string>();
+     for(const draft of draftResult.drafts){if(draft&&typeof draft.sourceUrl==='string'&&typeof draft.affiliateUrl==='string')bySource.set(draft.sourceUrl,draft.affiliateUrl);}
+     if(Array.isArray(r.c01UnlinkedRows))r.c01UnlinkedRows=r.c01UnlinkedRows.map((row:unknown)=>row&&typeof row==='object'&&!Array.isArray(row)?{...(row as Record<string,unknown>),draftAffiliateUrl:typeof (row as Record<string,unknown>).originalUrl==='string'?bySource.get((row as Record<string,string>).originalUrl)??null:null}:row);
+    }
+    return r as AffiliateResult;
    }catch{return {status:'unavailable'};}
   },catalogOffers:async(subject:string,session:string,payload:unknown):Promise<SavedResult>=>{
    try{const {rows}=await pool.query('SELECT scc.a10_catalog_offers($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);

@@ -1,0 +1,73 @@
+import {test,expect} from '@playwright/test';
+
+test('quick guide opens the existing home-screen icon instructions',async({page})=>{
+ await page.route('**/api/identity/config',r=>r.fulfill({status:503,json:{error:'identity_unconfigured'}}));
+ await page.goto('/');
+ const launcher=page.getByRole('button',{name:'ⓘ วิธีใช้งาน'});
+ await expect(launcher).toBeVisible();
+ await expect(page.getByText('DEV',{exact:true})).toHaveCount(0);
+ await launcher.click();
+ await expect(page.getByRole('dialog',{name:'วิธีใช้งาน SmartCarConnect'})).toBeVisible();
+ await page.getByRole('dialog').getByRole('button',{name:/^สร้างไอคอนที่หน้าจอ/}).click();
+ await expect(page.getByText(/iPhone ใช้เมนูแชร์/)).toBeVisible();
+ await page.getByRole('button',{name:'เปิดคำแนะนำสร้างไอคอน'}).click();
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ await expect(page.getByRole('region',{name:'สร้างไอคอน SmartCarConnect'})).toContainText('เพิ่มเว็บแอป');
+});
+
+test('quick guide opens the selected vehicle form without changing vehicle or writing data',async({page})=>{
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/identity/config',r=>r.fulfill({status:200,json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({status:200,json:{status:'active',accountId:'fixture',providers:['facebook']}}));
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'facebook'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+ const vehicleId='vehicle-1',periodId='period-1';
+ const car={id:vehicleId,periodId,status:'ACTIVE',nickname:null,make:'Toyota',model:'Fortuner',variant:null,engine:'ดีเซล',transmission:'อัตโนมัติ',drivetrain:'2WD',makeId:'make-toyota',modelId:'model-fortuner',variantId:null,catalogMake:'Toyota',catalogModel:'Fortuner',catalogVariant:null,vehicleType:'SUV',modelYear:2008};
+ const catalog={makes:[{id:'make-toyota',name:'Toyota'}],models:[{id:'model-fortuner',makeId:'make-toyota',name:'Fortuner'}],variants:[]};
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:'garage-fixture',selectedVehicleId:vehicleId,vehicles:[car],privateAvailable:false,catalog}}));
+ let selectionWrites=0,usageWrites=0;
+ await page.route('**/api/garage/vehicles/*',async r=>{if(r.request().url().endsWith('/select'))selectionWrites++;await r.fulfill({json:{status:'ready',garageId:'garage-fixture',selectedVehicleId:vehicleId,vehicles:[car],privateAvailable:false,catalog}});});
+ await page.route('**/api/usage/list',r=>r.fulfill({json:{status:'ready',vehicleId,periodId,latestActual:null,latestEstimate:null,odometer:[],estimates:[],energy:[],metrics:null,historyLimit:100}}));
+ await page.route('**/api/usage/record',async r=>{usageWrites++;await r.fulfill({status:400,json:{error:'unexpected_write'}});});
+ await page.goto('/');
+ await expect(page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/})).toBeVisible();
+ await page.getByRole('button',{name:'ⓘ วิธีใช้งาน'}).click();
+ await page.getByRole('button',{name:/บันทึกเลขไมล์/}).click();
+ await page.getByRole('button',{name:'เริ่มบันทึกเลขไมล์'}).click();
+ await expect(page.getByRole('region',{name:'บันทึกการใช้งานรถ'})).toBeVisible();
+ await expect(page.getByText('รถที่เลือก · Toyota Fortuner')).toBeVisible();
+ await expect(page.getByRole('heading',{name:'เลขไมล์',exact:true})).toBeVisible();
+ expect(selectionWrites).toBe(0);
+ expect(usageWrites).toBe(0);
+});
+
+
+test('quick guide launcher stays compact on narrow phones and keeps an accessible name',async({page})=>{
+ await page.route('**/api/identity/config',r=>r.fulfill({status:503,json:{error:'identity_unconfigured'}}));
+ for(const width of [390,360]){
+  await page.setViewportSize({width,height:812});
+  await page.goto('/');
+  const header=page.locator('.scc-home-header');
+  const launcher=header.getByRole('button',{name:'ⓘ วิธีใช้งาน'});
+  const label=launcher.locator('.quick-guide-trigger-label');
+  await expect(launcher).toBeVisible();
+  await expect(label).toBeHidden();
+  const [brandBox,actionsBox,buttonBox,headerBox]=await Promise.all([
+   header.locator(':scope > div').first().boundingBox(),
+   header.locator(':scope > div').last().boundingBox(),
+   launcher.boundingBox(),
+   header.boundingBox()
+  ]);
+  expect(brandBox).not.toBeNull();expect(actionsBox).not.toBeNull();expect(buttonBox).not.toBeNull();expect(headerBox).not.toBeNull();
+  expect(Math.abs(brandBox!.y-actionsBox!.y)).toBeLessThanOrEqual(2);
+  expect(buttonBox!.width).toBeGreaterThanOrEqual(44);
+  expect(actionsBox!.x+actionsBox!.width).toBeLessThanOrEqual(headerBox!.x+headerBox!.width);
+ }
+ await page.setViewportSize({width:768,height:900});
+ await page.goto('/');
+ await expect(page.locator('.quick-guide-trigger-label')).toBeVisible();
+});

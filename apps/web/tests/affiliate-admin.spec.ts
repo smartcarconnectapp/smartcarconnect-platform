@@ -130,3 +130,85 @@ test('A11 pinned missing-link task switches safely and submits only the selected
  expect(submitted.taskKey).toBe(second.taskKey);expect(submitted.providerUrl).toBe('https://s.shopee.co.th/fixture_right');expect(submitted.confirmed).toBe(true);
  await expect(form).toHaveCount(0);
 });
+
+
+test('C01 saved URL card copies, pastes, saves a non-routable draft and checks format without opening it',async({page})=>{
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['custom:line'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'workspace-fixture',providers:['custom:line']}}));
+ await page.route('**/api/admin/team',r=>r.fulfill({json:{status:'ready',role:'OWNER',members:[]}}));
+ await page.route('**/api/catalog/curated',r=>r.fulfill({json:{status:'ready',items:[],categories:[],truncated:false}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ const sourceUrl='https://shopee.co.th/product/10001/20002';
+ const affiliateUrl='https://s.shopee.co.th/affiliate_fixture';
+ let submitted:any=null,savedUrl:string|null=null,linked=false,ambiguousAccount=false;
+ const testAccountId='00000000-0000-4000-8000-000000000009';
+ const rows=()=>[...(linked?[]:[{status:'MISSING',originalUrl:sourceUrl,listingUrl:sourceUrl,sellerId:'10001',itemId:'20002',draftAffiliateUrl:savedUrl}]),{status:'NEEDS_REVIEW',originalUrl:'https://evil.example/private_fixture',draftAffiliateUrl:null}];
+ await page.route('**/api/admin/affiliate',r=>{
+  const p=r.request().postDataJSON();
+  if(p.action==='c01SavedUrlDraft'){submitted=p;savedUrl=String(p.affiliateUrl);}
+  if(p.action==='publicListing'){submitted=p;linked=true;}
+  return r.fulfill({json:{status:'ready',accounts:[{id:testAccountId,externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'},...(ambiguousAccount?[{id:'00000000-0000-4000-8000-000000000010',externalAccountRef:'second fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}]:[])],offers:[],links:[],observations:[],activationEnabled:false,payoutEnabled:false,queueEnabled:false,c01UnlinkedCount:rows().length,c01Offset:0,c01UnlinkedRows:rows(),publicQueueAvailable:true}});
+ });
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated',session_id:'10000000-0000-4000-8000-000000000001'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'custom:line'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+ await page.goto('/admin');
+ const menu=page.getByRole('button',{name:'เมนู',exact:true}),nav=page.locator('#platform-navigation');
+ await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
+ if(await nav.isVisible())await nav.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
+ else{await menu.click();await nav.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();}
+ const urgent=page.getByRole('region',{name:'งาน Affiliate เร่งด่วน'}),card=urgent.locator('article').filter({hasText:sourceUrl});
+ await expect(card.getByText(sourceUrl,{exact:false})).toBeVisible();
+ await page.evaluate((value)=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{},readText:async()=>value}}),affiliateUrl);
+ await card.getByRole('button',{name:'คัดลอกลิงก์ต้นฉบับ'}).click();
+ await expect(card.getByRole('button',{name:'คัดลอกแล้ว ✓'})).toBeVisible();
+ const input=card.getByLabel('Affiliate Link ใหม่');
+ await card.getByRole('button',{name:'วาง',exact:true}).click();
+ await expect(input).toHaveValue(affiliateUrl);
+ const save=card.getByRole('button',{name:'บันทึก',exact:true}),testLink=card.getByRole('button',{name:'ทดสอบลิงก์ใหม่'});
+ const [saveTop,testTop]=await Promise.all([save.evaluate(el=>Math.round(el.getBoundingClientRect().top)),testLink.evaluate(el=>Math.round(el.getBoundingClientRect().top))]);
+ expect(saveTop).toBe(testTop);
+ await save.click();
+ await expect(card.getByText(/บันทึกเป็นฉบับร่างแล้ว/)).toBeVisible();
+ expect(submitted).toMatchObject({action:'c01SavedUrlDraft',sourceUrl,affiliateUrl});
+ await testLink.click();
+ await expect(card.getByText('รูปแบบลิงก์ผ่าน — ไม่ได้เปิด URL หรือสร้างคลิก Affiliate')).toBeVisible();
+ await expect(page).toHaveURL(/\/admin$/);
+ const unsafeCard=urgent.locator('article').filter({hasText:'https://evil.example/private_fixture'});
+ await expect(unsafeCard.getByText('https://evil.example/private_fixture',{exact:false})).toBeVisible();
+ await expect(unsafeCard.locator('a[href="https://evil.example/private_fixture"]')).toHaveCount(0);
+ await expect(unsafeCard.getByRole('checkbox')).toHaveCount(0);
+ await expect(card.getByLabel('บัญชีสำหรับรายการสาธารณะ')).toHaveCount(0);
+ await expect(card.getByLabel('ชื่อสินค้าสาธารณะ')).toHaveCount(0);
+ await expect(card.getByLabel('ชื่อร้านค้าสาธารณะ')).toHaveCount(0);
+ await expect(card.getByRole('button',{name:'ตรวจและผูกลิงก์'})).toHaveCount(0);
+ const confirmation=card.getByRole('checkbox',{name:/ตรวจแล้วว่าลิงก์มาจากบัญชี fixture/});
+ const reload=page.getByRole('button',{name:'โหลดข้อมูล Affiliate ใหม่'});
+ ambiguousAccount=true;
+ await reload.click();
+ await expect(card.getByText(/ยังไม่มีบัญชี Affiliate ส่วนกลางที่ระบุได้เพียงบัญชีเดียว/)).toBeVisible();
+ await expect(confirmation).toHaveCount(0);
+ await expect(save).toBeDisabled();
+ ambiguousAccount=false;
+ await reload.click();
+ await expect(confirmation).toBeVisible();
+ await expect(save).toBeDisabled();
+ await confirmation.check();
+ await expect(save).toBeEnabled();
+ const replacementUrl='https://s.shopee.co.th/affiliate_replacement';
+ await input.fill(replacementUrl);
+ await expect(confirmation).not.toBeChecked();
+ await confirmation.check();
+ await expect(card.getByText(/บันทึกและผูกลิงก์ส่วนกลางเป็นฉบับร่างในครั้งเดียว/)).toBeVisible();
+ await save.click();
+ await expect(card).toHaveCount(0);
+ expect(submitted).toEqual({
+  action:'publicListing',requestId:expect.any(String),accountId:testAccountId,
+  sellerId:'10001',itemId:'20002',variantId:'SINGLE_VERIFIED',publicTitle:'สินค้า Shopee #20002 (ยังไม่ระบุชื่อ)',
+  sellerName:'ร้าน Shopee #10001 (ยังไม่ระบุชื่อ)',providerUrl:replacementUrl,confirmed:true,
+ });
+ await expect(page).toHaveURL(/\/admin$/);
+});

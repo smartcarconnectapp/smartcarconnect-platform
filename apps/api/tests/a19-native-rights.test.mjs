@@ -29,7 +29,7 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   const m36='20261215_m36_c01_queue_valid_identities';
   const m37='20261215_m37_c01_unlinked_saved_inventory';
   const m38='20261215_m38_c01_owner_saved_url_queue';
-  assert.equal(dirs.length,40);
+  assert.equal(dirs.length,41);
   assert.equal(dirs.at(-1),m38);
   assert.equal(dirs.at(-2),m37);
   assert.equal(dirs.at(-3),m36);
@@ -57,7 +57,7 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
    FOR q IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' LOOP EXECUTE format('ALTER TABLE scc.%I OWNER TO scc_migration_login',q.relname); END LOOP;
    FOR q IN SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='scc' AND t.typtype='e' LOOP EXECUTE format('ALTER TYPE scc.%I OWNER TO scc_migration_login',q.typname); END LOOP;
    FOR q IN SELECT p.oid::regprocedure AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.prokind='f' LOOP EXECUTE format('ALTER FUNCTION %s OWNER TO scc_migration_login',q.signature); END LOOP;
-   IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity AND c.relowner='scc_migration_login'::regrole)<>130 THEN RAISE EXCEPTION 'restricted RLS baseline'; END IF;
+   IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity AND c.relowner='scc_migration_login'::regrole)<>131 THEN RAISE EXCEPTION 'restricted RLS baseline'; END IF;
    IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='scc_migration_login' AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)) THEN RAISE EXCEPTION 'unexpected migration role privilege'; END IF;
   END $parity$;`);
   await client.query('SET ROLE scc_migration_login');

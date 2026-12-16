@@ -2987,11 +2987,24 @@ model SavedProduct {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
   events SavedProductEvent[]
+  c01AffiliateDraft C01SavedAffiliateLinkDraft?
   categoryRef SavedProductCategory? @relation(fields: [categoryId, userId], references: [id, userId], onDelete: NoAction, onUpdate: Cascade)
   vehiclePeriod VehicleOwnershipPeriod? @relation(fields: [vehiclePeriodId], references: [id], onDelete: SetNull, onUpdate: Cascade)
   @@index([affiliateLinkId])
   @@index([userId, categoryId])
   @@index([userId, scope, createdAt])
+  @@schema("scc")
+}
+
+model C01SavedAffiliateLinkDraft {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  savedProductId String @unique @db.Uuid
+  affiliateUrl String
+  requestId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  savedProduct SavedProduct @relation(fields: [savedProductId], references: [id], onDelete: Cascade)
+  @@index([requestId])
   @@schema("scc")
 }
 

@@ -97,7 +97,7 @@ BEGIN
  UPDATE pg_temp.cycle_contract SET frozen_sha=digest WHERE id=c0;
  IF pg_temp.rehearse_clear(c0,u1,t+interval '1 day','MANUAL')<>'CLEARED' THEN RAISE EXCEPTION 'manual archive clear failed'; END IF;
  RAISE NOTICE 'PASS manual archived clear, foreign actor, receipt and snapshot fences';
- INSERT INTO pg_temp.notice_contract SELECT c1,j,t+interval '2 hours'+CASE j WHEN 1 THEN interval '0 days' WHEN 2 THEN interval '4 days' ELSE interval '6 days' END,t+interval '2 hours 7 days' FROM generate_series(1,3) j;
+ INSERT INTO pg_temp.notice_contract SELECT c1,ns.ordinal,t+interval '2 hours'+CASE ns.ordinal WHEN 1 THEN interval '0 days' WHEN 2 THEN interval '4 days' ELSE interval '6 days' END,t+interval '2 hours 7 days' FROM generate_series(1,3) AS ns(ordinal);
  INSERT INTO pg_temp.notice_contract VALUES(c2,1,t+interval '3 hours',t+interval '3 hours 7 days'),(c2,2,NULL,t+interval '3 hours 7 days'),(c2,3,t+interval '3 hours 6 days',t+interval '3 hours 7 days');
  IF pg_temp.rehearse_clear(c1,NULL,t+interval '2 hours 6 days','SCHEDULED')<>'DENY_EARLY' THEN RAISE EXCEPTION 'early auto clear'; END IF;
  IF pg_temp.rehearse_clear(c2,NULL,t+interval '3 hours 7 days','SCHEDULED')<>'DENY_NOTICE' THEN RAISE EXCEPTION 'failed notice auto cleared'; END IF;

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 import {createDatabase} from '../dist/database.js';
 import {createApi} from '../dist/server.js';
@@ -14,14 +16,79 @@ const db = createDatabase({DATABASE_URL: runtimeUrl});
 const actors = Object.fromEntries(['owner', 'member', 'other'].map(key => [
  key, {subject: randomUUID(), sessionId: randomUUID()},
 ]));
+const browserEnabled = process.env.C01_BROWSER === '1';
+const tokens = Object.fromEntries(Object.entries(actors).map(([key, actor]) => [
+ key, [Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url'),
+ Buffer.from(JSON.stringify({sub:actor.subject,session_id:actor.sessionId,role:'authenticated',exp:Math.floor(Date.now()/1000)+3600})).toString('base64url'),'fixture'].join('.')
+]));
 const identity = {
- config: () => null,
+ config: () => browserEnabled ? {url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google'],manualLinking:true} : null,
  verify: async bearer => {
-  const actor = actors[bearer?.replace('Bearer ', '')];
+  const token = bearer?.replace('Bearer ', '');
+  const actor = actors[token] ?? actors[Object.keys(tokens).find(key => tokens[key] === token)];
   return actor ? {kind: 'verified', ...actor, providers: ['google']} : {kind: 'unauthorized'};
  },
 };
 const api = createApi(db, 'isolated-c01-queue', identity);
+let browser, preview;
+const browserPages = new Map();
+const webOrigin = 'http://127.0.0.1:4173';
+
+// The built application uses its real /api proxy, real API, restricted driver and
+// disposable database. Only the identity provider and external marketplace
+// destination are fixtures. No provider requests or real clicks leave this test.
+async function startBrowserProof(destinations) {
+ const {chromium, devices} = await import('../../web/node_modules/playwright/index.mjs');
+ const webDir = fileURLToPath(new URL('../../web/', import.meta.url));
+ preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js','preview','--host','127.0.0.1','--port','4173','--strictPort'], {cwd:webDir,stdio:'inherit'});
+ let ready=false;
+ for (let i=0;i<80;i++) {
+  if (preview.exitCode!==null) throw Error('Vite preview exited');
+  if (await fetch(webOrigin).then(r=>r.ok).catch(()=>false)) {ready=true;break;}
+  await new Promise(resolve=>setTimeout(resolve,250));
+ }
+ assert.ok(ready,'isolated web preview ready');
+ browser=await chromium.launch();
+ for (const [key,device] of [['member','Desktop Chrome'],['other','Pixel 7']]) {
+  const context=await browser.newContext({...devices[device],serviceWorkers:'block'});
+  await context.route('**/*', async route => {
+   const url=route.request().url();
+   if(new URL(url).origin===webOrigin) return route.continue();
+   if(destinations.has(url)) return route.fulfill({contentType:'text/plain',body:'Isolated C01 marketplace destination'});
+   return route.abort();
+  });
+  const actor=actors[key];
+  await context.addInitScript(({token,actor})=>{
+   if(location.origin!=='http://127.0.0.1:4173')return;
+   const exp=Math.floor(Date.now()/1000)+3600;
+   localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({
+    access_token:token,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,
+    user:{id:actor.subject,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}
+   }));
+  },{token:tokens[key],actor});
+  const page=await context.newPage();
+  await page.goto(webOrigin);
+  await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click({timeout:20000});
+  browserPages.set(key,{context,page});
+ }
+}
+async function browserBuyAgain(actor,originalUrl,expectedSource,expectedUrl) {
+ if(!browserEnabled)return;
+ const {context,page}=browserPages.get(actor);
+ const link=page.locator('a[aria-label^="ซื้อซ้ำ "][href='+JSON.stringify(originalUrl)+']');
+ await link.waitFor({state:'visible',timeout:15000});
+ assert.equal(await link.count(),1);
+ const response=page.waitForResponse(r=>r.url()===webOrigin+'/api/saved-products'&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='click');
+ const popupEvent=context.waitForEvent('page');
+ await link.click();
+ const [r,popup]=await Promise.all([response,popupEvent]);
+ assert.equal(r.status(),200);
+ const body=await r.json();
+ assert.deepEqual([body.reorder.source,body.reorder.originalUrl,body.reorder.effectiveUrl],[expectedSource,originalUrl,expectedUrl]);
+ await popup.waitForURL(expectedUrl);
+ await popup.close();
+ console.log('C01 browser actual handoff: '+actor+' '+expectedSource+' '+expectedUrl);
+}
 
 try {
  for (const actor of Object.values(actors)) {
@@ -35,7 +102,7 @@ try {
   SELECT $1,id,'OWNER','ACTIVE',now(),now() FROM scc."AppUser" WHERE "authSubject"=$2`,
   [ownerOperatorId, actors.owner.subject]);
 
- await new Promise(resolve => api.listen(0, '127.0.0.1', resolve));
+ await new Promise(resolve => api.listen(browserEnabled ? 3001 : 0, '127.0.0.1', resolve));
  const base = 'http://127.0.0.1:' + api.address().port;
  async function post(path, actor, body, expected = 200) {
   const response = await fetch(base + path, {
@@ -166,6 +233,12 @@ try {
  const beforeHandoff = await buyAgain('member', existingBookmarkId);
  assert.deepEqual([beforeHandoff.source, beforeHandoff.effectiveUrl], ['ORIGINAL', listingUrl]);
 
+ if(browserEnabled) {
+  await startBrowserProof(new Set([shortUrl,listingUrl,listingUrl+'/',newListingUrl,routedUrl]));
+  await browserBuyAgain('member',shortUrl,'ORIGINAL',shortUrl);
+  await browserBuyAgain('other',listingUrl+'/','ORIGINAL',listingUrl+'/');
+ }
+
  // Qualification records and release flags here belong only to the disposable PostgreSQL fixture.
  const accountEvidence = randomUUID();
  const linkEvidence = randomUUID();
@@ -196,10 +269,15 @@ try {
   const r=await buyAgain(actor,id);
   assert.deepEqual([r.source,r.originalUrl,r.effectiveUrl],['AFFILIATE',shortUrl,routedUrl]);
  }
+ await browserBuyAgain('member',listingUrl,'AFFILIATE',routedUrl);
+ await browserBuyAgain('member',shortUrl,'AFFILIATE',routedUrl);
+ await browserBuyAgain('other',listingUrl+'/','AFFILIATE',routedUrl);
+ await browserBuyAgain('other',shortUrl,'AFFILIATE',routedUrl);
  await admin.query('UPDATE scc."C01PublicListingAlias" SET "reviewedAt"=now()-interval \'8 days\',"expiresAt"=now()-interval \'1 day\'');
  const expired=await buyAgain('member',shortId);
  assert.deepEqual([expired.source,expired.effectiveUrl],['ORIGINAL',shortUrl]);
  assert.equal((await queue()).c01UnlinkedCount,3);
+ await browserBuyAgain('member',shortUrl,'ORIGINAL',shortUrl);
  await post('/api/admin/affiliate','owner',{...aliasPayload,requestId:randomUUID()});
  assert.equal((await buyAgain('other',aliasNewId)).source,'AFFILIATE');
 
@@ -212,9 +290,12 @@ try {
  assert.equal((await buyAgain('member',shortId)).source,'ORIGINAL','ambiguous alias must fall back');
  const ambiguous = await buyAgain('member', existingBookmarkId);
  assert.deepEqual([ambiguous.source, ambiguous.effectiveUrl], ['ORIGINAL', listingUrl]);
+ if(browserEnabled)console.log('C01 actual browser + restricted HTTP + disposable PostgreSQL handoff PASS: desktop and mobile, shared mapping, original fallback; all external traffic blocked.');
  console.log('C01 mapping proof: existing and new saved items reuse a verified fixture; ambiguous and unmatched items keep their original URL.');
  console.log('C01 queue PASS: no phantom rows, canonical deduplication, original fallback, Owner-only projection.');
 } finally {
+ if (browser) await browser.close();
+ if (preview && preview.exitCode===null) {const exited=new Promise(resolve=>preview.once('exit',resolve));preview.kill();await exited;}
  if (api.listening) await new Promise(resolve => api.close(resolve));
  await db.close();
  await admin.end();

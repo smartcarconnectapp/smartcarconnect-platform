@@ -48,7 +48,7 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
    m41,
   ]);
   // Rehearse A19's M33 against its exact 34-migration predecessor baseline.
-  // The downstream Commerce migrations are tested in the full isolated replay.
+  // The exact pre-M33 inventory is 130 RLS tables; downstream Commerce migrations are tested in the full isolated replay.
   for(const dir of dirs.slice(0,dirs.indexOf(m33)))await client.query(await read('prisma/migrations/'+dir+'/migration.sql'));
   // Same restricted catalog ownership as the existing isolated PA02 rehearsal.
   await client.query(`ALTER SCHEMA scc OWNER TO scc_migration_login;
@@ -56,7 +56,7 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
    FOR q IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' LOOP EXECUTE format('ALTER TABLE scc.%I OWNER TO scc_migration_login',q.relname); END LOOP;
    FOR q IN SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='scc' AND t.typtype='e' LOOP EXECUTE format('ALTER TYPE scc.%I OWNER TO scc_migration_login',q.typname); END LOOP;
    FOR q IN SELECT p.oid::regprocedure AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.prokind='f' LOOP EXECUTE format('ALTER FUNCTION %s OWNER TO scc_migration_login',q.signature); END LOOP;
-   IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity AND c.relowner='scc_migration_login'::regrole)<>131 THEN RAISE EXCEPTION 'restricted RLS baseline'; END IF;
+   IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity AND c.relowner='scc_migration_login'::regrole)<>130 THEN RAISE EXCEPTION 'restricted RLS baseline'; END IF;
    IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='scc_migration_login' AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)) THEN RAISE EXCEPTION 'unexpected migration role privilege'; END IF;
   END $parity$;`);
   await client.query('SET ROLE scc_migration_login');

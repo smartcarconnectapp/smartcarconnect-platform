@@ -68,7 +68,7 @@ BEGIN
   INSERT INTO scc."Vehicle"(id,"garageId","updatedAt") VALUES(v,g,t);
   INSERT INTO scc."VehicleOwnershipPeriod"(id,"vehicleId","garageId","startedAt","updatedAt") VALUES(p,v,g,t-interval '1 day',t);
   INSERT INTO scc."TrackingPolicyRevision"(id,"garageId",revision,"timeZone","retentionSeconds","maxDelaySeconds","movingIntervalSeconds","stationaryIntervalSeconds","effectiveFrom","createdById") VALUES(pol,g,1,'Asia/Bangkok',691200,10,300,600,t-interval '1 hour',u);
-  INSERT INTO scc."TelemetryHardwareApproval"(id,manufacturer,"modelCode","firmwareVersion","protocolVersion","approvedById","approvedAt") VALUES(hw,'synthetic','archive','fixture','fixture',u,t-interval '1 hour');
+  INSERT INTO scc."TelemetryHardwareApproval"(id,manufacturer,"modelCode","firmwareVersion","protocolVersion","approvedById","approvedAt") VALUES(hw,'synthetic','archive-'||i,'fixture','fixture',u,t-interval '1 hour');
   INSERT INTO scc."TelemetrySource"(id,"garageId","sourceKind","hardwareApprovalId","enrolledById","enrolledAt") VALUES(s,g,'HARDWARE',hw,u,t-interval '1 hour');
   INSERT INTO scc."TelemetryCredential"(id,"sourceId","garageId","sourceKind","keyRef","validFrom","validUntil") VALUES(c,s,g,'HARDWARE','archive-fixture-'||i,t-interval '1 hour',t+interval '1 day');
   INSERT INTO scc."TelemetryBinding"(id,"sourceId","garageId","sourceKind","vehicleId","periodId","ownershipGarageId","boundById","startsAt") VALUES(b,s,g,'HARDWARE',v,p,g,u,t-interval '1 hour');

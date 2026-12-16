@@ -164,7 +164,7 @@ try {
  await admin.query(`UPDATE scc."AffiliateAccount" SET status='ACTIVE',"channelAuthorizationStatus"='VERIFIED',
   "channelRef"='c01-ci-channel',"authorizationPolicyVersion"='c01-ci-v1',"authorizationEvidenceId"=$2,
   "authorizationExpiresAt"=now()+interval '1 day' WHERE id=$1`, [accountId, accountEvidence]);
- await admin.query(`UPDATE scc."AffiliateLink" SET status='ACTIVE',"channelRef"='c01-ci-channel",
+ await admin.query(`UPDATE scc."AffiliateLink" SET status='ACTIVE',"channelRef"='c01-ci-channel',
   "linkPolicyVersion"='c01-ci-v1',"linkEvidenceId"=$2,"linkExpiresAt"=now()+interval '1 day' WHERE id=$1`, [linkId, linkEvidence]);
  await admin.query(`INSERT INTO scc."FeatureRelease"
   (id,"featureKey",environment,version,state,"rolloutPercent","startsAt","endsAt","changedById","updatedAt")

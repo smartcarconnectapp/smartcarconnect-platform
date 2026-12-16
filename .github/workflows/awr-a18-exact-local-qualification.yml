@@ -1,0 +1,112 @@
+name: AWR A18 exact local app qualification
+on:
+  push:
+    branches: ['awr/a18-local-qualification-ccdc097']
+permissions:
+  contents: read
+concurrency:
+  group: awr-a18-local-ccdc097
+  cancel-in-progress: false
+jobs:
+  exact-app:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 30
+    steps:
+      - name: Verify authorized runner identity
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_NAME -ne 'SmartCar') { throw 'Unexpected runner identity' }
+          Write-Host "AWR runner: $env:RUNNER_NAME"
+      - uses: actions/checkout@v4
+        with:
+          ref: ccdc0976847ec5fe2ec91375eeefd6c9a9824fb8
+          persist-credentials: false
+          path: awr-a18-candidate
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact candidate integrated application qualification
+        working-directory: awr-a18-candidate
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Check-Native { if ($LASTEXITCODE -ne 0) { throw "Native command failed ($LASTEXITCODE)" } }
+          if ((git rev-parse HEAD) -ne 'ccdc0976847ec5fe2ec91375eeefd6c9a9824fb8') { throw 'Source mismatch' }
+          if (git status --porcelain) { throw 'Unclean source' }
+          Write-Host "EXACT CANDIDATE: $(git rev-parse HEAD)"
+          foreach ($port in @(5432,3001,4173)) {
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any,$port)
+            try { $listener.Start() } finally { $listener.Stop() }
+          }
+          $pg = 'D:\AWR-Workspace\tools\pg17.12\pgsql\bin'
+          foreach ($tool in @('initdb.exe','pg_ctl.exe','psql.exe','createdb.exe')) {
+            if (!(Test-Path -LiteralPath (Join-Path $pg $tool))) { throw "Missing isolated PostgreSQL tool: $tool" }
+          }
+          $version = & "$pg\psql.exe" --version
+          Check-Native
+          if ($version -notmatch '17\.12') { throw 'Unexpected PostgreSQL version' }
+          Write-Host $version
+          # Process-local fixture configuration, not owner or hosted credentials.
+          Get-ChildItem Env: | Where-Object { $_.Name -match '^(SCC_|VITE_|PG|DATABASE_CA_PEM$|SUPABASE_)' } | ForEach-Object { Remove-Item -LiteralPath ('Env:' + $_.Name) }
+          $env:TEST_DATABASE_URL = 'postgresql://scc:isolated-ci-only@127.0.0.1:5432/scc'
+          $env:DATABASE_URL = $env:TEST_DATABASE_URL
+          $env:MIGRATION_DATABASE_URL = $env:TEST_DATABASE_URL
+          $env:PORT = '3001'
+          $env:PGPASSWORD = 'isolated-ci-only'
+          $env:PGSSLMODE = 'disable'
+          $env:CI = 'true'
+          $root = Join-Path $env:RUNNER_TEMP ("scc-a18-" + $env:GITHUB_RUN_ID + '-' + $env:GITHUB_RUN_ATTEMPT)
+          if (Test-Path -LiteralPath $root) { throw 'Existing disposable path' }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $data = Join-Path $root 'pgdata'
+          $pw = Join-Path $root 'fixture-password.txt'
+          try {
+            [IO.File]::WriteAllText($pw, 'isolated-ci-only' + [Environment]::NewLine, [Text.Encoding]::ASCII)
+            & "$pg\initdb.exe" -D $data -U scc -A scram-sha-256 --no-locale --encoding=UTF8 "--pwfile=$pw"
+            Check-Native
+            Remove-Item -LiteralPath $pw
+            & "$pg\pg_ctl.exe" -D $data -l (Join-Path $root 'postgres.log') -o "-h 127.0.0.1 -p 5432" -w start
+            Check-Native
+            & "$pg\createdb.exe" -h 127.0.0.1 -p 5432 -U scc scc
+            Check-Native
+            $identity = & "$pg\psql.exe" -X -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U scc -d scc -c "SELECT current_database() || ':' || current_user || ':' || current_setting('server_version')"
+            Check-Native
+            if ($identity -notmatch '^scc:scc:17\.12') { throw 'Unexpected isolated database' }
+            Write-Host "ISOLATED DB: $identity"
+            foreach ($app in @('apps/api','apps/web')) {
+              if (!(Test-Path -LiteralPath "$app/package-lock.json")) { throw 'Missing lock' }
+              npm.cmd --prefix $app ci
+              Check-Native
+              npm.cmd --prefix $app audit --audit-level=high
+              Check-Native
+            }
+            npm.cmd --prefix apps/api run build
+            Check-Native
+            npm.cmd --prefix apps/api test
+            Check-Native
+            npm.cmd --prefix apps/web run build
+            Check-Native
+            Push-Location apps/web
+            try {
+              npx.cmd --no-install playwright install chromium
+              Check-Native
+              npm.cmd test
+              Check-Native
+            } finally { Pop-Location }
+            git diff --exit-code -- apps/api/package-lock.json apps/web/package-lock.json
+            Check-Native
+            if ((git rev-parse HEAD) -ne 'ccdc0976847ec5fe2ec91375eeefd6c9a9824fb8') { throw 'Source changed' }
+            Write-Host 'A18 EXACT INTEGRATED APP: PASS'
+          } finally {
+            if (Test-Path -LiteralPath (Join-Path $data 'PG_VERSION')) {
+              & "$pg\pg_ctl.exe" -D $data status
+              if ($LASTEXITCODE -eq 0) {
+                & "$pg\pg_ctl.exe" -D $data -m fast -w stop
+                Check-Native
+              } elseif ($LASTEXITCODE -ne 3) { throw 'Cannot establish isolated database shutdown' }
+            }
+            Remove-Item -LiteralPath $root -Recurse -Force
+            Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+            Write-Host 'A18 DISPOSABLE DATABASE CLEANUP: COMPLETE'
+          }

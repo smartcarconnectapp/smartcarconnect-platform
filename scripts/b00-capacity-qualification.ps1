@@ -1,0 +1,80 @@
+# B00 synthetic capacity measurement on isolated Windows PG17.12. No hosted effects.
+[CmdletBinding()]
+param([Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedSha,[string]$PgBin='D:\AWR-Workspace\tools\pg17.12\pgsql\bin',[int]$Port=55432)
+$ErrorActionPreference='Stop'
+function Check-Native { if($LASTEXITCODE -ne 0){throw "Native command failed: $LASTEXITCODE"} }
+function Pg([string]$Db,[string[]]$Arguments){ & "$PgBin\psql.exe" -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $Port -U scc -d $Db @Arguments; Check-Native }
+if ((git rev-parse HEAD) -ne $ExpectedSha) { throw 'Exact source mismatch' }
+Check-Native
+if (git status --porcelain) { throw 'Use clean separate candidate checkout' }
+$nodeVersion=[version]((& node --version).TrimStart('v')); Check-Native
+if($nodeVersion -lt [version]'22.18.0' -or $nodeVersion.Major -ne 22){throw 'Node22 >=22.18 required'}
+foreach($exe in @('initdb','pg_ctl','psql','createdb')){if(!(Test-Path -LiteralPath "$PgBin\$exe.exe")){throw "Missing $exe"}}
+$version=& "$PgBin\psql.exe" --version;Check-Native
+if($version -notmatch '17\.12'){throw "Expected PG17.12: $version"}
+$listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$Port)
+try{$listener.Start()}finally{$listener.Stop()}
+# Ignore any inherited provider configuration. Do not read .env or hosted credentials.
+Get-ChildItem Env: | Where-Object {$_.Name -match '^(PG|DATABASE_|MIGRATION_|TEST_DATABASE_|SCC_|SUPABASE_|VITE_)'} | ForEach-Object{Remove-Item -LiteralPath ('Env:'+$_.Name)}
+if((Test-Path -LiteralPath '.env') -or (Test-Path -LiteralPath 'prisma/.env')){throw 'Unexpected .env in candidate checkout'}
+
+$root=Join-Path ([IO.Path]::GetTempPath()) ('scc-b00-'+[guid]::NewGuid().ToString('N'))
+$qualified=$false
+function Run-IsolatedStage([string]$Stage,[scriptblock]$Body) {
+ $stageRoot=Join-Path $root $Stage
+ $data=Join-Path $stageRoot 'data'
+ $pw=Join-Path $stageRoot 'password.txt'
+ $secret=[guid]::NewGuid().ToString('N')
+ $env:PGPASSWORD=$secret
+ $env:PGSSLMODE='disable'
+ $env:MIGRATION_DATABASE_URL="postgresql://scc:${secret}@127.0.0.1:${Port}/scc?schema=public"
+ $env:DATABASE_URL=$env:MIGRATION_DATABASE_URL
+ $env:CI='true'
+ New-Item -ItemType Directory -Path $stageRoot | Out-Null
+ try {
+  [IO.File]::WriteAllText($pw,$secret+[Environment]::NewLine,[Text.Encoding]::ASCII)
+  & "$PgBin\initdb.exe" -D $data -U scc -A scram-sha-256 --no-locale --encoding=UTF8 "--pwfile=$pw";Check-Native
+  Remove-Item -LiteralPath $pw
+  & "$PgBin\pg_ctl.exe" -D $data -l (Join-Path $stageRoot 'postgres.log') -o "-h 127.0.0.1 -p $Port" -w start;Check-Native
+  & "$PgBin\createdb.exe" -h 127.0.0.1 -p $Port -U scc scc;Check-Native
+  $identity=Pg 'scc' @('-qAt','-c',"SELECT current_database()||':'||current_user||':'||current_setting('server_version')")
+  if("$identity" -notmatch '^scc:scc:17\.12'){throw 'Wrong isolated database'}
+  Write-Host "EXACT SOURCE: $ExpectedSha; STAGE: $Stage; ISOLATED DB: $identity"
+  Pg 'scc' @('-c','CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;')
+  Pg 'scc' @('-f','prisma/tests/identity-provider-fixture.sql')
+  Pg 'scc' @('-f','scripts/a01-auth-provider-boundary.sql')
+  & $Body
+ } finally {
+  if(Test-Path -LiteralPath (Join-Path $data 'PG_VERSION')){
+   & "$PgBin\pg_ctl.exe" -D $data status
+   if($LASTEXITCODE -eq 0){& "$PgBin\pg_ctl.exe" -D $data -m fast -w stop;Check-Native}
+   elseif($LASTEXITCODE -ne 3){throw 'Cannot establish isolated shutdown; preserve stage directory'}
+  }
+  if(Test-Path -LiteralPath $stageRoot){Remove-Item -LiteralPath $stageRoot -Recurse -Force}
+  foreach($key in @('PGPASSWORD','PGSSLMODE','MIGRATION_DATABASE_URL','DATABASE_URL','CI')){Remove-Item -LiteralPath ('Env:'+$key) -ErrorAction SilentlyContinue}
+  Write-Host "B00 DISPOSABLE STAGE CLEANUP COMPLETE: $Stage"
+ }
+}
+try {
+ New-Item -ItemType Directory -Path $root | Out-Null
+ Run-IsolatedStage 'clean' {
+  npm.cmd ci;Check-Native
+  npm.cmd run schema:validate;Check-Native
+  npm.cmd run schema:generate;Check-Native
+  npx.cmd --no-install prisma migrate deploy;Check-Native
+  npx.cmd --no-install prisma migrate status;Check-Native
+  npx.cmd --no-install prisma migrate deploy;Check-Native
+  $migrationCount=Pg 'scc' @('-qAt','-c','SELECT count(*) FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL')
+  if("$migrationCount" -ne '44'){throw "Expected 44 finished migrations: $migrationCount"}
+  $unfinished=Pg 'scc' @('-qAt','-c','SELECT count(*) FROM public._prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL')
+  if("$unfinished" -ne '0'){throw 'Unfinished migrations'}
+  Pg 'scc' @('-f','prisma/tests/b00-capacity-baseline.sql')
+ }
+ git diff --exit-code -- package-lock.json prisma/migrations/;Check-Native
+ if((git rev-parse HEAD) -ne $ExpectedSha){throw 'Source changed'}
+ $qualified=$true
+}finally{
+ # Never recursively delete an uncertain cluster. Stage cleanup removes only stopped clusters.
+ if((Test-Path -LiteralPath $root) -and @(Get-ChildItem -LiteralPath $root -Force).Count -eq 0){Remove-Item -LiteralPath $root}
+}
+if($qualified){Write-Host 'B00 SYNTHETIC CAPACITY MEASUREMENT COMPLETE (isolated fixtures only)'}

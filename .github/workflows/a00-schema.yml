@@ -101,6 +101,58 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/identity-role-ownership.sql
+      - name: Rehearse A12 migration as restricted owner in disposable PostgreSQL
+        if: github.event_name == 'pull_request' && github.head_ref == 'a12/personal-analytics-current-main'
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          migration=prisma/migrations/20261216_m39_a12_analytics_reporting/migration.sql
+          replay() { docker exec -i "$PG_CONTAINER" psql -X -qAt -v ON_ERROR_STOP=1 -U scc -d scc_a12_rehearsal "$@"; }
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'CREATE DATABASE scc_a12_rehearsal TEMPLATE template0'
+          replay < prisma/tests/identity-provider-fixture.sql
+          replay < scripts/a01-auth-provider-boundary.sql
+          mapfile -t ordered < <(printf '%s\n' prisma/migrations/*/migration.sql | LC_ALL=C sort)
+          test "${#ordered[@]}" = 41
+          test "${ordered[-1]}" = "$migration"
+          for file in "${ordered[@]}"; do
+            if [[ "$file" != "$migration" ]]; then replay < "$file" > /dev/null; fi
+          done
+          replay < prisma/tests/identity-role-ownership.sql > /dev/null
+          counts_sql=$(replay <<'SQL'
+          SELECT 'SELECT * FROM (' || string_agg(
+            format('SELECT %L AS name,count(*) AS n FROM %I.%I',tablename,schemaname,tablename),
+            ' UNION ALL ' ORDER BY tablename
+          ) || ') t ORDER BY name'
+          FROM pg_tables WHERE schemaname='scc';
+          SQL
+          )
+          before=$(replay -c "$counts_sql")
+          test "$(replay -c "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.proname IN ('personal_analytics','a12_care_analytics')")" = 0
+          identity=$(replay -c 'SET ROLE scc_migration_login; SELECT current_user;' -f - < "$migration")
+          test "$identity" = scc_migration_login
+          test "$(replay -c "$counts_sql")" = "$before"
+          replay <<'SQL'
+          DO $proof$
+          BEGIN
+            IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity) <> 130
+              OR (SELECT count(*) FROM pg_tables WHERE schemaname='scc') <> 130
+            THEN RAISE EXCEPTION 'A12 RLS inventory changed'; END IF;
+            IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+              WHERE n.nspname='scc' AND p.proname IN ('personal_analytics','a12_care_analytics')
+                AND p.proowner='scc_migration_login'::regrole AND p.prosecdef
+                AND p.proconfig @> ARRAY['search_path=pg_catalog']
+                AND has_function_privilege('scc_app_login',p.oid,'EXECUTE')
+                AND NOT has_function_privilege('authenticated',p.oid,'EXECUTE')
+                AND NOT has_function_privilege('anon',p.oid,'EXECUTE'))
+              <> 2 THEN RAISE EXCEPTION 'A12 restricted-role ACL proof failed'; END IF;
+            IF scc.a11_release_current('A12_CARE_ANALYTICS')
+            THEN RAISE EXCEPTION 'Deferred care release is unexpectedly enabled'; END IF;
+          END $proof$;
+          SQL
+          echo 'A12 M39 exact SQL applied as scc_migration_login in isolated PostgreSQL; row counts, ACL and 130/130 RLS preserved.'
+
       - name: Test A01 provider session and private identity operations
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}

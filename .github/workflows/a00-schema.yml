@@ -108,8 +108,16 @@ jobs:
         run: |
           set -euo pipefail
           migration=prisma/migrations/20261216_m39_a12_analytics_reporting/migration.sql
-          replay() { docker exec -i "$PG_CONTAINER" psql -X -qAt -v ON_ERROR_STOP=1 -U scc -d scc_a12_rehearsal "$@"; }
-          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'CREATE DATABASE scc_a12_rehearsal TEMPLATE template0'
+          image=$(docker inspect --format '{{.Image}}' "$PG_CONTAINER")
+          sandbox=$(docker run --pull=never --network none -d -e POSTGRES_USER=scc -e POSTGRES_DB=scc -e POSTGRES_PASSWORD=isolated-ci-only "$image")
+          trap 'docker rm -f "$sandbox" >/dev/null' EXIT
+          for ((attempt=0; attempt<30; attempt++)); do
+            if docker exec "$sandbox" pg_isready -h 127.0.0.1 -U scc -d scc; then break; fi
+            sleep 1
+          done
+          docker exec "$sandbox" pg_isready -h 127.0.0.1 -U scc -d scc
+          replay() { docker exec -i "$sandbox" psql -X -qAt -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
+          replay -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
           replay < prisma/tests/identity-provider-fixture.sql
           replay < scripts/a01-auth-provider-boundary.sql
           mapfile -t ordered < <(printf '%s\n' prisma/migrations/*/migration.sql | LC_ALL=C sort)

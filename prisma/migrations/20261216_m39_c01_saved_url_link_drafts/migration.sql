@@ -5,7 +5,7 @@ CREATE TABLE scc."C01SavedAffiliateLinkDraft" (
   "savedProductId" uuid NOT NULL UNIQUE REFERENCES scc."SavedProduct"(id) ON DELETE CASCADE,
   "affiliateUrl" text NOT NULL CHECK (
     length("affiliateUrl") <= 1024
-    AND "affiliateUrl" ~ '^https://(s[.]shopee[.]co[.]th|th[.]shp[.]ee)/[A-Za-z0-9_-]{1,200}([?][A-Za-z0-9%=&._~-]{1,700})?$'
+    AND "affiliateUrl" ~ '^https://(s[.]shopee[.]co[.]th|th[.]shp[.]ee)/[A-Za-z0-9_-]{1,200}([?][A-Za-z0-9%=&._~-]+)?$'
   ),
   "requestId" uuid NOT NULL,
   "createdAt" timestamptz(3) NOT NULL DEFAULT date_trunc('milliseconds',statement_timestamp()),
@@ -49,7 +49,7 @@ BEGIN
  rid:=(p_payload->>'requestId')::uuid; source_url:=p_payload->>'sourceUrl'; affiliate_url:=btrim(p_payload->>'affiliateUrl');
  IF length(source_url) NOT BETWEEN 1 AND 4096
   OR length(affiliate_url) NOT BETWEEN 1 AND 1024
-  OR affiliate_url !~ '^https://(s[.]shopee[.]co[.]th|th[.]shp[.]ee)/[A-Za-z0-9_-]{1,200}([?][A-Za-z0-9%=&._~-]{1,700})?$'
+  OR affiliate_url !~ '^https://(s[.]shopee[.]co[.]th|th[.]shp[.]ee)/[A-Za-z0-9_-]{1,200}([?][A-Za-z0-9%=&._~-]+)?$'
   OR NOT EXISTS(SELECT 1 FROM scc."SavedProduct" p WHERE p."originalUrl"=source_url AND p."affiliateLinkId" IS NULL)
  THEN RETURN jsonb_build_object('status','invalid'); END IF;
  entity_key:=encode(sha256(convert_to(source_url,'UTF8')),'hex');

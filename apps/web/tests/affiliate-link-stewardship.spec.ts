@@ -17,7 +17,8 @@ test('member sees two affiliate-readiness row highlights and can report a broken
   {...base,id:'00000000-0000-4000-8000-000000000112',title:'Brake pad without Affiliate Link',createdAt:'2026-12-14T00:00:00Z',vehiclePeriodId:null,url:'https://shopee.co.th/product/123/457',affiliateAvailable:false}
  ];
  const calls:any[]=[];let reportPayload:any=null;
- await page.route('https://s.shopee.co.th/fixture-affiliate',r=>r.fulfill({status:200,contentType:'text/html',body:'fixture destination'}));
+ // A popup's initial navigation must be intercepted at context scope, not page scope.
+ await page.context().route('https://s.shopee.co.th/fixture-affiliate',r=>r.fulfill({status:200,contentType:'text/html',body:'fixture destination'}));
  await page.route('**/api/saved-products',async r=>{
   const payload=r.request().postDataJSON();calls.push(payload);
   if(payload.action==='reportLink'){
@@ -40,7 +41,12 @@ test('member sees two affiliate-readiness row highlights and can report a broken
  await expect(ineligible.getByText('รายงานปัญหาลิงก์',{exact:true})).toHaveCount(0);
  const popupPromise=page.waitForEvent('popup');
  await eligible.getByRole('link',{name:'ซื้อซ้ำ Oil filter with eligible Affiliate Link',exact:true}).click();
- const popup=await popupPromise;await popup.waitForLoadState();await popup.close();
+ const popup=await popupPromise;
+ // The popup first opens about:blank while the server resolves the current link.
+ // Require the exact resolved destination and fixture response before closing it.
+ await expect(popup).toHaveURL('https://s.shopee.co.th/fixture-affiliate');
+ await expect(popup.locator('body')).toHaveText('fixture destination');
+ await popup.close();
  await expect(eligible.getByText('รายงานปัญหาลิงก์',{exact:true})).toBeVisible();
  await eligible.getByText('รายงานปัญหาลิงก์',{exact:true}).click();
  const consent=eligible.getByRole('checkbox');

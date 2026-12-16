@@ -3,6 +3,7 @@ import {Wrench,Plus} from 'lucide-react';
 import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
+import {ActivityChoices,textChoices} from './activity-choices';
 type Line={id:string;type:string;description:string;brand:string;code:string;quantity:string;unitCost:string};
 type Payment={id:string;mode:'new'|'existing';amount?:string;category?:string;paidAt?:string};
 type Warranty={lineId:string;startsOn:string;endsOn:string;terms:string;providerRef:string};
@@ -19,8 +20,10 @@ const freshWarranty=():Warranty=>({lineId:'',startsOn:'',endsOn:'',terms:'',prov
 const categories=[['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','ซ่อมและอะไหล่'],['LABOR','ค่าแรง']];
 export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false,captureEntry=false,fleetUseId}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;readOnly?:boolean;shared?:boolean;captureEntry?:boolean;fleetUseId?:string}){
  const [data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- useNavigationGuard(!!draft);
+ const draftDirty=useRef(false);
+ useNavigationGuard(!!draft&&draftDirty.current);
  const locked=useRef(false),seq=useRef(0),abort=useRef<AbortController|null>(null),pending=useRef<Record<string,unknown>|null>(null),seen=useRef(refreshRevision);
+ const choiceScope=JSON.stringify([access.accountId,access.token,vehicleId,fleetUseId]),choiceReceipt=useRef('');
  async function call(payload:Record<string,unknown>){
   if(locked.current)return false;if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่อก่อนตรวจสอบ');return false;}
   const read=payload.action==='list',n=++seq.current,c=new AbortController();abort.current=c;locked.current=true;setBusy(true);setError('');setNotice('');
@@ -32,17 +35,19 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
     throw Error(read?'อ่านประวัติซ่อมบำรุงไม่ได้ ('+r.status+') กรุณาอัปเดต':'ยังไม่ยืนยันผล กรุณาลองรายการเดิม');}
    const d=await r.json() as Snapshot;if(n!==seq.current)return false;
    if(d.status!=='ready'||d.vehicleId!==vehicleId||!Array.isArray(d.entries)||!Array.isArray(d.eligible)||!Array.isArray(d.tasks))throw Error('ข้อมูลไม่พร้อม');
-   setData(d);return true;
+   choiceReceipt.current=choiceScope;setData(d);return true;
   }catch(e){if(n===seq.current)setError(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่ยืนยันผล');return false;}
   finally{if(n===seq.current){locked.current=false;setBusy(false);}}
  }
- useEffect(()=>{setData(null);setDraft(null);pending.current=null;void call({action:'list'});return()=>{++seq.current;abort.current?.abort();locked.current=false;};},[access.token,vehicleId]);
+ useEffect(()=>{directStarted.current=false;setData(null);setDraft(null);pending.current=null;void call({action:'list'});return()=>{++seq.current;abort.current?.abort();locked.current=false;};},[access.accountId,access.token,vehicleId,fleetUseId]);
  useEffect(()=>{if(seen.current!==refreshRevision&&!draft&&!busy){seen.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,busy]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
- const update=(p:Partial<Draft>)=>{if(!pending.current)setDraft(d=>d?{...d,...p}:d);};
- const begin=()=>{if(readOnly)return;setDraft({id:crypto.randomUUID(),when:now(),work:'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:[]});setError('');setNotice('');};
+ const update=(p:Partial<Draft>)=>{if(!pending.current){draftDirty.current=true;setDraft(d=>d?{...d,...p}:d);}};
+ const begin=()=>{if(readOnly)return;draftDirty.current=false;setDraft({id:crypto.randomUUID(),when:now(),work:'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:[]});setError('');setNotice('');};
  const captureStarted=useRef(false);
  useEffect(()=>{if(captureEntry&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin();}},[captureEntry,data,busy,draft]);
+ const directStarted=useRef(false);
+ useEffect(()=>{if(!captureEntry&&data?.vehicleId===vehicleId&&!busy&&!draft&&!directStarted.current){directStarted.current=true;begin();}},[captureEntry,data,busy,draft,vehicleId]);
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||locked.current||readOnly)return;
   if(!pending.current){try{
    const paidAt=iso(draft.when);const payments=draft.payments.map(p=>p.mode==='existing'?{id:p.id,mode:p.mode}:{...p,paidAt:iso(p.paidAt||draft.when)});
@@ -53,18 +58,21 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
   if(await call(pending.current)){const id=draft.id;pending.current=null;setDraft(null);setNotice('บันทึกงานซ่อมบำรุงสำเร็จ');onSaved(id);}
  }
  const disabled=busy||!!pending.current;
+ const history=choiceReceipt.current===choiceScope&&data?.vehicleId===vehicleId?data.entries:[];
  return <section aria-label="ประวัติซ่อมบำรุง" className="rounded-2xl border border-border bg-surface p-4 space-y-4">
   <div className="flex items-center gap-2"><Wrench size={22}/><h2 className="font-semibold text-lg">ซ่อมบำรุงรถ</h2></div><p className="text-sm text-muted-foreground">รถที่เลือก · {vehicleName}</p>
   {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{notice&&<p role="status" className="text-sm text-action-ink">{notice}</p>}
   {!readOnly&&!draft&&<Button className="w-full" disabled={!data||busy} onClick={begin}><Plus size={18}/> บันทึกงานซ่อมบำรุง</Button>}
   {draft&&<form className="space-y-3" onSubmit={save}>
    <fieldset disabled={disabled} className="space-y-3">
+    <ActivityChoices label="งานที่เคยบันทึก" choices={textChoices(history.map(x=>x.workType))} disabled={disabled} onChoose={v=>update({work:v})}/>
     <label className="block">งานที่ทำ<input className={control} required maxLength={240} placeholder="เช่น เปลี่ยนน้ำมันเครื่อง" value={draft.work} onChange={e=>update({work:e.target.value})}/></label>
     <label className="block">วันเวลาที่ทำ (ประเทศไทย)<input type="datetime-local" className={control} required value={draft.when} onChange={e=>update({when:e.target.value})}/></label>
     <label className="block">ยอดจ่ายใหม่ (บาท)<input className={control} inputMode="decimal" value={draft.amount} onChange={e=>update({amount:e.target.value})}/></label>
     <p className="text-xs text-muted-foreground">เว้นว่างเมื่อยังไม่ทราบยอด หากบันทึกค่าใช้จ่ายไว้แล้วให้เลือกเชื่อมรายการเดิมด้านล่างแทน</p>
     <label className="flex gap-2 text-sm"><input type="checkbox" checked={draft.noPayment} onChange={e=>update({noPayment:e.target.checked})}/> ยืนยันว่าไม่มีค่าใช้จ่ายสำหรับงานนี้</label>
     <details><summary className="font-medium text-action-ink">รายละเอียดเพิ่มเติม / เชื่อมค่าใช้จ่ายเดิม</summary><div className="space-y-3 pt-3">
+     <ActivityChoices label="อู่ / ศูนย์บริการที่เคยใช้" choices={textChoices(history.map(x=>x.provider))} disabled={disabled} onChoose={v=>update({provider:v})}/>
      <label className="block">อู่ / ศูนย์บริการ<input className={control} maxLength={240} value={draft.provider} onChange={e=>update({provider:e.target.value})}/></label>
      <label className="block">เลขไมล์จริง ณ วันที่ทำงาน<input className={control} inputMode="numeric" value={draft.km} onChange={e=>update({km:e.target.value})}/></label>
      <label className="block">หมายเหตุ<input className={control} maxLength={500} value={draft.summary} onChange={e=>update({summary:e.target.value})}/></label>

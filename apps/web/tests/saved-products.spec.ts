@@ -14,23 +14,41 @@ test('save first via share worker, recover request, name and organize compact ro
  const link='https://shopee.co.th/product/123/456',rows:any[]=[];let first=true;let rid='';
  await page.route('**/api/saved-products',async r=>{const p=r.request().postDataJSON();
  if(p.action==='save'){if(first){first=false;rid=p.requestId;rows.push({id:rid,url:p.url,title:null,category:null,scope:p.scope,revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:2,lastPurchase:null});return r.fulfill({status:503,json:{error:'saved_products_unavailable'}});}expect(p.requestId).toBe(rid);}
- if(p.action==='edit'){const i=rows.find(x=>x.id===p.id);expect(i.revision).toBe(p.expectedRevision);Object.assign(i,{title:p.title,category:p.category,scope:p.scope,revision:i.revision+1});}
- await r.fulfill({json:{status:'ready',items:rows}});});
+ if(p.action==='edit'){const i=rows.find(x=>x.id===p.id);expect(i.revision).toBe(p.expectedRevision);Object.assign(i,{title:p.title,category:p.category,scope:p.scope,revision:i.revision+1,...(p.url?{url:p.url,affiliateAvailable:false}:{})});}
+ if(p.action==='confirmPurchase'){const i=rows.find(x=>x.id===p.id);expect(p.privatePurchasePriceThb).toBe('250.50');i.privatePurchaseHistory=[{id:p.requestId,amountThb:'250.50',occurredAt:'2026-12-14T00:00:00Z'}];i.purchaseCount++;}
+ await r.fulfill({json:{status:'ready',items:rows,publicSubmissions:[],autoIntakeEnabled:true,autoIntakeHistoryEnabled:false,autoPublicSubmissions:[]}});});
  await page.goto('/');await expect.poll(()=>page.evaluate(()=>Boolean(navigator.serviceWorker.controller))).toBe(true);
  await page.evaluate(url=>{const f=document.createElement('form');f.method='POST';f.action='/share-product';const input=document.createElement('input');input.name='text';input.value='สินค้าทดสอบ '+url;f.append(input);document.body.append(f);f.submit();},link);
  await expect(page.getByLabel('วางลิงก์สินค้า')).toHaveValue(link);expect(new URL(page.url()).hash).toBe('');
  await page.getByRole('button',{name:'บันทึกสินค้า',exact:true}).click();await page.getByRole('button',{name:'ลองคำขอเดิม'}).click();
  const naming=page.getByRole('form',{name:'ตั้งชื่อหลังบันทึกสินค้า'});await expect(naming).toBeVisible();expect(rows).toHaveLength(1);
+ await expect(page.getByRole('button',{name:'เสนอสินค้าสาธารณะให้ระบบจัดทำลิงก์'})).toHaveCount(0);
+ await expect(page.getByRole('form',{name:'ยืนยันการส่งรายการสาธารณะ'})).toHaveCount(0);
  await naming.getByLabel('ชื่อสินค้า').fill('ไฟฉายทดสอบ');await naming.getByRole('button',{name:'บันทึกชื่อ'}).click();
  const reorder=page.getByRole('link',{name:'ซื้อซ้ำ ไฟฉายทดสอบ'});await expect(reorder).toHaveAttribute('href',link);
  await expect(page.getByText(link,{exact:true})).toHaveCount(0);await expect(page.getByText(/ยืนยันซื้อ 2 ครั้ง/)).toHaveCount(0);await expect(page.getByRole('group',{name:'เลือกประเภทก่อนบันทึก'})).toHaveCount(0);
  await page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'}).click();await expect(page.getByLabel('หมวดหมู่ (ไม่บังคับ)',{exact:true})).toHaveCount(0);await page.getByLabel('เลือกหมวดหมู่ที่แนะนำ').selectOption('other');await page.getByLabel('หมวดหมู่ (ไม่บังคับ)').fill('งานอดิเรก');await page.getByRole('button',{name:'บันทึกการแก้ไข'}).click();
  await expect(page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'})).toBeEnabled();expect(rows[0].id).toBe(rid);expect(rows[0].purchaseCount).toBe(2);expect(rows[0].url).toBe(link);
+ await page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'}).click();
+ await expect(page.getByLabel('ลิงก์สินค้า',{exact:true})).toHaveValue(link);
+ await page.getByLabel('ลิงก์สินค้า',{exact:true}).fill('https://evil.example/invalid');
+ await page.getByRole('button',{name:'บันทึกการแก้ไข'}).click();
+ await expect(page.getByText('กรุณาระบุลิงก์ Shopee หรือ Lazada ที่ถูกต้อง')).toBeVisible();expect(rows[0].url).toBe(link);
+ await page.getByRole('button',{name:'ยกเลิก',exact:true}).click();
+ await page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'}).click();
+ const next='https://s.lazada.co.th/fixtureReplacement';
+ await page.evaluate(url=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:async()=>url}});},next);
+ await page.getByRole('button',{name:'ใช้ลิงก์ที่คัดลอก'}).click();
+ await expect(page.getByLabel('ลิงก์สินค้า',{exact:true})).toHaveValue(next);expect(rows[0].url).toBe(link);
+ await page.getByRole('button',{name:'บันทึกการแก้ไข'}).click();
+ await expect(reorder).toHaveAttribute('href',next);expect(rows).toHaveLength(1);expect(rows[0].id).toBe(rid);expect(rows[0].purchaseCount).toBe(2);expect(rows[0].category).toBe('งานอดิเรก');
+ await page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'}).click();await page.getByText('ตัวเลือกเพิ่มเติม',{exact:true}).click();await page.getByLabel('ราคาที่ซื้อจริง (บาท ไม่บังคับ)').fill('250.50');page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'ซื้อแล้ว',exact:true}).click();await expect(page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'})).toBeEnabled();
+ await page.getByRole('button',{name:'แก้ไข ไฟฉายทดสอบ'}).click();await page.getByText('ตัวเลือกเพิ่มเติม',{exact:true}).click();await expect(page.getByLabel('ประวัติราคาที่ซื้อส่วนตัว')).toContainText('250.50');await page.getByRole('button',{name:'ยกเลิก',exact:true}).click();
  rows.push({...rows[0],id:'other',title:'น้ำมันเครื่อง',category:'รถยนต์',scope:'VEHICLE',url:'https://shopee.co.th/product/123/789'});
  await page.getByRole('button',{name:'จัดการข้อมูล'}).click();await page.getByRole('button',{name:'โหลดใหม่'}).click();
  await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toBeVisible();
  await page.getByLabel('หมวดหมู่สินค้า').selectOption('category:งานอดิเรก');await expect(reorder).toBeVisible();await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toHaveCount(0);
- await page.getByLabel('หมวดหมู่สินค้า').selectOption('all');await page.getByLabel('ค้นหาสินค้าที่บันทึก').fill('น้ำมัน');await expect(reorder).toHaveCount(0);await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toBeVisible();
+ await page.getByLabel('หมวดหมู่สินค้า').selectOption('all');await page.getByRole('button',{name:'ค้นหาสินค้า',exact:true}).click();await page.getByLabel('ค้นหาสินค้าที่บันทึก').fill('น้ำมัน');await expect(reorder).toHaveCount(0);await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'})).toBeVisible();
  await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  const m=await (await page.request.get('/manifest.webmanifest')).json();expect(m.share_target.method).toBe('POST');
 });
@@ -59,18 +77,32 @@ test('clipboard one action, duplicate legacy scope, fallback and uncertain retry
  if(!prior)rows.push({id:p.requestId,url:p.url,title:null,category:null,scope:p.scope,revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:0,lastPurchase:null});
  if(uncertain){uncertain=false;return r.fulfill({status:503,json:{error:'saved_products_unavailable'}});}}
  await r.fulfill({json:{status:'ready',items:rows}});});
- await page.goto('/');const home=page.getByRole('region',{name:'บันทึกสินค้าด่วน'}),quick=home.getByRole('button',{name:'บันทึกสินค้าจากลิงก์ที่คัดลอก'});
+ await page.goto('/');
+ const footer=page.locator('footer');
+ await expect(footer.getByRole('button',{name:'หน้าหลัก',exact:true})).toHaveCount(1);
+ await expect(footer.getByRole('button',{name:'สินค้าที่บันทึก',exact:true})).toHaveCount(1);
+ await expect(footer.locator('button')).toHaveCount(2);
+ await expect(footer.getByRole('button',{name:/เพิ่มสินค้า|บันทึกสินค้า/})).toHaveCount(0);
+ await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await footer.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ const home=page.getByRole('region',{name:'สินค้าที่บันทึก',exact:true});
+ const quick=home.getByRole('button',{name:'เพิ่มสินค้า',exact:true});
+ await expect(home.getByRole('heading',{name:'บันทึกไว้ ซื้อซ้ำง่ายขึ้น'})).toBeVisible();
+ await home.getByRole('button',{name:'อ่านเพิ่มเติม'}).click();
+ await expect(home.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
+ await expect(quick).toBeVisible();
+ await expect(footer.locator('button')).toHaveCount(2);
  const reads=()=>page.evaluate(()=>((window as any).__clipboardFixture).reads);
  const change=(value:string,mode='ok')=>page.evaluate(({value,mode})=>Object.assign((window as any).__clipboardFixture,{value,mode}),{value,mode});
  const later=()=>home.getByRole('button',{name:'ไว้ภายหลัง'}).click();
  expect(await reads()).toBe(0);expect(writes).toHaveLength(0);await quick.click();await expect(home.getByRole('form',{name:'ตั้งชื่อหลังบันทึกสินค้า'})).toBeVisible();expect(writes).toHaveLength(1);expect(writes[0].url).toBe(link);await later();
  await quick.click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(rows).toHaveLength(1);await later();
- await change('ข้อความส่วนตัว https://evil.example/private');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);
+ await change('ข้อความส่วนตัว https://evil.example/private');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);await expect(home.getByLabel('วางลิงก์สินค้า')).toBeVisible();await home.getByRole('button',{name:'ยกเลิก'}).click();await expect(home.getByLabel('วางลิงก์สินค้า')).toHaveCount(0);await expect(quick).toBeVisible();
  await change(link+' https://s.lazada.co.th/another');await quick.click();await expect(home.getByText(/ไม่พบลิงก์ Shopee/)).toBeVisible();expect(writes).toHaveLength(2);
  await change('do not read','denied');await quick.click();await expect(home.getByText(/อ่านลิงก์ที่คัดลอกไม่ได้/)).toBeVisible();await home.getByLabel('วางลิงก์สินค้า').fill(link);await home.getByRole('button',{name:'บันทึกสินค้า',exact:true}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();await later();
  await change('https://s.lazada.co.th/fixtureB');uncertain=true;await quick.click();await expect(home.getByRole('button',{name:'ลองคำขอเดิม'})).toBeVisible();const request=writes.at(-1).requestId;await home.getByRole('button',{name:'ลองคำขอเดิม'}).click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(writes.at(-1).requestId).toBe(request);expect(rows).toHaveLength(2);await later();
  const legacy='https://shopee.co.th/product/123/999';rows.push({...rows[0],id:'legacy',url:legacy,scope:'VEHICLE',title:'สินค้าเดิม'});await change(legacy);await quick.click();await expect(home.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();expect(rows).toHaveLength(3);expect(rows[2].scope).toBe('VEHICLE');
- await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();await expect(page.getByRole('link',{name:'ซื้อซ้ำ สินค้าเดิม'})).toBeVisible();await expect(page.getByRole('link',{name:'ซื้อซ้ำ สินค้าที่ยังไม่มีชื่อ'})).toHaveCount(2);
+ await expect(page.getByRole('link',{name:'ซื้อซ้ำ สินค้าเดิม'})).toBeVisible();await expect(page.getByRole('link',{name:'ซื้อซ้ำ สินค้าที่ยังไม่มีชื่อ'})).toHaveCount(2);
  expect(await reads()).toBe(7);
 });
 test('A11 deliberate reorder resolves latest central destination with visible original choice',async({page,context})=>{
@@ -103,7 +135,8 @@ test('A11 deliberate reorder resolves latest central destination with visible or
  await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  const reorder=page.getByRole('link',{name:'ซื้อซ้ำ Synthetic recurring product',exact:true});
  await expect(reorder).toHaveAttribute('href',item.url);
- await expect(page.getByText(/ปุ่มซื้อซ้ำอาจเปิดผ่านลิงก์ Affiliate/)).toBeVisible();
+ await page.getByRole('button',{name:'อ่านเพิ่มเติม'}).click();
+ await expect(page.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
  const open=async(link:any,expected:string)=>{
   const event=context.waitForEvent('page');await link.click();const popup=await event;await popup.waitForURL(expected);await popup.close();
  };
@@ -214,4 +247,69 @@ test('persistent category contract: empty category, icon, assignment, rename, de
  expect(categories[0].iconKey).toBe('headphones');
  await page.reload();await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  await expect(page.getByRole('link',{name:'ซื้อซ้ำ น้ำมันเครื่อง'}).locator('svg.lucide-headphones')).toBeVisible();
+});
+
+
+test('UX08 private discovery uses owner-confirmed purchases, combined current-vehicle filters and no writes',async({page})=>{
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'saved-fixture',providers:['google']}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000101',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+
+ const base={scope:'UNCLASSIFIED',revision:1,category:'ดูแลรถ',purchaseCount:0,lastPurchase:null,clickCount:0};
+ const item=(id:string,title:string,createdAt:string,vehiclePeriodId:string|null,purchaseCount:number,lastPurchase:string|null,clickCount:number,category='ดูแลรถ')=>({...base,id,title,createdAt,vehiclePeriodId,purchaseCount,lastPurchase,clickCount,category,url:'https://shopee.co.th/product/123/'+id});
+ const rows=[
+  item('101','Café click only','2026-12-14T00:00:00Z','period-a',0,null,99),
+  item('102','น้ำมันเครื่อง','2026-12-10T00:00:00Z','period-a',4,'2026-12-11T00:00:00Z',1),
+  item('103','กรองน้ำมัน','2026-12-12T00:00:00Z','period-b',1,'2026-12-13T00:00:00Z',2),
+  item('104','ไฟฉาย','2026-12-13T00:00:00Z',null,0,null,3,'ของใช้')
+ ];
+ const calls:any[]=[];
+ await page.route('**/api/saved-products',async r=>{calls.push(r.request().postDataJSON());await r.fulfill({json:{status:'ready',items:rows,categories:[]}});});
+ await page.goto('/');await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ const panel=page.getByRole('region',{name:'สินค้าที่บันทึก',exact:true});
+ const links=panel.getByRole('link',{name:/^ซื้อซ้ำ /});
+ const names=()=>links.evaluateAll(es=>es.map(e=>e.getAttribute('aria-label')));
+ const category=panel.getByLabel('หมวดหมู่สินค้า');
+ const searchButton=panel.getByRole('button',{name:'ค้นหาสินค้า',exact:true});
+ const readMore=panel.getByRole('button',{name:'อ่านเพิ่มเติม',exact:true});
+ await expect(readMore).toBeVisible();
+ await expect(panel.getByText(/อาจได้รับค่าคอมมิชชัน/)).toHaveCount(0);
+ await readMore.click();
+ await expect(panel.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
+ await panel.getByRole('button',{name:'ซ่อนรายละเอียด',exact:true}).click();
+ await expect(panel.getByText(/อาจได้รับค่าคอมมิชชัน/)).toHaveCount(0);
+ await expect(searchButton).toBeVisible();
+ await expect(panel.getByLabel('ค้นหาสินค้าที่บันทึก')).toHaveCount(0);
+ await searchButton.click();
+ const query=panel.getByLabel('ค้นหาสินค้าที่บันทึก');
+ await expect(query).toBeVisible();
+ await expect(links).toHaveCount(4);
+ // Confirmed purchase facts rank first by lastPurchase; saved-only items remain visible and follow by saved time.
+ expect(await names()).toEqual(['ซื้อซ้ำ กรองน้ำมัน','ซื้อซ้ำ น้ำมันเครื่อง','ซื้อซ้ำ Café click only','ซื้อซ้ำ ไฟฉาย']);
+ await expect(panel.getByLabel('กรองสินค้าตามรถ')).toHaveCount(0);
+ await expect(panel.getByLabel('จัดเรียงสินค้าที่บันทึก')).toHaveCount(0);
+ await expect(panel.getByRole('button',{name:'ล้างตัวกรองและการจัดเรียง'})).toHaveCount(0);
+ const requestsBefore=calls.length;
+ await category.selectOption('category:ของใช้');await expect(links).toHaveCount(1);await expect(links.first()).toHaveAttribute('aria-label','ซื้อซ้ำ ไฟฉาย');
+ await query.fill('CAFE\u0301');await expect(links).toHaveCount(0);
+ await category.selectOption('all');await expect(links).toHaveCount(1);
+ await query.fill('CAFE\u0301');await expect(links).toHaveCount(1);await expect(links.first()).toHaveAttribute('aria-label','ซื้อซ้ำ Café click only');
+ await query.fill('');await expect(links).toHaveCount(4);
+ expect(calls).toHaveLength(requestsBefore);expect(calls.every(c=>c.action==='list')).toBe(true);
+ await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ const searchBox=await query.boundingBox(),categoryBox=await category.boundingBox();
+ expect(searchBox).not.toBeNull();expect(categoryBox).not.toBeNull();
+ expect(searchBox!.height).toBeLessThanOrEqual(40);expect(categoryBox!.height).toBeLessThanOrEqual(40);
+ expect(searchBox!.x+searchBox!.width).toBeLessThanOrEqual(categoryBox!.x+1);
+ await panel.getByRole('button',{name:'ปิดช่องค้นหา'}).click();
+ await expect(panel.getByLabel('ค้นหาสินค้าที่บันทึก')).toHaveCount(0);
+ await expect(panel.getByRole('button',{name:'ค้นหาสินค้า',exact:true})).toBeVisible();
+
 });

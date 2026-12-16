@@ -1,6 +1,7 @@
 import {useContext,useEffect,useRef,useState,type ReactNode} from 'react';
-import {CarFront,ChevronRight,Copy,Settings,ArrowLeft} from 'lucide-react';
+import {CarFront,ChevronRight,Copy,Settings,ArrowLeft,Gauge,Fuel,Wallet,Wrench,CalendarCheck} from 'lucide-react';
 import {Button} from './components/ui/button';
+import {ActivityWorkspaceMenu} from './activity-workspace-menu';
 import type {GarageAccess} from './identity';
 import {NavigationContext,useNavigationGuard} from './navigation';
 import {UsagePanel} from './usage';
@@ -62,7 +63,7 @@ export function FamilyPanel({access,owned,renderPersonal,renderOwnedCard,onAddVe
  {pending.current&&<Button disabled={busy} onClick={()=>void call(pending.current!)}>ตรวจสอบ / ส่งรายการเดิม</Button>}
   {selected?<div className="space-y-3" key={selected.inviteId+':'+selected.role}>
  <Button type="button" className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(canLeave()){if(work)setWork(null);else setChosen('');window.scrollTo(0,0);}}}><ArrowLeft size={17}/>{work?'กลับเมนูรถ':'กลับรายการรถที่แชร์'}</Button><h3 className="font-semibold">{selected.title}</h3><p className="text-sm">{roleLabel(selected.role)}</p>
- {!work&&<nav className="grid grid-cols-2 gap-2">{([['odometer','เลขไมล์'],['energy','เติมเชื้อเพลิง'],['expense','ค่าใช้จ่าย'],['service','ประวัติซ่อมบำรุง'],['care','สถานะดูแลรถ']] as const).map(([id,label])=><Button key={id} onClick={()=>{if(canLeave())setWork(id);}}>{label}</Button>)}</nav>}
+ {!work&&<ActivityWorkspaceMenu actions={[{id:'odometer',label:'เลขไมล์',Icon:Gauge},{id:'energy',label:'เติมเชื้อเพลิง',Icon:Fuel},{id:'expense',label:'ค่าใช้จ่าย',Icon:Wallet},{id:'service',label:'ประวัติซ่อมบำรุง',Icon:Wrench},{id:'care',label:'สถานะดูแลรถ',Icon:CalendarCheck}] as const} onSelect={id=>{if(canLeave())setWork(id);}}/>}
  {(work==='odometer'||work==='energy')&&<UsagePanel key={work} mode={work} access={access} vehicleId={selected.vehicleId} vehicleName={selected.title} readOnly={readOnly} shared refreshRevision={revision} onSaved={()=>setRevision(n=>n+1)}/>}
  {work==='expense'&&<ExpensePanel access={access} vehicleId={selected.vehicleId} vehicleName={selected.title} shared readOnly={readOnly} refreshRevision={revision} onSaved={()=>setRevision(n=>n+1)}/>}
  {work==='care'&&<SharedCare access={access} vehicleId={selected.vehicleId} periodId={selected.periodId}/>}

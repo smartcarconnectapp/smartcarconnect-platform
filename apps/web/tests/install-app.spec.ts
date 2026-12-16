@@ -4,15 +4,20 @@ test.beforeEach(async({page})=>{
  await page.route('**/api/identity/config',r=>r.fulfill({status:503,json:{error:'identity_unconfigured'}}));
 });
 test('iPhone and LINE guide uses clean home URL and never fabricates installation',async({page})=>{
- await page.addInitScript(()=>Object.defineProperty(navigator,'userAgent',{get:()=> 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) Mobile Line/16.0'}));
+ await page.addInitScript(()=>Object.defineProperty(navigator,'userAgent',{get:()=>sessionStorage.getItem('external-browser')?'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) Safari/605.1':'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) Mobile Line/16.0'}));
  await page.goto('/?example=not-for-install');
  const button=page.getByRole('button',{name:installName,exact:true});
+ await expect(page.getByText('ขั้นแรก: เปิดหน้าสร้างไอคอน')).toBeVisible();
+ await page.evaluate(()=>sessionStorage.setItem('external-browser','yes'));
+ await button.click();
+ await expect(page).toHaveURL(/openExternalBrowser=1/);
+ await expect(page.getByText('ขั้นถัดไป: สร้างไอคอนบนหน้าจอ')).toBeVisible();
  await button.click();
  await expect(page.getByText('วิธีเพิ่มไอคอนบน iPhone / iPad')).toBeVisible();
  await expect(page.getByText(/Add to Home Screen/)).toBeVisible();
- await expect(page.getByText('เปิด SmartCarConnect ใน Safari หรือ Chrome')).toBeVisible();
+ await expect(page.getByText(/แตะปุ่มแชร์ หรือเปิดเมนูเบราว์เซอร์/)).toBeVisible();
  await expect(page.getByRole('region',{name:'สร้างไอคอน SmartCarConnect'})).not.toContainText('ติดตั้ง');
- await expect(page.getByRole('textbox',{name:'ลิงก์หน้าหลักสำหรับสร้างไอคอน'})).toHaveValue(new URL('/',page.url()).href);
+ await expect(page.getByRole('textbox',{name:'ลิงก์หน้าหลักสำหรับสร้างไอคอน'})).toHaveCount(0);
  await page.getByRole('button',{name:'ปิดคำแนะนำ'}).click();
  await expect(page.getByText(/Add to Home Screen/)).toHaveCount(0);
  await expect(button).toBeVisible();

@@ -2,7 +2,9 @@ import {createHash} from 'node:crypto';
 import {isJpeg,parsedImage,type EvidenceStore} from './temporary-evidence.js';
 type Status='denied'|'invalid'|'conflict'|'limit'|'unavailable';
 type Fact={id:string;kind:'odometer'|'expense'|'service'|'compliance';when:string;value:string;version:string;[key:string]:unknown};
-type Capture={id:string;state:string;capturedAt:string;sizeBytes:number;checksum:string;objectKey:string;verifiedFact:Fact|null;reviewedAt:string|null;clearedAt:string|null};
+type CaptureActivity='odometer'|'energy'|'expense'|'service'|'tax'|'insurance';
+const captureActivities=new Set<string>(['odometer','energy','expense','service','tax','insurance']);
+type Capture={captureActivity?:CaptureActivity|null;id:string;state:string;capturedAt:string;sizeBytes:number;checksum:string;objectKey:string;verifiedFact:Fact|null;reviewedAt:string|null;clearedAt:string|null};
 export type CaptureResult={status:'ready';capture?:Capture;items?:Omit<Capture,'objectKey'|'checksum'|'sizeBytes'>[];targets?:Fact[]}|{status:Status};
 export type CaptureDb=(subject:string,session:string,vehicle:string,details:Record<string,string>)=>Promise<CaptureResult>;
 export type CaptureService=(subject:string,session:string,vehicle:string,payload:unknown,bearer:string)=>Promise<CaptureResponse>;
@@ -23,7 +25,7 @@ export function createCaptureService(db:CaptureDb,store:EvidenceStore):CaptureSe
    if(!payload||typeof payload!=='object'||Array.isArray(payload))return {status:'invalid'};
    const p=payload as Record<string,unknown>,action=p.action;
    if(typeof action!=='string'||!['list','targets','upload','view','confirm','remove','retryCleanup'].includes(action))return {status:'invalid'};
-   const simple=action==='list'||(action==='targets'&&!('attachmentId' in p)),fields=simple?['action']:action==='targets'?['action','attachmentId']:action==='upload'?['action','attachmentId','image']:action==='confirm'?['action','attachmentId','fact']:['action','attachmentId'];
+   const simple=action==='list'||(action==='targets'&&!('attachmentId' in p)),fields=simple?['action']:action==='targets'?['action','attachmentId']:action==='upload'?['action','attachmentId','image','captureActivity']:action==='confirm'?['action','attachmentId','fact']:['action','attachmentId'];
    const contextKeys=['fleetUseId','ownerReviewUseId'];if(contextKeys.filter(k=>k in p).length>1||contextKeys.some(k=>k in p&&(typeof p[k]!=='string'||!uuid.test(p[k] as string))))return {status:'invalid'};
    const context:Record<string,string>={};for(const k of contextKeys)if(typeof p[k]==='string')context[k]=(p[k] as string).toLowerCase();
    if(Object.keys(p).some(k=>!fields.includes(k)&&!contextKeys.includes(k))||(!simple&&(typeof p.attachmentId!=='string'||!uuid.test(p.attachmentId))))return {status:'invalid'};
@@ -37,10 +39,14 @@ export function createCaptureService(db:CaptureDb,store:EvidenceStore):CaptureSe
    };
    if(simple||action==='targets')return safe(await call(action));
    if(action==='upload'){
+    const activity=p.captureActivity;
+    if(activity!==undefined&&(typeof activity!=='string'||!captureActivities.has(activity)))return {status:'invalid'};
     const b=parsedImage(p.image);if(!b)return {status:'invalid'};
-    const r=await call('reserve',{sizeBytes:String(b.length),checksum:hash(b)});
+    const r=await call('reserve',{sizeBytes:String(b.length),checksum:hash(b),...(typeof activity==='string'?{captureActivity:activity}:{})});
     if(r.status!=='ready'||!r.capture)return safe(r);
     const c=r.capture;if(!valid(c)||c.id!==id)return {status:'unavailable'};
+    // Do not upload or acknowledge a typed capture until the native reservation confirms its durable intent.
+    if((c.captureActivity??null)!==(activity??null))return {status:'conflict'};
     if(c.state!=='RESERVED')return safe(r);
     await store.put(c.objectKey,b,bearer);
     if(!await read(c))return {...safe(r),pending:true} as CaptureResponse;

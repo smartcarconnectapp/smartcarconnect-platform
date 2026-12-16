@@ -141,14 +141,14 @@ test('C01 saved URL card copies, pastes, saves a non-routable draft and checks f
  await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
  const sourceUrl='https://shopee.co.th/product/10001/20002';
  const affiliateUrl='https://s.shopee.co.th/affiliate_fixture';
- let submitted:any=null,savedUrl:string|null=null,linked=false;
+ let submitted:any=null,savedUrl:string|null=null,linked=false,ambiguousAccount=false;
  const testAccountId='00000000-0000-4000-8000-000000000009';
  const rows=()=>[...(linked?[]:[{status:'MISSING',originalUrl:sourceUrl,listingUrl:sourceUrl,sellerId:'10001',itemId:'20002',draftAffiliateUrl:savedUrl}]),{status:'NEEDS_REVIEW',originalUrl:'https://evil.example/private_fixture',draftAffiliateUrl:null}];
  await page.route('**/api/admin/affiliate',r=>{
   const p=r.request().postDataJSON();
   if(p.action==='c01SavedUrlDraft'){submitted=p;savedUrl=String(p.affiliateUrl);}
   if(p.action==='publicListing'){submitted=p;linked=true;}
-  return r.fulfill({json:{status:'ready',accounts:[{id:testAccountId,externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}],offers:[],links:[],observations:[],activationEnabled:false,payoutEnabled:false,queueEnabled:false,c01UnlinkedCount:rows().length,c01Offset:0,c01UnlinkedRows:rows(),publicQueueAvailable:true}});
+  return r.fulfill({json:{status:'ready',accounts:[{id:testAccountId,externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'},...(ambiguousAccount?[{id:'00000000-0000-4000-8000-000000000010',externalAccountRef:'second fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}]:[])],offers:[],links:[],observations:[],activationEnabled:false,payoutEnabled:false,queueEnabled:false,c01UnlinkedCount:rows().length,c01Offset:0,c01UnlinkedRows:rows(),publicQueueAvailable:true}});
  });
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
@@ -180,20 +180,35 @@ test('C01 saved URL card copies, pastes, saves a non-routable draft and checks f
  const unsafeCard=urgent.locator('article').filter({hasText:'https://evil.example/private_fixture'});
  await expect(unsafeCard.getByText('https://evil.example/private_fixture',{exact:false})).toBeVisible();
  await expect(unsafeCard.locator('a[href="https://evil.example/private_fixture"]')).toHaveCount(0);
- await expect(unsafeCard.getByRole('button',{name:'ตรวจและผูกลิงก์'})).toHaveCount(0);
- await card.getByRole('button',{name:'ตรวจและผูกลิงก์'}).click();
- const mappingForm=card.getByRole('form',{name:'จัดทำรายการสาธารณะ'});
- const linkDraft=mappingForm.getByRole('button',{name:'ผูกลิงก์ฉบับร่าง'});
- await expect(linkDraft).toBeDisabled();
- await mappingForm.getByLabel('ชื่อสินค้าสาธารณะ').fill('Fixture product');
- await mappingForm.getByLabel('ชื่อร้านค้าสาธารณะ').fill('Fixture shop');
- await mappingForm.getByRole('checkbox').check();
- await linkDraft.click();
+ await expect(unsafeCard.getByRole('checkbox')).toHaveCount(0);
+ await expect(card.getByLabel('บัญชีสำหรับรายการสาธารณะ')).toHaveCount(0);
+ await expect(card.getByLabel('ชื่อสินค้าสาธารณะ')).toHaveCount(0);
+ await expect(card.getByLabel('ชื่อร้านค้าสาธารณะ')).toHaveCount(0);
+ await expect(card.getByRole('button',{name:'ตรวจและผูกลิงก์'})).toHaveCount(0);
+ const confirmation=card.getByRole('checkbox',{name:/ตรวจแล้วว่าลิงก์มาจากบัญชี fixture/});
+ const reload=page.getByRole('button',{name:'โหลดข้อมูล Affiliate ใหม่'});
+ ambiguousAccount=true;
+ await reload.click();
+ await expect(card.getByText(/ยังไม่มีบัญชี Affiliate ส่วนกลางที่ระบุได้เพียงบัญชีเดียว/)).toBeVisible();
+ await expect(confirmation).toHaveCount(0);
+ await expect(save).toBeDisabled();
+ ambiguousAccount=false;
+ await reload.click();
+ await expect(confirmation).toBeVisible();
+ await expect(save).toBeDisabled();
+ await confirmation.check();
+ await expect(save).toBeEnabled();
+ const replacementUrl='https://s.shopee.co.th/affiliate_replacement';
+ await input.fill(replacementUrl);
+ await expect(confirmation).not.toBeChecked();
+ await confirmation.check();
+ await expect(card.getByText(/บันทึกและผูกลิงก์ส่วนกลางเป็นฉบับร่างในครั้งเดียว/)).toBeVisible();
+ await save.click();
  await expect(card).toHaveCount(0);
  expect(submitted).toEqual({
   action:'publicListing',requestId:expect.any(String),accountId:testAccountId,
-  sellerId:'10001',itemId:'20002',variantId:'SINGLE_VERIFIED',publicTitle:'Fixture product',
-  sellerName:'Fixture shop',providerUrl:affiliateUrl,confirmed:true,
+  sellerId:'10001',itemId:'20002',variantId:'SINGLE_VERIFIED',publicTitle:'สินค้า Shopee #20002 (ยังไม่ระบุชื่อ)',
+  sellerName:'ร้าน Shopee #10001 (ยังไม่ระบุชื่อ)',providerUrl:replacementUrl,confirmed:true,
  });
  await expect(page).toHaveURL(/\/admin$/);
 });

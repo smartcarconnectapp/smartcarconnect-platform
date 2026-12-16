@@ -15,19 +15,7 @@ ALTER TABLE scc."C01PublicListingAlias" OWNER TO scc_migration_login;
 CREATE OR REPLACE FUNCTION scc.c01_public_listing_link(p_url text) RETURNS uuid
 LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  SELECT CASE WHEN count(*)=1 THEN (array_agg(l.id))[1] END
- FROM regexp_match(CASE WHEN p_url ~ '^https://(s[.]shopee[.]co[.]th|th[.]shp[.]ee)/[A-Za-z0-9_-]{1,200}'^https://(?:www\.)?shopee\.co\.th/product/([1-9][0-9]{0,29})/([1-9][0-9]{0,29})/?$') AS m(parts)
- JOIN scc."Seller" s ON s."externalSellerId"=m.parts[1]
- JOIN scc."Marketplace" market ON market.id=s."marketplaceId" AND market.code='SHOPEE_TH' AND market.status='ACTIVE'
- JOIN scc."Offer" o ON o."sellerId"=s.id AND o."marketplaceId"=market.id
-   AND o."externalItemId"=m.parts[2] AND o."externalVariantKey"='SINGLE_VERIFIED'
- JOIN scc."AffiliateLink" l ON l."offerId"=o.id AND l."marketplaceId"=market.id AND l.status IN ('DRAFT','ACTIVE')
- WHERE scc.a11_offer_reviewed(o.id)
-   AND NOT EXISTS (
-     SELECT 1 FROM scc."Offer" candidate
-     WHERE candidate."marketplaceId"=o."marketplaceId" AND candidate."sellerId"=o."sellerId"
-       AND candidate."externalItemId"=o."externalItemId" AND candidate."externalVariantKey"<>'SINGLE_VERIFIED'
-   )
-$$; THEN
+ FROM regexp_match(CASE WHEN p_url ~ '^https://(s[.]shopee[.]co[.]th|th[.]shp[.]ee)/[A-Za-z0-9_-]{1,200}$' THEN
   (SELECT o.url FROM scc."C01PublicListingAlias" a JOIN scc."Offer" o ON o.id=a."offerId"
    WHERE a."sourceDigest"=encode(sha256(convert_to(p_url,'UTF8')),'hex')
      AND a."expiresAt">statement_timestamp() AND o."externalVariantKey"='SINGLE_VERIFIED')
@@ -57,17 +45,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
    (p."matchMarketplace" IS NULL AND e.variant='SINGLE_VERIFIED'
      AND EXISTS (
        SELECT 1 FROM scc."AffiliateLink" l
-       WHERE l.id=CASE WHEN p."originalUrl" ~ '^https://(s[.]shopee[.]co[.]th|th[.]shp[.]ee)/[A-Za-z0-9_-]{1,200} AND l.status='ACTIVE'
-         AND l."offerId"=e.offer_id AND l."shortUrl"=e.link_url
-     )
-     AND NOT EXISTS (
-       SELECT 1 FROM scc."Offer" candidate
-       JOIN scc."Offer" mapped ON mapped.id=e.offer_id
-       WHERE candidate."marketplaceId"=mapped."marketplaceId" AND candidate."sellerId"=mapped."sellerId"
-         AND candidate."externalItemId"=mapped."externalItemId" AND candidate."externalVariantKey"<>'SINGLE_VERIFIED'
-     ))
- )
-$$; THEN scc.c01_public_listing_link(p."originalUrl") ELSE p."affiliateLinkId" END AND l."accountId"=a.id AND l.status='ACTIVE'
+       WHERE l.id=CASE WHEN p."originalUrl" ~ '^https://(s[.]shopee[.]co[.]th|th[.]shp[.]ee)/[A-Za-z0-9_-]{1,200}$' THEN scc.c01_public_listing_link(p."originalUrl") ELSE p."affiliateLinkId" END AND l."accountId"=a.id AND l.status='ACTIVE'
          AND l."offerId"=e.offer_id AND l."shortUrl"=e.link_url
      )
      AND NOT EXISTS (
@@ -496,26 +474,7 @@ BEGIN
   JOIN scc."AppUser" au ON au.id=p."userId" AND au.status='ACTIVE'
   LEFT JOIN LATERAL regexp_matches(p."originalUrl",
     '^https://(?:www\.)?shopee\.co\.th/product/([1-9][0-9]{0,29})/([1-9][0-9]{0,29})/?$') AS m(parts) ON true
-  WHERE CASE WHEN p."originalUrl" ~ '^https://(s[.]shopee[.]co[.]th|th[.]shp[.]ee)/[A-Za-z0-9_-]{1,200},
-        COALESCE((SELECT jsonb_agg(
-          CASE WHEN page.seller IS NULL OR page.item IS NULL
-            THEN jsonb_build_object('status','NEEDS_REVIEW','originalUrl',page.original_url)
-            ELSE jsonb_build_object('status','MISSING','sellerId',page.seller,'itemId',page.item,'originalUrl',page.original_url,
-              'listingUrl','https://shopee.co.th/product/'||page.seller||'/'||page.item)
-          END ORDER BY (page.seller IS NULL),page.id)
-        FROM (SELECT * FROM unlinked ORDER BY (seller IS NULL),id OFFSET c01_offset LIMIT 50) page),'[]'::jsonb)
- INTO c01_unlinked_count,c01_unlinked_rows;
- SELECT coalesce(jsonb_agg(jsonb_build_object(
-  'linkId',x.link_id,'title',x.title,'sellerName',x.seller_name,'sellerId',x.seller_id,
-  'itemId',x.item_id,'variantId',x.variant_id,'listingUrl',x.listing_url,
-  'affiliateUrl',x.affiliate_url,'reportedAt',x.reported_at
- ) ORDER BY x.reported_at,x.link_id),'[]'::jsonb)
- INTO link_reports FROM scc.a11_link_reports() x;
- RETURN r||jsonb_build_object('c01MissingTasks',c01_tasks,'c01MissingCount',c01_missing,'c01UnlinkedCount',c01_unlinked_count,'c01UnlinkedRows',c01_unlinked_rows,'c01Offset',c01_offset,'submittedTasks',submitted_tasks,'submittedMissingCount',submitted_missing,'publicTasks',public_tasks,'publicMissingCount',public_missing,'publicQueueAvailable',EXISTS(SELECT 1 FROM scc."AffiliateAccount" a JOIN scc."Marketplace" m ON m.id=a."marketplaceId" WHERE a.status='DRAFT' AND a."channelAuthorizationStatus"='UNVERIFIED' AND m.code='SHOPEE_TH' AND m.status='ACTIVE'),'centralCategories',coalesce((SELECT jsonb_agg(jsonb_build_object('id',c.id,'name',c.name,'parentId',c."parentId") ORDER BY c."parentId" NULLS FIRST,c.name,c.id) FROM scc."CommerceCentralCategory" c),'[]'::jsonb),'comparisonGroups',groups,'comparisonMembers',members,'demandOpportunities',demand,
- 'comparisonEvidence',coalesce((SELECT jsonb_agg(x ORDER BY x->>'offerId',x->>'evidenceId') FROM (SELECT DISTINCT jsonb_build_object('offerId',c."offerId",'evidenceId',e.id,'reference',e.reference) x FROM scc."CatalogReview" c JOIN scc."EvidenceSource" e ON e.id=c."evidenceId" WHERE c."offerId" IS NOT NULL AND scc.commerce_offer_evidence(c."offerId",e.id) ORDER BY x LIMIT 400) evidence_rows),'[]'::jsonb),
- 'comparisonVariants',coalesce((SELECT jsonb_agg(x) FROM (SELECT jsonb_build_object('id',v.id,'title',concat_ws(' ',mk.name,mo.name,v.code,v."yearFrom"||'–'||v."yearTo")) x FROM scc."VehicleVariant" v JOIN scc."VehicleModel" mo ON mo.id=v."modelId" AND mo.status='ACTIVE' JOIN scc."VehicleMake" mk ON mk.id=mo."makeId" AND mk.status='ACTIVE' JOIN scc."EvidenceSource" e ON e.id=v."evidenceId" AND e."reviewStatus"='VERIFIED' WHERE v.status='ACTIVE' ORDER BY mk.name,mo.name,v.code,v.id LIMIT 200) variants),'[]'::jsonb), 'linkReports',link_reports);
-EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','conflict');
-END $$; THEN scc.c01_public_listing_link(p."originalUrl") IS NULL ELSE p."affiliateLinkId" IS NULL END
+  WHERE CASE WHEN p."originalUrl" ~ '^https://(s[.]shopee[.]co[.]th|th[.]shp[.]ee)/[A-Za-z0-9_-]{1,200}$' THEN scc.c01_public_listing_link(p."originalUrl") IS NULL ELSE p."affiliateLinkId" IS NULL END
  )
  SELECT (SELECT count(*) FROM unlinked),
         COALESCE((SELECT jsonb_agg(

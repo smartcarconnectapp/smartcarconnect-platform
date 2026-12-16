@@ -4,7 +4,7 @@ test('owner-only private renewal planning respects office choice and never trans
  const vehicleId='20000000-0000-4000-8000-000000000180';
  const accountId='00000000-0000-4000-8000-000000000003';
  const car={id:vehicleId,periodId:'period-fixture',status:'ACTIVE',make:'Toyota',model:'Fortuner',nickname:null,variant:null,engine:'ดีเซล',vehicleType:'CAR',modelYear:2008};
- let selected:string|null=null,denied=false,ambiguous=false;
+ let selected:string|null=null,denied=false,ambiguous=false,wrongPeriod=false;
  let prohibited=0,writes=0;
  await page.route('**/api/**',r=>{
   if(/insurance|quote|referral|commission|affiliate/.test(new URL(r.request().url()).pathname))prohibited++;
@@ -21,16 +21,24 @@ test('owner-only private renewal planning respects office choice and never trans
  });
  const snapshot=()=>({status:'ready',garageId:'garage-fixture',selectedVehicleId:selected,vehicles:[car],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}});
  await page.route('**/api/garage',r=>r.fulfill({json:snapshot()}));
+ await page.route('**/api/family',r=>r.fulfill({json:{status:'ready',incoming:[],outgoing:[],shared:[]}}));
+ await page.route('**/api/fleet/workspace',r=>r.fulfill({json:{status:'ready',workspaces:[],eligibleGarages:[]}}));
+ await page.route('**/api/partners/workspace',r=>r.fulfill({json:{status:'ready',workspaces:[]}}));
  await page.route('**/api/garage/vehicles/*',r=>{expect(r.request().url()).toContain('/select');selected=vehicleId;return r.fulfill({json:snapshot()});});
  await page.route('**/api/usage/list',r=>r.fulfill({json:{status:'ready',vehicleId,periodId:'period-fixture',latestActual:null,latestEstimate:null,odometer:[],estimates:[],energy:[],metrics:null,historyLimit:100}}));
  await page.route('**/api/maintenance/record',r=>{writes++;return r.fulfill({status:400,json:{error:'unexpected_write'}});});
  const doc=(id:string,type:string,expiresOn:string|null,superseded=false)=>({id,type,expiresOn,effectiveFrom:'2026-01-01',supersedesId:null,superseded,state:expiresOn?'EXPIRING':'UNKNOWN',note:null,provider:null,eventDate:null,taxYear:null,plan:null,insuredAmount:null,deductible:null,coverageNotes:null,outcome:null,payments:[]});
- await page.route('**/api/maintenance/list',r=>denied?r.fulfill({status:403,json:{error:'scope_denied'}}):r.fulfill({json:{status:'ready',vehicleId,periodId:'period-fixture',asOf:'2026-12-14',variantKnown:false,items:[],documents:[doc('v1','VOLUNTARY_INSURANCE','2026-12-21'),doc('v0','VOLUNTARY_INSURANCE','2025-12-21',true),doc('c1','COMPULSORY_INSURANCE',null),...(ambiguous?[doc('v2','VOLUNTARY_INSURANCE','2026-12-21')]:[])],warranties:[],eligible:[]}}));
+ await page.route('**/api/maintenance/list',r=>denied?r.fulfill({status:403,json:{error:'scope_denied'}}):r.fulfill({json:{status:'ready',vehicleId,periodId:wrongPeriod?'other-period':'period-fixture',asOf:'2026-12-14',variantKnown:false,items:[],documents:[doc('v1','VOLUNTARY_INSURANCE','2026-12-21'),doc('v0','VOLUNTARY_INSURANCE','2025-12-21',true),doc('c1','COMPULSORY_INSURANCE',null),...(ambiguous?[doc('v2','VOLUNTARY_INSURANCE','2026-12-21')]:[])],warranties:[],eligible:[]}}));
  await page.goto('/');
  await page.getByRole('button',{name:'เลือกรถ Toyota Fortuner',exact:true}).click();
  const menu=page.getByRole('navigation',{name:'เมนูงานรถ'});
  await menu.getByRole('button',{name:'ประกันภัย',exact:true}).click();
+ const ownerInsurance=page.getByRole('region',{name:'ประกันภัย',exact:true});
+ // Preserve the current direct-entry UX. Planning is optional outside an active record form.
+ await expect(ownerInsurance.getByRole('button',{name:'บันทึกข้อมูล',exact:true})).toBeVisible();
  const panel=page.getByRole('region',{name:'เตรียมต่ออายุ ประกันภัยสมัครใจ'});
+ await expect(panel).toHaveCount(0);
+ await ownerInsurance.getByRole('button',{name:'ยกเลิก',exact:true}).click();
  await panel.getByRole('button',{name:'เตรียมต่ออายุ ประกันภัยสมัครใจ'}).click();
  await expect(panel.getByText(/เหลือ 7 วัน/)).toBeVisible();
  const office=panel.getByRole('combobox');
@@ -57,8 +65,15 @@ test('owner-only private renewal planning respects office choice and never trans
  await expect(panel.getByText(/พบหลายรายการที่อาจมีผล/)).toBeVisible();
  await expect(panel.getByRole('combobox')).toHaveValue('UNKNOWN');
  await expect(comparison).toHaveCount(0);
+ wrongPeriod=true;
+ await page.getByRole('button',{name:'อัปเดตสถานะดูแลรถ'}).click();
+ await expect(panel).toHaveCount(0);
+ wrongPeriod=false;
  await page.getByRole('button',{name:'กลับเมนูรถ'}).click();
  await menu.getByRole('button',{name:'ภาษีและ พ.ร.บ.',exact:true}).click();
+ const tax=page.getByRole('region',{name:'ภาษีและ พ.ร.บ.',exact:true});
+ await expect(tax.getByRole('button',{name:'บันทึกข้อมูล',exact:true})).toBeVisible();
+ await tax.getByRole('button',{name:'ยกเลิก',exact:true}).click();
  const compulsory=page.getByRole('region',{name:'เตรียมต่ออายุ พ.ร.บ.'});
  await compulsory.getByRole('button',{name:'เตรียมต่ออายุ พ.ร.บ.'}).click();
  await expect(compulsory.getByText(/ข้อมูลวันหมดอายุยังไม่ครบ/)).toBeVisible();

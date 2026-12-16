@@ -69,7 +69,10 @@ DECLARE a uuid:='00000000-0000-4000-8000-000000000241'; b uuid:='00000000-0000-4
 BEGIN
  p:=jsonb_build_object('attachmentId',id::text);
  IF scc.a14_pending_capture(b,sb,v,p||jsonb_build_object('action','reserve','sizeBytes','1000','checksum',repeat('c',64)))->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'foreign capture'; END IF;
- r:=scc.a14_pending_capture(a,sa,v,p||jsonb_build_object('action','reserve','sizeBytes','1000','checksum',repeat('c',64)));
+ r:=scc.a14_pending_capture(a,sa,v,p||jsonb_build_object('action','reserve','sizeBytes','1000','checksum',repeat('c',64),'captureActivity','expense'));
+ IF r->'capture'->>'captureActivity' IS DISTINCT FROM 'expense' THEN RAISE EXCEPTION 'durable activity %',r;END IF;
+ IF scc.a14_pending_capture(a,sa,v,p||jsonb_build_object('action','reserve','sizeBytes','1000','checksum',repeat('c',64),'captureActivity','service'))->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'changed activity replay';END IF;
+ IF scc.a14_pending_capture(a,sa,v,p||'{"action":"get"}')->'capture'->>'captureActivity' IS DISTINCT FROM 'expense' THEN RAISE EXCEPTION 'intent recovery';END IF;
  IF r->'capture'->>'state' IS DISTINCT FROM 'RESERVED' THEN RAISE EXCEPTION 'capture first %',r; END IF;
  IF scc.a14_pending_capture(a,sa,w,p||'{"action":"get"}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'foreign vehicle capture'; END IF;
  PERFORM set_config('scc_test.object_state','ABSENT',true);
@@ -80,6 +83,7 @@ BEGIN
  SELECT x INTO fact FROM jsonb_array_elements(scc.a14_pending_capture(a,sa,v,'{"action":"targets"}')->'targets') x WHERE x->>'id'=exp::text AND x->>'kind'='expense';
  IF fact IS NULL THEN RAISE EXCEPTION 'canonical target absent'; END IF;
  IF scc.a14_pending_capture(a,sa,v,p||jsonb_build_object('action','confirm','fact',(fact||'{"value":"999"}')::text))->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'incorrect snapshot accepted'; END IF;
+ IF scc.a14_pending_capture(a,sa,v,p||jsonb_build_object('action','confirm','fact',(SELECT x::text FROM jsonb_array_elements(scc.a14_pending_capture(a,sa,v,'{"action":"targets"}')->'targets') x WHERE x->>'kind'='odometer' LIMIT 1)))->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'wrong activity confirmation';END IF;
  r:=scc.a14_pending_capture(a,sa,v,p||jsonb_build_object('action','confirm','fact',fact::text));
  IF r->'capture'->>'state' IS DISTINCT FROM 'CONFIRMED_PENDING_DELETE' THEN RAISE EXCEPTION 'confirmation %',r; END IF;
  IF scc.a14_pending_capture(a,sa,v,p||jsonb_build_object('action','confirm','fact',fact::text))->'capture'->>'reviewedAt' IS DISTINCT FROM r->'capture'->>'reviewedAt' THEN RAISE EXCEPTION 'capture replay'; END IF;

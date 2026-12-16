@@ -1,3 +1,5 @@
+import {createPa03Service} from './platform-support.js';
+import {createAccountRightsService} from './account-rights-route.js';
 import type {CaptureResult} from './pending-capture.js';
 import pg from 'pg';
 import type {EvidenceResult,EvidenceRow} from './temporary-evidence.js';
@@ -12,6 +14,7 @@ export type FamilyResult={status:'ready';incoming:unknown[];shared:unknown[];out
 export type GarageAction='list'|'create'|'edit'|'select'|'archive'|'restore';
 export type GarageResult={status:'ready';garageId:string|null;selectedVehicleId:string|null;vehicles:unknown[];catalog?:unknown;privateAvailable?:boolean}|{status:'invalid'|'denied'|'unavailable'};
 export type UsageResult={status:'ready';vehicleId:string;periodId:string;odometer:unknown[];estimates:unknown[];energy:unknown[];latestActual:unknown;latestEstimate:unknown;metrics:unknown;replayed:boolean;historyLimit:number}|{status:'invalid'|'denied'|'unavailable'};
+export type AnalyticsResult={status:'ready';vehicleId:string;period:string;scope:string;[key:string]:unknown}|{status:'invalid'|'denied'|'unavailable'};
 export type ExpenseResult={status:'ready';vehicleId:string;periodId:string;period:string;scope:string;entries:unknown[];totals:unknown[];byCategory:unknown[];byVehicle:unknown[];categories:unknown[];count:number;truncated:boolean;replayed:boolean;cashPerKm:unknown;economicTco:null}|{status:'invalid'|'denied'|'unavailable'};
 export type MemberOverviewResult={status:'ready';counts:Record<string,number|null>;asOf:string;minimumCohort:5}|{status:'denied'|'unavailable'};
 const overviewKeys=['registered','enabled','newToday','new7d','new30d','activeVehicles','withPersonalVehicle','withCareRecord','withSavedProduct'] as const;
@@ -25,8 +28,8 @@ function memberOverview(r:unknown):MemberOverviewResult{
  return {status:'ready',counts,asOf:v.asOf,minimumCohort:5};
 }
 export type BackofficeResult={status:'ready';role:'OWNER'|'ADMIN'|'STAFF';members:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
-export type AffiliateResult={status:'ready';accounts:unknown[];offers:unknown[];links:unknown[];observations:unknown[];activationEnabled:false;payoutEnabled:false;queueEnabled?:boolean;missingCount?:number;tasks?:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
-export type SavedResult={status:'ready';items:unknown[];reorder?:{originalUrl:string;effectiveUrl:string;source:'ORIGINAL'|'AFFILIATE';disclosure:string|null}}|{status:'invalid'|'denied'|'conflict'|'limit'|'unavailable'};
+export type AffiliateResult={status:'ready';accounts:unknown[];offers:unknown[];links:unknown[];observations:unknown[];activationEnabled:false;payoutEnabled:false;queueEnabled?:boolean;missingCount?:number;tasks?:unknown[];c01UnlinkedRows?:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
+export type SavedResult={status:'ready';items:unknown[];autoListingNoticeIds?:string[];autoIntakeDeferred?:boolean;reorder?:{originalUrl:string;effectiveUrl:string;source:'ORIGINAL'|'AFFILIATE';disclosure:string|null}}|{status:'invalid'|'denied'|'conflict'|'limit'|'unavailable'};
 export type CuratedResult={status:'ready';items:unknown[];categories:unknown[];truncated:boolean}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export type ProductMatchResult={status:'ready';vehicleId:string;periodId:string;category:string;variantKnown:boolean;matches:unknown[];requirements:unknown[];truncated:boolean}|{status:'invalid'|'denied'|'unavailable'};
 export type MaintenanceResult={status:'ready';vehicleId:string;periodId:string;items:unknown[];documents:unknown[];warranties:unknown[];eligible:unknown[];asOf:string;variantKnown:boolean}|{status:'invalid'|'denied'|'unavailable'};
@@ -35,7 +38,7 @@ export type IdentifierResult={status:'ready';registration:string|null;vin:string
 export function createDatabase(env: NodeJS.ProcessEnv) {
   const codec=createVehicleIdentifierCodec(env.SCC_VEHICLE_IDENTIFIER_KEY_V1);
   const url=env.DATABASE_URL;
-  if (!url) return {memberOverview:async():Promise<MemberOverviewResult>=>({status:'unavailable'}),fleet:async():Promise<TransferResult>=>({status:'unavailable'}),partnerIntake:async():Promise<TransferResult>=>({status:'unavailable'}),partnerWrite:async():Promise<TransferResult>=>({status:'unavailable'}),partnerWorkspace:async():Promise<TransferResult>=>({status:'unavailable'}),providerLink:async():Promise<TransferResult>=>({status:'unavailable'}),vehicleTransfer:async():Promise<TransferResult>=>({status:'unavailable'}),personalHistory:async():Promise<LifecycleResult>=>({status:'unavailable'}),pendingCapture:async():Promise<CaptureResult>=>({status:'unavailable'}),temporaryEvidence:async():Promise<EvidenceResult>=>({status:'unavailable'}),health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),familyGarage:async():Promise<FamilyResult>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),personalExpenses:async():Promise<ExpenseResult>=>({status:'unavailable'}),personalServices:async():Promise<ServiceResult>=>({status:'unavailable'}),personalMaintenance:async():Promise<MaintenanceResult>=>({status:'unavailable'}),productMatches:async():Promise<ProductMatchResult>=>({status:'unavailable'}),backoffice:async():Promise<BackofficeResult>=>({status:'unavailable'}),affiliateAdmin:async():Promise<AffiliateResult>=>({status:'unavailable'}),catalogOffers:async():Promise<SavedResult>=>({status:'unavailable'}),savedProducts:async():Promise<SavedResult>=>({status:'unavailable'}),curatedProducts:async():Promise<CuratedResult>=>({status:'unavailable'}),close:async()=>{}};
+  if (!url) return {memberOverview:async():Promise<MemberOverviewResult>=>({status:'unavailable'}),fleet:async():Promise<TransferResult>=>({status:'unavailable'}),partnerIntake:async():Promise<TransferResult>=>({status:'unavailable'}),partnerWrite:async():Promise<TransferResult>=>({status:'unavailable'}),partnerWorkspace:async():Promise<TransferResult>=>({status:'unavailable'}),providerLink:async():Promise<TransferResult>=>({status:'unavailable'}),vehicleTransfer:async():Promise<TransferResult>=>({status:'unavailable'}),personalHistory:async():Promise<LifecycleResult>=>({status:'unavailable'}),pendingCapture:async():Promise<CaptureResult>=>({status:'unavailable'}),temporaryEvidence:async():Promise<EvidenceResult>=>({status:'unavailable'}),health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),familyGarage:async():Promise<FamilyResult>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),personalAnalytics:async():Promise<AnalyticsResult>=>({status:'unavailable'}),personalExpenses:async():Promise<ExpenseResult>=>({status:'unavailable'}),personalServices:async():Promise<ServiceResult>=>({status:'unavailable'}),personalMaintenance:async():Promise<MaintenanceResult>=>({status:'unavailable'}),productMatches:async():Promise<ProductMatchResult>=>({status:'unavailable'}),backoffice:async():Promise<BackofficeResult>=>({status:'unavailable'}),affiliateAdmin:async():Promise<AffiliateResult>=>({status:'unavailable'}),catalogOffers:async():Promise<SavedResult>=>({status:'unavailable'}),savedProducts:async():Promise<SavedResult>=>({status:'unavailable'}),curatedProducts:async():Promise<CuratedResult>=>({status:'unavailable'}),close:async()=>{}};
   const parsed=new URL(url);
   if (!['postgres:','postgresql:'].includes(parsed.protocol)) throw new Error('Invalid database protocol');
   if (env.SCC_ENV==='dev') {
@@ -44,7 +47,7 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
   }
   const pool=new Pool({connectionString:url,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000,query_timeout:5000,statement_timeout:5000,ssl:env.SCC_ENV==='dev'?{ca:env.DATABASE_CA_PEM,rejectUnauthorized:true}:undefined});
   pool.on('error',()=>console.error('Idle database connection failed'));
-  return {health:async():Promise<DatabaseHealth>=>{
+  return {accountRights:createAccountRightsService(pool),pa03:createPa03Service((text,values)=>pool.query(text,values)),health:async():Promise<DatabaseHealth>=>{
     try {const r=await pool.query('SELECT 1 AS ok');return {status:r.rows[0]?.ok===1?'ready':'unavailable'};}
     catch {return {status:'unavailable'};}
   },
@@ -60,7 +63,11 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     return {status:r?.status==='denied'?'denied':'unavailable'};
    }catch{return {status:'unavailable'};}
   },fleet:async(subject:string,session:string,payload:unknown):Promise<TransferResult>=>{
-   try{const action=(payload as {action?:unknown}|null)?.action;const statement=action==='listOwnerVehicleUses'||action==='listVehicleUses'||action==='linkVehicle'||action==='unlinkVehicle'?'SELECT scc.a17_mixed_vehicle_use($1::uuid,$2::uuid,$3::jsonb) AS result':'SELECT scc.a17_fleet($1::uuid,$2::uuid,$3::jsonb) AS result';const {rows}=await pool.query(statement,[subject,session,JSON.stringify(payload)]);const r=rows[0]?.result;return r?.status==='ready'?r as TransferResult:{status:['invalid','denied','conflict','limit'].includes(r?.status)?r.status:'unavailable'};}catch{return {status:'unavailable'};}
+   try{const action=(payload as {action?:unknown}|null)?.action;const statement=action==='listOwnerVehicleUses'||action==='listVehicleUses'||action==='linkVehicle'||action==='unlinkVehicle'?'SELECT scc.a17_mixed_vehicle_use($1::uuid,$2::uuid,$3::jsonb) AS result':'SELECT scc.a17_fleet($1::uuid,$2::uuid,$3::jsonb) AS result';const args=[subject,session,JSON.stringify(payload)];let r=(await pool.query(statement,args)).rows[0]?.result;
+   // A concurrent identical registration can commit between the native replay lookup and conflict check.
+   // Re-evaluate that same request once through the original authenticated function; a true conflict remains a conflict.
+   if(action==='register'&&r?.status==='conflict')r=(await pool.query(statement,args)).rows[0]?.result;
+   return r?.status==='ready'?r as TransferResult:{status:['invalid','denied','conflict','limit'].includes(r?.status)?r.status:'unavailable'};}catch{return {status:'unavailable'};}
   },partnerIntake:async(subject:string,session:string,payload:unknown):Promise<TransferResult>=>{
    try{const {rows}=await pool.query('SELECT scc.a16_intake($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);const r=rows[0]?.result;return r?.status==='ready'?r as TransferResult:{status:['invalid','denied','conflict','limit'].includes(r?.status)?r.status:'unavailable'};}catch{return {status:'unavailable'};}
   },partnerWrite:async(subject:string,session:string,payload:unknown):Promise<TransferResult>=>{
@@ -110,6 +117,12 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     if(r?.status==='ready'&&r.vehicleId===vehicle.toLowerCase()&&typeof r.periodId==='string'&&Array.isArray(r.odometer)&&Array.isArray(r.estimates)&&Array.isArray(r.energy))return r as UsageResult;
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
    }catch{return {status:'unavailable'};}
+  },personalAnalytics:async(subject:string,session:string,vehicle:string,details:unknown):Promise<AnalyticsResult>=>{
+   try{const {rows}=await pool.query('SELECT scc.personal_analytics($1::uuid,$2::uuid,$3::uuid,$4::jsonb) AS result',[subject,session,vehicle,JSON.stringify(details)]);
+    const r=rows[0]?.result;
+    if(r?.status==='ready'&&r.vehicleId===vehicle.toLowerCase()&&['totals','categories','months','cars','vehicles','distance','fuel','energy','services','serviceCash'].every(k=>Array.isArray(r[k])))return r as AnalyticsResult;
+    return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
+   }catch{return {status:'unavailable'};}
   },personalExpenses:async(subject:string,session:string,vehicle:string,details:unknown):Promise<ExpenseResult>=>{
    try{const {rows}=await pool.query('SELECT scc.personal_expenses($1::uuid,$2::uuid,$3::uuid,$4::jsonb) AS result',[subject,session,vehicle,JSON.stringify(details)]);
     const r=rows[0]?.result;
@@ -139,10 +152,30 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':r?.status==='conflict'?'conflict':'unavailable'};
    }catch(e){const code=e&&typeof e==='object'&&'code' in e&&typeof e.code==='string'&&/^[0-9A-Z]{5}$/.test(e.code)?e.code:'UNKNOWN';console.warn('A09 backoffice database failure code='+code);return {status:'unavailable'};}
   },affiliateAdmin:async(subject:string,session:string,payload:unknown):Promise<AffiliateResult>=>{
-   try{const {rows}=await pool.query('SELECT scc.a11_central_admin($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);
-    const r=rows[0]?.result;
-    if(r?.status==='ready'&&Array.isArray(r.accounts)&&Array.isArray(r.offers)&&Array.isArray(r.links)&&Array.isArray(r.observations)&&r.activationEnabled===false&&r.payoutEnabled===false)return r as AffiliateResult;
-    return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':r?.status==='conflict'?'conflict':'unavailable'};
+   try{
+    const action=payload&&typeof payload==='object'&&!Array.isArray(payload)?(payload as {action?:unknown}).action:undefined;
+    let r:any;
+    if(action==='c01SavedUrlDraft'||action==='c01ConfirmSavedAlias'){
+     const sql=action==='c01ConfirmSavedAlias'?'SELECT scc.c01_confirm_saved_alias($1::uuid,$2::uuid,$3::jsonb) AS result':'SELECT scc.c01_save_saved_url_affiliate_draft($1::uuid,$2::uuid,$3::jsonb) AS result';
+     const saved=await pool.query(sql,[subject,session,JSON.stringify(payload)]);
+     const outcome=saved.rows[0]?.result;
+     if(outcome?.status!=='ready')return {status:outcome?.status==='denied'?'denied':outcome?.status==='invalid'?'invalid':outcome?.status==='conflict'?'conflict':'unavailable'};
+     const listed=await pool.query('SELECT scc.a11_central_admin($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify({action:'list'})]);
+     r=listed.rows[0]?.result;
+    }else{
+     const listed=await pool.query('SELECT scc.a11_central_admin($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);
+     r=listed.rows[0]?.result;
+    }
+    if(r?.status!=='ready'||!Array.isArray(r.accounts)||!Array.isArray(r.offers)||!Array.isArray(r.links)||!Array.isArray(r.observations)||r.activationEnabled!==false||r.payoutEnabled!==false)return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':r?.status==='conflict'?'conflict':'unavailable'};
+    if(action==='list'||action==='c01SavedUrlDraft'||action==='c01ConfirmSavedAlias'||action==='publicListing'){
+     const draftRead=await pool.query('SELECT scc.c01_saved_url_affiliate_drafts($1::uuid,$2::uuid) AS result',[subject,session]);
+     const draftResult=draftRead.rows[0]?.result;
+     if(draftResult?.status!=='ready'||!Array.isArray(draftResult.drafts))return {status:draftResult?.status==='denied'?'denied':'unavailable'};
+     const bySource=new Map<string,string>();
+     for(const draft of draftResult.drafts){if(draft&&typeof draft.sourceUrl==='string'&&typeof draft.affiliateUrl==='string')bySource.set(draft.sourceUrl,draft.affiliateUrl);}
+     if(Array.isArray(r.c01UnlinkedRows))r.c01UnlinkedRows=r.c01UnlinkedRows.map((row:unknown)=>row&&typeof row==='object'&&!Array.isArray(row)?{...(row as Record<string,unknown>),draftAffiliateUrl:typeof (row as Record<string,unknown>).originalUrl==='string'?bySource.get((row as Record<string,string>).originalUrl)??null:null}:row);
+    }
+    return r as AffiliateResult;
    }catch{return {status:'unavailable'};}
   },catalogOffers:async(subject:string,session:string,payload:unknown):Promise<SavedResult>=>{
    try{const {rows}=await pool.query('SELECT scc.a10_catalog_offers($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);

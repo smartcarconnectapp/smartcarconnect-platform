@@ -1,0 +1,103 @@
+name: Commerce C01 isolated queue
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'prisma/migrations/**'
+      - 'apps/api/tests/c01-queue-driver-integration.mjs'
+      - 'apps/api/tests/a11-central-driver-integration.mjs'
+      - 'apps/web/src/affiliate-admin.tsx'
+      - 'apps/web/tests/affiliate-admin.spec.ts'
+      - '.github/workflows/commerce-c01-queue.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: commerce-c01-queue-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: scc
+          POSTGRES_PASSWORD: isolated-ci-only
+          POSTGRES_DB: scc
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U scc -d scc"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      MIGRATION_DATABASE_URL: postgresql://scc:isolated-ci-only@127.0.0.1:5432/scc?schema=public
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        run: |
+          node --version
+          npm ci
+          npx --no-install prisma --version
+      - name: Validate and generate
+        run: |
+          npm run schema:validate
+          npm run schema:generate
+      - name: Create disposable client and runtime role fixtures
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          # Match hosted DEV, where optional scc_runtime does not exist during migration replay.
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
+      - name: Prepare isolated A01 provider boundary fixture
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/identity-provider-fixture.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < scripts/a01-auth-provider-boundary.sql
+      - name: Replay committed migrations
+        run: |
+          set -euo pipefail
+          test -f prisma/migrations/20261210_initial/migration.sql
+          test -f prisma/migrations/20261210_m02_insurance_commerce/migration.sql
+          test -f prisma/migrations/20261210_m03_fleet_access/migration.sql
+          test -f prisma/migrations/20261210_m04_private_baseline/migration.sql
+          test -f prisma/migrations/20261210_m05_lifecycle_analytics/migration.sql
+          test -f prisma/migrations/20261210_m06_identity_access/migration.sql
+          test -f prisma/migrations/20261210_m07_personal_garage/migration.sql
+          test -f prisma/migrations/migration_lock.toml
+          npx --no-install prisma migrate deploy
+          npx --no-install prisma migrate status
+          npx --no-install prisma migrate deploy
+          git diff --exit-code -- package-lock.json prisma/migrations/
+      - name: Verify Commerce queue through HTTP and restricted PostgreSQL driver
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          SCC_ISOLATED_EXPENSE_URL: postgresql://scc_app_login:isolated-a04-driver@127.0.0.1:5432/scc
+        run: |
+          set -euo pipefail
+          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
+          # Match the existing integrated driver and hosted ownership boundary.
+          psql_ci < prisma/tests/identity-role-ownership.sql
+          psql_ci -c "ALTER ROLE scc_app_login LOGIN PASSWORD 'isolated-a04-driver';"
+          trap 'psql_ci -c "ALTER ROLE scc_app_login NOLOGIN PASSWORD NULL;"' EXIT
+          npm ci --prefix apps/api
+          npm run build --prefix apps/api
+          npm ci --prefix apps/web
+          npm run build --prefix apps/web
+          (cd apps/web && npx --no-install playwright install --with-deps chromium)
+          C01_BROWSER=1 node apps/api/tests/c01-queue-driver-integration.mjs
+      - name: Show isolated PostgreSQL errors if queue verification fails
+        if: failure()
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker logs --tail 120 "$PG_CONTAINER"

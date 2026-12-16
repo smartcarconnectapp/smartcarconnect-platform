@@ -28,7 +28,9 @@ test('family recipient accepts invitation, sees scoped read-only care and loses 
  await expect(page.getByRole('heading',{name:'ยังไม่มีรถในโรงรถ'})).toHaveCount(0);
  await expect(family.getByRole('textbox',{name:'รหัสสมาชิกของฉัน'})).toHaveCount(0);
  await family.getByRole('button',{name:/รถครอบครัวทดสอบ.*ดูข้อมูลเท่านั้น/}).click();
- await family.getByRole('button',{name:'เลขไมล์',exact:true}).click();
+ await expect(family.getByRole('region',{name:'บันทึกประจำวัน'}).getByRole('button')).toHaveCount(2);
+ await expect(family.getByRole('region',{name:'ดูแลและบำรุงรักษา'}).getByRole('button')).toHaveCount(2);
+ await family.getByRole('button',{name:'เลขไมล์ล่าสุดและประวัติเลขไมล์',exact:true}).click();
  await expect(family.getByText('12,345 กม.',{exact:true})).toBeVisible();
  await expect(family.getByRole('button',{name:'บันทึกเลขไมล์'})).toHaveCount(0);
  await expect(family.getByRole('button',{name:/รีเซ็ตมิเตอร์/})).toHaveCount(0);

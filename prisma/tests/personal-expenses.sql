@@ -22,7 +22,24 @@ BEGIN
  IF scc.personal_expenses(a,sa,v,'{"action":"list","period":"2025","scope":"all","garageId":"foreign"}')->>'status'<>'invalid' THEN RAISE EXCEPTION 'scope injection';END IF;
  IF scc.personal_usage(a,sa,v,'{"action":"odometer","requestId":"30000000-0000-4000-8000-000000000045","occurredAt":"2025-01-31T16:59:00Z","odometerKm":"1000"}')->>'status'<>'ready' OR scc.personal_usage(a,sa,v,'{"action":"odometer","requestId":"30000000-0000-4000-8000-000000000046","occurredAt":"2025-02-01T02:00:00Z","odometerKm":"1100"}')->>'status'<>'ready' THEN RAISE EXCEPTION 'odometer fixture';END IF;
  r:=scc.personal_expenses(a,sa,v,'{"action":"list","period":"2025","scope":"vehicle"}');IF (r->'cashPerKm'->>'cashPerKm')::numeric IS DISTINCT FROM 11.50 THEN RAISE EXCEPTION 'known cash interval %',r;END IF;
+ p:='{"action":"record","period":"2025-02","scope":"vehicle","requestId":"30000000-0000-4000-8000-000000000047","occurredAt":"2025-02-01T03:00:00Z","amount":"50","category":"PARKING","odometerKm":"1150"}';
+ r:=scc.personal_expenses(a,sa,v,p);IF r->>'status' IS DISTINCT FROM 'ready' OR r->>'count' IS DISTINCT FROM '3' THEN RAISE EXCEPTION 'activity expense %',r;END IF;
+ r:=scc.personal_expenses(a,sa,v,p);IF r->>'replayed' IS DISTINCT FROM 'true' OR r->>'count' IS DISTINCT FROM '3' THEN RAISE EXCEPTION 'activity retry %',r;END IF;
+ IF scc.personal_expenses(a,sa,v,p||'{"odometerKm":"1151"}')->>'status' IS DISTINCT FROM 'invalid' OR scc.personal_expenses(a,sa,v,p-'odometerKm')->>'status' IS DISTINCT FROM 'invalid' OR scc.personal_expenses(b,sb,v,p)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'activity replay/scope';END IF;
+ IF scc.personal_expenses(a,sa,v,p||'{"requestId":"30000000-0000-4000-8000-000000000048","odometerKm":"-1"}')->>'status' IS DISTINCT FROM 'invalid' THEN RAISE EXCEPTION 'invalid mileage';END IF;
+ r:=scc.personal_usage(a,sa,v,'{"action":"list"}');IF r->'latestActual'->>'valueKm' IS DISTINCT FROM '1150' THEN RAISE EXCEPTION 'canonical actual %',r;END IF;
+ p:='{"action":"record","requestId":"30000000-0000-4000-8000-000000000049","type":"ROAD_TAX","expiresOn":"2026-12-31","odometerKm":"1160","odometerObservedAt":"2025-02-01T04:00:00Z"}';
+ r:=scc.personal_maintenance(a,sa,v,p);IF r->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'compliance mileage %',r;END IF;
+ r:=scc.personal_maintenance(a,sa,v,p);IF r->>'replayed' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'compliance mileage retry %',r;END IF;
+ IF scc.personal_maintenance(a,sa,v,p||'{"odometerKm":"1161"}')->>'status' IS DISTINCT FROM 'invalid' OR scc.personal_maintenance(b,sb,v,p)->>'status' IS DISTINCT FROM 'denied' OR scc.personal_maintenance(a,sa,v,(p-'odometerObservedAt')||'{"requestId":"30000000-0000-4000-8000-000000000050"}')->>'status' IS DISTINCT FROM 'invalid' THEN RAISE EXCEPTION 'compliance observation replay/scope/time';END IF;
+ IF scc.personal_usage(a,sa,v,'{"action":"list"}')->'latestActual'->>'valueKm' IS DISTINCT FROM '1160' THEN RAISE EXCEPTION 'compliance actual';END IF;
  IF scc.personal_garage(a,sa,'archive',w,NULL)->>'status'<>'ready' OR scc.personal_expenses(a,sa,w,p)->>'status'<>'denied' THEN RAISE EXCEPTION 'archived write';END IF;
 END $test$;
 RESET ROLE;
+DO $ux02$ BEGIN
+ IF (SELECT count(*) FROM scc."Expense" e JOIN scc."OdometerRecord" o ON o.id=e."odometerRecordId" AND o."vehicleId"=e."vehicleId" AND o."periodId"=e."periodId" WHERE e.id='30000000-0000-4000-8000-000000000047' AND o."valueKm"=1150)<>1 THEN RAISE EXCEPTION 'atomic linked observation';END IF;
+ IF EXISTS(SELECT 1 FROM scc."Expense" WHERE id='30000000-0000-4000-8000-000000000048') OR EXISTS(SELECT 1 FROM scc."OdometerRecord" WHERE id='30000000-0000-4000-8000-000000000048') THEN RAISE EXCEPTION 'invalid event persisted';END IF;
+ IF (SELECT count(*) FROM scc."VehicleDocumentExpiry" d JOIN scc."OdometerRecord" o ON o.id=d."odometerRecordId" AND o."vehicleId"=d."vehicleId" AND o."periodId"=d."periodId" WHERE d.id='30000000-0000-4000-8000-000000000049' AND o."valueKm"=1160)<>1 THEN RAISE EXCEPTION 'atomic document observation';END IF;
+ IF EXISTS(SELECT 1 FROM scc."VehicleDocumentExpiry" WHERE id='30000000-0000-4000-8000-000000000050') OR EXISTS(SELECT 1 FROM scc."OdometerRecord" WHERE id='30000000-0000-4000-8000-000000000050') THEN RAISE EXCEPTION 'invalid document persisted';END IF;
+END $ux02$;
 ROLLBACK;

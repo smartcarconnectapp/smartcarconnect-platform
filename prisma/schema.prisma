@@ -192,6 +192,7 @@ model AppUser {
   userPreferenceViaUser UserPreference? @relation("UserPreference_userId")
   savedProducts SavedProduct[]
   savedProductCategories SavedProductCategory[]
+  commercePushSubscriptions CommerceOwnerPushSubscription[]
   consentViaUser Consent[] @relation("Consent_userId")
   garageViaCreatedBy Garage[] @relation("Garage_createdById")
   garageMembershipViaUser GarageMembership[] @relation("GarageMembership_userId")
@@ -257,6 +258,7 @@ model Consent {
   user AppUser @relation("Consent_userId", fields: [userId], references: [id], onDelete: Restrict)
   @@index([userId, purpose, grantedAt])
   insuranceReferralViaConsent InsuranceReferral[] @relation("InsuranceReferral_consentId")
+  commerceListingSubmission CommerceListingSubmission?
   @@unique([id, userId], map: "consent_id_user_key")
   @@schema("scc")
 }
@@ -547,6 +549,8 @@ model OdometerRecord {
   serviceRecordViaOdometerRecord ServiceRecord[] @relation("ServiceRecord_odometerRecordId")
   vehicleMaintenanceScheduleViaLastOdometerRecord VehicleMaintenanceSchedule[] @relation("VehicleMaintenanceSchedule_lastOdometerRecordId")
   transferOdometerDisclosureViaOdometerRecord TransferOdometerDisclosure[] @relation("TransferOdometerDisclosure_odometerRecordId")
+  expenseObservations Expense[] @relation("Expense_activityOdometer")
+  complianceObservations VehicleDocumentExpiry[] @relation("Compliance_activityOdometer")
   temporaryEvidence Attachment[] @relation("Attachment_odometerEvidence")
   // Native SQL unique constraint: vehicleId + non-null idempotencyKey
   @@unique([id, vehicleId, periodId])
@@ -594,6 +598,8 @@ model Expense {
   vehicleId String @db.Uuid
   periodId String @db.Uuid
   categoryId String @db.Uuid
+  odometerRecordId String? @db.Uuid
+  odometerRecord OdometerRecord? @relation("Expense_activityOdometer", fields: [odometerRecordId, vehicleId, periodId], references: [id, vehicleId, periodId], onDelete: Restrict, onUpdate: Restrict, map: "expense_odometer_scope_fkey")
   occurredAt DateTime @db.Timestamptz(3)
   amount Decimal @db.Decimal(18,2)
   currency String @default("THB") @db.Char(3)
@@ -1120,6 +1126,8 @@ model Attachment {
   evidenceReviewedKm Int?
   evidenceClearedAt DateTime? @db.Timestamptz(3)
   captureVerifiedFact Json?
+  // Nullable legacy intent; native check restricts this to temporary capture evidence.
+  captureActivity String?
   odometerRecord OdometerRecord? @relation("Attachment_odometerEvidence", fields: [odometerRecordId, vehicleId, periodId], references: [id, vehicleId, periodId], onDelete: Restrict, onUpdate: Restrict, map: "Attachment_odometer_evidence_fkey")
   evidenceReviewer AppUser? @relation("Attachment_evidenceReviewerId", fields: [evidenceReviewerId], references: [id], onDelete: Restrict, map: "Attachment_evidenceReviewerId_fkey")
   // Native partial unique index: one open or confirmed evidence per reading.
@@ -1147,6 +1155,8 @@ model VehicleDocumentExpiry {
   type VehicleComplianceType
   expiresOn DateTime? @db.Date
   evidenceAttachmentId String? @db.Uuid
+  odometerRecordId String? @db.Uuid
+  odometerRecord OdometerRecord? @relation("Compliance_activityOdometer", fields: [odometerRecordId, vehicleId, periodId], references: [id, vehicleId, periodId], onDelete: Restrict, onUpdate: Restrict, map: "compliance_odometer_scope_fkey")
   status RecordStatus @default(ACTIVE)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
@@ -1362,6 +1372,7 @@ model Offer {
   priceSnapshotViaOffer PriceSnapshot[] @relation("PriceSnapshot_offerId")
   recommendationItemViaOffer RecommendationItem[] @relation("RecommendationItem_offerId")
   affiliateLinkViaOffer AffiliateLink[] @relation("AffiliateLink_offerId")
+  c01PublicListingAliases C01PublicListingAlias[]
   affiliateOrderLineViaOffer AffiliateOrderLine[] @relation("AffiliateOrderLine_offerId")
   catalogReviewViaOffer CatalogReview[] @relation("CatalogReview_offerId")
   @@unique([marketplaceId, sellerId, externalItemId, externalVariantKey])
@@ -1488,6 +1499,7 @@ model AffiliateLink {
   marketplace Marketplace @relation("AffiliateLink_marketplaceId", fields: [marketplaceId], references: [id], onDelete: Restrict)
   offer Offer @relation("AffiliateLink_offerId", fields: [offerId], references: [id], onDelete: Restrict)
   clickEventViaLink ClickEvent[] @relation("ClickEvent_linkId")
+  savedProducts SavedProduct[]
   @@index([offerId, status])
   @@schema("scc")
 }
@@ -2957,6 +2969,8 @@ model SavedProduct {
   id String @id @default(uuid()) @db.Uuid
   userId String @db.Uuid
   originalUrl String
+  affiliateLinkId String? @db.Uuid
+  affiliateLink AffiliateLink? @relation(fields: [affiliateLinkId], references: [id], onDelete: SetNull)
   matchMarketplace String?
   matchSellerId String?
   matchItemId String?
@@ -2974,10 +2988,34 @@ model SavedProduct {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
   events SavedProductEvent[]
+  c01AffiliateDraft C01SavedAffiliateLinkDraft?
   categoryRef SavedProductCategory? @relation(fields: [categoryId, userId], references: [id, userId], onDelete: NoAction, onUpdate: Cascade)
   vehiclePeriod VehicleOwnershipPeriod? @relation(fields: [vehiclePeriodId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  @@index([affiliateLinkId])
   @@index([userId, categoryId])
   @@index([userId, scope, createdAt])
+  @@schema("scc")
+}
+
+model C01PublicListingAlias {
+  sourceDigest String @id
+  offerId String @db.Uuid
+  reviewedAt DateTime @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  offer Offer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  @@index([offerId])
+  @@schema("scc")
+}
+
+model C01SavedAffiliateLinkDraft {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  savedProductId String @unique @db.Uuid
+  affiliateUrl String
+  requestId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  savedProduct SavedProduct @relation(fields: [savedProductId], references: [id], onDelete: Cascade)
+  @@index([requestId])
   @@schema("scc")
 }
 
@@ -2986,6 +3024,7 @@ model SavedProductEvent {
   savedProductId String @db.Uuid
   kind String
   occurredAt DateTime @default(now()) @db.Timestamptz(3)
+  privatePurchasePriceThb Decimal? @db.Decimal(12,2)
   savedProduct SavedProduct @relation(fields: [savedProductId], references: [id], onDelete: Cascade)
   @@index([savedProductId, kind, occurredAt])
   @@schema("scc")
@@ -3093,6 +3132,9 @@ model CommerceComparisonGroup {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   vehicleVariant VehicleVariant? @relation(fields: [vehicleVariantId], references: [id], onDelete: Restrict)
   members CommerceComparableOffer[]
+  centralCategoryId String? @db.Uuid
+  centralCategory CommerceCentralCategory? @relation(fields: [centralCategoryId], references: [id], onDelete: Restrict)
+  @@index([centralCategoryId])
   @@schema("scc")
 }
 
@@ -3144,5 +3186,67 @@ model FleetVehicleUse {
   @@index([garageId, vehicleId, periodId], map: "FleetVehicleUse_garage_vehicle_period_idx")
   @@index([ownerUserId, vehicleId], map: "FleetVehicleUse_owner_vehicle_idx")
   assignments FleetDriverAssignment[]
+  @@schema("scc")
+}
+
+// Explicit public listing suggestion, independent of private saved products.
+model CommerceListingSubmission {
+  id String @id @db.Uuid
+  sellerId String
+  itemId String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  consent Consent @relation(fields: [id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  @@index([sellerId, itemId, expiresAt])
+  @@index([expiresAt])
+  @@schema("scc")
+}
+
+
+// Owner-selected browser devices; provider session is a revocation fence.
+model CommerceOwnerPushSubscription {
+  id String @id @default(uuid()) @db.Uuid
+  ownerId String @db.Uuid
+  sessionId String @db.Uuid
+  endpoint String @unique
+  vapidKey String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  owner AppUser @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  notices CommerceOwnerPushNotice[]
+  @@index([ownerId, expiresAt])
+  @@schema("scc")
+}
+
+model CommerceOwnerPushNotice {
+  id String @id @default(uuid()) @db.Uuid
+  subscriptionId String @db.Uuid
+  sellerId String
+  itemId String
+  status String @default("PENDING")
+  attempts Int @default(0)
+  claimId String? @unique @db.Uuid
+  nextAttemptAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  acceptedAt DateTime? @db.Timestamptz(3)
+  subscription CommerceOwnerPushSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  @@unique([subscriptionId, sellerId, itemId])
+  @@index([status, nextAttemptAt])
+  @@index([expiresAt])
+  @@schema("scc")
+}
+
+model CommerceCentralCategory {
+  id String @id @default(uuid()) @db.Uuid
+  name String
+  normalizedName String
+  parentId String? @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  parent CommerceCentralCategory? @relation("CommerceCategoryHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children CommerceCentralCategory[] @relation("CommerceCategoryHierarchy")
+  groups CommerceComparisonGroup[]
+  @@index([parentId])
   @@schema("scc")
 }

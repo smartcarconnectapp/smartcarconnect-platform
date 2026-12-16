@@ -29,10 +29,11 @@ try {
   await admin.query('INSERT INTO auth.sessions(id,user_id) VALUES($1,$2)', [actor.sessionId, actor.subject]);
   assert.equal((await db.establishIdentity(actor.subject, actor.sessionId)).status, 'active');
  }
+ const ownerOperatorId = randomUUID();
  await admin.query(`INSERT INTO scc."PlatformOperator"
   (id,"userId","authorityKind",status,"activatedAt","updatedAt")
   SELECT $1,id,'OWNER','ACTIVE',now(),now() FROM scc."AppUser" WHERE "authSubject"=$2`,
-  [randomUUID(), actors.owner.subject]);
+  [ownerOperatorId, actors.owner.subject]);
 
  await new Promise(resolve => api.listen(0, '127.0.0.1', resolve));
  const base = 'http://127.0.0.1:' + api.address().port;
@@ -84,8 +85,10 @@ try {
  assert.deepEqual([reorder.reorder.source, reorder.reorder.effectiveUrl], ['ORIGINAL', shortUrl]);
 
  const listingUrl = 'https://shopee.co.th/product/654321011/654321012';
- await save('member', listingUrl);
- await save('other', listingUrl + '/');
+ const existingBookmarkId = randomUUID();
+ const duplicateBookmarkId = randomUUID();
+ await save('member', listingUrl, existingBookmarkId);
+ await save('other', listingUrl + '/', duplicateBookmarkId);
  const matched = await queue();
  assert.equal(matched.c01MissingCount, 1);
  assert.equal(matched.c01UnlinkedCount, 4);
@@ -104,6 +107,92 @@ try {
   {sellerId: '654321011', itemId: '654321012', listingUrl, status: 'MISSING'},
  ]);
  await post('/api/admin/affiliate', 'member', {action: 'list'}, 403);
+
+ // Exercise the Owner's canonical association writer and the insert-time binding.
+ await admin.query("INSERT INTO scc.\"Marketplace\" (id,code,name,\"updatedAt\") VALUES (gen_random_uuid(),'SHOPEE_TH','Shopee Thailand',now()) ON CONFLICT (code) DO NOTHING");
+ const accountId = randomUUID();
+ await admin.query(`INSERT INTO scc."AffiliateAccount"
+  (id,"marketplaceId","externalAccountRef","updatedAt")
+  SELECT $1,id,'c01-association-ci',now() FROM scc."Marketplace" WHERE code='SHOPEE_TH'`, [accountId]);
+
+ const routedUrl = 'https://s.shopee.co.th/fixture_c01_routing';
+ const mapping = {
+  action: 'publicListing',
+  requestId: randomUUID(),
+  accountId,
+  sellerId: '654321011',
+  itemId: '654321012',
+  variantId: 'SINGLE_VERIFIED',
+  publicTitle: 'Synthetic C01 product',
+  sellerName: 'Synthetic C01 shop',
+  providerUrl: routedUrl,
+  confirmed: true,
+ };
+ await post('/api/admin/affiliate', 'member', mapping, 403);
+ const mapped = await post('/api/admin/affiliate', 'owner', mapping);
+ await post('/api/admin/affiliate', 'owner', mapping);
+ assert.equal(mapped.c01UnlinkedCount, 2);
+ assert.equal(mapped.c01UnlinkedRows.some(row => row.originalUrl === listingUrl ||
+  row.originalUrl === listingUrl + '/'), false, 'mapped items leave the saved URL queue');
+
+ const storedLink = await admin.query('SELECT id,status FROM scc."AffiliateLink" WHERE "shortUrl"=$1', [routedUrl]);
+ assert.equal(storedLink.rowCount, 1, 'mapping retry keeps one link');
+ const {id: linkId, status: linkStatus} = storedLink.rows[0];
+ assert.equal(linkStatus, 'DRAFT');
+
+ const newBookmarkId = randomUUID();
+ const newListingUrl = 'https://www.shopee.co.th/product/654321011/654321012';
+ await save('member', newListingUrl, newBookmarkId);
+ const bookmarkedIds = [existingBookmarkId, duplicateBookmarkId, newBookmarkId];
+ const bound = await admin.query('SELECT id,"affiliateLinkId" FROM scc."SavedProduct" WHERE id=ANY($1::uuid[])', [bookmarkedIds]);
+ assert.equal(bound.rowCount, bookmarkedIds.length);
+ for (const row of bound.rows) assert.equal(row.affiliateLinkId, linkId);
+ assert.equal((await queue()).c01UnlinkedCount, 2, 'new matching bookmark reuses the same mapping');
+
+ const buyAgain = async (actor, id) => (await post('/api/saved-products', actor, {
+  action: 'click', id, requestId: randomUUID(),
+ })).reorder;
+ const beforeHandoff = await buyAgain('member', existingBookmarkId);
+ assert.deepEqual([beforeHandoff.source, beforeHandoff.effectiveUrl], ['ORIGINAL', listingUrl]);
+
+ // Qualification records and release flags here belong only to the disposable PostgreSQL fixture.
+ const accountEvidence = randomUUID();
+ const linkEvidence = randomUUID();
+ await admin.query(`INSERT INTO scc."EvidenceSource"(id,title,reference,"observedAt","reviewStatus","updatedAt")
+  VALUES ($1,'Synthetic account authorization','https://example.test/c01',now(),'VERIFIED',now()),
+         ($2,'Synthetic link validation',$3,now(),'VERIFIED',now())`, [accountEvidence, linkEvidence, routedUrl]);
+ await admin.query(`UPDATE scc."AffiliateAccount" SET status='ACTIVE',"channelAuthorizationStatus"='VERIFIED',
+  "channelRef"='c01-ci-channel',"authorizationPolicyVersion"='c01-ci-v1',"authorizationEvidenceId"=$2,
+  "authorizationExpiresAt"=now()+interval '1 day' WHERE id=$1`, [accountId, accountEvidence]);
+ await admin.query(`UPDATE scc."AffiliateLink" SET status='ACTIVE',"channelRef"='c01-ci-channel',
+  "linkPolicyVersion"='c01-ci-v1',"linkEvidenceId"=$2,"linkExpiresAt"=now()+interval '1 day' WHERE id=$1`, [linkId, linkEvidence]);
+ await admin.query(`INSERT INTO scc."FeatureRelease"
+  (id,"featureKey",environment,version,state,"rolloutPercent","startsAt","endsAt","changedById","updatedAt")
+  SELECT gen_random_uuid(),key,'DEV',1,'ACTIVE',100,now()-interval '1 minute',now()+interval '1 day',$1,now()
+  FROM unnest(ARRAY['A11_PRIVATE_MATCHING','A11_AFFILIATE_HANDOFF']) AS fixture(key)`, [ownerOperatorId]);
+
+ for (const [actor, id, url] of [
+  ['member', existingBookmarkId, listingUrl],
+  ['other', duplicateBookmarkId, listingUrl + '/'],
+  ['member', newBookmarkId, newListingUrl],
+ ]) {
+  const {source, originalUrl, effectiveUrl, disclosure} = await buyAgain(actor, id);
+  assert.deepEqual([source, originalUrl, effectiveUrl], ['AFFILIATE', url, routedUrl]);
+  assert.ok(disclosure);
+ }
+
+ const unmatched = await buyAgain('member', shortId);
+ assert.deepEqual([unmatched.source, unmatched.effectiveUrl], ['ORIGINAL', shortUrl]);
+
+ // A second catalog variant makes a URL without a variant ambiguous.
+ await admin.query(`INSERT INTO scc."Offer"
+  (id,"marketplaceId","sellerId","productId","externalItemId","externalVariantKey",currency,url,availability,"observedAt","updatedAt")
+  SELECT gen_random_uuid(),o."marketplaceId",o."sellerId",o."productId",o."externalItemId",
+   '654321013',o.currency,o.url,o.availability,now(),now()
+  FROM scc."Offer" o JOIN scc."AffiliateLink" l ON l."offerId"=o.id WHERE l.id=$1`, [linkId]);
+ const ambiguous = await buyAgain('member', existingBookmarkId);
+ assert.deepEqual([ambiguous.source, ambiguous.effectiveUrl], ['ORIGINAL', listingUrl]);
+ console.log('C01 mapping proof: existing and new saved items reuse a verified fixture; ambiguous and unmatched items keep their original URL.');
  console.log('C01 queue PASS: no phantom rows, canonical deduplication, original fallback, Owner-only projection.');
 } finally {
  if (api.listening) await new Promise(resolve => api.close(resolve));

@@ -29,15 +29,15 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   const m36='20261215_m36_c01_queue_valid_identities';
   const m37='20261215_m37_c01_unlinked_saved_inventory';
   const m38='20261215_m38_c01_owner_saved_url_queue';
+  const m39='20261216_m39_c01_saved_url_link_drafts';
   assert.equal(dirs.length,41);
-  assert.equal(dirs.at(-1),m38);
-  assert.equal(dirs.at(-2),m37);
-  assert.equal(dirs.at(-3),m36);
-  assert.equal(dirs.at(-4),m35);
-  assert.equal(dirs.at(-6),m33);
-  assert.equal(dirs.at(-5),m34);
+  assert.equal(dirs.at(-1),m39);
+  assert.equal(dirs.at(-2),m38);
+  assert.equal(dirs.at(-3),m37);
+  assert.equal(dirs.at(-4),m36);
+  assert.equal(dirs.at(-7),m33);
+  assert.equal(dirs.at(-6),m34);
   assert.deepEqual(dirs.slice(-10),[
-   '20261214_m30a_pa02_automatic_intake',
    '20261214_m30b_pa03_partner_support',
    '20261214_m31_ux02_activity_recording',
    '20261214_m32_ux04_saved_link_replacement',
@@ -47,6 +47,7 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
    m36,
    m37,
    m38,
+   m39,
   ]);
   // Rehearse A19's M33 against its exact 34-migration predecessor baseline.
   // The downstream Commerce migrations are tested in the full isolated replay.

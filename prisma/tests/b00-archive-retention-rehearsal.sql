@@ -56,7 +56,7 @@ DECLARE
  u uuid; g uuid; v uuid; p uuid; s uuid; b uuid; c uuid; w uuid; pol uuid; hw uuid;
  g1 uuid; g2 uuid; u1 uuid; u2 uuid; v1 uuid; v2 uuid;
  c0 uuid:=gen_random_uuid(); c1 uuid:=gen_random_uuid(); c2 uuid:=gen_random_uuid(); c3 uuid:=gen_random_uuid();
- i int; j int; tick timestamptz; held uuid; alert_id uuid; payload jsonb; serialized text; digest text; n bigint; other_before text;
+ i int; j int; tick timestamptz; held_observation_id uuid; alert_id uuid; payload jsonb; serialized text; digest text; n bigint; other_before text;
 BEGIN
  FOR i IN 1..2 LOOP
   u:=gen_random_uuid();g:=gen_random_uuid();v:=gen_random_uuid();p:=gen_random_uuid();s:=gen_random_uuid();b:=gen_random_uuid();c:=gen_random_uuid();w:=gen_random_uuid();pol:=gen_random_uuid();hw:=gen_random_uuid();
@@ -101,13 +101,13 @@ BEGIN
  INSERT INTO pg_temp.notice_contract VALUES(c2,1,t+interval '3 hours',t+interval '3 hours 7 days'),(c2,2,NULL,t+interval '3 hours 7 days'),(c2,3,t+interval '3 hours 6 days',t+interval '3 hours 7 days');
  IF pg_temp.rehearse_clear(c1,NULL,t+interval '2 hours 6 days','SCHEDULED')<>'DENY_EARLY' THEN RAISE EXCEPTION 'early auto clear'; END IF;
  IF pg_temp.rehearse_clear(c2,NULL,t+interval '3 hours 7 days','SCHEDULED')<>'DENY_NOTICE' THEN RAISE EXCEPTION 'failed notice auto cleared'; END IF;
- SELECT id INTO held FROM scc."TelemetryObservation" WHERE "garageId"=g1 AND "occurredAt"=t+interval '1 hour';
+ SELECT id INTO held_observation_id FROM scc."TelemetryObservation" WHERE "garageId"=g1 AND "occurredAt"=t+interval '1 hour';
  SELECT id INTO alert_id FROM scc."TelemetryObservation" WHERE "garageId"=g1 AND "occurredAt"=t+interval '1 hour 5 minutes';
- INSERT INTO pg_temp.hold_contract VALUES(g1,held);
+ INSERT INTO pg_temp.hold_contract VALUES(g1,held_observation_id);
  INSERT INTO pg_temp.evidence_contract SELECT "garageId",id,"occurredAt","sourceKind"::text,latitude,longitude,'synthetic exception' FROM scc."TelemetryObservation" WHERE id=alert_id;
  IF pg_temp.rehearse_clear(c1,NULL,t+interval '2 hours 7 days','SCHEDULED')<>'CLEARED' THEN RAISE EXCEPTION 'scheduled no-response clear failed'; END IF;
  IF pg_temp.rehearse_clear(c1,NULL,t+interval '2 hours 7 days','SCHEDULED')<>'ALREADY_PROCESSED' THEN RAISE EXCEPTION 'non-idempotent clear'; END IF;
- IF NOT EXISTS(SELECT 1 FROM pg_temp.purge_receipt WHERE cycle_id=c1 AND removed=11 AND held=1) OR NOT EXISTS(SELECT 1 FROM scc."TelemetryObservation" WHERE id=held) OR EXISTS(SELECT 1 FROM scc."TelemetryObservation" WHERE id=alert_id) OR NOT EXISTS(SELECT 1 FROM pg_temp.evidence_contract WHERE observation_id=alert_id) THEN RAISE EXCEPTION 'alert/hold preservation mismatch'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_temp.purge_receipt AS pr WHERE pr.cycle_id=c1 AND pr.removed=11 AND pr.held=1) OR NOT EXISTS(SELECT 1 FROM scc."TelemetryObservation" WHERE id=held_observation_id) OR EXISTS(SELECT 1 FROM scc."TelemetryObservation" WHERE id=alert_id) OR NOT EXISTS(SELECT 1 FROM pg_temp.evidence_contract WHERE observation_id=alert_id) THEN RAISE EXCEPTION 'alert/hold preservation mismatch'; END IF;
  RAISE NOTICE 'PASS scheduled nonresponse clear, early/notice denials, idempotent receipt, hold and minimal evidence';
  IF pg_temp.rehearse_clear(c3,u1,t+interval '3 hours 30 minutes','MANUAL')<>'DENY_OPEN_CYCLE' THEN RAISE EXCEPTION 'current cycle cleared'; END IF;
  IF (SELECT count(*) FROM scc."TelemetryObservation" WHERE "garageId"=g1)<>25 OR (SELECT count(*) FROM scc."TelemetryObservation" WHERE "garageId"=g2)<>48 THEN RAISE EXCEPTION 'range/tenant preservation mismatch'; END IF;

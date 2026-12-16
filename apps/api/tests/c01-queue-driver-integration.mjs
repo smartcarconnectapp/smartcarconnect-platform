@@ -152,6 +152,17 @@ try {
  const buyAgain = async (actor, id) => (await post('/api/saved-products', actor, {
   action: 'click', id, requestId: randomUUID(),
  })).reorder;
+ const aliasPayload={action:'c01ConfirmSavedAlias',requestId:randomUUID(),sourceUrl:shortUrl,listingUrl,confirmed:true};
+ await post('/api/admin/affiliate','member',aliasPayload,403);
+ await post('/api/admin/affiliate','owner',{...aliasPayload,confirmed:false},400);
+ await post('/api/admin/affiliate','owner',{...aliasPayload,listingUrl:'https://shopee.co.th/product/999/999'},409);
+ const aliasMapped=await post('/api/admin/affiliate','owner',aliasPayload);
+ assert.equal(aliasMapped.c01UnlinkedCount,1);
+ await post('/api/admin/affiliate','owner',aliasPayload);
+ const aliasNewId=randomUUID();
+ await save('other',shortUrl,aliasNewId);
+ assert.equal((await queue()).c01UnlinkedCount,1);
+ assert.deepEqual([(await buyAgain('member',shortId)).source,(await buyAgain('other',aliasNewId)).source],['ORIGINAL','ORIGINAL']);
  const beforeHandoff = await buyAgain('member', existingBookmarkId);
  assert.deepEqual([beforeHandoff.source, beforeHandoff.effectiveUrl], ['ORIGINAL', listingUrl]);
 
@@ -181,8 +192,16 @@ try {
   assert.ok(disclosure);
  }
 
- const unmatched = await buyAgain('member', shortId);
- assert.deepEqual([unmatched.source, unmatched.effectiveUrl], ['ORIGINAL', shortUrl]);
+ for(const [actor,id] of [['member',shortId],['other',aliasNewId]]){
+  const r=await buyAgain(actor,id);
+  assert.deepEqual([r.source,r.originalUrl,r.effectiveUrl],['AFFILIATE',shortUrl,routedUrl]);
+ }
+ await admin.query('UPDATE scc."C01PublicListingAlias" SET "reviewedAt"=now()-interval \'8 days\',"expiresAt"=now()-interval \'1 day\'');
+ const expired=await buyAgain('member',shortId);
+ assert.deepEqual([expired.source,expired.effectiveUrl],['ORIGINAL',shortUrl]);
+ assert.equal((await queue()).c01UnlinkedCount,3);
+ await post('/api/admin/affiliate','owner',{...aliasPayload,requestId:randomUUID()});
+ assert.equal((await buyAgain('other',aliasNewId)).source,'AFFILIATE');
 
  // A second catalog variant makes a URL without a variant ambiguous.
  await admin.query(`INSERT INTO scc."Offer"
@@ -190,6 +209,7 @@ try {
   SELECT gen_random_uuid(),o."marketplaceId",o."sellerId",o."productId",o."externalItemId",
    '654321013',o.currency,o.url,o.availability,now(),now()
   FROM scc."Offer" o JOIN scc."AffiliateLink" l ON l."offerId"=o.id WHERE l.id=$1`, [linkId]);
+ assert.equal((await buyAgain('member',shortId)).source,'ORIGINAL','ambiguous alias must fall back');
  const ambiguous = await buyAgain('member', existingBookmarkId);
  assert.deepEqual([ambiguous.source, ambiguous.effectiveUrl], ['ORIGINAL', listingUrl]);
  console.log('C01 mapping proof: existing and new saved items reuse a verified fixture; ambiguous and unmatched items keep their original URL.');

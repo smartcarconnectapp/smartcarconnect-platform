@@ -1372,6 +1372,7 @@ model Offer {
   priceSnapshotViaOffer PriceSnapshot[] @relation("PriceSnapshot_offerId")
   recommendationItemViaOffer RecommendationItem[] @relation("RecommendationItem_offerId")
   affiliateLinkViaOffer AffiliateLink[] @relation("AffiliateLink_offerId")
+  c01PublicListingAliases C01PublicListingAlias[]
   affiliateOrderLineViaOffer AffiliateOrderLine[] @relation("AffiliateOrderLine_offerId")
   catalogReviewViaOffer CatalogReview[] @relation("CatalogReview_offerId")
   @@unique([marketplaceId, sellerId, externalItemId, externalVariantKey])
@@ -2993,6 +2994,16 @@ model SavedProduct {
   @@index([affiliateLinkId])
   @@index([userId, categoryId])
   @@index([userId, scope, createdAt])
+  @@schema("scc")
+}
+
+model C01PublicListingAlias {
+  sourceDigest String @id
+  offerId String @db.Uuid
+  reviewedAt DateTime @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  offer Offer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  @@index([offerId])
   @@schema("scc")
 }
 

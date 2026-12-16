@@ -144,8 +144,9 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
    try{
     const action=payload&&typeof payload==='object'&&!Array.isArray(payload)?(payload as {action?:unknown}).action:undefined;
     let r:any;
-    if(action==='c01SavedUrlDraft'){
-     const saved=await pool.query('SELECT scc.c01_save_saved_url_affiliate_draft($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);
+    if(action==='c01SavedUrlDraft'||action==='c01ConfirmSavedAlias'){
+     const sql=action==='c01ConfirmSavedAlias'?'SELECT scc.c01_confirm_saved_alias($1::uuid,$2::uuid,$3::jsonb) AS result':'SELECT scc.c01_save_saved_url_affiliate_draft($1::uuid,$2::uuid,$3::jsonb) AS result';
+     const saved=await pool.query(sql,[subject,session,JSON.stringify(payload)]);
      const outcome=saved.rows[0]?.result;
      if(outcome?.status!=='ready')return {status:outcome?.status==='denied'?'denied':outcome?.status==='invalid'?'invalid':outcome?.status==='conflict'?'conflict':'unavailable'};
      const listed=await pool.query('SELECT scc.a11_central_admin($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify({action:'list'})]);
@@ -155,7 +156,7 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
      r=listed.rows[0]?.result;
     }
     if(r?.status!=='ready'||!Array.isArray(r.accounts)||!Array.isArray(r.offers)||!Array.isArray(r.links)||!Array.isArray(r.observations)||r.activationEnabled!==false||r.payoutEnabled!==false)return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':r?.status==='conflict'?'conflict':'unavailable'};
-    if(action==='list'||action==='c01SavedUrlDraft'||action==='publicListing'){
+    if(action==='list'||action==='c01SavedUrlDraft'||action==='c01ConfirmSavedAlias'||action==='publicListing'){
      const draftRead=await pool.query('SELECT scc.c01_saved_url_affiliate_drafts($1::uuid,$2::uuid) AS result',[subject,session]);
      const draftResult=draftRead.rows[0]?.result;
      if(draftResult?.status!=='ready'||!Array.isArray(draftResult.drafts))return {status:draftResult?.status==='denied'?'denied':'unavailable'};

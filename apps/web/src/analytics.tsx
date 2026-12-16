@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
+import type {ExcelCell} from './analytics-workbook';
 type Total={currency:string;amount:string;n:number};
 type Car={vid:string;label:string};
 type Distance=Car&{pid:string;lo:string;hi:string;km:number;cost_per_km:string|null};
@@ -8,7 +9,8 @@ type Report={status:'ready';vehicleId:string;period:string;scope:'vehicle'|'all'
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).format(new Date());
 const money=(v:string)=>{const [a,b='']=v.split('.');return a.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+b.padEnd(2,'0');};
 const day=(v:string)=>new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',dateStyle:'medium',timeStyle:'short'}).format(new Date(v));
-const safe=(v:unknown)=>{const s=String(v??'');return '"'+(/^[\s\uFEFF]*[=+\-@]/.test(s)||/^[\t\r\n]/.test(s)?"'"+s:s).replace(/"/g,'""')+'"';};
+// Excel keeps up to 15 significant digits; preserve larger exact decimal values as text.
+const excelDecimal=(value:string|null)=>value!=null&&/^-?\d+(?:\.\d+)?$/.test(value)&&value.replace(/[-.]/g,'').replace(/^0+/,'').replace(/0+$/,'').length<=15&&Number.isFinite(Number(value))?Number(value):value;
 const card='rounded-2xl border border-border bg-surface p-4 space-y-3 min-w-0';
 const input='w-full min-w-0 rounded-xl border border-border bg-surface px-3 py-3';
 const fuelNames:Record<string,string>={DIESEL:'ดีเซล',GASOLINE:'เบนซิน',GASOHOL:'แก๊สโซฮอล์',LPG:'LPG',EV:'ไฟฟ้า',UNKNOWN:'ไม่ระบุ'};
@@ -24,19 +26,27 @@ export function AnalyticsPanel({access,vehicleId,vehicleName}:{access:GarageAcce
   }catch(e){if(current)setError(e instanceof Error?e.message:'ไม่สามารถอ่านรายงาน');}finally{if(current)setLoading(false);}})();
   return()=>{current=false;controller.abort();};
  },[access.accountId,access.token,vehicleId,period,scope,reload]);
- function exportReport(){if(!report||loading)return;const d=report;const rows:unknown[][]=[['ช่วงเวลา',d.period,'ขอบเขต',d.scope,'เริ่ม',d.from,'สิ้นสุดไม่รวม',d.toExclusive],['รายการ','รถ/หมวด/เดือน','สกุลเงิน/หน่วย','ยอด/ค่า','จำนวน/ข้อมูลเพิ่ม','เริ่ม','สิ้นสุด']];
- for(const t of d.totals)rows.push(['ค่าใช้จ่ายรวม','',t.currency,t.amount,t.n]);
- for(const t of d.categories)rows.push(['หมวด',t.name,t.currency,t.amount,t.n]);
- for(const t of d.months)rows.push(['เดือน',t.month,t.currency,t.amount,t.n]);
- for(const t of d.cars)rows.push(['รถ',t.label,t.currency,t.amount,t.n]);
+ async function exportReport(){if(!report||loading)return;const d=report;const rows:ExcelCell[][]=[['ช่วงเวลา',d.period,'ขอบเขต',d.scope,'เริ่ม',d.from,'สิ้นสุดไม่รวม',d.toExclusive],['รายการ','รถ/หมวด/เดือน','สกุลเงิน/หน่วย','ยอด/ค่า','จำนวน/ข้อมูลเพิ่ม','เริ่ม','สิ้นสุด']];
+ for(const t of d.totals)rows.push(['ค่าใช้จ่ายรวม','',t.currency,excelDecimal(t.amount),t.n]);
+ for(const t of d.categories)rows.push(['หมวด',t.name,t.currency,excelDecimal(t.amount),t.n]);
+ for(const t of d.months)rows.push(['เดือน',t.month,t.currency,excelDecimal(t.amount),t.n]);
+ for(const t of d.cars)rows.push(['รถ',t.label,t.currency,excelDecimal(t.amount),t.n]);
  for(const v of d.vehicles)if(!d.cars.some(c=>c.vid===v.vid))rows.push(['รถ',v.label,'','',0]);
- for(const t of d.distance){rows.push(['ระยะทางช่วงมีเลขไมล์',t.label,'km',t.km,'',t.lo,t.hi]);rows.push(['ค่าใช้จ่ายต่อกม.',t.label,'THB/km',t.cost_per_km??'ข้อมูลไม่เพียงพอ','',t.lo,t.hi]);}
- for(const t of d.fuel)rows.push(['เต็มถังถึงเต็มถัง',t.label,'km/L',t.km_per_l,t.derived?'ปริมาณคำนวณ':'ปริมาณบันทึก',t.lo,t.hi]);
- for(const t of d.energy)rows.push(['ปริมาณซื้อ',t.label+' '+t.energy_type,t.unit,t.quantity??'ไม่ระบุ',t.known+'/'+t.n+'; คำนวณ '+t.derived_count]);
+ for(const t of d.distance){rows.push(['ระยะทางช่วงมีเลขไมล์',t.label,'km',t.km,'',t.lo,t.hi]);rows.push(['ค่าใช้จ่ายต่อกม.',t.label,'THB/km',excelDecimal(t.cost_per_km)??'ข้อมูลไม่เพียงพอ','',t.lo,t.hi]);}
+ for(const t of d.fuel)rows.push(['เต็มถังถึงเต็มถัง',t.label,'km/L',excelDecimal(t.km_per_l),t.derived?'ปริมาณคำนวณ':'ปริมาณบันทึก',t.lo,t.hi]);
+ for(const t of d.energy)rows.push(['ปริมาณซื้อ',t.label+' '+t.energy_type,t.unit,excelDecimal(t.quantity)??'ไม่ระบุ',t.known+'/'+t.n+'; คำนวณ '+t.derived_count]);
  for(const t of d.services)rows.push(['จำนวนงานซ่อม',t.label,'ครั้ง',t.n]);
- for(const t of d.serviceCash)rows.push(['ยอดจ่ายเชื่อมงานซ่อม',t.label,t.currency,t.amount,t.n]);
+ for(const t of d.serviceCash)rows.push(['ยอดจ่ายเชื่อมงานซ่อม',t.label,t.currency,excelDecimal(t.amount),t.n]);
  rows.push(['ต้นทุนเชิงเศรษฐกิจ TCO','','','ข้อมูลไม่เพียงพอ'],['EV km/kWh','','','ข้อมูลไม่เพียงพอ']);
- const blob=new Blob(['\uFEFF'+rows.map(r=>r.map(safe).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='smartcarconnect-analytics-'+period+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ try {
+  const {createAnalyticsWorkbook}=await import('./analytics-workbook');
+  const url=URL.createObjectURL(createAnalyticsWorkbook(rows));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='smartcarconnect-analytics-'+d.period+'.xlsx';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }catch{setError('ไม่สามารถส่งออกรายงาน Excel ได้');}
  }
  return <section aria-label="วิเคราะห์ค่าใช้จ่าย" className="space-y-3">
  <div className={card}><h2 className="text-xl font-bold">วิเคราะห์ค่าใช้จ่าย</h2><p className="text-sm text-muted-foreground">{scope==='all'?'รถทุกคันในโรงรถของคุณ':vehicleName}</p>
@@ -53,7 +63,7 @@ export function AnalyticsPanel({access,vehicleId,vehicleName}:{access:GarageAcce
  <article className={card}><h3 className="font-semibold">ระยะทางและค่าใช้จ่ายต่อกิโลเมตร</h3>{report.distance.map(t=><div key={t.pid} className="border-b border-border pb-2"><p>{t.label} · {t.km.toLocaleString('th-TH')} กม.</p><p className="text-sm">{t.cost_per_km===null?'ข้อมูลไม่เพียงพอ':money(t.cost_per_km)+' บาท/กม.'}</p><p className="text-xs text-muted-foreground">{day(t.lo)} – {day(t.hi)} (เฉพาะช่วงเลขไมล์จริงที่บันทึก)</p></div>)}{!report.distance.length&&<p className="text-sm">ข้อมูลเลขไมล์จริงไม่เพียงพอ หรือมีการรีเซ็ต/ขัดแย้ง</p>}</article>
  <article className={card}><h3 className="font-semibold">เชื้อเพลิงและพลังงาน</h3>{report.fuel.map(t=><div key={t.pid}><p>{t.label} · {t.km_per_l} กม./ลิตร</p><p className="text-sm">{fuelNames[t.fuel_type]??t.fuel_type} · {t.derived?'มีปริมาณคำนวณจากราคา':'ปริมาณบันทึก'} · เต็มถังถึงเต็มถัง</p><p className="text-xs text-muted-foreground">{day(t.lo)} – {day(t.hi)}</p></div>)}{!report.fuel.length&&<p className="text-sm">ข้อมูลประสิทธิภาพเต็มถังถึงเต็มถังไม่เพียงพอ</p>}{report.energy.map(t=><p className="text-sm" key={t.vid+t.unit+t.energy_type}>{t.label} · {fuelNames[t.energy_type]??t.energy_type}: {t.quantity??'ไม่ระบุ'} {t.unit} ({t.known}/{t.n} รายการมีปริมาณ; คำนวณ {t.derived_count})</p>)}<p className="text-xs text-muted-foreground">ปริมาณซื้อไฟไม่เท่ากับพลังงานที่รถใช้จริง จึงยังไม่แสดง กม./kWh</p></article>
  <article className={card}><h3 className="font-semibold">ซ่อมบำรุง</h3>{report.services.map(t=><p className="text-sm" key={t.vid}>{t.label} · งานซ่อม {t.n} ครั้ง</p>)}{report.serviceCash.map(t=><p className="text-sm" key={t.vid+t.currency}>{t.label} · ยอดจ่ายที่เชื่อมงานซ่อม {money(t.amount)} {t.currency}</p>)}{!report.services.length&&<p className="text-sm">ไม่มีงานซ่อมในช่วงนี้</p>}<p className="text-xs text-muted-foreground">ยอดจ่ายเชื่อมงานซ่อมเป็นส่วนหนึ่งของค่าใช้จ่ายรวม ไม่บวกซ้ำ</p></article>
- <Button onClick={exportReport} className="w-full">ส่งออกรายงาน CSV</Button>
+ <Button onClick={()=>void exportReport()} className="w-full">ดาวน์โหลด Excel (.xlsx)</Button>
  </>}
  </section>;
 }

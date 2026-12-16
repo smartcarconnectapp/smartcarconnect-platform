@@ -180,20 +180,26 @@ test('C01 saved URL card copies, pastes, saves a non-routable draft and checks f
  const unsafeCard=urgent.locator('article').filter({hasText:'https://evil.example/private_fixture'});
  await expect(unsafeCard.getByText('https://evil.example/private_fixture',{exact:false})).toBeVisible();
  await expect(unsafeCard.locator('a[href="https://evil.example/private_fixture"]')).toHaveCount(0);
- await expect(unsafeCard.getByRole('button',{name:'ตรวจและผูกลิงก์'})).toHaveCount(0);
- await card.getByRole('button',{name:'ตรวจและผูกลิงก์'}).click();
- const mappingForm=card.getByRole('form',{name:'จัดทำรายการสาธารณะ'});
- const linkDraft=mappingForm.getByRole('button',{name:'ผูกลิงก์ฉบับร่าง'});
- await expect(linkDraft).toBeDisabled();
- await mappingForm.getByLabel('ชื่อสินค้าสาธารณะ').fill('Fixture product');
- await mappingForm.getByLabel('ชื่อร้านค้าสาธารณะ').fill('Fixture shop');
- await mappingForm.getByRole('checkbox').check();
- await linkDraft.click();
+ await expect(unsafeCard.getByRole('checkbox')).toHaveCount(0);
+ await expect(card.getByLabel('บัญชีสำหรับรายการสาธารณะ')).toHaveCount(0);
+ await expect(card.getByLabel('ชื่อสินค้าสาธารณะ')).toHaveCount(0);
+ await expect(card.getByLabel('ชื่อร้านค้าสาธารณะ')).toHaveCount(0);
+ await expect(card.getByRole('button',{name:'ตรวจและผูกลิงก์'})).toHaveCount(0);
+ const confirmation=card.getByRole('checkbox',{name:/ตรวจแล้วว่าลิงก์มาจากบัญชี fixture/});
+ await expect(save).toBeDisabled();
+ await confirmation.check();
+ await expect(save).toBeEnabled();
+ const replacementUrl='https://s.shopee.co.th/affiliate_replacement';
+ await input.fill(replacementUrl);
+ await expect(confirmation).not.toBeChecked();
+ await confirmation.check();
+ await expect(card.getByText(/บันทึกและผูกลิงก์ส่วนกลางเป็นฉบับร่างในครั้งเดียว/)).toBeVisible();
+ await save.click();
  await expect(card).toHaveCount(0);
  expect(submitted).toEqual({
   action:'publicListing',requestId:expect.any(String),accountId:testAccountId,
-  sellerId:'10001',itemId:'20002',variantId:'SINGLE_VERIFIED',publicTitle:'Fixture product',
-  sellerName:'Fixture shop',providerUrl:affiliateUrl,confirmed:true,
+  sellerId:'10001',itemId:'20002',variantId:'SINGLE_VERIFIED',publicTitle:'สินค้า Shopee #20002 (ยังไม่ระบุชื่อ)',
+  sellerName:'ร้าน Shopee #10001 (ยังไม่ระบุชื่อ)',providerUrl:replacementUrl,confirmed:true,
  });
  await expect(page).toHaveURL(/\/admin$/);
 });

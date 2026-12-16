@@ -13,7 +13,6 @@ CREATE TABLE scc."C01SavedAffiliateLinkDraft" (
 );
 CREATE INDEX "C01SavedAffiliateLinkDraft_requestId_idx" ON scc."C01SavedAffiliateLinkDraft"("requestId");
 ALTER TABLE scc."C01SavedAffiliateLinkDraft" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE scc."C01SavedAffiliateLinkDraft" FORCE ROW LEVEL SECURITY;
 
 CREATE OR REPLACE FUNCTION scc.c01_saved_url_affiliate_drafts(p_subject uuid,p_session uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$

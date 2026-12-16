@@ -44,3 +44,30 @@ test('quick guide opens the selected vehicle form without changing vehicle or wr
  expect(selectionWrites).toBe(0);
  expect(usageWrites).toBe(0);
 });
+
+
+test('quick guide launcher stays compact on narrow phones and keeps an accessible name',async({page})=>{
+ await page.route('**/api/identity/config',r=>r.fulfill({status:503,json:{error:'identity_unconfigured'}}));
+ for(const width of [390,360]){
+  await page.setViewportSize({width,height:812});
+  await page.goto('/');
+  const header=page.locator('.scc-home-header');
+  const launcher=header.getByRole('button',{name:'ⓘ วิธีใช้งาน'});
+  const label=launcher.locator('.quick-guide-trigger-label');
+  await expect(launcher).toBeVisible();
+  await expect(label).toBeHidden();
+  const [brandBox,actionsBox,buttonBox,headerBox]=await Promise.all([
+   header.locator(':scope > div').first().boundingBox(),
+   header.locator(':scope > div').last().boundingBox(),
+   launcher.boundingBox(),
+   header.boundingBox()
+  ]);
+  expect(brandBox).not.toBeNull();expect(actionsBox).not.toBeNull();expect(buttonBox).not.toBeNull();expect(headerBox).not.toBeNull();
+  expect(Math.abs(brandBox!.y-actionsBox!.y)).toBeLessThanOrEqual(2);
+  expect(buttonBox!.width).toBeGreaterThanOrEqual(44);
+  expect(actionsBox!.x+actionsBox!.width).toBeLessThanOrEqual(headerBox!.x+headerBox!.width);
+ }
+ await page.setViewportSize({width:768,height:900});
+ await page.goto('/');
+ await expect(page.locator('.quick-guide-trigger-label')).toBeVisible();
+});

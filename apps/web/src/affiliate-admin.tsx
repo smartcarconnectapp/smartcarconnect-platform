@@ -24,6 +24,9 @@ const LOCAL_REVENUE_ENABLED:boolean=false;
 const blank={reportRef:'',orderKey:'',lineKey:'',eventKey:'',orderStatus:'',commissionStatus:'PENDING',amount:'',occurredAt:''};
 const labels={ESTIMATED:'ประมาณการ',PENDING:'รอตรวจสอบ',APPROVED:'อนุมัติโดยผู้ให้บริการ',REVERSED:'กลับรายการ',PAID:'จ่ายแล้ว'};
 function safeSavedUrl(value:string):string|null{try{const url=new URL(value),host=url.hostname.toLowerCase(),trusted=['shopee.co.th','shp.ee','lazada.co.th'].some(domain=>host===domain||host.endsWith('.'+domain));return url.protocol==='https:'&&!url.username&&!url.password&&(!url.port||url.port==='443')&&trusted?value:null;}catch{return null;}}
+function c01ListingIdentity(value:string){return /^https:\/\/(?:www\.)?shopee\.co\.th\/product\/([1-9][0-9]{0,29})\/([1-9][0-9]{0,29})\/?$/.exec(value);}
+function c01SameListing(value:string,seller:string,item:string){const match=c01ListingIdentity(value);return !!match&&match[1]===seller&&match[2]===item;}
+function isC01AssociationUrl(value:string){return /^https:\/\/(?:s\.shopee\.co\.th|th\.shp\.ee)\/[A-Za-z0-9_-]{1,200}$/.test(value);}
 function isShopeeAffiliateDraftUrl(value:string):boolean{try{const url=new URL(value.trim());return url.protocol==='https:'&&!url.username&&!url.password&&(!url.port||url.port==='443')&&!url.hash&&['s.shopee.co.th','th.shp.ee'].includes(url.hostname.toLowerCase())&&/^\/[A-Za-z0-9_-]{1,200}$/.test(url.pathname)&&url.search.length<=701&&/^[?A-Za-z0-9%=&._~-]*$/.test(url.search);}catch{return false;}}
 export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;initialOfferId?:string}){
  const [data,setData]=useState<Data|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[pending,setPending]=useState<Payload|null>(null);
@@ -31,7 +34,8 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  const [publicForm,setPublicForm]=useState<typeof emptyPublic|null>(null);
  const [taskKey,setTaskKey]=useState(''),[taskUrl,setTaskUrl]=useState(''),[taskTitle,setTaskTitle]=useState(''),[taskSeller,setTaskSeller]=useState(''),[taskConfirmed,setTaskConfirmed]=useState(false);const [copiedTaskUrl,setCopiedTaskUrl]=useState('');
  const [c01DraftValues,setC01DraftValues]=useState<Record<string,string>>({}),[c01TestedValues,setC01TestedValues]=useState<Record<string,string>>({}),[c01CopiedUrl,setC01CopiedUrl]=useState('');
- function setC01DraftValue(sourceUrl:string,value:string){setC01DraftValues(old=>({...old,[sourceUrl]:value}));setC01TestedValues(old=>({...old,[sourceUrl]:''}));}
+ const [c01Confirmations,setC01Confirmations]=useState<Record<string,string>>({});
+ function setC01DraftValue(sourceUrl:string,value:string){setC01DraftValues(old=>({...old,[sourceUrl]:value}));setC01TestedValues(old=>({...old,[sourceUrl]:''}));setC01Confirmations(old=>{const next={...old};delete next[sourceUrl];return next;});}
  async function copyC01SourceUrl(sourceUrl:string){try{await navigator.clipboard.writeText(sourceUrl);setC01CopiedUrl(sourceUrl);setMessage('คัดลอกลิงก์ต้นฉบับแล้ว');}catch{setC01CopiedUrl('');setMessage('คัดลอกไม่ได้ กรุณาเลือก URL แล้วคัดลอกเอง');}}
  async function pasteC01AffiliateUrl(sourceUrl:string){try{if(!navigator.clipboard?.readText)throw Error();const value=await navigator.clipboard.readText();if(!value.trim()){setMessage('คลิปบอร์ดไม่มีลิงก์ให้วาง');return;}setC01DraftValue(sourceUrl,value.trim());setMessage('วาง Affiliate Link แล้ว');}catch{setMessage('เบราว์เซอร์ไม่อนุญาตให้อ่านคลิปบอร์ด กรุณาวางในช่องด้วยตนเอง');}}
  function testC01AffiliateUrl(sourceUrl:string,value:string){if(!isShopeeAffiliateDraftUrl(value)){setC01TestedValues(old=>({...old,[sourceUrl]:''}));setMessage('รูปแบบลิงก์ไม่ถูกต้อง กรุณาใช้ HTTPS Shopee Affiliate Link');return;}setC01TestedValues(old=>({...old,[sourceUrl]:value}));setMessage('รูปแบบ Affiliate Link ผ่าน — ยังไม่ได้เปิดหรือทดสอบปลายทาง');}
@@ -41,7 +45,7 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  const [centralName,setCentralName]=useState(''),[centralParent,setCentralParent]=useState('');
  const [section,setSection]=useState<'links'|'tasks'|'compare'>('links');const {canLeave}=useContext(NavigationContext);
  const lock=useRef(false),sequence=useRef(0),ctrl=useRef<AbortController|null>(null);
- const dirty=!!(centralName||publicForm||editMember||groupName||basis||brand||spec||taskUrl||taskTitle||taskSeller||taskConfirmed||Object.keys(c01DraftValues).length>0||accountRef||providerUrl||confirmed||Object.entries(record).some(([k,v])=>v!==blank[k as keyof typeof blank])||sourceConfirmed);
+ const dirty=!!(centralName||publicForm||editMember||groupName||basis||brand||spec||taskUrl||taskTitle||taskSeller||taskConfirmed||Object.keys(c01DraftValues).length>0||Object.keys(c01Confirmations).length>0||accountRef||providerUrl||confirmed||Object.entries(record).some(([k,v])=>v!==blank[k as keyof typeof blank])||sourceConfirmed);
  useNavigationGuard(busy||!!pending||dirty);
  async function call(p:Payload){
   if(lock.current)return;lock.current=true;setBusy(true);setMessage('');if(p.action!=='list')setPending(p);
@@ -50,7 +54,7 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
    const r=await fetch('/api/admin/affiliate',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify(p),cache:'no-store',signal:c.signal});
    if(n!==sequence.current)return;
    if(!r.ok){
-    if([400,401,403,409].includes(r.status)){setPending(null);if(r.status===401||r.status===403){setData(null);setPublicForm(null);clearTask();setEditMember(null);setGroupId('');setGroupName('');setBasis('');setVariantId('');setMemberOffer('');setEvidenceId('');setBrand('');setSpec('');setAccountId('');setOfferId('');setAccountRef('');setProviderUrl('');setConfirmed(false);setRecord(blank);setSourceConfirmed(false);}setMessage(r.status===409?'ข้อมูลขัดแย้งหรือหลักฐานร้านค้าไม่พร้อม กรุณาตรวจรายการใหม่':r.status===400?'ข้อมูลไม่ถูกต้องหรือยังไม่มีหลักฐานที่จำเป็น':'ไม่ได้รับสิทธิ์');return;}throw Error();
+    if([400,401,403,409].includes(r.status)){setPending(null);if(r.status===401||r.status===403){setData(null);setPublicForm(null);setC01DraftValues({});setC01TestedValues({});setC01Confirmations({});clearTask();setEditMember(null);setGroupId('');setGroupName('');setBasis('');setVariantId('');setMemberOffer('');setEvidenceId('');setBrand('');setSpec('');setAccountId('');setOfferId('');setAccountRef('');setProviderUrl('');setConfirmed(false);setRecord(blank);setSourceConfirmed(false);}setMessage(r.status===409?'ข้อมูลขัดแย้งหรือหลักฐานร้านค้าไม่พร้อม กรุณาตรวจรายการใหม่':r.status===400?'ข้อมูลไม่ถูกต้องหรือยังไม่มีหลักฐานที่จำเป็น':'ไม่ได้รับสิทธิ์');return;}throw Error();
    }
    const d=await r.json();if(n!==sequence.current)return;
    if(d.status!=='ready'||!Array.isArray(d.accounts)||!Array.isArray(d.offers)||!Array.isArray(d.links)||!Array.isArray(d.observations)||d.activationEnabled!==false||d.payoutEnabled!==false)throw Error();
@@ -58,7 +62,7 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
    setOfferId(old=>d.offers.some((o:Offer)=>o.id===old)?old:'');
    if(p.action==='taskDraft'||!d.queueEnabled||(taskKey&&!d.tasks?.some((t:Task)=>t.taskKey===taskKey&&t.status==='MISSING')))clearTask();
    setAccountId(old=>d.accounts.some((a:Account)=>a.id===old&&a.status==='DRAFT')?old:d.accounts.find((a:Account)=>a.status==='DRAFT')?.id??'');
-   if(p.action==='publicListing'){setPublicForm(null);setMessage('บันทึกรายการกลางแล้ว — ลิงก์ยังไม่เปิดใช้งาน');}
+   if(p.action==='publicListing'){if(!publicForm&&p.providerUrl){const clearMatching=(old:Record<string,string>)=>Object.fromEntries(Object.entries(old).filter(([source])=>!c01SameListing(source,String(p.sellerId),String(p.itemId))));setC01DraftValues(clearMatching);setC01TestedValues(clearMatching);setC01Confirmations(clearMatching);}setPublicForm(null);}
    if(p.action==='c01SavedUrlDraft'&&typeof p.sourceUrl==='string'){setC01DraftValues(old=>{const next={...old};delete next[p.sourceUrl as string];return next;});setC01TestedValues(old=>{const next={...old};delete next[p.sourceUrl as string];return next;});}
    if(p.action==='draftAccount')setAccountRef('');
    if(p.action==='draftLink'){setProviderUrl('');setConfirmed(false);}
@@ -67,6 +71,7 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
    if(p.action==='comparisonGroupCreate'){setGroupName('');setBasis('');setVariantId('');setGroupId(String(p.requestId));}
    if(p.action==='comparisonMemberDraft'||p.action==='comparisonMemberEdit'){setEditMember(null);setBrand('');setSpec('');setEvidenceId('');setMemberOffer('');}
    if(p.action==='c01SavedUrlDraft')setMessage('บันทึก Affiliate Link เป็นฉบับร่างแล้ว — ยังไม่เปิดใช้ซื้อซ้ำ');
+   else if(p.action==='publicListing')setMessage(p.providerUrl?'บันทึกลิงก์ส่วนกลางเป็นฉบับร่างแล้ว — ยังไม่เปิดใช้ซื้อซ้ำ':'บันทึกรายการกลางแล้ว — ลิงก์ยังไม่เปิดใช้งาน');
    else if(p.action==='taskDraft')setMessage('บันทึกลิงก์ฉบับร่างแล้ว — รอตรวจสอบก่อนใช้จริง');
    else if(p.action==='retireLink')setMessage(p.decision==='RETIRE'?'ระงับลิงก์ใน SmartCarConnect แล้ว — ไม่ได้ยกเลิกลิงก์ใน Shopee Portal':'ปิดรายงานหลังตรวจสอบแล้ว — ไม่ได้เปลี่ยนสถานะลิงก์');
    else if(p.action!=='list')setMessage('บันทึกข้อมูลแล้ว — ไม่ได้เปิด Affiliate หรือรับเงินจริง');
@@ -83,6 +88,16 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  const visibleOffers=(data?.offers??[]).filter(o=>o.id===offerId||matches(offerQuery,o.title,o.seller,o.variant,o.url));
  const visibleLinks=(data?.links??[]).filter(l=>matches(linkQuery,l.title,l.seller,l.variant,l.originalUrl,l.shortUrl,l.status));
  const input=(key:keyof typeof blank,label:string,placeholder='')=><label className="block text-sm">{label}<input required className="admin-input mt-1" value={record[key]} placeholder={placeholder} disabled={blocked} onChange={e=>setRecord({...record,[key]:e.target.value})}/></label>;
+ const draftAccounts=(data?.accounts??[]).filter(account=>account.status==='DRAFT'&&account.channelAuthorizationStatus==='UNVERIFIED');
+ // The saved URL queue uses the only eligible configured Shopee draft account; do not guess among multiple accounts.
+ const c01Account=draftAccounts.length===1&&data?.publicQueueAvailable===true?draftAccounts[0]:null;
+ const publicDraftForm=publicForm&&<form aria-label="จัดทำรายการสาธารณะ" className="space-y-2 rounded-lg bg-surface p-3" onSubmit={e=>{e.preventDefault();if(blocked||!publicForm.confirmed)return;void call({action:'publicListing',requestId:crypto.randomUUID(),...publicForm});}}>
+ <label className="block text-sm">บัญชีสำหรับรายการสาธารณะ<select required className="admin-input" disabled={blocked} value={publicForm.accountId} onChange={e=>setPublicForm({...publicForm,accountId:e.target.value,confirmed:false})}>{draftAccounts.map(x=><option key={x.id} value={x.id}>{x.externalAccountRef}</option>)}</select></label>
+ {([['sellerId','รหัสร้านค้า'],['itemId','รหัสสินค้า'],['variantId','รหัสตัวเลือก (SINGLE_VERIFIED หากยืนยันว่ามีตัวเลือกเดียว)'],['publicTitle','ชื่อสินค้าสาธารณะ'],['sellerName','ชื่อร้านค้าสาธารณะ'],['providerUrl','Affiliate Link ที่สร้างแล้ว (ไม่บังคับ)']] as const).map(([key,label])=><label key={key} className="block text-sm">{label}<input required={key!=='providerUrl'} className="admin-input" maxLength={key==='providerUrl'?250:key==='publicTitle'||key==='sellerName'?160:30} disabled={blocked} value={publicForm[key]} onChange={e=>setPublicForm({...publicForm,[key]:e.target.value.trimStart(),confirmed:false})}/></label>)}
+ <a href="https://affiliate.shopee.co.th/" target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิด Shopee Affiliate เพื่อสร้างลิงก์</a>
+ <label className="flex gap-2 text-sm"><input type="checkbox" checked={publicForm.confirmed} disabled={blocked} onChange={e=>setPublicForm({...publicForm,confirmed:e.target.checked})}/>ตรวจสอบหน้าร้านสาธารณะ ร้าน สินค้า ตัวเลือก และบัญชีแล้ว ไม่ใช่ข้อมูลส่วนตัวของสมาชิก</label>
+ <div className="flex flex-wrap gap-2"><Button disabled={blocked||!publicForm.confirmed}>บันทึกรายการ / ลิงก์ฉบับร่าง</Button><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>setPublicForm(null)}>ยกเลิก</Button></div>
+ </form>;
  return <section aria-label="จัดการ Affiliate" className="admin-panel space-y-4">
  <h2 className="text-xl font-bold">จัดการ Affiliate Link</h2>
  <div className="rounded-xl border border-border p-3 space-y-1"><p className="font-semibold">รายงานคำสั่งซื้อและค่าคอมมิชชัน</p><p className="text-sm text-muted-foreground">Shopee เป็นผู้จัดทำรายงานและจ่ายค่าคอมมิชชัน ไม่ต้องบันทึกซ้ำใน SmartCarConnect</p><a href="https://affiliate.shopee.co.th/" target="_blank" rel="noopener noreferrer" className="underline text-action-ink">ดูรายงานใน Shopee Affiliate Portal</a></div>
@@ -95,34 +110,44 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  <p aria-live="polite" className="font-semibold">{data.publicQueueAvailable===true&&Number.isSafeInteger(data.publicMissingCount)?'รายการสาธารณะรอจัดทำ '+data.publicMissingCount+' รายการ':data.publicQueueAvailable===false?'ยังไม่มีบัญชีฉบับร่างสำหรับจัดการ':'ยังไม่พร้อมแสดงคิวสาธารณะ'}</p>
  <p aria-live="polite" className="font-semibold">สินค้าที่บันทึกและยังไม่ผูก Affiliate Link: {Number.isSafeInteger(data.c01UnlinkedCount)?data.c01UnlinkedCount:'ยังไม่พร้อม'}</p>
  <p className="text-xs">ผู้ดูแลแพลตฟอร์มเปิด URL ที่บันทึกไว้เพื่อตรวจสอบสินค้าได้ โดยไม่แสดงตัวผู้บันทึก รถ หรือประวัติการซื้อ</p>
- {(data.c01UnlinkedRows??[]).map((t,i)=><article key={(data.c01Offset??0)+i} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
+ {(data.c01UnlinkedRows??[]).map((t,i)=>{
+ const value=c01DraftValues[t.originalUrl]??t.draftAffiliateUrl??'';
+ const exact=t.status==='MISSING'&&c01SameListing(t.originalUrl,t.sellerId,t.itemId);
+ const canAssociate=exact&&!!c01Account&&isC01AssociationUrl(value.trim());
+ const confirmationKey=JSON.stringify([c01Account?.id,value.trim()]);
+ const checked=canAssociate&&c01Confirmations[t.originalUrl]===confirmationKey;
+ const saveCard=()=>{
+  if(blocked||publicForm||!isShopeeAffiliateDraftUrl(value))return;
+  if(checked&&t.status==='MISSING'&&c01Account){
+   const matches=data.offers.filter(o=>o.variant==='SINGLE_VERIFIED'&&c01SameListing(o.url,t.sellerId,t.itemId));
+   const known=matches.length===1?matches[0]:undefined;
+   void call({action:'publicListing',requestId:crypto.randomUUID(),accountId:c01Account.id,sellerId:t.sellerId,itemId:t.itemId,variantId:'SINGLE_VERIFIED',publicTitle:known?.title||'สินค้า Shopee #'+t.itemId+' (ยังไม่ระบุชื่อ)',sellerName:known?.seller||'ร้าน Shopee #'+t.sellerId+' (ยังไม่ระบุชื่อ)',providerUrl:value.trim(),confirmed:true});
+  }else if(value.trim()!==t.draftAffiliateUrl)void call({action:'c01SavedUrlDraft',requestId:crypto.randomUUID(),sourceUrl:t.originalUrl,affiliateUrl:value.trim()});
+ };
+ return <article key={t.originalUrl} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
  <p className="font-semibold">รายการที่ {(data.c01Offset??0)+i+1}</p>
  <div className="flex flex-wrap items-end gap-2"><p className="min-w-0 flex-1 break-all">URL ต้นฉบับ: <code>{t.originalUrl}</code></p><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>void copyC01SourceUrl(t.originalUrl)}>{c01CopiedUrl===t.originalUrl?'คัดลอกแล้ว ✓':'คัดลอกลิงก์ต้นฉบับ'}</Button></div>
  {safeSavedUrl(t.originalUrl)?<a href={safeSavedUrl(t.originalUrl)!} target="_blank" rel="noopener noreferrer nofollow" className="underline text-action-ink">เปิดลิงก์เดิมเพื่อตรวจสินค้า</a>:<p className="text-xs">URL นี้เปิดจากคิวไม่ได้ เพราะไม่ใช่ HTTPS ของร้านค้าที่รองรับ</p>}
  {t.status==='NEEDS_REVIEW'?<p className="text-xs">ยังรอตรวจสอบตัวสินค้า/ตัวเลือกก่อนนำฉบับร่างไปผูกใช้งาน</p>:<p className="text-xs">สินค้า {t.itemId} · ร้าน {t.sellerId} — ฉบับร่างยังไม่ถูกใช้สั่งซื้อ</p>}
  <label className="block text-sm">Affiliate Link ใหม่<div className="mt-1 flex flex-wrap items-end gap-2"><textarea rows={2} inputMode="url" autoComplete="off" autoCapitalize="off" spellCheck={false} className="admin-input min-w-0 flex-1 resize-y" value={c01DraftValues[t.originalUrl]??t.draftAffiliateUrl??''} disabled={blocked} onChange={e=>setC01DraftValue(t.originalUrl,e.target.value)} placeholder="วางลิงก์จาก Shopee Affiliate Portal"/><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>void pasteC01AffiliateUrl(t.originalUrl)}>วาง</Button></div></label>
- <div className="flex flex-wrap gap-2"><Button type="button" disabled={blocked||!isShopeeAffiliateDraftUrl(c01DraftValues[t.originalUrl]??t.draftAffiliateUrl??'')||((c01DraftValues[t.originalUrl]??t.draftAffiliateUrl??'')===t.draftAffiliateUrl)} onClick={()=>void call({action:'c01SavedUrlDraft',requestId:crypto.randomUUID(),sourceUrl:t.originalUrl,affiliateUrl:(c01DraftValues[t.originalUrl]??'').trim()})}>บันทึก</Button><Button type="button" className="admin-secondary" disabled={blocked||!(c01DraftValues[t.originalUrl]??t.draftAffiliateUrl??'').trim()} onClick={()=>testC01AffiliateUrl(t.originalUrl,c01DraftValues[t.originalUrl]??t.draftAffiliateUrl??'')}>ทดสอบลิงก์ใหม่</Button></div>
- {t.draftAffiliateUrl&&<p className="text-xs">บันทึกเป็นฉบับร่างแล้ว — ยังไม่ผูกกับสินค้า/ตัวเลือกเพื่อซื้อซ้ำ</p>}
+ {canAssociate&&<label className="flex gap-2 text-sm"><input type="checkbox" checked={checked} disabled={blocked} onChange={e=>setC01Confirmations(old=>{const next={...old};if(e.target.checked)next[t.originalUrl]=confirmationKey;else delete next[t.originalUrl];return next;})}/>ตรวจแล้วว่าลิงก์มาจากบัญชี {c01Account!.externalAccountRef} ตรงกับร้านและสินค้าเดิม และสินค้ามีตัวเลือกเดียว</label>}
+ {exact&&!c01Account&&<p className="text-xs">ยังไม่มีบัญชี Affiliate ส่วนกลางที่ระบุได้เพียงบัญชีเดียว — บันทึกฉบับร่างได้ แต่ยังไม่ผูกลิงก์</p>}
+ <div className="flex flex-wrap gap-2"><Button type="button" disabled={blocked||!!publicForm||!isShopeeAffiliateDraftUrl(value)||(!checked&&value.trim()===t.draftAffiliateUrl)} onClick={saveCard}>บันทึก</Button><Button type="button" className="admin-secondary" disabled={blocked||!value.trim()} onClick={()=>testC01AffiliateUrl(t.originalUrl,value)}>ทดสอบลิงก์ใหม่</Button></div>
+ <p className="text-xs">{checked?'บันทึกและผูกลิงก์ส่วนกลางเป็นฉบับร่างในครั้งเดียว — ยังไม่เปิดใช้ซื้อซ้ำ':t.draftAffiliateUrl?'บันทึกเป็นฉบับร่างแล้ว — ยังไม่ผูกกับสินค้า/ตัวเลือกเพื่อซื้อซ้ำ':'หากยังไม่ยืนยันสินค้า ระบบจะบันทึกเป็นฉบับร่างเท่านั้น'}</p>
  {c01TestedValues[t.originalUrl]===(c01DraftValues[t.originalUrl]??t.draftAffiliateUrl??'')&&<p role="status" className="text-xs">รูปแบบลิงก์ผ่าน — ไม่ได้เปิด URL หรือสร้างคลิก Affiliate</p>}
- </article>)}
+ </article>})}
  {((data.c01Offset??0)>0||(data.c01UnlinkedCount??0)>50)&&<div className="flex gap-2">
  <Button type="button" className="admin-secondary" disabled={blocked||!!publicForm||(data.c01Offset??0)===0} onClick={()=>void call({action:'list',c01Offset:Math.max(0,(data.c01Offset??0)-50)})}>หน้าก่อนหน้า</Button>
  <Button type="button" className="admin-secondary" disabled={blocked||!!publicForm||(data.c01Offset??0)+50>=(data.c01UnlinkedCount??0)} onClick={()=>void call({action:'list',c01Offset:(data.c01Offset??0)+50})}>หน้าถัดไป</Button>
  </div>}
  <p className="text-xs">URL เดิมใช้ได้เฉพาะผู้ดูแลแพลตฟอร์มที่ได้รับสิทธิ์ และยังต้องตรวจสอบสินค้า/ตัวเลือกก่อนบันทึกลิงก์ฉบับร่าง</p>
- {data.publicQueueAvailable===true&&<Button type="button" disabled={blocked||!!publicForm} onClick={()=>setPublicForm({...emptyPublic,accountId:data.accounts.find(x=>x.status==='DRAFT'&&x.channelAuthorizationStatus==='UNVERIFIED')?.id??''})}>เพิ่มรายการสาธารณะ</Button>}
+ {data.publicQueueAvailable===true&&<Button type="button" disabled={blocked||!!publicForm} onClick={()=>setPublicForm({...emptyPublic,accountId:draftAccounts[0]?.id??''})}>เพิ่มรายการสาธารณะ</Button>}
  {(data.publicTasks??[]).map(t=><article key={t.accountId+':'+t.offerId} className="space-y-1 rounded-lg border border-border bg-surface p-3 text-sm">
  <p className="font-semibold break-words">{t.title} · {t.sellerName}</p><p>ตัวเลือก {t.variantId} · {t.status==='MISSING'?'รอสร้างลิงก์':t.status==='UNDER_REVIEW'?'รอตรวจสอบ':'ต้องตรวจหลักฐาน'}</p>
  <a href={t.listingUrl} target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิดหน้าร้านสาธารณะ</a>
  {t.status==='MISSING'&&<Button type="button" className="admin-secondary" disabled={blocked||!!publicForm} onClick={()=>setPublicForm({accountId:t.accountId,sellerId:t.sellerId,itemId:t.itemId,variantId:t.variantId,publicTitle:t.title,sellerName:t.sellerName,providerUrl:'',confirmed:false})}>จัดทำลิงก์รายการนี้</Button>}
  </article>)}
- {publicForm&&<form aria-label="จัดทำรายการสาธารณะ" className="space-y-2 rounded-lg bg-surface p-3" onSubmit={e=>{e.preventDefault();if(!blocked&&publicForm.confirmed)void call({action:'publicListing',requestId:crypto.randomUUID(),...publicForm});}}>
- <label className="block text-sm">บัญชีสำหรับรายการสาธารณะ<select required className="admin-input" disabled={blocked} value={publicForm.accountId} onChange={e=>setPublicForm({...publicForm,accountId:e.target.value,confirmed:false})}>{data.accounts.filter(x=>x.status==='DRAFT'&&x.channelAuthorizationStatus==='UNVERIFIED').map(x=><option key={x.id} value={x.id}>{x.externalAccountRef}</option>)}</select></label>
- {([['sellerId','รหัสร้านค้า'],['itemId','รหัสสินค้า'],['variantId','รหัสตัวเลือก (SINGLE_VERIFIED หากยืนยันว่ามีตัวเลือกเดียว)'],['publicTitle','ชื่อสินค้าสาธารณะ'],['sellerName','ชื่อร้านค้าสาธารณะ'],['providerUrl','Affiliate Link ที่สร้างแล้ว (ไม่บังคับ)']] as const).map(([key,label])=><label key={key} className="block text-sm">{label}<input required={key!=='providerUrl'} className="admin-input" maxLength={key==='providerUrl'?250:key==='publicTitle'||key==='sellerName'?160:30} disabled={blocked} value={publicForm[key]} onChange={e=>setPublicForm({...publicForm,[key]:e.target.value.trimStart(),confirmed:false})}/></label>)}
- <a href="https://affiliate.shopee.co.th/" target="_blank" rel="noopener noreferrer" className="underline text-action-ink">เปิด Shopee Affiliate เพื่อสร้างลิงก์</a>
- <label className="flex gap-2 text-sm"><input type="checkbox" checked={publicForm.confirmed} disabled={blocked} onChange={e=>setPublicForm({...publicForm,confirmed:e.target.checked})}/>ตรวจสอบหน้าร้านสาธารณะ ร้าน สินค้า ตัวเลือก และบัญชีแล้ว ไม่ใช่ข้อมูลส่วนตัวของสมาชิก</label>
- <div className="flex flex-wrap gap-2"><Button disabled={blocked||!publicForm.confirmed}>บันทึกรายการ / ลิงก์ฉบับร่าง</Button><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>setPublicForm(null)}>ยกเลิก</Button></div>
- </form>}
+ {publicDraftForm}
  </section>
  <nav aria-label="งาน Commerce" className="flex flex-wrap gap-2">{([['links','ลิงก์ฉบับร่าง'],['tasks','ความต้องการสินค้า'],['compare','สินค้าเปรียบเทียบ']] as const).map(([key,label])=><Button key={key} type="button" className={section===key?'admin-nav-active':'admin-secondary'} aria-pressed={section===key} disabled={busy||!!pending} onClick={()=>{if(section!==key&&canLeave())setSection(key);}}>{label}</Button>)}</nav>
  {section==='tasks'&&Array.isArray(data.linkReports)&&<section aria-label="รายงาน Affiliate Link" className="space-y-2 rounded-xl border border-border p-3">

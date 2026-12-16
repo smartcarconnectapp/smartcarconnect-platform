@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {readFile} from 'node:fs/promises';
 test('identity panel never claims provider login when configuration is missing',async({page,context})=>{
  await page.route('**/api/identity/config',r=>r.fulfill({status:503,contentType:'application/json',body:'{"error":"identity_unconfigured"}'}));
  await page.goto('/');
@@ -186,6 +187,37 @@ test('verified session keeps account controls out of home and accessible in prof
  dashboardWrongPeriod=false;await dashboard.getByRole('button',{name:'อัปเดตสรุปสถานะรถ'}).click();await expect(monthCost).toContainText('ยังไม่มีค่าใช้จ่าย');
  await dashboard.getByRole('button',{name:/ภาษีรถ/}).click();await expect(page.getByRole('region',{name:'ภาษีและ พ.ร.บ.'})).toBeVisible();await expect(page.getByRole('article').filter({hasText:'มีรายการต่ออายุเชื่อมโยงแล้ว'})).toBeVisible();await expect(dashboard).toHaveCount(0);await back();
  summaryFixture=false;dashboardFixture=false;await expect(menu.getByRole('button',{name:'เลขไมล์ล่าสุดและประวัติเลขไมล์'})).toBeVisible();
+
+ // A12 scoped browser acceptance, restored for the current-main UI and native XLSX contract.
+ await page.route('**/api/analytics/list',async r=>{
+  const p=r.request().postDataJSON();expect(p.vehicleId).toBe(cars[0].id);expect(p.details.action).toBe('list');
+  const all=p.details.scope==='all';
+  await r.fulfill({json:{status:'ready',vehicleId:p.vehicleId,period:p.details.period,scope:p.details.scope,from:'2025-01-01T00:00:00Z',toExclusive:'2026-01-01T00:00:00Z',totals:[{currency:'THB',amount:all?'650.25':'500.00',n:all?2:1}],categories:[{currency:'THB',code:'FUEL',name:'เชื้อเพลิง',amount:'500.00',n:1}],months:[],cars:[],vehicles:[],distance:[],fuel:[],energy:[],services:[],serviceCash:[],economicTco:null,evEfficiency:null}});
+ });
+ await go('วิเคราะห์ค่าใช้จ่าย');const analytics=page.getByRole('region',{name:'วิเคราะห์ค่าใช้จ่าย'});
+ await expect(analytics.getByText('500.00 บาท',{exact:true})).toBeVisible();
+ await expect(analytics.getByText('ข้อมูลประสิทธิภาพเต็มถังถึงเต็มถังไม่เพียงพอ')).toBeVisible();
+ await analytics.getByLabel('ขอบเขต').selectOption('all');
+ await expect(analytics.getByText('650.25 บาท',{exact:true})).toBeVisible();
+ await analytics.getByLabel('รูปแบบ').selectOption('year');
+ await expect(analytics.getByRole('button',{name:'ดาวน์โหลด Excel (.xlsx)'})).toBeVisible();
+ const analyticsDownload=page.waitForEvent('download');await analytics.getByRole('button',{name:'ดาวน์โหลด Excel (.xlsx)'}).click();const workbook=await analyticsDownload;
+ expect(workbook.suggestedFilename()).toMatch(/^smartcarconnect-analytics-\d{4}\.xlsx$/);
+ const bytes=await readFile((await workbook.path())!);expect(bytes.readUInt32LE(0)).toBe(0x04034b50);
+ expect(bytes.readUInt32LE(bytes.length-22)).toBe(0x06054b50);
+ // Inspect the actual ZIP worksheet entry, not only the file extension.
+ let sheet='';let offset=0;
+ while(offset+30<=bytes.length&&bytes.readUInt32LE(offset)===0x04034b50){
+  const size=bytes.readUInt32LE(offset+18),nameLen=bytes.readUInt16LE(offset+26),extraLen=bytes.readUInt16LE(offset+28),start=offset+30+nameLen+extraLen;
+  expect(start+size).toBeLessThanOrEqual(bytes.length);
+  const name=bytes.subarray(offset+30,offset+30+nameLen).toString('utf8');
+  if(name==='xl/worksheets/sheet1.xml'){expect(bytes.readUInt16LE(offset+8)).toBe(0);sheet=bytes.subarray(start,start+size).toString('utf8');}
+  offset=start+size;
+ }
+ expect(sheet).toContain('ค่าใช้จ่ายรวม');expect(sheet).toContain('<v>650.25</v>');expect(sheet).toContain('>all</t>');expect(sheet).toContain('EV km/kWh');expect(sheet).not.toContain('<f>');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await back();await page.unroute('**/api/analytics/list');
+
 
  const received=page.getByRole('region',{name:'ประวัติที่ได้รับจากเจ้าของเดิม'});
  await page.route('**/api/lifecycle/transfer',async r=>{const p=r.request().postDataJSON();expect(p.action).toBe('received');expect(p.vehicleId).toBe(cars[0].id);await r.fulfill({json:{status:'ready',vehicleId:p.vehicleId,received:[{id:'received-fixture',acceptedAt:'2026-01-01T00:00:00Z',snapshot:{vehicle:{make:'Toyota',model:'Fortuner'},facts:[{id:'odo-fixture',kind:'odometer',when:'2025-12-01T00:00:00Z',km:419000}]}}]}});});

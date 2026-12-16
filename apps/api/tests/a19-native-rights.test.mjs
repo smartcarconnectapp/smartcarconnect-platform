@@ -31,15 +31,9 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   const m38='20261215_m38_c01_owner_saved_url_queue';
   const m39='20261216_m39_c01_saved_url_link_drafts';
   const m40='20261216_m40_c01_verified_short_alias';
-  assert.equal(dirs.length,42);
-  assert.equal(dirs.at(-1),m40);
-  assert.equal(dirs.at(-2),m39);
-  assert.equal(dirs.at(-3),m38);
-  assert.equal(dirs.at(-4),m37);
-  assert.equal(dirs.at(-5),m36);
-  assert.equal(dirs.at(-8),m33);
-  assert.equal(dirs.at(-7),m34);
-  assert.deepEqual(dirs.slice(-11),[
+  const m41='20261216_m41_a12_analytics_reporting';
+  assert.equal(dirs.length,43);
+  assert.deepEqual(dirs.slice(-12),[
    '20261214_m30b_pa03_partner_support',
    '20261214_m31_ux02_activity_recording',
    '20261214_m32_ux04_saved_link_replacement',
@@ -51,17 +45,18 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
    m38,
    m39,
    m40,
+   m41,
   ]);
   // Rehearse A19's M33 against its exact 34-migration predecessor baseline.
-  // The downstream Commerce migrations are tested in the full isolated replay.
-  for(const dir of dirs.filter(x=>x!==m33&&x!==m34&&x!==m35&&x!==m36&&x!==m37&&x!==m40))await client.query(await read('prisma/migrations/'+dir+'/migration.sql'));
+  // The exact pre-M33 inventory is 130 RLS tables; downstream Commerce migrations are tested in the full isolated replay.
+  for(const dir of dirs.slice(0,dirs.indexOf(m33)))await client.query(await read('prisma/migrations/'+dir+'/migration.sql'));
   // Same restricted catalog ownership as the existing isolated PA02 rehearsal.
   await client.query(`ALTER SCHEMA scc OWNER TO scc_migration_login;
   DO $parity$ DECLARE q record; BEGIN
    FOR q IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' LOOP EXECUTE format('ALTER TABLE scc.%I OWNER TO scc_migration_login',q.relname); END LOOP;
    FOR q IN SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='scc' AND t.typtype='e' LOOP EXECUTE format('ALTER TYPE scc.%I OWNER TO scc_migration_login',q.typname); END LOOP;
    FOR q IN SELECT p.oid::regprocedure AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.prokind='f' LOOP EXECUTE format('ALTER FUNCTION %s OWNER TO scc_migration_login',q.signature); END LOOP;
-   IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity AND c.relowner='scc_migration_login'::regrole)<>131 THEN RAISE EXCEPTION 'restricted RLS baseline'; END IF;
+   IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' AND c.relrowsecurity AND c.relowner='scc_migration_login'::regrole)<>130 THEN RAISE EXCEPTION 'restricted RLS baseline'; END IF;
    IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='scc_migration_login' AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)) THEN RAISE EXCEPTION 'unexpected migration role privilege'; END IF;
   END $parity$;`);
   await client.query('SET ROLE scc_migration_login');

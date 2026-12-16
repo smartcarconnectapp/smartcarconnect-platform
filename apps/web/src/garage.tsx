@@ -34,11 +34,13 @@ type Work=typeof workMenu[number]['id'];
 type MorePage='menu'|'history'|'transfer'|'fleet'|'partner'|'intake'|'archive';
 const knownFuel=(v:Vehicle)=>{const engine=v.engine??'';return /(?:ดีเซล|\bdiesel\b)/i.test(engine)?'ดีเซล':/(?:เบนซิน|\bgasoline\b|\bpetrol\b)/i.test(engine)?'เบนซิน':null;};
 const carTitle=(v:Vehicle)=>[v.catalogMake??v.make,v.catalogModel??v.model].filter(Boolean).join(' ')||v.nickname||'รถของฉัน';
-export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOpenCare}:{access:GarageAccess;moreMode?:boolean;onExitMore?:()=>void;onOpenProfile?:()=>void;onOpenCare?:(context:CareContext)=>void}){
+export type GarageWorkRequest={id:number;work:Work};
+export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOpenCare,guideWork,onGuideWorkHandled}:{access:GarageAccess;moreMode?:boolean;onExitMore?:()=>void;onOpenProfile?:()=>void;onOpenCare?:(context:CareContext)=>void;guideWork?:GarageWorkRequest|null;onGuideWorkHandled?:()=>void}){
  const [captureReview,setCaptureReview]=useState(false),[morePage,setMorePage]=useState<MorePage|null>(moreMode?'menu':null);
  const [expenseRevision,setExpenseRevision]=useState(0),[serviceRevision,setServiceRevision]=useState(0),[usageRevision,setUsageRevision]=useState(0);
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[blocking,setBlocking]=useState(false),[form,setForm]=useState<{id:string;editing:boolean;details:Details}|null>(null),[retry,setRetry]=useState(0),[privateForm,setPrivateForm]=useState<{id:string;registration:string;vin:string}|null>(null);
- const [chosen,setChosen]=useState<string|null>(null),[work,setWork]=useState<Work|null>(null);
+ const [chosen,setChosen]=useState<string|null>(null),[work,setWork]=useState<Work|null>(null),[pendingGuideWork,setPendingGuideWork]=useState<Work|null>(null);
+ const handledGuideRequest=useRef(0);
  // One optional next action after a confirmed first creation; never persisted.
  const [firstCreated,setFirstCreated]=useState<{id:string;periodId:string}|null>(null);
  const {canLeave}=useContext(NavigationContext);
@@ -91,9 +93,16 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
   finally{if(seq===current.current){pending.current=false;setBusy(false);setBlocking(false);}}
  }
  const selected=snapshot?.vehicles.find(v=>v.id===chosen&&v.id===snapshot.selectedVehicleId&&v.status==='ACTIVE');
+ useEffect(()=>{
+  if(!guideWork||handledGuideRequest.current===guideWork.id||!snapshot||busy||pending.current||moreMode||morePage!==null)return;
+  handledGuideRequest.current=guideWork.id;
+  const active=snapshot.vehicles.find(v=>v.id===snapshot.selectedVehicleId&&v.status==='ACTIVE');
+  if(active)void choose(active,guideWork.work);else setPendingGuideWork(guideWork.work);
+  onGuideWorkHandled?.();
+ },[guideWork?.id,snapshot?.selectedVehicleId,busy,moreMode,morePage]);
  useEffect(()=>{setLatestActualKm(null);if(!selected||work||!navigator.onLine)return;const c=new AbortController();const vehicleId=selected.id,periodId=selected.periodId;void (async()=>{try{const r=await fetch('/api/usage/list',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{action:'list'}}),cache:'no-store',signal:c.signal});if(!r.ok)return;const d=await r.json(),km=d.latestActual?.valueKm;if(!c.signal.aborted&&d.status==='ready'&&d.vehicleId===vehicleId&&d.periodId===periodId&&typeof km==='number'&&Number.isFinite(km)&&km>=0)setLatestActualKm(km);}catch{/* Unknown is not zero. */}})();return()=>c.abort();},[access.token,selected?.id,selected?.periodId,work,usageRevision,expenseRevision]);
  function remember(v:Vehicle,w:Work|null){rememberWorkLocation({accountId:access.accountId,vehicleId:v.id,periodId:v.periodId,work:w});}
- async function choose(v:Vehicle,w:Work|null=null){if(!canLeave()||pending.current)return;if(!snapshot?.vehicles.some(x=>x.id===v.id&&x.periodId===v.periodId&&x.status==='ACTIVE'))return;if(snapshot.selectedVehicleId!==v.id&&!await call('select',v.id))return;setFirstCreated(null);remember(v,w);setChosen(v.id);setWork(w);scrollTop();}
+ async function choose(v:Vehicle,w?:Work|null){if(!canLeave()||pending.current)return false;if(!snapshot?.vehicles.some(x=>x.id===v.id&&x.periodId===v.periodId&&x.status==='ACTIVE'))return false;if(snapshot.selectedVehicleId!==v.id&&!await call('select',v.id))return false;const destination=w===undefined?(pendingGuideWork??null):w;setFirstCreated(null);remember(v,destination);setChosen(v.id);setWork(destination);setPendingGuideWork(null);scrollTop();return true;}
  function back(){if(!canLeave())return;if(captureReview){return;}if(work&&selected){remember(selected,null);setWork(null);}else{clearWorkLocation();setChosen(null);}scrollTop();}
  const catalog=snapshot?.catalog??noCatalog;
  const inputClass='w-full rounded-xl border border-border bg-surface px-3 py-3 text-sm text-foreground';

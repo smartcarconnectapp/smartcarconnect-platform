@@ -19,7 +19,7 @@ concurrency:
 jobs:
   schema:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:17
@@ -92,7 +92,10 @@ jobs:
           trap 'psql_ci -c "ALTER ROLE scc_app_login NOLOGIN PASSWORD NULL;"' EXIT
           npm ci --prefix apps/api
           npm run build --prefix apps/api
-          node apps/api/tests/c01-queue-driver-integration.mjs
+          npm ci --prefix apps/web
+          npm run build --prefix apps/web
+          (cd apps/web && npx --no-install playwright install --with-deps chromium)
+          C01_BROWSER=1 node apps/api/tests/c01-queue-driver-integration.mjs
       - name: Show isolated PostgreSQL errors if queue verification fails
         if: failure()
         env:

@@ -63,7 +63,21 @@ try {
  assert.equal(noMatches.c01UnlinkedRows.length, 2);
  assert.deepEqual(noMatches.c01UnlinkedRows.map(row => row.status), ['NEEDS_REVIEW', 'NEEDS_REVIEW']);
  assert.deepEqual(new Set(noMatches.c01UnlinkedRows.map(row => row.originalUrl)), new Set([shortUrl, 'https://th.shp.ee/fixture_other']));
- assert.ok(noMatches.c01UnlinkedRows.every(row => Object.keys(row).sort().join(',') === 'originalUrl,status'));
+ assert.ok(noMatches.c01UnlinkedRows.every(row => Object.keys(row).sort().join(',') === 'draftAffiliateUrl,originalUrl,status'));
+ assert.ok(noMatches.c01UnlinkedRows.every(row => row.draftAffiliateUrl === null));
+ const affiliateUrl='https://s.shopee.co.th/fixture_affiliate?utm_source=portal';
+ const draftPayload={action:'c01SavedUrlDraft',requestId:randomUUID(),sourceUrl:shortUrl,affiliateUrl};
+ const savedDraft=await post('/api/admin/affiliate','owner',draftPayload);
+ assert.equal(savedDraft.c01UnlinkedCount,2);
+ assert.equal(savedDraft.activationEnabled,false);
+ assert.equal(savedDraft.payoutEnabled,false);
+ assert.equal(savedDraft.c01UnlinkedRows.find(row=>row.originalUrl===shortUrl).draftAffiliateUrl,affiliateUrl);
+ await post('/api/admin/affiliate','owner',draftPayload);
+ await post('/api/admin/affiliate','owner',{...draftPayload,requestId:randomUUID(),affiliateUrl:'https://evil.example/not-affiliate'},400);
+ await post('/api/admin/affiliate','member',draftPayload,403);
+ const draftOnlyReorder=await post('/api/saved-products','member',{action:'click',id:shortId,requestId:randomUUID()});
+ assert.deepEqual([draftOnlyReorder.reorder.source,draftOnlyReorder.reorder.effectiveUrl],['ORIGINAL',shortUrl]);
+
  const reorder = await post('/api/saved-products', 'member', {
   action: 'click', id: shortId, requestId: randomUUID(),
  });
@@ -78,6 +92,7 @@ try {
  assert.equal(matched.c01UnlinkedRows.length, 4);
  assert.deepEqual(new Set(matched.c01UnlinkedRows.map(row => row.originalUrl)), new Set([listingUrl, listingUrl + '/', shortUrl, 'https://th.shp.ee/fixture_other']));
  assert.ok(matched.c01UnlinkedRows.every(row => typeof row.originalUrl === 'string'));
+ assert.ok(matched.c01UnlinkedRows.every(row => Object.keys(row).sort().join(',') === 'draftAffiliateUrl,originalUrl,status' || Object.keys(row).sort().join(',') === 'draftAffiliateUrl,itemId,listingUrl,originalUrl,sellerId,status'));
  assert.equal(matched.c01UnlinkedRows.some(row => 'userId' in row || 'memberId' in row), false);
  const page = await post('/api/admin/affiliate', 'owner', {action: 'list', c01Offset: 2});
  assert.equal(page.c01UnlinkedCount, 4);

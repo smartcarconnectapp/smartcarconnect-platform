@@ -188,33 +188,44 @@ test('verified session keeps account controls out of home and accessible in prof
  await dashboard.getByRole('button',{name:/ภาษีรถ/}).click();await expect(page.getByRole('region',{name:'ภาษีและ พ.ร.บ.'})).toBeVisible();await expect(page.getByRole('article').filter({hasText:'มีรายการต่ออายุเชื่อมโยงแล้ว'})).toBeVisible();await expect(dashboard).toHaveCount(0);await back();
  summaryFixture=false;dashboardFixture=false;await expect(menu.getByRole('button',{name:'เลขไมล์ล่าสุดและประวัติเลขไมล์'})).toBeVisible();
 
- // A12 scoped browser acceptance, restored for the current-main UI and native XLSX contract.
+ // A12 final presentation: actual native XLSX, empty vs recorded zero, scoped energy caveat.
+ let emptyAnalytics=false;
  await page.route('**/api/analytics/list',async r=>{
   const p=r.request().postDataJSON();expect(p.vehicleId).toBe(cars[0].id);expect(p.details.action).toBe('list');
-  const all=p.details.scope==='all';
-  await r.fulfill({json:{status:'ready',vehicleId:p.vehicleId,period:p.details.period,scope:p.details.scope,from:'2025-01-01T00:00:00Z',toExclusive:'2026-01-01T00:00:00Z',totals:[{currency:'THB',amount:all?'650.25':'500.00',n:all?2:1}],categories:[{currency:'THB',code:'FUEL',name:'เชื้อเพลิง',amount:'500.00',n:1}],months:[],cars:[],vehicles:[],distance:[],fuel:[],energy:[],services:[],serviceCash:[],economicTco:null,evEfficiency:null}});
+  const all=p.details.scope==='all', amount=all?'650.25':'500.00', vehicle={vid:cars[0].id,label:'Toyota Fortuner'};
+  const totals=emptyAnalytics?[]:[{currency:'THB',amount,n:all?2:1}];
+  await r.fulfill({json:{status:'ready',vehicleId:p.vehicleId,period:p.details.period,scope:p.details.scope,from:'2025-01-01T00:00:00Z',toExclusive:'2026-01-01T00:00:00Z',totals,categories:emptyAnalytics?[]:[{currency:'THB',code:'FUEL',name:'เชื้อเพลิง',amount:'500.00',n:1}],months:[],cars:totals.map(t=>({...t,...vehicle})),vehicles:[vehicle],distance:[{...vehicle,pid:'test-interval',lo:'2025-12-11T12:07:00Z',hi:'2025-12-13T08:08:00Z',km:47,cost_per_km:emptyAnalytics||all?'0.00':'10.64'}],fuel:[],energy:all?[{...vehicle,unit:'kWh',energy_type:'EV',n:1,known:1,quantity:'5.25',derived_count:0}]:[],services:[],serviceCash:[],economicTco:null,evEfficiency:null}});
  });
  await go('วิเคราะห์ค่าใช้จ่าย');const analytics=page.getByRole('region',{name:'วิเคราะห์ค่าใช้จ่าย'});
  await expect(analytics.getByText('500.00 บาท',{exact:true})).toBeVisible();
+ await expect(analytics.getByText('10.64 บาท/กม. (ที่บันทึก)',{exact:true})).toBeVisible();
  await expect(analytics.getByText('ข้อมูลประสิทธิภาพเต็มถังถึงเต็มถังไม่เพียงพอ')).toBeVisible();
- await analytics.getByLabel('ขอบเขต').selectOption('all');
+ await expect(analytics.getByText(/ปริมาณซื้อไฟไม่เท่ากับพลังงาน/)).toHaveCount(0);
+ async function downloadAnalytics(){
+  const pending=page.waitForEvent('download');await analytics.getByRole('button',{name:'ดาวน์โหลด Excel (.xlsx)'}).click();const workbook=await pending;
+  const bytes=await readFile((await workbook.path())!);expect(bytes.readUInt32LE(0)).toBe(0x04034b50);expect(bytes.readUInt32LE(bytes.length-22)).toBe(0x06054b50);
+  const parts:Record<string,string>={};let offset=0;
+  while(offset+30<=bytes.length&&bytes.readUInt32LE(offset)===0x04034b50){
+   const size=bytes.readUInt32LE(offset+18),nameLen=bytes.readUInt16LE(offset+26),extraLen=bytes.readUInt16LE(offset+28),start=offset+30+nameLen+extraLen;
+   expect(start+size).toBeLessThanOrEqual(bytes.length);expect(bytes.readUInt16LE(offset+8)).toBe(0);
+   parts[bytes.subarray(offset+30,offset+30+nameLen).toString('utf8')]=bytes.subarray(start,start+size).toString('utf8');offset=start+size;
+  }
+  const sheet=parts['xl/worksheets/sheet1.xml'];expect(sheet).toContain('SmartCarConnect | รายงานวิเคราะห์ค่าใช้จ่าย');expect(sheet).toContain('เวลาไทย');expect(sheet).toContain('mergeCell ref="A1:G1"');expect(sheet).toContain('state="frozen"');expect(sheet).not.toContain('<f>');expect(parts['xl/styles.xml']).toContain('FF087F6B');expect(parts['xl/_rels/workbook.xml.rels']).toContain('Target="styles.xml"');
+  return {sheet,filename:workbook.suggestedFilename()};
+ }
+ emptyAnalytics=true;await analytics.getByRole('button',{name:'อัปเดตรายงาน'}).click();
+ await expect(analytics.getByText('ไม่มีรายการค่าใช้จ่ายในช่วงนี้')).toBeVisible();
+ await expect(analytics.getByText('ยังไม่มีรายการค่าใช้จ่ายที่บันทึก')).toBeVisible();
+ await expect(analytics.getByText(/0.00 บาท\/กม\./)).toHaveCount(0);
+ const emptyBook=await downloadAnalytics();expect(emptyBook.sheet).toContain('>รถคันนี้</t>');expect(emptyBook.sheet).toContain('ยังไม่มีรายการค่าใช้จ่ายที่บันทึก');expect(emptyBook.sheet).toContain('<v>47</v>');expect(emptyBook.sheet).not.toContain('กม./kWh');
+ emptyAnalytics=false;await analytics.getByLabel('ขอบเขต').selectOption('all');
  await expect(analytics.getByText('650.25 บาท',{exact:true})).toBeVisible();
+ await expect(analytics.getByText('0.00 บาท/กม. (ที่บันทึก)',{exact:true})).toBeVisible();
+ await expect(analytics.getByText(/ยอดจ่ายสุทธิที่บันทึกเป็นศูนย์/)).toBeVisible();
+ await expect(analytics.getByText(/ปริมาณซื้อไฟไม่เท่ากับพลังงาน/)).toBeVisible();
  await analytics.getByLabel('รูปแบบ').selectOption('year');
  await expect(analytics.getByRole('button',{name:'ดาวน์โหลด Excel (.xlsx)'})).toBeVisible();
- const analyticsDownload=page.waitForEvent('download');await analytics.getByRole('button',{name:'ดาวน์โหลด Excel (.xlsx)'}).click();const workbook=await analyticsDownload;
- expect(workbook.suggestedFilename()).toMatch(/^smartcarconnect-analytics-\d{4}\.xlsx$/);
- const bytes=await readFile((await workbook.path())!);expect(bytes.readUInt32LE(0)).toBe(0x04034b50);
- expect(bytes.readUInt32LE(bytes.length-22)).toBe(0x06054b50);
- // Inspect the actual ZIP worksheet entry, not only the file extension.
- let sheet='';let offset=0;
- while(offset+30<=bytes.length&&bytes.readUInt32LE(offset)===0x04034b50){
-  const size=bytes.readUInt32LE(offset+18),nameLen=bytes.readUInt16LE(offset+26),extraLen=bytes.readUInt16LE(offset+28),start=offset+30+nameLen+extraLen;
-  expect(start+size).toBeLessThanOrEqual(bytes.length);
-  const name=bytes.subarray(offset+30,offset+30+nameLen).toString('utf8');
-  if(name==='xl/worksheets/sheet1.xml'){expect(bytes.readUInt16LE(offset+8)).toBe(0);sheet=bytes.subarray(start,start+size).toString('utf8');}
-  offset=start+size;
- }
- expect(sheet).toContain('ค่าใช้จ่ายรวม');expect(sheet).toContain('<v>650.25</v>');expect(sheet).toContain('>all</t>');expect(sheet).toContain('EV km/kWh');expect(sheet).not.toContain('<f>');
+ const allBook=await downloadAnalytics();expect(allBook.filename).toMatch(/^smartcarconnect-analytics-\d{4}\.xlsx$/);expect(allBook.sheet).toContain('<v>650.25</v>');expect(allBook.sheet).toContain('>รถทุกคัน</t>');expect(allBook.sheet).toContain('กม./kWh');expect(allBook.sheet).toContain('ยอดจ่ายสุทธิที่บันทึกเป็นศูนย์');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await back();await page.unroute('**/api/analytics/list');
 

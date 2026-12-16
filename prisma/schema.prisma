@@ -230,6 +230,10 @@ model AppUser {
   fleetVehicleUsesOwned FleetVehicleUse[] @relation("FleetVehicleUse_owner")
   fleetVehicleUsesAccepted FleetVehicleUse[] @relation("FleetVehicleUse_acceptor")
   fleetVehicleUsesRevoked FleetVehicleUse[] @relation("FleetVehicleUse_revoker")
+  b00TelemetryHardwareApprovalApprovedBy TelemetryHardwareApproval[] @relation("B00_TelemetryHardwareApproval_approvedBy")
+  b00TelemetrySourceEnrolledBy TelemetrySource[] @relation("B00_TelemetrySource_enrolledBy")
+  b00TelemetryBindingBoundBy TelemetryBinding[] @relation("B00_TelemetryBinding_boundBy")
+  b00TrackingPolicyRevisionCreatedBy TrackingPolicyRevision[] @relation("B00_TrackingPolicyRevision_createdBy")
   @@schema("scc")
 }
 // D01
@@ -260,6 +264,7 @@ model Consent {
   insuranceReferralViaConsent InsuranceReferral[] @relation("InsuranceReferral_consentId")
   commerceListingSubmission CommerceListingSubmission?
   @@unique([id, userId], map: "consent_id_user_key")
+  b00MobileTrackingSessionConsent MobileTrackingSession[] @relation("B00_MobileTrackingSession_consent")
   @@schema("scc")
 }
 // D02
@@ -520,6 +525,7 @@ model VehicleOwnershipPeriod {
   recommendationExposureViaPeriod RecommendationExposure[] @relation("RecommendationExposure_periodId")
   careOutcomeViaPeriod CareOutcome[] @relation("CareOutcome_periodId")
   fleetVehicleUses FleetVehicleUse[]
+  b00TelemetryBindingPeriod TelemetryBinding[] @relation("B00_TelemetryBinding_period")
   @@schema("scc")
 }
 // D04
@@ -2713,6 +2719,8 @@ model FleetOrganization {
   garage Garage @relation("FleetOrganization_garageId", fields: [garageId], references: [id], onDelete: Restrict, map: "FleetOrganization_garageId_fkey")
   @@unique([garageId], map: "FleetOrganization_garageId_key")
   vehicleUses FleetVehicleUse[]
+  b00TelemetrySourceOrganization TelemetrySource[] @relation("B00_TelemetrySource_organization")
+  b00TrackingPolicyRevisionOrganization TrackingPolicyRevision[] @relation("B00_TrackingPolicyRevision_organization")
   @@schema("scc")
 }
 
@@ -2773,6 +2781,7 @@ model FleetDriverAssignment {
   ownedPeriodGarageId String? @db.Uuid
   fleetUse FleetVehicleUse? @relation(fields: [fleetUseId, garageId, vehicleId, periodId], references: [id, garageId, vehicleId, periodId], onDelete: Restrict, map: "fk_fda_mixed_use")
   // Native conditional FK preserves company-owned period ownership.
+  b00TrackingWorkWindowAssignment TrackingWorkWindow[] @relation("B00_TrackingWorkWindow_assignment")
   @@schema("scc")
 }
 
@@ -3186,6 +3195,7 @@ model FleetVehicleUse {
   @@index([garageId, vehicleId, periodId], map: "FleetVehicleUse_garage_vehicle_period_idx")
   @@index([ownerUserId, vehicleId], map: "FleetVehicleUse_owner_vehicle_idx")
   assignments FleetDriverAssignment[]
+  b00TelemetryBindingFleetUse TelemetryBinding[] @relation("B00_TelemetryBinding_fleetUse")
   @@schema("scc")
 }
 
@@ -3248,5 +3258,189 @@ model CommerceCentralCategory {
   children CommerceCentralCategory[] @relation("CommerceCategoryHierarchy")
   groups CommerceComparisonGroup[]
   @@index([parentId])
+  @@schema("scc")
+}
+
+// Phase 2 B00 — private, closed-by-default telemetry foundation.
+enum TelemetrySourceKind {
+  HARDWARE
+  COMPANY_PHONE
+  PERSONAL_PHONE
+  @@schema("scc")
+}
+
+model TelemetryHardwareApproval {
+  id String @id @default(uuid()) @db.Uuid
+  manufacturer String @db.VarChar(100)
+  modelCode String @db.VarChar(100)
+  firmwareVersion String @db.VarChar(100)
+  protocolVersion String @db.VarChar(100)
+  approvedById String @db.Uuid
+  approvedAt DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  approvedBy AppUser @relation("B00_TelemetryHardwareApproval_approvedBy", fields: [approvedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "b00_telemetryhardwareapproval_approvedby_fk")
+  b00TelemetrySourceHardwareApproval TelemetrySource[] @relation("B00_TelemetrySource_hardwareApproval")
+  @@unique([manufacturer, modelCode, firmwareVersion, protocolVersion], map: "b00_telemetryhardwareapproval_u1")
+  @@schema("scc")
+}
+
+model TelemetrySource {
+  id String @id @default(uuid()) @db.Uuid
+  garageId String @db.Uuid
+  sourceKind TelemetrySourceKind
+  hardwareApprovalId String? @db.Uuid
+  enrolledById String @db.Uuid
+  enrolledAt DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  organization FleetOrganization @relation("B00_TelemetrySource_organization", fields: [garageId], references: [garageId], onDelete: Restrict, onUpdate: Restrict, map: "b00_telemetrysource_organization_fk")
+  hardwareApproval TelemetryHardwareApproval? @relation("B00_TelemetrySource_hardwareApproval", fields: [hardwareApprovalId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "b00_telemetrysource_hardwareapproval_fk")
+  enrolledBy AppUser @relation("B00_TelemetrySource_enrolledBy", fields: [enrolledById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "b00_telemetrysource_enrolledby_fk")
+  b00TelemetryCredentialSource TelemetryCredential[] @relation("B00_TelemetryCredential_source")
+  b00TelemetryBindingSource TelemetryBinding[] @relation("B00_TelemetryBinding_source")
+  @@unique([id, garageId, sourceKind], map: "b00_telemetrysource_u1")
+  @@index([garageId, sourceKind], map: "b00_telemetrysource_i1")
+  @@schema("scc")
+}
+
+model TelemetryCredential {
+  id String @id @default(uuid()) @db.Uuid
+  sourceId String @db.Uuid
+  garageId String @db.Uuid
+  sourceKind TelemetrySourceKind
+  keyRef String @db.VarChar(160)
+  validFrom DateTime @db.Timestamptz(3)
+  validUntil DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  source TelemetrySource @relation("B00_TelemetryCredential_source", fields: [sourceId, garageId, sourceKind], references: [id, garageId, sourceKind], onDelete: Restrict, onUpdate: Restrict, map: "b00_telemetrycredential_source_fk")
+  b00TelemetryObservationCredential TelemetryObservation[] @relation("B00_TelemetryObservation_credential")
+  @@unique([id, sourceId, garageId, sourceKind], map: "b00_telemetrycredential_u1")
+  @@unique([keyRef], map: "b00_telemetrycredential_u2")
+  @@index([sourceId, validUntil], map: "b00_telemetrycredential_i1")
+  @@schema("scc")
+}
+
+model TelemetryBinding {
+  id String @id @default(uuid()) @db.Uuid
+  sourceId String @db.Uuid
+  garageId String @db.Uuid
+  sourceKind TelemetrySourceKind
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  ownershipGarageId String @db.Uuid
+  fleetUseId String? @db.Uuid
+  boundById String @db.Uuid
+  startsAt DateTime @db.Timestamptz(3)
+  endsAt DateTime? @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  source TelemetrySource @relation("B00_TelemetryBinding_source", fields: [sourceId, garageId, sourceKind], references: [id, garageId, sourceKind], onDelete: Restrict, onUpdate: Restrict, map: "b00_telemetrybinding_source_fk")
+  period VehicleOwnershipPeriod @relation("B00_TelemetryBinding_period", fields: [periodId, vehicleId, ownershipGarageId], references: [id, vehicleId, garageId], onDelete: Restrict, onUpdate: Restrict, map: "b00_telemetrybinding_period_fk")
+  fleetUse FleetVehicleUse? @relation("B00_TelemetryBinding_fleetUse", fields: [fleetUseId, garageId, vehicleId, periodId], references: [id, garageId, vehicleId, periodId], onDelete: Restrict, onUpdate: Restrict, map: "b00_telemetrybinding_fleetuse_fk")
+  boundBy AppUser @relation("B00_TelemetryBinding_boundBy", fields: [boundById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "b00_telemetrybinding_boundby_fk")
+  b00MobileTrackingSessionBinding MobileTrackingSession[] @relation("B00_MobileTrackingSession_binding")
+  b00TelemetryObservationBinding TelemetryObservation[] @relation("B00_TelemetryObservation_binding")
+  @@unique([id, sourceId, garageId, sourceKind, vehicleId, periodId], map: "b00_telemetrybinding_u1")
+  @@index([vehicleId, periodId, startsAt], map: "b00_telemetrybinding_i1")
+  @@index([garageId, startsAt], map: "b00_telemetrybinding_i2")
+  @@schema("scc")
+}
+
+model TrackingPolicyRevision {
+  id String @id @default(uuid()) @db.Uuid
+  garageId String @db.Uuid
+  revision Int
+  timeZone String @db.VarChar(100)
+  retentionSeconds Int
+  effectiveFrom DateTime @db.Timestamptz(3)
+  effectiveUntil DateTime? @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdById String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  organization FleetOrganization @relation("B00_TrackingPolicyRevision_organization", fields: [garageId], references: [garageId], onDelete: Restrict, onUpdate: Restrict, map: "b00_trackingpolicyrevision_organization_fk")
+  createdBy AppUser @relation("B00_TrackingPolicyRevision_createdBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "b00_trackingpolicyrevision_createdby_fk")
+  b00TrackingWorkWindowPolicy TrackingWorkWindow[] @relation("B00_TrackingWorkWindow_policy")
+  @@unique([id, garageId], map: "b00_trackingpolicyrevision_u1")
+  @@unique([garageId, revision], map: "b00_trackingpolicyrevision_u2")
+  @@index([garageId, effectiveFrom], map: "b00_trackingpolicyrevision_i1")
+  @@schema("scc")
+}
+
+model TrackingWorkWindow {
+  id String @id @default(uuid()) @db.Uuid
+  policyId String @db.Uuid
+  garageId String @db.Uuid
+  driverAssignmentId String @db.Uuid
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  userId String @db.Uuid
+  startsAt DateTime @db.Timestamptz(3)
+  endsAt DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  policy TrackingPolicyRevision @relation("B00_TrackingWorkWindow_policy", fields: [policyId, garageId], references: [id, garageId], onDelete: Restrict, onUpdate: Restrict, map: "b00_trackingworkwindow_policy_fk")
+  assignment FleetDriverAssignment @relation("B00_TrackingWorkWindow_assignment", fields: [driverAssignmentId, vehicleId, periodId, userId], references: [id, vehicleId, periodId, userId], onDelete: Restrict, onUpdate: Restrict, map: "b00_trackingworkwindow_assignment_fk")
+  b00MobileTrackingSessionWindow MobileTrackingSession[] @relation("B00_MobileTrackingSession_window")
+  @@unique([id, garageId, driverAssignmentId, vehicleId, periodId, userId], map: "b00_trackingworkwindow_u1")
+  @@index([garageId, userId, startsAt], map: "b00_trackingworkwindow_i1")
+  @@schema("scc")
+}
+
+model MobileTrackingSession {
+  id String @id @default(uuid()) @db.Uuid
+  bindingId String @db.Uuid
+  sourceId String @db.Uuid
+  garageId String @db.Uuid
+  sourceKind TelemetrySourceKind
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  windowId String @db.Uuid
+  driverAssignmentId String @db.Uuid
+  userId String @db.Uuid
+  consentId String? @db.Uuid
+  permissionGrantedAt DateTime @db.Timestamptz(3)
+  startsAt DateTime @db.Timestamptz(3)
+  endsAt DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  binding TelemetryBinding @relation("B00_MobileTrackingSession_binding", fields: [bindingId, sourceId, garageId, sourceKind, vehicleId, periodId], references: [id, sourceId, garageId, sourceKind, vehicleId, periodId], onDelete: Restrict, onUpdate: Restrict, map: "b00_mobiletrackingsession_binding_fk")
+  window TrackingWorkWindow @relation("B00_MobileTrackingSession_window", fields: [windowId, garageId, driverAssignmentId, vehicleId, periodId, userId], references: [id, garageId, driverAssignmentId, vehicleId, periodId, userId], onDelete: Restrict, onUpdate: Restrict, map: "b00_mobiletrackingsession_window_fk")
+  consent Consent? @relation("B00_MobileTrackingSession_consent", fields: [consentId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict, map: "b00_mobiletrackingsession_consent_fk")
+  b00TelemetryObservationMobileSession TelemetryObservation[] @relation("B00_TelemetryObservation_mobileSession")
+  @@unique([id, bindingId, sourceId, garageId, sourceKind, vehicleId, periodId], map: "b00_mobiletrackingsession_u1")
+  @@index([userId, startsAt], map: "b00_mobiletrackingsession_i1")
+  @@index([sourceId, startsAt], map: "b00_mobiletrackingsession_i2")
+  @@schema("scc")
+}
+
+model TelemetryObservation {
+  id String @id @default(uuid()) @db.Uuid
+  bindingId String @db.Uuid
+  sourceId String @db.Uuid
+  garageId String @db.Uuid
+  sourceKind TelemetrySourceKind
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  credentialId String @db.Uuid
+  mobileSessionId String? @db.Uuid
+  producerEventId String @db.VarChar(128)
+  occurredAt DateTime @db.Timestamptz(3)
+  receivedAt DateTime @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  latitude Decimal @db.Decimal(9,6)
+  longitude Decimal @db.Decimal(9,6)
+  accuracyMeters Decimal? @db.Decimal(10,2)
+  speedMps Decimal? @db.Decimal(10,3)
+  headingDegrees Decimal? @db.Decimal(6,3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  binding TelemetryBinding @relation("B00_TelemetryObservation_binding", fields: [bindingId, sourceId, garageId, sourceKind, vehicleId, periodId], references: [id, sourceId, garageId, sourceKind, vehicleId, periodId], onDelete: Restrict, onUpdate: Restrict, map: "b00_telemetryobservation_binding_fk")
+  credential TelemetryCredential @relation("B00_TelemetryObservation_credential", fields: [credentialId, sourceId, garageId, sourceKind], references: [id, sourceId, garageId, sourceKind], onDelete: Restrict, onUpdate: Restrict, map: "b00_telemetryobservation_credential_fk")
+  mobileSession MobileTrackingSession? @relation("B00_TelemetryObservation_mobileSession", fields: [mobileSessionId, bindingId, sourceId, garageId, sourceKind, vehicleId, periodId], references: [id, bindingId, sourceId, garageId, sourceKind, vehicleId, periodId], onDelete: Restrict, onUpdate: Restrict, map: "b00_telemetryobservation_mobilesession_fk")
+  @@unique([sourceId, producerEventId], map: "b00_telemetryobservation_u1")
+  @@index([garageId, vehicleId, periodId, occurredAt], map: "b00_telemetryobservation_i1")
+  @@index([sourceId, occurredAt], map: "b00_telemetryobservation_i2")
+  @@index([expiresAt], map: "b00_telemetryobservation_i3")
   @@schema("scc")
 }

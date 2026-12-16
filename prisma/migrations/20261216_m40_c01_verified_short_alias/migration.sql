@@ -32,30 +32,44 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
        AND candidate."externalItemId"=o."externalItemId" AND candidate."externalVariantKey"<>'SINGLE_VERIFIED'
    )
 $$;
+-- Evaluate only the applicable saved-product identity path. In particular, the
+-- existing trusted variant path must not plan/evaluate the new short-alias lookup.
 CREATE OR REPLACE FUNCTION scc.a11_effective_saved(p_id uuid) RETURNS text
-LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
- SELECT CASE WHEN count(*)=1 THEN min(e.link_url) END
- FROM scc.a11_policy_account() a
- JOIN scc."SavedProduct" p ON p.id=p_id
- JOIN scc.a11_eligible_links() e ON (
-   (p."matchMarketplace"='SHOPEE_TH' AND p."matchPolicyVersion"=a."authorizationPolicyVersion"
-     AND p."matchExpiresAt">statement_timestamp()
-     AND (e.seller,e.item,e.variant)=(p."matchSellerId",p."matchItemId",p."matchVariantId"))
-   OR
-   (p."matchMarketplace" IS NULL AND e.variant='SINGLE_VERIFIED'
-     AND EXISTS (
-       SELECT 1 FROM scc."AffiliateLink" l
-       WHERE l.id=CASE WHEN p."originalUrl" ~ '^https://(s[.]shopee[.]co[.]th|th[.]shp[.]ee)/[A-Za-z0-9_-]{1,200}$' THEN scc.c01_public_listing_link(p."originalUrl") ELSE p."affiliateLinkId" END AND l."accountId"=a.id AND l.status='ACTIVE'
-         AND l."offerId"=e.offer_id AND l."shortUrl"=e.link_url
-     )
-     AND NOT EXISTS (
-       SELECT 1 FROM scc."Offer" candidate
-       JOIN scc."Offer" mapped ON mapped.id=e.offer_id
-       WHERE candidate."marketplaceId"=mapped."marketplaceId" AND candidate."sellerId"=mapped."sellerId"
-         AND candidate."externalItemId"=mapped."externalItemId" AND candidate."externalVariantKey"<>'SINGLE_VERIFIED'
-     ))
- )
-$$;
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog AS $$
+DECLARE saved scc."SavedProduct"%ROWTYPE; mapped_link uuid; result_url text;
+BEGIN
+ IF NOT scc.a11_release_current('A11_PRIVATE_MATCHING')
+    OR NOT scc.a11_release_current('A11_AFFILIATE_HANDOFF') THEN RETURN NULL; END IF;
+ SELECT * INTO saved FROM scc."SavedProduct" WHERE id=p_id;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ IF saved."matchMarketplace" IS NOT NULL THEN
+   IF saved."matchMarketplace"<>'SHOPEE_TH' OR saved."matchExpiresAt" IS NULL
+      OR saved."matchExpiresAt"<=statement_timestamp() THEN RETURN NULL; END IF;
+   SELECT CASE WHEN count(*)=1 THEN min(e.link_url) END INTO result_url
+   FROM scc.a11_policy_account() a
+   CROSS JOIN scc.a11_eligible_links() e
+   WHERE saved."matchPolicyVersion"=a."authorizationPolicyVersion"
+     AND (e.seller,e.item,e.variant)=(saved."matchSellerId",saved."matchItemId",saved."matchVariantId");
+ ELSE
+   IF saved."originalUrl" ~ '^https://(s[.]shopee[.]co[.]th|th[.]shp[.]ee)/[A-Za-z0-9_-]{1,200}$' THEN
+     mapped_link:=scc.c01_public_listing_link(saved."originalUrl");
+   ELSE
+     mapped_link:=saved."affiliateLinkId";
+   END IF;
+   IF mapped_link IS NULL THEN RETURN NULL; END IF;
+   SELECT CASE WHEN count(*)=1 THEN min(e.link_url) END INTO result_url
+   FROM scc.a11_policy_account() a
+   JOIN scc."AffiliateLink" l ON l.id=mapped_link AND l."accountId"=a.id AND l.status='ACTIVE'
+   JOIN scc.a11_eligible_links() e ON e.offer_id=l."offerId" AND e.link_url=l."shortUrl" AND e.variant='SINGLE_VERIFIED'
+   WHERE NOT EXISTS (
+     SELECT 1 FROM scc."Offer" candidate
+     JOIN scc."Offer" mapped ON mapped.id=e.offer_id
+     WHERE candidate."marketplaceId"=mapped."marketplaceId" AND candidate."sellerId"=mapped."sellerId"
+       AND candidate."externalItemId"=mapped."externalItemId" AND candidate."externalVariantKey"<>'SINGLE_VERIFIED'
+   );
+ END IF;
+ RETURN result_url;
+END $$;
 
 CREATE FUNCTION scc.c01_confirm_saved_alias(p_subject uuid,p_session uuid,p_payload jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$

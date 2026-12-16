@@ -83,6 +83,9 @@ CREATE TABLE scc."TrackingPolicyRevision" (
   "revision" integer NOT NULL,
   "timeZone" varchar(100) NOT NULL,
   "retentionSeconds" integer NOT NULL,
+  "maxDelaySeconds" integer NOT NULL,
+  "movingIntervalSeconds" integer NOT NULL,
+  "stationaryIntervalSeconds" integer NOT NULL,
   "effectiveFrom" timestamptz(3) NOT NULL,
   "effectiveUntil" timestamptz(3),
   "revokedAt" timestamptz(3),
@@ -90,6 +93,7 @@ CREATE TABLE scc."TrackingPolicyRevision" (
   "createdAt" timestamptz(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT b00_trackingpolicyrevision_u1 UNIQUE ("id","garageId"),
   CONSTRAINT b00_trackingpolicyrevision_u2 UNIQUE ("garageId","revision"),
+  CONSTRAINT b00_policy_sampling_ck CHECK ("maxDelaySeconds">=0 AND "maxDelaySeconds"<"retentionSeconds" AND "movingIntervalSeconds">0 AND "stationaryIntervalSeconds">="movingIntervalSeconds"),
   CONSTRAINT b00_trackingpolicyrevision_ck1 CHECK ("revision">0),
   CONSTRAINT b00_trackingpolicyrevision_ck2 CHECK ("retentionSeconds">0),
   CONSTRAINT b00_trackingpolicyrevision_ck3 CHECK ("effectiveUntil" IS NULL OR "effectiveUntil">"effectiveFrom"),
@@ -146,6 +150,21 @@ CREATE TABLE scc."MobileTrackingSession" (
 );
 CREATE INDEX b00_mobiletrackingsession_i1 ON scc."MobileTrackingSession" ("userId","startsAt");
 CREATE INDEX b00_mobiletrackingsession_i2 ON scc."MobileTrackingSession" ("sourceId","startsAt");
+CREATE TABLE scc."HardwareTrackingWindow" (
+  "id" uuid PRIMARY KEY,
+  "bindingId" uuid NOT NULL, "sourceId" uuid NOT NULL, "garageId" uuid NOT NULL,
+  "sourceKind" scc."TelemetrySourceKind" NOT NULL, "vehicleId" uuid NOT NULL, "periodId" uuid NOT NULL,
+  "policyId" uuid NOT NULL, "authorizedById" uuid NOT NULL, purpose varchar(100) NOT NULL,
+  "startsAt" timestamptz(3) NOT NULL, "endsAt" timestamptz(3) NOT NULL, "revokedAt" timestamptz(3),
+  "createdAt" timestamptz(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT b00_hardwarewindow_scope_key UNIQUE ("id","bindingId","sourceId","garageId","sourceKind","vehicleId","periodId","policyId"),
+  CONSTRAINT b00_hardwarewindow_binding_fk FOREIGN KEY ("bindingId","sourceId","garageId","sourceKind","vehicleId","periodId") REFERENCES scc."TelemetryBinding" ("id","sourceId","garageId","sourceKind","vehicleId","periodId") ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT b00_hardwarewindow_policy_fk FOREIGN KEY ("policyId","garageId") REFERENCES scc."TrackingPolicyRevision" ("id","garageId") ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT b00_hardwarewindow_actor_fk FOREIGN KEY ("authorizedById") REFERENCES scc."AppUser" ("id") ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT b00_hardwarewindow_ck CHECK ("sourceKind"='HARDWARE' AND length(btrim(purpose))>0 AND "endsAt">"startsAt" AND ("revokedAt" IS NULL OR "revokedAt">="startsAt"))
+);
+CREATE INDEX b00_hardwarewindow_source_time_idx ON scc."HardwareTrackingWindow" ("sourceId","startsAt");
+ALTER TABLE scc."HardwareTrackingWindow" ADD CONSTRAINT b00_hardwarewindow_no_overlap EXCLUDE USING gist ("sourceId" WITH =, tstzrange("startsAt",LEAST("endsAt","revokedAt"),'[)') WITH &&);
 CREATE TABLE scc."TelemetryObservation" (
   "id" uuid PRIMARY KEY,
   "bindingId" uuid NOT NULL,
@@ -156,6 +175,8 @@ CREATE TABLE scc."TelemetryObservation" (
   "periodId" uuid NOT NULL,
   "credentialId" uuid NOT NULL,
   "mobileSessionId" uuid,
+  "hardwareWindowId" uuid,
+  "policyId" uuid NOT NULL,
   "producerEventId" varchar(128) NOT NULL,
   "occurredAt" timestamptz(3) NOT NULL,
   "receivedAt" timestamptz(3) NOT NULL,
@@ -168,7 +189,7 @@ CREATE TABLE scc."TelemetryObservation" (
   "createdAt" timestamptz(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT b00_telemetryobservation_u1 UNIQUE ("sourceId","producerEventId"),
   CONSTRAINT b00_telemetryobservation_ck1 CHECK (length(btrim("producerEventId"))>0),
-  CONSTRAINT b00_telemetryobservation_ck2 CHECK (("sourceKind"='HARDWARE')=("mobileSessionId" IS NULL)),
+  CONSTRAINT b00_telemetryobservation_ck2 CHECK ((("sourceKind"='HARDWARE') AND "mobileSessionId" IS NULL AND "hardwareWindowId" IS NOT NULL) OR ("sourceKind"<>'HARDWARE' AND "mobileSessionId" IS NOT NULL AND "hardwareWindowId" IS NULL)),
   CONSTRAINT b00_telemetryobservation_ck3 CHECK ("occurredAt"<="receivedAt" AND "expiresAt">"receivedAt"),
   CONSTRAINT b00_telemetryobservation_ck4 CHECK (latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180),
   CONSTRAINT b00_telemetryobservation_ck5 CHECK ("accuracyMeters" IS NULL OR "accuracyMeters">=0),
@@ -176,6 +197,8 @@ CREATE TABLE scc."TelemetryObservation" (
   CONSTRAINT b00_telemetryobservation_ck7 CHECK ("headingDegrees" IS NULL OR ("headingDegrees">=0 AND "headingDegrees"<360)),
   CONSTRAINT b00_telemetryobservation_binding_fk FOREIGN KEY ("bindingId","sourceId","garageId","sourceKind","vehicleId","periodId") REFERENCES scc."TelemetryBinding" ("id","sourceId","garageId","sourceKind","vehicleId","periodId") ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT b00_telemetryobservation_credential_fk FOREIGN KEY ("credentialId","sourceId","garageId","sourceKind") REFERENCES scc."TelemetryCredential" ("id","sourceId","garageId","sourceKind") ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT b00_observation_policy_fk FOREIGN KEY ("policyId","garageId") REFERENCES scc."TrackingPolicyRevision" ("id","garageId") ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT b00_observation_hardwarewindow_fk FOREIGN KEY ("hardwareWindowId","bindingId","sourceId","garageId","sourceKind","vehicleId","periodId","policyId") REFERENCES scc."HardwareTrackingWindow" ("id","bindingId","sourceId","garageId","sourceKind","vehicleId","periodId","policyId") ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT b00_telemetryobservation_mobilesession_fk FOREIGN KEY ("mobileSessionId","bindingId","sourceId","garageId","sourceKind","vehicleId","periodId") REFERENCES scc."MobileTrackingSession" ("id","bindingId","sourceId","garageId","sourceKind","vehicleId","periodId") ON DELETE RESTRICT ON UPDATE RESTRICT
 );
 CREATE INDEX b00_telemetryobservation_i1 ON scc."TelemetryObservation" ("garageId","vehicleId","periodId","occurredAt");
@@ -237,12 +260,21 @@ BEGIN
  JOIN scc."VehicleOwnershipPeriod" p ON p.id=b."periodId" AND p."vehicleId"=b."vehicleId"
  JOIN scc."Vehicle" v ON v.id=b."vehicleId" AND v.status='ACTIVE' AND v."garageId"=p."garageId"
  JOIN scc."FleetOrganization" f ON f."garageId"=b."garageId" AND f.status='ACTIVE'
+ JOIN scc."TrackingPolicyRevision" pol ON pol.id=NEW."policyId" AND pol."garageId"=b."garageId"
  WHERE b.id=NEW."bindingId" AND NEW."occurredAt">=b."startsAt" AND NEW."occurredAt">=p."startedAt"
+ AND pol."revokedAt" IS NULL AND NEW."occurredAt">=pol."effectiveFrom"
+ AND (pol."effectiveUntil" IS NULL OR NEW."receivedAt"<pol."effectiveUntil")
+ AND NEW."receivedAt"<=NEW."occurredAt"+make_interval(secs=>pol."maxDelaySeconds")
+ AND NEW."expiresAt"<=NEW."occurredAt"+make_interval(secs=>pol."retentionSeconds")
  AND p."endedAt" IS NULL AND b."revokedAt" IS NULL AND s."revokedAt" IS NULL AND c."revokedAt" IS NULL
  AND NEW."occurredAt">=s."enrolledAt" AND NEW."occurredAt">=c."validFrom" AND NEW."receivedAt"<c."validUntil"
  AND (b."endsAt" IS NULL OR NEW."receivedAt"<b."endsAt")
  AND (b."fleetUseId" IS NULL OR EXISTS(SELECT 1 FROM scc."FleetVehicleUse" u WHERE u.id=b."fleetUseId" AND u."revokedAt" IS NULL AND NEW."occurredAt">=u."startsAt" AND (u."endsAt" IS NULL OR NEW."receivedAt"<u."endsAt")))
  AND (s."sourceKind"<>'HARDWARE' OR EXISTS(SELECT 1 FROM scc."TelemetryHardwareApproval" h WHERE h.id=s."hardwareApprovalId" AND h."approvedAt"<=NEW."occurredAt" AND h."revokedAt" IS NULL))
+ AND (s."sourceKind"<>'HARDWARE' OR EXISTS(
+ SELECT 1 FROM scc."HardwareTrackingWindow" hw WHERE hw.id=NEW."hardwareWindowId" AND hw."policyId"=pol.id
+ AND hw."revokedAt" IS NULL AND NEW."occurredAt">=hw."startsAt" AND NEW."receivedAt"<hw."endsAt"
+ ))
  AND (s."sourceKind"='HARDWARE' OR EXISTS(
    SELECT 1 FROM scc."MobileTrackingSession" m
    JOIN scc."TrackingWorkWindow" w ON w.id=m."windowId"
@@ -250,7 +282,7 @@ BEGIN
    JOIN scc."FleetDriverAssignment" a ON a.id=m."driverAssignmentId" AND a."garageId"=b."garageId"
    JOIN scc."FleetMembership" fm ON fm.id=a."membershipId" AND fm."garageId"=a."garageId" AND fm."userId"=a."userId"
    JOIN scc."AppUser" au ON au.id=a."userId" AND au.status='ACTIVE'
-   WHERE m.id=NEW."mobileSessionId" AND m."revokedAt" IS NULL AND w."revokedAt" IS NULL AND r."revokedAt" IS NULL
+   WHERE m.id=NEW."mobileSessionId" AND r.id=pol.id AND m."revokedAt" IS NULL AND w."revokedAt" IS NULL AND r."revokedAt" IS NULL
    AND a."revokedAt" IS NULL AND fm.status='ACTIVE' AND fm.role='DRIVER' AND fm."revokedAt" IS NULL
    AND NEW."occurredAt">=m."startsAt" AND NEW."receivedAt"<m."endsAt"
    AND NEW."occurredAt">=w."startsAt" AND NEW."receivedAt"<w."endsAt"
@@ -281,6 +313,8 @@ ALTER TABLE scc."TrackingWorkWindow" ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON scc."TrackingWorkWindow" FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 ALTER TABLE scc."MobileTrackingSession" ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON scc."MobileTrackingSession" FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+ALTER TABLE scc."HardwareTrackingWindow" ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON scc."HardwareTrackingWindow" FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 ALTER TABLE scc."TelemetryObservation" ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON scc."TelemetryObservation" FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 REVOKE ALL ON TYPE scc."TelemetrySourceKind" FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
@@ -291,7 +325,7 @@ REVOKE ALL ON FUNCTION scc.b00_observation_immutable() FROM PUBLIC,anon,authenti
 -- Optional local runtime role may not exist on hosted baseline. Do not modify roles or privileges outside B00.
 DO $$ DECLARE t text; BEGIN
  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='scc_runtime') THEN
- FOREACH t IN ARRAY ARRAY['TelemetryHardwareApproval','TelemetrySource','TelemetryCredential','TelemetryBinding','TrackingPolicyRevision','TrackingWorkWindow','MobileTrackingSession','TelemetryObservation'] LOOP EXECUTE format('REVOKE ALL ON scc.%I FROM scc_runtime',t); END LOOP;
+ FOREACH t IN ARRAY ARRAY['TelemetryHardwareApproval','TelemetrySource','TelemetryCredential','TelemetryBinding','TrackingPolicyRevision','TrackingWorkWindow','MobileTrackingSession','TelemetryObservation','HardwareTrackingWindow'] LOOP EXECUTE format('REVOKE ALL ON scc.%I FROM scc_runtime',t); END LOOP;
  REVOKE ALL ON TYPE scc."TelemetrySourceKind" FROM scc_runtime;
  REVOKE ALL ON FUNCTION scc.b00_check_tracking_window() FROM scc_runtime;
  REVOKE ALL ON FUNCTION scc.b00_check_mobile_session() FROM scc_runtime;

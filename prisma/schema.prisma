@@ -234,6 +234,7 @@ model AppUser {
   b00TelemetrySourceEnrolledBy TelemetrySource[] @relation("B00_TelemetrySource_enrolledBy")
   b00TelemetryBindingBoundBy TelemetryBinding[] @relation("B00_TelemetryBinding_boundBy")
   b00TrackingPolicyRevisionCreatedBy TrackingPolicyRevision[] @relation("B00_TrackingPolicyRevision_createdBy")
+  b00AuthorizedHardwareWindows HardwareTrackingWindow[] @relation("B00_HardwareTrackingWindow_authorizedBy")
   @@schema("scc")
 }
 // D01
@@ -3345,6 +3346,7 @@ model TelemetryBinding {
   @@unique([id, sourceId, garageId, sourceKind, vehicleId, periodId], map: "b00_telemetrybinding_u1")
   @@index([vehicleId, periodId, startsAt], map: "b00_telemetrybinding_i1")
   @@index([garageId, startsAt], map: "b00_telemetrybinding_i2")
+  hardwareWindows HardwareTrackingWindow[] @relation("B00_HardwareTrackingWindow_binding")
   @@schema("scc")
 }
 
@@ -3354,6 +3356,9 @@ model TrackingPolicyRevision {
   revision Int
   timeZone String @db.VarChar(100)
   retentionSeconds Int
+  maxDelaySeconds Int
+  movingIntervalSeconds Int
+  stationaryIntervalSeconds Int
   effectiveFrom DateTime @db.Timestamptz(3)
   effectiveUntil DateTime? @db.Timestamptz(3)
   revokedAt DateTime? @db.Timestamptz(3)
@@ -3365,6 +3370,8 @@ model TrackingPolicyRevision {
   @@unique([id, garageId], map: "b00_trackingpolicyrevision_u1")
   @@unique([garageId, revision], map: "b00_trackingpolicyrevision_u2")
   @@index([garageId, effectiveFrom], map: "b00_trackingpolicyrevision_i1")
+  hardwareWindows HardwareTrackingWindow[] @relation("B00_HardwareTrackingWindow_policy")
+  observations TelemetryObservation[] @relation("B00_TelemetryObservation_policy")
   @@schema("scc")
 }
 
@@ -3425,6 +3432,8 @@ model TelemetryObservation {
   periodId String @db.Uuid
   credentialId String @db.Uuid
   mobileSessionId String? @db.Uuid
+  hardwareWindowId String? @db.Uuid
+  policyId String @db.Uuid
   producerEventId String @db.VarChar(128)
   occurredAt DateTime @db.Timestamptz(3)
   receivedAt DateTime @db.Timestamptz(3)
@@ -3442,5 +3451,31 @@ model TelemetryObservation {
   @@index([garageId, vehicleId, periodId, occurredAt], map: "b00_telemetryobservation_i1")
   @@index([sourceId, occurredAt], map: "b00_telemetryobservation_i2")
   @@index([expiresAt], map: "b00_telemetryobservation_i3")
+  hardwareWindow HardwareTrackingWindow? @relation("B00_TelemetryObservation_hardwareWindow", fields: [hardwareWindowId, bindingId, sourceId, garageId, sourceKind, vehicleId, periodId, policyId], references: [id, bindingId, sourceId, garageId, sourceKind, vehicleId, periodId, policyId], onDelete: Restrict, onUpdate: Restrict, map: "b00_observation_hardwarewindow_fk")
+  policy TrackingPolicyRevision @relation("B00_TelemetryObservation_policy", fields: [policyId, garageId], references: [id, garageId], onDelete: Restrict, onUpdate: Restrict, map: "b00_observation_policy_fk")
+  @@schema("scc")
+}
+
+model HardwareTrackingWindow {
+  id String @id @default(uuid()) @db.Uuid
+  bindingId String @db.Uuid
+  sourceId String @db.Uuid
+  garageId String @db.Uuid
+  sourceKind TelemetrySourceKind
+  vehicleId String @db.Uuid
+  periodId String @db.Uuid
+  policyId String @db.Uuid
+  authorizedById String @db.Uuid
+  purpose String @db.VarChar(100)
+  startsAt DateTime @db.Timestamptz(3)
+  endsAt DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  binding TelemetryBinding @relation("B00_HardwareTrackingWindow_binding", fields: [bindingId, sourceId, garageId, sourceKind, vehicleId, periodId], references: [id, sourceId, garageId, sourceKind, vehicleId, periodId], onDelete: Restrict, onUpdate: Restrict, map: "b00_hardwarewindow_binding_fk")
+  policy TrackingPolicyRevision @relation("B00_HardwareTrackingWindow_policy", fields: [policyId, garageId], references: [id, garageId], onDelete: Restrict, onUpdate: Restrict, map: "b00_hardwarewindow_policy_fk")
+  authorizedBy AppUser @relation("B00_HardwareTrackingWindow_authorizedBy", fields: [authorizedById], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "b00_hardwarewindow_actor_fk")
+  observations TelemetryObservation[] @relation("B00_TelemetryObservation_hardwareWindow")
+  @@unique([id, bindingId, sourceId, garageId, sourceKind, vehicleId, periodId, policyId], map: "b00_hardwarewindow_scope_key")
+  @@index([sourceId, startsAt], map: "b00_hardwarewindow_source_time_idx")
   @@schema("scc")
 }

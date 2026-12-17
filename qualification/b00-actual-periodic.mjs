@@ -116,7 +116,8 @@ async function handler(req,res){
   const failures=new Set(['NONE','PAIR_CONTRACT','CLOCK_SKEW','PAIR_BUDGET','IOException','ConnectException','SocketTimeoutException','SSLHandshakeException','JSONException','IllegalArgumentException','IllegalStateException','SecurityException','InterruptedException','RuntimeException']);
   const stage=stages.has(diagnostic?.data?.stage)?diagnostic.data.stage:'OTHER';
   const failure=failures.has(diagnostic?.data?.failure)?diagnostic.data.failure:'OTHER';
-  console.log('B00 PERIODIC STOP REVOCATION RECORDED stage='+stage+' failure='+failure);
+  const stopReasons=new Set(['NONE','USER_STOP','TASK_REMOVED','SERVICE_DESTROYED']);const reason=stopReasons.has(diagnostic?.data?.stopReason)?diagnostic.data.stopReason:'OTHER';
+  console.log('B00 PERIODIC STOP REVOCATION RECORDED stage='+stage+' failure='+failure+' reason='+reason);
   return reply(res,200,{stopped:true});
  }
  if(!paired||stopped||finished||finishing)return reply(res,403,{error:'not_paired_or_stopped'});
@@ -127,8 +128,9 @@ async function handler(req,res){
  if(Date.now()>=fixtureDeadline||stopped||finished||finishing)return reply(res,403,{error:'fixture_closed'});
  if(req.url==='/fixture/receipt'){
   const r=records.get(body?.eventId);
-  if(!r||!r.receiptIssued||body.sessionId!==p.sess||body.nonce!==r.nonce||body.queueSize!==0)return reply(res,403,{error:'receipt_mismatch'});
-  if(!r.acked){r.acked=true;console.log('B00 PERIODIC EVENT ACK slot-count='+[...records.values()].filter(x=>x.acked).length);}
+  if(!r||!r.receiptIssued||body.sessionId!==p.sess||body.nonce!==r.nonce||body.queueSize!==0||typeof body.requestScreenOn!=='boolean'||typeof body.fixScreenOn!=='boolean')return reply(res,403,{error:'receipt_mismatch'});
+  if(r.acked&&(r.requestScreenOn!==body.requestScreenOn||r.fixScreenOn!==body.fixScreenOn))return reply(res,409,{error:'receipt_conflict'});
+  if(!r.acked){r.acked=true;r.requestScreenOn=body.requestScreenOn;r.fixScreenOn=body.fixScreenOn;console.log('B00 PERIODIC EVENT ACK slot='+r.slot+' requestScreenOn='+r.requestScreenOn+' fixScreenOn='+r.fixScreenOn);}
   return reply(res,200,{confirmed:true});
  }
  if(req.url==='/fixture/finish'){
@@ -211,6 +213,9 @@ try{
  assert.equal(new Set([...records.values()].map(r=>r.slot)).size,3);
  assert.equal(finalTotals.delivered,3);assert.equal(finalTotals.missed,0);assert.equal(finalTotals.skipped,0);
  console.log('PASS periodic three unique native rows, per-event value equality, retry dedupe, all ACKs, revocation denial');
+ const off=[...records.values()].filter(r=>r.slot>0&&r.requestScreenOn===false&&r.fixScreenOn===false).length;
+ console.log('B00 SCREEN-OFF VERIFIED LATER SLOTS='+off+'/2');
+ assert.ok(off>=1,'No later screen-off request and accepted fix observed');
 
  }catch(e){throw Error('Periodic fixture failed; stage logs only ('+(e.code||e.name)+')');}finally{
  let cleanupError=null;

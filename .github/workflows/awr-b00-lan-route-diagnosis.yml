@@ -1,0 +1,61 @@
+name: AWR B00 private route mismatch diagnosis only
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-lan-route-diagnosis.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  route:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 3
+    steps:
+      - name: Diagnose actual same-subnet mismatch across active profiles without mutations
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+          $adb="$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+          $raw=@(& $adb devices)
+          if($LASTEXITCODE -ne 0){throw 'ADB enumeration failed'}
+          $ids=@($raw | Where-Object {$_ -match '^\S+\s+device\s*$'} | ForEach-Object {($_ -split '\s+')[0]})
+          $sha=[Security.Cryptography.SHA256]::Create()
+          try{$selected=@($ids | Where-Object {([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($_))).Replace('-','').ToLowerInvariant()) -eq 'ef30c663395f69445a19e5a6e51fc483eec7c633b18e0c60c8fe499abecb8fbf'})}finally{$sha.Dispose()}
+          if($selected.Count -ne 1){Write-Host 'B00 DEVICE UNAVAILABLE';exit 0}
+          $serial=$selected[0]
+          function PrivateHost([string]$s){
+            if($s -notmatch '^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$'){return $false}
+            $o=@($s.Split('.') | ForEach-Object {[int]$_})
+            return ($o.Count -eq 4 -and @($o | Where-Object {$_ -gt 255}).Count -eq 0 -and $o[3] -gt 0 -and $o[3] -lt 255 -and ($o[0] -eq 10 -or ($o[0] -eq 172 -and $o[1] -ge 16 -and $o[1] -le 31) -or ($o[0] -eq 192 -and $o[1] -eq 168)))
+          }
+          function SameSubnet([string]$a,[string]$b,[int]$prefix){
+            if($prefix -lt 1 -or $prefix -gt 30){return $false}
+            $ab=([Net.IPAddress]::Parse($a)).GetAddressBytes()
+            $bb=([Net.IPAddress]::Parse($b)).GetAddressBytes()
+            for($i=0;$i -lt 4;$i++){
+              $bits=[Math]::Max(0,[Math]::Min(8,$prefix-8*$i))
+              if($bits -gt 0){$mask=256-[Math]::Pow(2,8-$bits);if(($ab[$i] -band [int]$mask) -ne ($bb[$i] -band [int]$mask)){return $false}}
+            }
+            return $true
+          }
+          $wifi=@(& $adb -s $serial shell ip -4 addr show wlan0)
+          if($LASTEXITCODE -ne 0){Write-Host 'B00 WLAN UNAVAILABLE';exit 0}
+          $peers=@($wifi | ForEach-Object {if($_ -match '\binet\s+(\d+\.\d+\.\d+\.\d+)/\d+'){ $Matches[1] }} | Where-Object {PrivateHost $_} | Select-Object -Unique)
+          if($peers.Count -ne 1){Write-Host 'B00 WLAN ADDRESS AMBIGUOUS';exit 0}
+          $profiles=@(Get-NetConnectionProfile)
+          $ips=@(Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.AddressState -eq 'Preferred' -and (PrivateHost $_.IPAddress)})
+          $matches=@($ips | Where-Object {$_.IPAddress -ne $peers[0] -and (SameSubnet $_.IPAddress $peers[0] $_.PrefixLength)})
+          $private=0;$public=0;$domain=0;$other=0
+          foreach($ip in $matches){
+            $p=@($profiles | Where-Object InterfaceIndex -eq $ip.InterfaceIndex)
+            if($p.Count -ne 1){$other++;continue}
+            switch([string]$p[0].NetworkCategory){'Private'{$private++};'Public'{$public++};'DomainAuthenticated'{$domain++};default{$other++}}
+          }
+          $physical=@(Get-NetAdapter -Physical -ErrorAction Stop)
+          $wireless=@($physical | Where-Object {$_.NdisPhysicalMedium -in @(1,9) -or [string]$_.NdisPhysicalMedium -match 'Wireless|802\.11'})
+          $wirelessUp=@($wireless | Where-Object Status -eq Up)
+          Write-Host "B00 ROUTE DIAGNOSIS preferredPrivateHostAddresses=$($ips.Count) sameSubnetAll=$($matches.Count) private=$private public=$public domain=$domain unclassified=$other physicalWiFiAdapters=$($wireless.Count) physicalWiFiUp=$($wirelessUp.Count)"
+          Write-Host 'B00 READ-ONLY ROUTE DIAGNOSIS COMPLETE; no IPs, SSID, GPS, network mutation or listener'

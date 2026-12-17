@@ -1,0 +1,133 @@
+name: AWR B00 protected LAN connectivity only
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-lan-probe-live.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 15
+    steps:
+      - name: Verify authorized runner
+        shell: powershell
+        run: |
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+      - uses: actions/checkout@v4
+        with:
+          ref: c7bdaa520ee8b3aab37e22729284a3319285afd4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Resolve exact route and protect bounded no-GPS probe
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $ruleName="SCC-B00-LAN-PROBE-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $codeFile=Join-Path $env:USERPROFILE 'Downloads\B00-WiFiProbeCode.txt'
+          $owned=$false
+          $tmp=Join-Path ([IO.Path]::GetTempPath()) ('scc-b00-lan-live-'+[guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $tmp | Out-Null
+          try {
+            if(Test-Path -LiteralPath $codeFile){throw 'Existing code file; reconcile first'}
+            if(@(Get-NetTCPConnection -LocalPort 55434 -State Listen -ErrorAction SilentlyContinue).Count){throw 'Port already occupied'}
+            git archive --format=zip "--output=$tmp\src.zip" c7bdaa520ee8b3aab37e22729284a3319285afd4 qualification/b00-private-route.mjs qualification/b00-private-lan-probe.mjs
+            if($LASTEXITCODE -ne 0){throw 'Archive failed'}
+            Expand-Archive -LiteralPath "$tmp\src.zip" -DestinationPath "$tmp\exact"
+            $routeFile="$tmp\exact\qualification\b00-private-route.mjs"
+            $probeFile="$tmp\exact\qualification\b00-private-lan-probe.mjs"
+            if((git hash-object --no-filters $routeFile) -ne '3b9a613da210a7a862d89eb50caa79ae2db5ce79' -or (git hash-object --no-filters $probeFile) -ne '89212767a6df70bff6b9d0ea77f204fae71f23e5'){throw 'Exact probe source mismatch'}
+            $adb="$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+            $raw=@(& $adb devices)
+            if($LASTEXITCODE -ne 0){throw 'ADB enumeration failed'}
+            $ids=@($raw | Where-Object {$_ -match '^\S+\s+device\s*$'} | ForEach-Object {($_ -split '\s+')[0]})
+            $sha=[Security.Cryptography.SHA256]::Create()
+            try{$selected=@($ids | Where-Object {([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($_))).Replace('-','').ToLowerInvariant()) -eq 'ef30c663395f69445a19e5a6e51fc483eec7c633b18e0c60c8fe499abecb8fbf'})}finally{$sha.Dispose()}
+            if($selected.Count -ne 1){Write-Host 'B00 DEVICE UNAVAILABLE';throw 'Selected device or route unavailable'}
+            $serial=$selected[0]
+            function PrivateHost([string]$s){
+              if($s -notmatch '^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$'){return $false}
+              $o=@($s.Split('.') | ForEach-Object {[int]$_})
+              return ($o.Count -eq 4 -and @($o | Where-Object {$_ -gt 255}).Count -eq 0 -and $o[3] -gt 0 -and $o[3] -lt 255 -and ($o[0] -eq 10 -or ($o[0] -eq 172 -and $o[1] -ge 16 -and $o[1] -le 31) -or ($o[0] -eq 192 -and $o[1] -eq 168)))
+            }
+            function SameSubnet([string]$a,[string]$b,[int]$prefix){
+              if($prefix -lt 1 -or $prefix -gt 30){return $false}
+              $ab=([Net.IPAddress]::Parse($a)).GetAddressBytes()
+              $bb=([Net.IPAddress]::Parse($b)).GetAddressBytes()
+              for($i=0;$i -lt 4;$i++){
+                $bits=[Math]::Max(0,[Math]::Min(8,$prefix-8*$i))
+                if($bits -gt 0){$mask=256-[Math]::Pow(2,8-$bits);if(($ab[$i] -band [int]$mask) -ne ($bb[$i] -band [int]$mask)){return $false}}
+              }
+              return $true
+            }
+            $wifi=@(& $adb -s $serial shell ip -4 addr show wlan0)
+            if($LASTEXITCODE -ne 0){Write-Host 'B00 WLAN UNAVAILABLE';throw 'Selected device or route unavailable'}
+            $peers=@($wifi | ForEach-Object {if($_ -match '\binet\s+(\d+\.\d+\.\d+\.\d+)/\d+'){ $Matches[1] }} | Where-Object {PrivateHost $_} | Select-Object -Unique)
+            if($peers.Count -ne 1){Write-Host 'B00 WLAN ADDRESS AMBIGUOUS';throw 'Selected device or route unavailable'}
+            $profiles=@(Get-NetConnectionProfile)
+            $ips=@(Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.AddressState -eq 'Preferred' -and (PrivateHost $_.IPAddress)})
+            $matches=@($ips | Where-Object {$_.IPAddress -ne $peers[0] -and (SameSubnet $_.IPAddress $peers[0] $_.PrefixLength)})
+            if($matches.Count -ne 1){throw 'Same-subnet host ambiguous'}
+            $selectedIp=$matches[0]
+            $profile=@($profiles | Where-Object InterfaceIndex -eq $selectedIp.InterfaceIndex)
+            if($profile.Count -ne 1 -or $profile[0].NetworkCategory -ne 'Public'){throw 'Previously selected Public profile changed'}
+            $fw=Get-NetFirewallProfile -Name Public -PolicyStore ActiveStore
+            Write-Host "B00 SELECTED PUBLIC FIREWALL enabled=$($fw.Enabled) inbound=$($fw.DefaultInboundAction) localRules=$($fw.AllowLocalFirewallRules) inboundRules=$($fw.AllowInboundRules)"
+            if([string]$fw.Enabled -ne 'True' -or [string]$fw.DefaultInboundAction -ne 'Block' -or [string]$fw.AllowLocalFirewallRules -eq 'False' -or [string]$fw.AllowInboundRules -eq 'False'){throw 'Effective Public protection not sufficient; no listener or rule change'}
+            $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+            $admin=([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+            Write-Host "B00 RULE MANAGEMENT CAPACITY elevated=$admin"
+            if(!$admin){throw 'Runner lacks authorized firewall rule management capacity'}
+            if(Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue){throw 'Owned rule name already exists'}
+            $node=(Get-Command node.exe -ErrorAction Stop).Source
+            $hostIp=$selectedIp.IPAddress
+            $peerIp=$peers[0]
+            $alias=$selectedIp.InterfaceAlias
+            $null=New-NetFirewallRule -Name $ruleName -DisplayName $ruleName -Description 'Owner-approved temporary B00 connectivity-only probe' -Enabled True -Direction Inbound -Action Allow -Profile Public -InterfaceAlias $alias -LocalAddress $hostIp -RemoteAddress $peerIp -Protocol TCP -LocalPort 55434 -Program $node -EdgeTraversalPolicy Block -ErrorAction Stop
+            $owned=$true
+            $rule=Get-NetFirewallRule -Name $ruleName -PolicyStore ActiveStore -ErrorAction Stop
+            $addr=$rule|Get-NetFirewallAddressFilter
+            $port=$rule|Get-NetFirewallPortFilter
+            $app=$rule|Get-NetFirewallApplicationFilter
+            $iface=$rule|Get-NetFirewallInterfaceFilter
+            if([string]$rule.Enabled -ne 'True' -or [string]$rule.Profile -ne 'Public' -or [string]$rule.Action -ne 'Allow' -or [string]$rule.Direction -ne 'Inbound' -or [string]$rule.EdgeTraversalPolicy -ne 'Block' -or @($addr.LocalAddress).Count -ne 1 -or @($addr.RemoteAddress).Count -ne 1 -or $addr.LocalAddress -notin @($hostIp,"$hostIp/32") -or $addr.RemoteAddress -notin @($peerIp,"$peerIp/32") -or [string]$port.LocalPort -ne '55434' -or [string]$port.Protocol -ne 'TCP' -or $app.Program -ne $node -or @($iface.InterfaceAlias).Count -ne 1 -or $iface.InterfaceAlias -ne $alias){throw 'Effective exact-peer rule mismatch'}
+            Write-Host 'B00 PROTECTED EXACT PEER RULE VERIFIED; Public profile unchanged'
+            $env:B00_LAN_HOST=$hostIp
+            $env:B00_LAN_PEER=$peerIp
+            $env:B00_LOCAL_PAIR_CODE_FILE=$codeFile
+            $env:B00_LAN_PROBE_AUTHORITY='OWNER_APPROVED_PRIVATE_LAN_NO_GPS'
+            & $node $probeFile 2>&1 | ForEach-Object {
+              $line=[string]$_
+              if($line -match '^(PRIVATE LAN CONNECTIVITY ONLY READY|PASS private peer and authenticated TLS probe response written|B00 CONNECTIVITY PROBE CLEANUP COMPLETE)'){Write-Host $line}
+            }
+            if($LASTEXITCODE -ne 0){throw 'Connectivity-only probe incomplete; sanitized output'}
+          }finally{
+            foreach($n in @('B00_LAN_HOST','B00_LAN_PEER','B00_LOCAL_PAIR_CODE_FILE','B00_LAN_PROBE_AUTHORITY')){Remove-Item "Env:$n" -ErrorAction SilentlyContinue}
+            if($owned){
+              Remove-NetFirewallRule -Name $ruleName -ErrorAction Stop
+              if(Get-NetFirewallRule -Name $ruleName -PolicyStore ActiveStore -ErrorAction SilentlyContinue){throw 'Temporary rule cleanup uncertain'}
+              Write-Host 'B00 OWNED FIREWALL RULE REMOVED AND VERIFIED'
+            }
+            Remove-Item -LiteralPath $tmp -Recurse -Force
+            if(Test-Path -LiteralPath $codeFile){Write-Host 'B00 LOCAL CODE CLEANUP UNCERTAIN'}
+            if(@(Get-NetTCPConnection -LocalPort 55434 -State Listen -ErrorAction SilentlyContinue).Count){Write-Host 'B00 LISTENER CLEANUP UNCERTAIN'}
+            else{Write-Host 'B00 PORT55434 NO LISTENER'}
+          }
+      - name: Reconcile only this run's temporary firewall rule
+        if: always()
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $name="SCC-B00-LAN-PROBE-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $rule=Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
+          if($rule){
+            if($rule.Description -ne 'Owner-approved temporary B00 connectivity-only probe'){throw 'Unexpected rule ownership'}
+            Remove-NetFirewallRule -Name $name -ErrorAction Stop
+          }
+          if(Get-NetFirewallRule -Name $name -PolicyStore ActiveStore -ErrorAction SilentlyContinue){throw 'Rule cleanup uncertain'}
+          Write-Host 'B00 EXACT TEMPORARY RULE ABSENT'

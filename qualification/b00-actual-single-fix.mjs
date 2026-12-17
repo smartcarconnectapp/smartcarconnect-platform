@@ -10,11 +10,12 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {resolve} from 'node:path';
+assert.equal(process.env.B00_SINGLE_FIX_AUTHORITY,'OWNER_APPROVED_SINGLE_FIX_ISOLATED_USB','Explicit separately scoped trial authority required');
+assert.equal(process.env.RUNNER_NAME,'SmartCar');
 const require=createRequire(resolve('apps/api/package.json'));
 const {Pool}=require('pg');
-assert.equal(process.env.B00_SINGLE_FIX_AUTHORITY,'OWNER_APPROVED_SINGLE_FIX_ISOLATED_USB','Explicit separately scoped trial authority required');
 assert.ok(process.env.PGPASSWORD);
-const pool=new Pool({host:'127.0.0.1',port:55432,user:'scc',database:'scc',password:process.env.PGPASSWORD,ssl:false,max:8});
+const pool=new Pool({host:'127.0.0.1',port:55432,user:'scc',database:'scc',password:process.env.PGPASSWORD,ssl:false,max:8,options:'-c log_statement=none -c log_min_error_statement=panic -c log_error_verbosity=terse -c log_parameter_max_length=0 -c log_parameter_max_length_on_error=0 -c log_min_duration_statement=-1 -c log_duration=off'});
 const tokens=new Map();let server;
 const tlsDir=mkdtempSync(join(tmpdir(),'b00-tls-'));
 const certFile=join(tlsDir,'fixture.pem'),pfxFile=join(tlsDir,'fixture.p12');
@@ -147,6 +148,8 @@ async function handler(req,res){
 try{
  const {rows:[id]}=await query("SELECT current_database() AS db,current_user AS u,current_setting('server_version') AS v,inet_server_port() AS port,inet_server_addr()::text AS host");
  assert.equal(id.db,'scc');assert.equal(id.u,'scc');assert.match(id.v,/^17\.12/);assert.equal(id.port,55432);assert.equal(id.host,'127.0.0.1/32');
+ const {rows:[logging]}=await query("SELECT current_setting('log_statement') AS statement,current_setting('log_min_error_statement') AS errors,current_setting('log_error_verbosity') AS verbosity,current_setting('log_parameter_max_length_on_error') AS params,current_setting('log_parameter_max_length') AS ordinary,current_setting('log_min_duration_statement') AS duration,current_setting('log_duration') AS durations");
+ assert.equal(logging.statement,'none');assert.equal(logging.errors,'panic');assert.equal(logging.verbosity,'terse');assert.equal(logging.params,'0');assert.equal(logging.ordinary,'0');assert.equal(logging.duration,'-1');assert.equal(logging.durations,'off');
  const {rows:[empty]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation"');assert.equal(empty.n,0);
  const a=await seed('A');session=a.sess;
  keytool(['-genkeypair','-alias','fixture','-keyalg','RSA','-keysize','2048','-validity','1','-dname','CN=localhost','-ext','SAN=dns:localhost,ip:127.0.0.1','-keystore',pfxFile,'-storetype','PKCS12','-storepass',tlsPass,'-keypass',tlsPass]);
@@ -178,7 +181,7 @@ try{
  const {rows:[after]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation"');assert.equal(after.n,1);
  session=null;console.log('B00 EXACT PAYLOAD MAPPING AND POST-REVOCATION ADMISSION DENIAL PASS');
  console.log('PASS scoped single-fix payload, native value equality, identical retry, event-bound receipt, empty queue ACK, single stored row, revocation denial');
- }finally{
+ }catch(e){throw Error('Single-fix fixture failed; stage logs only ('+(e.code||e.name)+')');}finally{
  let cleanupError=null;
  try{if(codeOwned)unlinkSync(codeFile);}catch(e){cleanupError=e}
  try{if(session)await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=COALESCE("revokedAt",clock_timestamp()) WHERE id=$1',[session]);}catch(e){cleanupError=e}

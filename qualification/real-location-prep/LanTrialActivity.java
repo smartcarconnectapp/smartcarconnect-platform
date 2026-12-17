@@ -9,12 +9,14 @@ public final class LanTrialActivity extends Activity {
  private final Handler ui=new Handler();
  private EditText code,host;
  private CheckBox consent;
- private Button start,stop;
+ private Button start,stop,probe;
+ private volatile boolean probing;
+ private String probeResult;
  private TextView report;
  private boolean launching;
  private final Runnable refresh=new Runnable(){public void run(){
-  boolean active=LanPeriodicService.busy;start.setEnabled(!active&&!launching);stop.setEnabled(active);
-  code.setEnabled(!active);host.setEnabled(!active);consent.setEnabled(!active);report.setText(LanPeriodicService.status);
+  boolean active=LanPeriodicService.busy;start.setEnabled(!active&&!launching&&!probing);stop.setEnabled(active);probe.setEnabled(!active&&!probing&&!launching);
+  code.setEnabled(!active&&!probing);host.setEnabled(!active&&!probing);consent.setEnabled(!active&&!probing);report.setText(probeResult!=null&&!active?probeResult:LanPeriodicService.status);
   ui.postDelayed(this,500);
  }};
  @Override public void onCreate(Bundle state){
@@ -25,15 +27,23 @@ public final class LanTrialActivity extends Activity {
   host=new EditText(this);host.setSingleLine(true);host.setHint("Private Windows IPv4");host.setSaveEnabled(false);l.addView(host);
   code=new EditText(this);code.setSingleLine(true);code.setHint("PAIR CODE (43 characters)");code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);code.setSaveEnabled(false);code.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);code.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);l.addView(code);
   consent=new CheckBox(this);consent.setText("ยินยอมทดสอบพิกัดจริงขณะพักหน้าจอ สูงสุด 3 รายการ / 12 นาที");l.addView(consent);
+  probe=new Button(this);probe.setText("TEST WI-FI (NO GPS)");l.addView(probe);
   start=new Button(this);start.setText("START PRIVATE WI-FI TRIAL");l.addView(start);
   stop=new Button(this);stop.setText("STOP");stop.setEnabled(false);l.addView(stop);
   report=new TextView(this);report.setTextSize(16);l.addView(report);setContentView(l);
-  start.setOnClickListener(v->begin());stop.setOnClickListener(v->{
+  probe.setOnClickListener(v->testWifi());start.setOnClickListener(v->begin());stop.setOnClickListener(v->{
     if(LanPeriodicService.busy)startService(new Intent(this,LanPeriodicService.class).setAction(LanPeriodicService.STOP));
   });
  }
+ private void testWifi(){
+  if(probing||LanPeriodicService.busy)return;
+  String h=host.getText().toString().trim(),c=code.getText().toString().trim();
+  probing=true;probeResult="กำลังทดสอบเครือข่ายโดยไม่ใช้ GPS";code.setText("");
+  new Thread(()->{String result=LanConnectivityProbe.check(getApplicationContext(),h,c);runOnUiThread(()->{probing=false;probeResult=result;});},"b00-lan-probe").start();
+ }
  private void begin(){
-  if(LanPeriodicService.busy||launching)return;
+  if(LanPeriodicService.busy||launching||probing)return;
+  probeResult=null;
   if(!consent.isChecked()){report.setText("โปรดยืนยันการทดสอบก่อน");return;}
   if(checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
    requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,android.Manifest.permission.ACCESS_COARSE_LOCATION},41);consent.setChecked(false);return;

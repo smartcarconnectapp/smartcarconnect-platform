@@ -27,33 +27,7 @@ try {
  $pkg='app.smartcarconnect.b00syntheticpair'
  $paths=@(& $adb -s $serial shell pm path $pkg)
  if($LASTEXITCODE -ne 0 -or $paths.Count -ne 1){throw 'Exact installed base APK not established'}
- if($paths[0] -match '^package:(/data/app/\S+/base\.apk)
- Run $adb @('-s',$serial,'pull',$base,"$work\installed.apk")
- Check-Hash "$work\installed.apk" '656C0DE22F2A8FD4D1A1F33993A7FAB4639CDD51A1BAC925D55A46F9BBB85F46'
- Write-Host 'EXACT INSTALLED APK 0.3 VERIFIED — reuse prior build and installation'
- # No am start -W or any launch wait. Owner opens installed app and explicitly starts.
- $env:B00_DEVICE_SERIAL=$serial
- $env:B00_ADB_PATH=$adb
- $env:B00_LOCAL_PAIR_CODE_FILE=$codeFile
- $env:B00_NATIVE_DRIVER=Join-Path $DriverRoot 'qualification\b00-phone-pair-ack-localcode.mjs'
- if((git hash-object --no-filters $env:B00_NATIVE_DRIVER) -ne '6029aa481a96688043488ec39fc61469e8abf27a'){throw 'Exact receipt fixture mismatch'}
- $source=Get-Content -LiteralPath '.\scripts\b00-archive-qualification.ps1' -Raw
- $needle="Pg 'scc' @('-f','prisma/tests/b00-archive-retention-rehearsal.sql')"
- if($source.Split([string[]]@($needle),[StringSplitOptions]::None).Count -ne 2){throw 'Unexpected exact driver body'}
- $replacement=@'
- npm.cmd --prefix apps/api ci --ignore-scripts;Check-Native
- node --check $env:B00_NATIVE_DRIVER;Check-Native
- node $env:B00_NATIVE_DRIVER;Check-Native
- git diff --exit-code -- apps/api/package-lock.json;Check-Native
-'@
- & ([scriptblock]::Create($source.Replace($needle,$replacement))) -ExpectedSha 'f7fc0383071c3af437d9ea75e10fb089f21d72ce'
- if($LASTEXITCODE -ne 0){throw 'Native receipt fixture failed'}
-}finally{
- foreach($k in @('B00_DEVICE_SERIAL','B00_ADB_PATH','B00_LOCAL_PAIR_CODE_FILE','B00_NATIVE_DRIVER')){Remove-Item -LiteralPath ('Env:'+$k) -ErrorAction SilentlyContinue}
- # Only our source and APK directory; the native driver owns its database cleanup.
- Remove-Item -LiteralPath $work -Recurse -Force
-}
-){$base=$Matches[1]}else{throw 'Unexpected installed package path'}
+ if($paths[0] -match '^package:(/data/app/\S+/base\.apk)$'){$base=$Matches[1]}else{throw 'Unexpected installed package path'}
  Run $adb @('-s',$serial,'pull',$base,"$work\installed.apk")
  Check-Hash "$work\installed.apk" '656C0DE22F2A8FD4D1A1F33993A7FAB4639CDD51A1BAC925D55A46F9BBB85F46'
  Write-Host 'EXACT INSTALLED APK 0.3 VERIFIED — reuse prior build and installation'

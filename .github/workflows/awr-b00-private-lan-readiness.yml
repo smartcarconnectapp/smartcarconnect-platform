@@ -19,7 +19,7 @@ jobs:
           if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
       - uses: actions/checkout@v4
         with:
-          ref: ee32b77150558b677ff8fb0b2954f09269e2e2bb
+          ref: ea15f7666f81ea91894d1069c932971ecea6b1a4
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -32,10 +32,10 @@ jobs:
           $work=Join-Path 'D:\AWR-Workspace' ('B00-Private-LAN-Readiness-'+[guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $tmp | Out-Null
           try {
-            git archive --format=zip "--output=$tmp\src.zip" ee32b77150558b677ff8fb0b2954f09269e2e2bb qualification/Run-B00-PrivateLanReadiness.ps1 qualification/b00-private-route.mjs qualification/b00-private-route-test.mjs qualification/b00-private-lan-probe.mjs qualification/b00-actual-private-lan.mjs qualification/real-location-prep
+            git archive --format=zip "--output=$tmp\src.zip" ea15f7666f81ea91894d1069c932971ecea6b1a4 qualification/Run-B00-PrivateLanReadiness.ps1 qualification/b00-private-route.mjs qualification/b00-private-route-test.mjs qualification/b00-private-lan-probe.mjs qualification/b00-actual-private-lan.mjs qualification/real-location-prep
             if($LASTEXITCODE -ne 0){throw 'Archive failed'}
             Expand-Archive -LiteralPath "$tmp\src.zip" -DestinationPath "$tmp\exact"
-            if((git hash-object --no-filters "$tmp\exact\qualification\Run-B00-PrivateLanReadiness.ps1") -ne '05876b6e56908a7d7ad14357758a72d93cd0531a'){throw 'Exact LAN source mismatch'}
+            if((git hash-object --no-filters "$tmp\exact\qualification\Run-B00-PrivateLanReadiness.ps1") -ne 'e74d8fc2d67bc07adc65c503e919a30abc800367'){throw 'Exact LAN source mismatch'}
             if((git hash-object --no-filters "$tmp\exact\qualification\b00-private-route.mjs") -ne '3b9a613da210a7a862d89eb50caa79ae2db5ce79'){throw 'Exact LAN source mismatch'}
             if((git hash-object --no-filters "$tmp\exact\qualification\b00-private-route-test.mjs") -ne '11475779088e43b7a969e9dc29dd86a36be0fd5f'){throw 'Exact LAN source mismatch'}
             if((git hash-object --no-filters "$tmp\exact\qualification\b00-private-lan-probe.mjs") -ne '89212767a6df70bff6b9d0ea77f204fae71f23e5'){throw 'Exact LAN source mismatch'}

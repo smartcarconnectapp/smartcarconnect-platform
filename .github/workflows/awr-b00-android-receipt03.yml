@@ -25,7 +25,7 @@ jobs:
           path: awr-b00-receipt03-candidate
       - uses: actions/checkout@v4
         with:
-          ref: 5f1178f841aec6a184e006c118c52348a7defea5
+          ref: 771b2849d4f7f20fe642a770fb41ef987bf1f0db
           persist-credentials: false
           path: awr-b00-receipt03-driver
       - uses: actions/setup-node@v4
@@ -40,10 +40,15 @@ jobs:
           $temp=Join-Path ([IO.Path]::GetTempPath()) ('scc-b00-exact-driver-'+[guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $temp | Out-Null
           try {
-            git -C $driver archive --format=zip "--output=$temp\driver.zip" 5f1178f841aec6a184e006c118c52348a7defea5 qualification/Run-B00-Receipt03-Resume.ps1 qualification/b00-phone-pair-ack-localcode.mjs
+            git -C $driver archive --format=zip "--output=$temp\driver.zip" 771b2849d4f7f20fe642a770fb41ef987bf1f0db qualification/Run-B00-Receipt03-Resume.ps1 qualification/b00-phone-pair-ack-localcode.mjs
             if($LASTEXITCODE -ne 0){throw 'Archive failed'}
             Expand-Archive -LiteralPath "$temp\driver.zip" -DestinationPath "$temp\exact"
-            if((git hash-object --no-filters "$temp\exact\qualification\Run-B00-Receipt03-Resume.ps1") -ne '6ff2c25f9c965dff8459026eee468a12b2fd16aa'){throw 'Driver mismatch'}
+            if((git hash-object --no-filters "$temp\exact\qualification\Run-B00-Receipt03-Resume.ps1") -ne 'd70a762ab2825743be51f968a53fcf2201859837'){throw 'Driver mismatch'}
+            $tokens=$null
+            $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile("$temp\exact\qualification\Run-B00-Receipt03-Resume.ps1",[ref]$tokens,[ref]$errors)
+            if($errors.Count -gt 0){throw ('Resume script parse failed: '+$errors[0].Message)}
+            Write-Host 'PowerShell parser verified exact resume driver'
             & "$temp\exact\qualification\Run-B00-Receipt03-Resume.ps1" -DriverRoot "$temp\exact"
             if($LASTEXITCODE -ne 0){throw 'Receipt trial failed'}
           } finally {Remove-Item -LiteralPath $temp -Recurse -Force}

@@ -95,7 +95,10 @@ async function handler(req,res){
  if(req.method==='GET'&&req.url==='/fixture/pair'){
   if(paired)return reply(res,409,{error:'already_paired'});
   paired=true;
-  console.log('B00 STAGE PAIR AUTHENTICATED');
+  // Pairing discovery may last ten minutes; the unchanged Android client accepts
+  // at most five minutes of session lifetime. Four minutes also allows clock skew.
+  fixtureDeadline=Math.min(fixtureDeadline,Date.now()+240000);
+  console.log('B00 STAGE PAIR AUTHENTICATED — bounded client session issued');
   return reply(res,200,{session:p.sess,expires:fixtureDeadline});
  }
  if(!paired)return reply(res,403,{error:'not_paired'});
@@ -147,7 +150,7 @@ try{
  writeFileSync(codeFile,pairCode+'\n',{flag:'wx',encoding:'utf8',mode:0o600});codeOwned=true;
  console.log('SYNTHETIC FIXTURE READY — local code file written, expires at '+new Date(expires).toISOString());
  console.log('OPEN DIRECTLY ON OWNER WINDOWS: '+codeFile+' (not Explorer search; never share code). Enter code and tap Start within 10 minutes.');
- while(Date.now()<expires&&!clientAck)await new Promise(ok=>setTimeout(ok,200));
+ while(Date.now()<fixtureDeadline&&!clientAck)await new Promise(ok=>setTimeout(ok,200));
  console.log('B00 STAGE SUMMARY '+JSON.stringify({...trace,paired}));
  assert.ok(duplicateConfirmed,'No duplicate response written before test deadline');
  assert.ok(clientAck,'Native duplicate written but no handset receipt acknowledgement before deadline');

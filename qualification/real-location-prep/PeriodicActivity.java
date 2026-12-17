@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import javax.net.ssl.*;
 
-/** Build-only candidate; one foreground accepted V1 fix after explicit consent. */
+/** Bounded foreground trial: three slots, explicit consent and Stop. */
 public final class PeriodicActivity extends Activity {
     private TextView report;
     private EditText code;
@@ -52,7 +52,7 @@ public final class PeriodicActivity extends Activity {
         if(!V1SingleFixSource.permitted(this)){report.setText("GPS หรือสิทธิ์ตำแหน่งไม่พร้อม");return;}
         String input=code.getText().toString().trim();code.setText("");
         cancelled=false;start.setEnabled(false);stop.setEnabled(true);code.setEnabled(false);consent.setEnabled(false);
-        worker=new Thread(()->trial(input),"b00-single-fix");worker.start();
+        worker=new Thread(()->trial(input),"b00-periodic");worker.start();
     }
     private void cancel(){
         synchronized(lock){cancelled=true;if(queue!=null)queue.stop();if(source!=null)source.close();if(active!=null)active.disconnect();}
@@ -77,7 +77,8 @@ public final class PeriodicActivity extends Activity {
             if(paired.status!=200)throw new IOException("pair rejected");
             UUID sid=UUID.fromString(paired.body.getString("session"));
             long remaining=paired.body.getLong("expires")-System.currentTimeMillis();
-            if(remaining<670000||remaining>PeriodicPlan.SESSION||cancelled)throw new IOException("invalid deadline");
+            if(remaining<670000||remaining>PeriodicPlan.SESSION+5000||cancelled)throw new IOException("invalid deadline");
+            remaining=Math.min(remaining,PeriodicPlan.SESSION);
             long startMono=SystemClock.elapsedRealtime(),endMono=startMono+remaining;
             EphemeralFixQueue.Clock clock=new EphemeralFixQueue.Clock(){public long utcMillis(){return System.currentTimeMillis();}public long elapsedMillis(){return SystemClock.elapsedRealtime();}};
             synchronized(lock){if(cancelled)throw new IOException("stopped");queue=new EphemeralFixQueue(sid,clock,remaining,true);}

@@ -25,7 +25,7 @@ jobs:
           path: awr-b00-receipt03-candidate
       - uses: actions/checkout@v4
         with:
-          ref: b425693cd5acd272df8f442e726b3a8de077c11b
+          ref: b095a555ba529aa92132a8912cbdfdf1129944fa
           persist-credentials: false
           path: awr-b00-receipt03-driver
       - uses: actions/setup-node@v4
@@ -40,10 +40,10 @@ jobs:
           $temp=Join-Path ([IO.Path]::GetTempPath()) ('scc-b00-exact-driver-'+[guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $temp | Out-Null
           try {
-            git -C $driver archive --format=zip "--output=$temp\driver.zip" b425693cd5acd272df8f442e726b3a8de077c11b qualification/Run-B00-Receipt03-Resume.ps1 qualification/b00-phone-pair-ack-localcode.mjs
+            git -C $driver archive --format=zip "--output=$temp\driver.zip" b095a555ba529aa92132a8912cbdfdf1129944fa qualification/Run-B00-Receipt03-Resume.ps1 qualification/b00-phone-pair-ack-localcode.mjs
             if($LASTEXITCODE -ne 0){throw 'Archive failed'}
             Expand-Archive -LiteralPath "$temp\driver.zip" -DestinationPath "$temp\exact"
-            if((git hash-object --no-filters "$temp\exact\qualification\Run-B00-Receipt03-Resume.ps1") -ne 'd040c0e53fba7c138e1e9d19573864524271f3a0'){throw 'Driver mismatch'}
+            if((git hash-object --no-filters "$temp\exact\qualification\Run-B00-Receipt03-Resume.ps1") -ne 'bd83be7f70f8580910e0b0b70e51ec27bfac44c5'){throw 'Driver mismatch'}
             $tokens=$null
             $errors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile("$temp\exact\qualification\Run-B00-Receipt03-Resume.ps1",[ref]$tokens,[ref]$errors)

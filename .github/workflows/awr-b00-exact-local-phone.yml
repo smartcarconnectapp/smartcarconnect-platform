@@ -1,0 +1,52 @@
+name: AWR B00 isolated native phone transport
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-exact-local-phone.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  native-phone:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 30
+    steps:
+      - name: Verify project runner
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_NAME -ne 'SmartCar') { throw 'Unexpected runner identity' }
+      - uses: actions/checkout@v4
+        with:
+          ref: f7fc0383071c3af437d9ea75e10fb089f21d72ce
+          persist-credentials: false
+          path: awr-b00-phone-candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: awr-b00-phone-driver
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Rehearse exact native phone transport
+        working-directory: awr-b00-phone-candidate
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:B00_NATIVE_DRIVER = (Resolve-Path '../awr-b00-phone-driver/qualification/b00-phone-native.mjs').Path
+          $source = Get-Content -LiteralPath './scripts/b00-archive-qualification.ps1' -Raw
+          $needle = "Pg 'scc' @('-f','prisma/tests/b00-archive-retention-rehearsal.sql')"
+          if (($source.Split([string[]]@($needle),[StringSplitOptions]::None)).Count -ne 2) { throw 'Unexpected exact driver body' }
+          $replacement = @'
+          npm.cmd --prefix apps/api ci --ignore-scripts;Check-Native
+          node --check $env:B00_NATIVE_DRIVER;Check-Native
+          node $env:B00_NATIVE_DRIVER;Check-Native
+          git diff --exit-code -- apps/api/package-lock.json;Check-Native
+          '@
+          $driver = $source.Replace($needle,$replacement)
+          & ([scriptblock]::Create($driver)) -ExpectedSha 'f7fc0383071c3af437d9ea75e10fb089f21d72ce'
+          if ($LASTEXITCODE -ne 0) { throw "B00 native phone rehearsal failed ($LASTEXITCODE)" }
+          Write-Host 'B00 PHONE NATIVE DRIVER FINISHED; inspect native fixture and cleanup receipts above'

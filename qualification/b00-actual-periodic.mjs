@@ -106,12 +106,17 @@ async function handler(req,res){
   if(paired||stopped||finished)return reply(res,409,{error:'already_paired'});
   paired=true;pairedAt=Date.now();fixtureDeadline=pairedAt+720000;
   console.log('B00 PERIODIC PAIR AUTHENTICATED — 12-minute bounded session');
-  return reply(res,200,{session:p.sess,expires:fixtureDeadline});
+  return reply(res,200,{session:p.sess,issuedAt:pairedAt,expires:fixtureDeadline,durationMs:720000});
  }
  if(req.method==='POST'&&req.url==='/fixture/stop'){
   stopped=true;
   await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=COALESCE("revokedAt",clock_timestamp()) WHERE id=$1',[p.sess]);
-  console.log('B00 PERIODIC STOP REVOCATION RECORDED');
+  const diagnostic=await bodyOf(req);
+  const stages=new Set(['PAIR_CODE','PAIR_HTTP','PAIR_CONTRACT','QUEUE_INIT','WAIT','GPS','SEND','RETRY','RECEIPT','ACK','FINISH']);
+  const failures=new Set(['NONE','PAIR_CONTRACT','CLOCK_SKEW','PAIR_BUDGET','IOException','ConnectException','SocketTimeoutException','SSLHandshakeException','JSONException','IllegalArgumentException','IllegalStateException','SecurityException','InterruptedException','RuntimeException']);
+  const stage=stages.has(diagnostic?.data?.stage)?diagnostic.data.stage:'OTHER';
+  const failure=failures.has(diagnostic?.data?.failure)?diagnostic.data.failure:'OTHER';
+  console.log('B00 PERIODIC STOP REVOCATION RECORDED stage='+stage+' failure='+failure);
   return reply(res,200,{stopped:true});
  }
  if(!paired||stopped||finished||finishing)return reply(res,403,{error:'not_paired_or_stopped'});
@@ -207,7 +212,7 @@ try{
  assert.equal(finalTotals.delivered,3);assert.equal(finalTotals.missed,0);assert.equal(finalTotals.skipped,0);
  console.log('PASS periodic three unique native rows, per-event value equality, retry dedupe, all ACKs, revocation denial');
 
- }catch(e){throw Error('Single-fix fixture failed; stage logs only ('+(e.code||e.name)+')');}finally{
+ }catch(e){throw Error('Periodic fixture failed; stage logs only ('+(e.code||e.name)+')');}finally{
  let cleanupError=null;
  try{if(codeOwned){unlinkSync(codeFile);console.log('B00 LOCAL PAIR CODE REMOVED');}}catch(e){cleanupError=e}
  try{if(session)await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=COALESCE("revokedAt",clock_timestamp()) WHERE id=$1',[session]);}catch(e){cleanupError=e}

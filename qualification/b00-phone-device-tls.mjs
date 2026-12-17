@@ -31,7 +31,7 @@ function adb(args,input){
  if(r.status!==0)throw Error('ADB operation failed (no device data logged)');
  return r.stdout;
 }
-let reverseOwned=false,session=null,configWritten=false;
+let reverseOwned=false,session=null,configWritten=false,fixtureDeadline=0;
 const query=(sql,params=[])=>pool.query(sql,params);
 async function seed(name){
  const [u,d,g,v,p,fm,fa,co,pol,ms,mc,mb,win,sess]=Array.from({length:14},()=>randomUUID());
@@ -84,6 +84,7 @@ async function admit(p,e){
 }
 function reply(res,code,data){res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data))}
 async function handler(req,res){
+ if(!fixtureDeadline||Date.now()>=fixtureDeadline||duplicateConfirmed)return reply(res,403,{error:'fixture_closed'});
  const p=authenticate(req.headers.authorization);
  if(!p)return reply(res,401,{error:'unauthorized'});
  if(req.method!=='POST'||req.url!=='/api/telemetry/observations/batch')return reply(res,404,{error:'not_found'});
@@ -93,6 +94,7 @@ async function handler(req,res){
  if(!body||body.sessionId!==p.sess)return reply(res,403,{error:'scope'});
  if(body.schemaVersion!==1||Object.keys(body).some(k=>!['schemaVersion','sessionId','events'].includes(k))||!Array.isArray(body.events)||body.events.length<1||body.events.length>20)return reply(res,400,{error:'contract'});
  if(body.events.length!==1||body.events.some(e=>!valid(e)||e.latitude!==0||e.longitude!==0||e.accuracyMeters!==10))return reply(res,400,{error:'synthetic_only'});
+ if(Date.now()>=fixtureDeadline||(droppedBody!==null&&raw!==droppedBody))return reply(res,403,{error:'fixture_closed_or_conflict'});
  const results=[];for(const e of body.events)results.push(await admit(p,e));
  if(droppedBody===null){
   assert.deepEqual(results,['accepted']);droppedBody=raw;droppedId=body.events[0].producerEventId;req.socket.destroy();return;
@@ -113,9 +115,9 @@ try{
  assert.ok(!adb(['reverse','--list']).includes('tcp:55433'),'Existing reverse mapping: do not overwrite');
  adb(['shell','run-as',pkg,'id']); // fail if not installed as debug package
  adb(['reverse','tcp:55433','tcp:'+server.address().port]);reverseOwned=true;
- const expires=Date.now()+120000;
+ const expires=Date.now()+120000;fixtureDeadline=expires;
  const config='session='+a.sess+'\ntoken='+a.token+'\nexpires='+expires+'\ncert='+readFileSync(certFile).toString('base64')+'\n';
- adb(['shell','-T',"run-as "+pkg+" sh -c 'mkdir -p files && cat > files/fixture.properties'"],config);configWritten=true;
+ configWritten=true;adb(['shell','-T',"run-as "+pkg+" sh -c 'mkdir -p files && cat > files/fixture.properties'"],config);
  console.log('SYNTHETIC FIXTURE READY — open SCC Synthetic Transport and tap Start while stationary. No GPS coordinates used. Local USB route only.');
  while(Date.now()<expires&&!duplicateConfirmed)await new Promise(ok=>setTimeout(ok,200));
  assert.ok(duplicateConfirmed,'No verified duplicate receipt before test deadline');

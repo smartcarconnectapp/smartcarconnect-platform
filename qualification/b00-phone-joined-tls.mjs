@@ -105,7 +105,7 @@ try{
    const headers={'Content-Type':'application/json',Authorization:'Bearer '+token,'Content-Length':Buffer.byteLength(body)};
    if(drop)headers['x-b00-drop-once']='1';
    const req=request(url,{method:'POST',headers,ca:trust,rejectUnauthorized:true,timeout:5000},res=>{
-    const chunks=[];res.on('data',v=>chunks.push(v));res.on('error',reject);res.on('end',()=>{try{resolve([res.statusCode,JSON.parse(Buffer.concat(chunks)),res.socket?.getProtocol?.()]);}catch(e){reject(e)}});
+    const protocol=res.socket.getProtocol();const chunks=[];res.on('data',v=>chunks.push(v));res.on('error',reject);res.on('end',()=>{try{resolve([res.statusCode,JSON.parse(Buffer.concat(chunks)),protocol]);}catch(e){reject(e)}});
    });req.on('timeout',()=>req.destroy(Error('timeout')));req.on('error',reject);req.end(body);
   });
  }

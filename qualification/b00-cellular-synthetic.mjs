@@ -15,7 +15,7 @@ const {Pool}=require('pg');
 assert.ok(process.env.PGPASSWORD);
 const pool=new Pool({host:'127.0.0.1',port:55432,user:'scc',database:'scc',password:process.env.PGPASSWORD,ssl:false,max:8,options:'-c log_statement=none -c log_min_error_statement=panic -c log_error_verbosity=terse -c log_parameter_max_length=0 -c log_parameter_max_length_on_error=0 -c log_min_duration_statement=-1 -c log_duration=off -c log_min_messages=panic -c log_min_duration_sample=-1 -c log_transaction_sample_rate=0'});
 
-const tokens=new Map();let server,child,codeOwned=false;
+const tokens=new Map();let server,child,codeOwned=false,principal=null;
 let stopped=false,fixtureDeadline=0,paired=false,done=false,busy=false,bodyRaw=null,ev=null,attempts=0,commits=0,receiptIssued=false,nonce=randomBytes(16).toString('hex');
 const codeFile=process.env.B00_INET_CODEFILE,exe=process.env.B00_CLOUDFLARED;
 assert.ok(codeFile&&exe);
@@ -122,7 +122,7 @@ try{
  const {rows:[empty]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation"');assert.equal(empty.n,0);
 
 
- const a=await seed('A');
+ const a=await seed('A');principal=a;
  fixtureDeadline=Date.now()+600000;
  server=createServer({maxHeaderSize:4096,requestTimeout:10000,headersTimeout:10000},(req,res)=>handler(req,res).catch(()=>{if(!res.headersSent)reply(res,500,{error:'internal'});else res.destroy()}));
  server.setTimeout(10000,s=>s.destroy());server.maxConnections=16;
@@ -131,9 +131,15 @@ try{
  const origin='http://127.0.0.1:'+server.address().port;
  const denied=await fetch(origin+'/fixture/pair',{redirect:'error'});assert.equal(denied.status,401);
  const wrong=await fetch(origin+'/fixture/pair',{headers:{Authorization:'Bearer '+'0'.repeat(64)},redirect:'error'});assert.equal(wrong.status,401);
+ const before=await fetch(origin+'/api/telemetry/observations/batch',{method:'POST',headers:{Authorization:'Bearer '+a.token,'Content-Type':'application/json'},body:'{}',redirect:'error'});assert.equal(before.status,403);
+ assert.equal(synthetic(event(new Date(),{latitude:1,longitude:2,accuracyMeters:3.15})),false);
+ assert.equal(synthetic(event(new Date(Date.now()-61000),{latitude:12.345679,longitude:45.123457,accuracyMeters:3.15})),false);
  console.log('B00 SYNTHETIC LOOPBACK EDGE AUTH PREFLIGHT PASS');
  // No public exposure until synthetic-only local gateway and PG checks pass.
- child=spawn(exe,['tunnel','--no-autoupdate','--url',origin],{windowsHide:true,stdio:['ignore','pipe','pipe'],cwd:tmpdir()});
+ const ownedHome=process.env.B00_INET_HOME;assert.ok(ownedHome);
+ const childEnv={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:process.env.PATH,TEMP:ownedHome,TMP:ownedHome,USERPROFILE:ownedHome,HOME:ownedHome,APPDATA:ownedHome,LOCALAPPDATA:ownedHome};
+ for(const k of Object.keys(childEnv))if(typeof childEnv[k]!=='string')delete childEnv[k];
+ child=spawn(exe,['tunnel','--no-autoupdate','--metrics','127.0.0.1:0','--url',origin],{windowsHide:true,stdio:['ignore','pipe','pipe'],cwd:ownedHome,env:childEnv});
  let url=null,log='';
  const collect=x=>{log=(log+x.toString()).slice(-16384);const m=log.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/);if(m)url=m[0];};
  child.stdout.on('data',collect);child.stderr.on('data',collect);let exited=false;child.on('exit',()=>exited=true);child.on('error',()=>exited=true);
@@ -155,12 +161,18 @@ try{
  const {rows:[row]}=await query('SELECT count(*)::int AS n, count(*) FILTER (WHERE "garageId"=$1 AND "vehicleId"=$2 AND "mobileSessionId"=$3 AND "producerEventId"=$4 AND "occurredAt"=$5 AND latitude=$6 AND longitude=$7 AND "accuracyMeters"=$8)::int AS exact FROM scc."TelemetryObservation"',[a.g,a.v,a.sess,ev.producerEventId,ev.occurredAt,ev.latitude,ev.longitude,ev.accuracyMeters]);
  assert.equal(row.n,1);assert.equal(row.exact,1);
  assert.equal(await admit(a,ev),'rejected');
+ // Keep the already revoked origin and owned tunnel alive briefly to drain final receipt.
+ await new Promise(r=>setTimeout(r,2000));
  console.log('B00 ACTUAL SYNTHETIC CELLULAR RECEIPT / EXACT NATIVE ROW / DEDUPE / REVOKE PASS');
  }catch(e){console.error('B00 CELLULAR FIXTURE FAILURE '+(e.code||e.name));process.exitCode=1;}
  finally{
-  if(child&&child.exitCode===null){child.kill();await new Promise(r=>{if(child.exitCode!==null)return r();child.once('exit',r);setTimeout(r,3000);});if(child.exitCode===null&&child.signalCode===null){console.error('B00 TUNNEL CLEANUP UNCERTAIN');process.exitCode=1;}}
-  if(codeOwned)unlinkSync(codeFile);
-  if(server)await new Promise(ok=>{server.close(ok);server.closeAllConnections()});
-  tokens.clear();await pool.end();
-  console.log('B00 OWNED CELLULAR FIXTURE CLOSED');
+  let cleanupFailed=false;
+  stopped=true;
+  try{if(principal)await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=COALESCE("revokedAt",clock_timestamp()) WHERE id=$1',[principal.sess]);}catch{cleanupFailed=true;}
+  try{if(child&&child.exitCode===null&&child.signalCode===null){child.kill();await new Promise(r=>{if(child.exitCode!==null||child.signalCode!==null)return r();child.once('exit',r);setTimeout(r,3000);});if(child.exitCode===null&&child.signalCode===null)throw Error('child alive');}}catch{cleanupFailed=true;}
+  try{if(server)await new Promise(ok=>{server.close(ok);server.closeAllConnections()});}catch{cleanupFailed=true;}
+  try{if(codeOwned)unlinkSync(codeFile);}catch{cleanupFailed=true;}
+  try{tokens.clear();await pool.end();}catch{cleanupFailed=true;}
+  if(cleanupFailed){console.error('B00 CELLULAR FIXTURE CLEANUP UNCERTAIN');process.exitCode=1;}
+  else console.log('B00 OWNED CELLULAR FIXTURE CLOSED');
  }

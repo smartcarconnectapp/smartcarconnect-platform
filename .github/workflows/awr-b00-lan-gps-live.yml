@@ -62,7 +62,7 @@ jobs:
             $paths=@(& $adb -s $serial shell pm path app.smartcarconnect.b00lantrial)
             if($LASTEXITCODE -ne 0 -or $paths.Count -ne 1 -or $paths[0] -notmatch '^package:(/data/app/\S+/base\.apk)$'){throw 'Exact installed LAN APK unavailable'}
             $baseApk=$Matches[1]
-            & $adb -s $serial pull $baseApk "$tmp\installed.apk" *> $null
+            & $adb -s $serial pull $baseApk "$tmp\installed.apk"
             if($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath "$tmp\installed.apk" -Algorithm SHA256).Hash -ne 'B0437051C5186ADEBB6E4BC79A0B8DAF1C409176F32285EACDAEFA16F7ED73E5'){throw 'Installed LAN APK mismatch'}
             Remove-Item -LiteralPath "$tmp\installed.apk"
             Write-Host 'B00 EXACT V0.4 APK VERIFIED; NO INSTALL; OWNER CONSENT AND START REQUIRED'

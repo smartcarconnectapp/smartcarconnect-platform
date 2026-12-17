@@ -17,6 +17,7 @@ const pool=new Pool({host:'127.0.0.1',port:55432,user:'scc',database:'scc',passw
 
 const tokens=new Map();let server,child,codeOwned=false,principal=null,stage='LOCAL_PREFLIGHT';
 let stopped=false,fixtureDeadline=0,paired=false,done=false,busy=false,bodyRaw=null,ev=null,attempts=0,commits=0,receiptIssued=false,nonce=randomBytes(16).toString('hex');
+const edgeChallenge=randomBytes(16).toString('hex');
 const codeFile=process.env.B00_INET_CODEFILE,exe=process.env.B00_CLOUDFLARED;
 assert.ok(codeFile&&exe);
 const query=(sql,params=[])=>pool.query(sql,params);
@@ -81,7 +82,7 @@ const synthetic=e=>valid(e)&&e.latitude===12.345679&&e.longitude===45.123457&&e.
 let requests=0;
 async function handler(req,res){
  if(Date.now()>=fixtureDeadline||stopped||done)return reply(res,403,{error:'closed'});
- if(!authenticate(req.headers.authorization))return reply(res,401,{error:'unauthorized'});
+ if(!authenticate(req.headers.authorization))return reply(res,401,req.method==='GET'&&req.url==='/fixture/pair'?{error:'unauthorized',edgeChallenge}:{error:'unauthorized'});
  if(++requests>24||busy)return reply(res,429,{error:'bounded'});
  const p=authenticate(req.headers.authorization);
  if(req.method==='GET'&&req.url==='/fixture/pair'){
@@ -129,7 +130,7 @@ try{
  await new Promise((ok,fail)=>{server.once('error',fail);server.listen(0,'127.0.0.1',ok)});
  assert.equal(server.address().address,'127.0.0.1');
  const origin='http://127.0.0.1:'+server.address().port;
- const denied=await fetch(origin+'/fixture/pair',{redirect:'error'});assert.equal(denied.status,401);
+ const denied=await fetch(origin+'/fixture/pair',{redirect:'error'});assert.equal(denied.status,401);assert.deepEqual(await denied.json(),{error:'unauthorized',edgeChallenge});
  const wrong=await fetch(origin+'/fixture/pair',{headers:{Authorization:'Bearer '+'0'.repeat(64)},redirect:'error'});assert.equal(wrong.status,401);
  const before=await fetch(origin+'/api/telemetry/observations/batch',{method:'POST',headers:{Authorization:'Bearer '+a.token,'Content-Type':'application/json'},body:'{}',redirect:'error'});assert.equal(before.status,403);
  assert.equal(synthetic(event(new Date(),{latitude:1,longitude:2,accuracyMeters:3.15})),false);
@@ -154,14 +155,41 @@ try{
  console.log('B00 TEMPORARY TUNNEL URL ASSIGNED — not disclosed');
  stage='PUBLIC_DENIAL';
  const publicReadyBy=Date.now()+120000;
- let lastStatus=null,lastError=null;
+ let lastStatus=null,lastError=null,lastCurl=null,verifiedVia=null;
  // Verify the public route refuses anonymous requests before handing out local secret.
  let publicDenied=false;
+ const safeCode=x=>typeof x==='string'&&/^[A-Z0-9_]{1,64}$/.test(x)?x:null;
+ const exactDenial=(status,body)=>{try{const parsed=JSON.parse(body);return status===401&&parsed.error==='unauthorized'&&parsed.edgeChallenge===edgeChallenge&&Object.keys(parsed).length===2;}catch{return false;}};
+ const curlProbe=()=>new Promise(resolve=>{
+  const curl=join(process.env.SystemRoot||'C:\\Windows','System32','curl.exe');
+  let out='',finished=false;
+  const finish=x=>{if(!finished){finished=true;resolve(x);}};
+  // Windows native HTTPS client: standard certificate and hostname checks, no redirects,
+  // no credential, no curlrc, no proxy or trust-store changes.
+  const p=spawn(curl,['-q','--silent','--show-error','--proto','=https','--connect-timeout','5','--max-time','8','--max-filesize','4096','--write-out','\n%{http_code}',url+'/fixture/pair'],{windowsHide:true,stdio:['ignore','pipe','ignore'],env:childEnv,cwd:ownedHome});
+  p.stdout.on('data',b=>{out+=b.toString();if(out.length>8192)p.kill();});
+  p.on('error',e=>finish({code:safeCode(e.code)||'SPAWN_ERROR'}));
+  p.on('close',code=>{const i=out.lastIndexOf('\n'),status=Number(out.slice(i+1));finish({code,status:Number.isInteger(status)?status:null,verified:code===0&&exactDenial(status,out.slice(0,i))});});
+ });
  while(!publicDenied&&!exited&&Date.now()<publicReadyBy){
-  try{const r=await fetch(url+'/fixture/pair',{redirect:'error',signal:AbortSignal.timeout(5000)});lastStatus=r.status;publicDenied=r.status===401;if(r.body)await r.body.cancel();}catch(e){lastError=e.name;}
+  try{
+   const r=await fetch(url+'/fixture/pair',{redirect:'error',signal:AbortSignal.timeout(5000)});
+   lastStatus=r.status;
+   publicDenied=exactDenial(r.status,await r.text());
+   if(publicDenied)verifiedVia='NODE_TLS';
+  }catch(e){lastError={name:e.name,cause:safeCode(e.cause?.code),nested:(e.cause?.errors||[]).slice(0,4).map(x=>safeCode(x.code))};}
+  if(!publicDenied&&!exited&&Date.now()<publicReadyBy){
+   lastCurl=await curlProbe();
+   if(lastCurl.verified){publicDenied=true;verifiedVia='WINDOWS_NATIVE_TLS';}
+  }
   if(!publicDenied)await new Promise(r=>setTimeout(r,500));
  }
- if(!publicDenied||exited){console.log('B00 PUBLIC DENIAL DIAGNOSTIC '+JSON.stringify({lastStatus,lastError,exited}));throw Error('PUBLIC_DENIAL_NOT_VERIFIED');}
+ if(!publicDenied||exited){
+  const tags=[['REGISTERED',/registered tunnel connection/i],['DNS',/dns|lookup|resolve/i],['CONNECTIVITY',/connectivity|7844|handshake|timeout/i],['TLS',/x509|certificate|tls/i],['QUIC',/quic/i],['HTTP2',/http2/i]];
+  console.log('B00 PUBLIC DENIAL DIAGNOSTIC '+JSON.stringify({lastStatus,lastError,lastCurl,exited,provider:tags.filter(t=>t[1].test(log)).map(t=>t[0])}));
+  throw Error('PUBLIC_DENIAL_NOT_VERIFIED');
+ }
+ console.log('B00 EXACT PUBLIC ORIGIN DENIAL VERIFIED via '+verifiedVia);
  stage='HANDSET_RECEIPT';
  writeFileSync(codeFile,url+'\n'+a.token+'\n',{flag:'wx',encoding:'utf8',mode:0o600});codeOwned=true;
  console.log('B00 CELLULAR SYNTHETIC FIXTURE READY — local code file only');

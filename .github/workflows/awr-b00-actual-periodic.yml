@@ -24,7 +24,7 @@ jobs:
           path: awr-b00-periodic-candidate
       - uses: actions/checkout@v4
         with:
-          ref: 7bd260d5eb5b5872b2b2065f564063bfca803f07
+          ref: 1c213d976610c8a5ca00af13a19851daf82198a9
           persist-credentials: false
           path: awr-b00-periodic-driver
       - uses: actions/setup-node@v4
@@ -40,12 +40,12 @@ jobs:
           $work=Join-Path 'D:\AWR-Workspace' ('B00-Periodic-'+[guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $tmp | Out-Null
           try {
-            git -C $driver archive --format=zip "--output=$tmp\driver.zip" 7bd260d5eb5b5872b2b2065f564063bfca803f07 qualification/Run-B00-PeriodicReadiness.ps1 qualification/Run-B00-ActualPeriodic.ps1 qualification/b00-actual-periodic.mjs qualification/real-location-prep
+            git -C $driver archive --format=zip "--output=$tmp\driver.zip" 1c213d976610c8a5ca00af13a19851daf82198a9 qualification/Run-B00-PeriodicReadiness.ps1 qualification/Run-B00-ActualPeriodic.ps1 qualification/b00-actual-periodic.mjs qualification/real-location-prep
             if($LASTEXITCODE -ne 0){throw 'Archive failed'}
             Expand-Archive -LiteralPath "$tmp\driver.zip" -DestinationPath "$tmp\exact"
-            if((git hash-object --no-filters "$tmp\exact\qualification\Run-B00-PeriodicReadiness.ps1") -ne 'd349f171f68dbc0dec1f335231ac3257116fd919'){throw 'Exact driver mismatch'}
-            if((git hash-object --no-filters "$tmp\exact\qualification\Run-B00-ActualPeriodic.ps1") -ne '29944bb069777f3f688adc91b20222da5f8e9a63'){throw 'Exact driver mismatch'}
-            if((git hash-object --no-filters "$tmp\exact\qualification\b00-actual-periodic.mjs") -ne '52be4fa226b9bf844fcf8eecd8b44fe176ecb9f1'){throw 'Exact driver mismatch'}
+            if((git hash-object --no-filters "$tmp\exact\qualification\Run-B00-PeriodicReadiness.ps1") -ne 'e4064902edb59a1b9c37b9b2d50b72540ca26a58'){throw 'Exact driver mismatch'}
+            if((git hash-object --no-filters "$tmp\exact\qualification\Run-B00-ActualPeriodic.ps1") -ne '2baf9310f5f010e0466df10daca13c5ae1774f2d'){throw 'Exact driver mismatch'}
+            if((git hash-object --no-filters "$tmp\exact\qualification\b00-actual-periodic.mjs") -ne 'aefc0a135ab63200bde4d86ed20a64624441cbf6'){throw 'Exact driver mismatch'}
             foreach($script in @("$tmp\exact\qualification\Run-B00-PeriodicReadiness.ps1","$tmp\exact\qualification\Run-B00-ActualPeriodic.ps1")){
               $tokens=$null;$errors=$null
               [void][System.Management.Automation.Language.Parser]::ParseFile($script,[ref]$tokens,[ref]$errors)

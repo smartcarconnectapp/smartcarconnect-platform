@@ -1,0 +1,58 @@
+name: AWR B00 selected handset read-only power policy
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-lan-power-readback.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  readback:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 5
+    steps:
+      - name: Read selected trial package power settings only
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+          $adb="$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+          $raw=@(& $adb devices)
+          if($LASTEXITCODE -ne 0){throw 'ADB enumeration failed'}
+          $ids=@($raw | Where-Object {$_ -match '^\S+\s+device\s*$'} | ForEach-Object {($_ -split '\s+')[0]})
+          $sha=[Security.Cryptography.SHA256]::Create()
+          try{$selected=@($ids | Where-Object {([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($_))).Replace('-','').ToLowerInvariant()) -eq 'ef30c663395f69445a19e5a6e51fc483eec7c633b18e0c60c8fe499abecb8fbf'})}finally{$sha.Dispose()}
+          if($selected.Count -ne 1){Write-Host 'B00 DEVICE UNAVAILABLE';throw 'Selected device or route unavailable'}
+          $serial=$selected[0]
+          $pkg='app.smartcarconnect.b00lantrial'
+          $tmp=Join-Path ([IO.Path]::GetTempPath()) ('b00-power-'+[guid]::NewGuid().ToString('N')+'.apk')
+          try{
+            $paths=@(& $adb -s $serial shell pm path $pkg)
+            if($LASTEXITCODE -ne 0 -or $paths.Count -ne 1 -or $paths[0] -notmatch '^package:(/data/app/\S+/base\.apk)$'){throw 'Exact installed APK unavailable'}
+            $baseApk=$Matches[1]
+            & $adb -s $serial pull $baseApk $tmp | Out-Host
+            if($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne '790AC03E56001B9448DC4542DFFD8A922F35CE8DCFB9AE8499908B09DBF586E4'){throw 'Unexpected installed APK'}
+            Write-Host 'B00 EXACT V0.5 READBACK'
+          }finally{if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}}
+          $sdk=@(& $adb -s $serial shell getprop ro.build.version.sdk)
+          if($LASTEXITCODE -eq 0 -and ($sdk -join '').Trim() -match '^\d{2}$'){Write-Host "B00 SDK=$($sdk[0].Trim())"}
+          $bucket=@(& $adb -s $serial shell am get-standby-bucket $pkg)
+          if($LASTEXITCODE -eq 0 -and ($bucket -join '').Trim() -match '^(\d{1,3}|active|working_set|frequent|rare|restricted|never)$'){Write-Host "B00 STANDBY_BUCKET=$($bucket[0].Trim())"}else{Write-Host 'B00 STANDBY_BUCKET=UNKNOWN'}
+          foreach($op in @('RUN_IN_BACKGROUND','RUN_ANY_IN_BACKGROUND')){
+            $out=@(& $adb -s $serial shell cmd appops get $pkg $op)
+            $mode='UNKNOWN'
+            if($LASTEXITCODE -eq 0){
+              foreach($line in $out){if($line -match ('^\s*'+$op+':\s*(allow|ignore|deny|default|foreground|errored)\b')){$mode=$Matches[1]}}
+              if(($out -join ' ') -match 'No operations'){$mode='NO_EXPLICIT_OP'}
+            }
+            Write-Host "B00 APPOP $op=$mode"
+          }
+          $raw=@(& $adb -s $serial shell cmd deviceidle whitelist)
+          if($LASTEXITCODE -eq 0){
+            $exact=@($raw | Where-Object {$_ -match ('(^|,)'+[regex]::Escape($pkg)+'(,|$)')})
+            Write-Host "B00 STANDARD_DEVICEIDLE_WHITELIST_PRESENT=$($exact.Count -gt 0)"
+          }else{Write-Host 'B00 STANDARD_DEVICEIDLE_WHITELIST_PRESENT=UNKNOWN'}
+          Write-Host 'B00 CURRENT USB-CONNECTED READBACK ONLY; NOT HISTORICAL SLEEP PROOF; OEM POLICY NOT INFERRED'
+          Write-Host 'B00 NO DEVICE SETTINGS CHANGE; NO LOCATION REQUEST; NO NETWORK FIXTURE'

@@ -68,7 +68,7 @@ public final class CellularSyntheticActivity extends Activity {
    ResilientDelivery.Time time=new ResilientDelivery.Time(){public long elapsed(){return SystemClock.elapsedRealtime();}public void sleep(long ms)throws InterruptedException{Thread.sleep(ms);}};
    ResilientDelivery.Result r=ResilientDelivery.deliver(q,time,()->allowed(n),(body,budget)->{
     attempts[0]++;R x=exchange(n,host,token,"/api/telemetry/observations/batch",body,budget);
-    if(x.http!=200)return new ResilientDelivery.Receipt(x.http,null,null);
+    if(x.http!=200)return new ResilientDelivery.Receipt(x.http==520?502:x.http,null,null); // Cloudflare empty-origin response is transient in this trial only.
     if(x.json==null||x.nonce==null||!x.nonce.matches("[0-9a-f]{32}"))return new ResilientDelivery.Receipt(200,null,null);
     nonce[0]=x.nonce;try{return new ResilientDelivery.Receipt(200,UUID.fromString(x.json.getString("eventId")),x.json.getString("status"));}catch(Exception invalid){return new ResilientDelivery.Receipt(200,null,null);}
    });

@@ -1,0 +1,53 @@
+name: AWR B00 actual local callback install
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-v1-callback-install.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  callback-install:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 5
+    steps:
+      - name: Install only exact local-only V1 callback APK on authorized handset
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+          $apk='D:\AWR-Workspace\B00-V1-Callback-Readiness-3666b5ccd5fb4e5f991795d67122bf68\B00-Android-Trial\build-ea7317bc157e42d3a0cff3f75852e541\SCC-V1-Callback-Queue.apk'
+          $expected='E01DE1869A0CA9B37CC79BF23FFBDD4FC7EE85A1BB40149DA81D4A97C1FB6A11'
+          if(!(Test-Path -LiteralPath $apk) -or (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash -ne $expected){throw 'Exact APK unavailable'}
+          $adb="$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+          $raw=@(& $adb devices)
+          if($LASTEXITCODE -ne 0){throw 'ADB enumeration failed'}
+          $ids=@($raw | Where-Object {$_ -match '^\S+\s+device\s*$'} | ForEach-Object {($_ -split '\s+')[0]})
+          $sha=[Security.Cryptography.SHA256]::Create()
+          try{$selected=@($ids | Where-Object {([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($_))).Replace('-','').ToLowerInvariant()) -eq 'ef30c663395f69445a19e5a6e51fc483eec7c633b18e0c60c8fe499abecb8fbf'})}finally{$sha.Dispose()}
+          if($selected.Count -ne 1){throw 'Authorized handset unavailable'}
+          $serial=$selected[0]
+          $pkg='app.smartcarconnect.b00callback'
+          $work=Join-Path ([IO.Path]::GetTempPath()) ('scc-b00-callback-install-'+[guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $work | Out-Null
+          try {
+            $paths=@(& $adb -s $serial shell pm path $pkg)
+            if($paths.Count -eq 0){
+              & $adb -s $serial install $apk
+              if($LASTEXITCODE -ne 0){throw 'Installation failed; no overwrite or uninstall'}
+              $paths=@(& $adb -s $serial shell pm path $pkg)
+            }
+            if($LASTEXITCODE -ne 0 -or $paths.Count -ne 1){throw 'Installed APK not established'}
+            if($paths[0] -match '^package:(/data/app/\S+/base\.apk)$'){$base=$Matches[1]}else{throw 'Unexpected package path'}
+            & $adb -s $serial pull $base "$work\installed.apk" | Out-Null
+            if($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath "$work\installed.apk" -Algorithm SHA256).Hash -ne $expected){throw 'Installed APK mismatch; preserve installed app'}
+            Write-Host 'B00 EXACT LOCAL CALLBACK APK INSTALLED AND VERIFIED'
+            # Only display the Activity, never start its service, grant permissions or press Start.
+            $p=Start-Process -FilePath $adb -ArgumentList @('-s',$serial,'shell','am','start','-n','app.smartcarconnect.b00callback/app.smartcarconnect.b00trial.TrialActivity') -PassThru -NoNewWindow -RedirectStandardOutput "$work\launch.txt" -RedirectStandardError "$work\launch.err"
+            if(!$p.WaitForExit(8000)){$p.Kill();$p.WaitForExit();Write-Host 'Activity launch request timed out; owner may open installed app manually'}
+            elseif($p.ExitCode -eq 0){Write-Host 'Activity launch requested; no GPS Start'}
+            else{Write-Host 'Activity launch not confirmed; owner may open installed app manually'}
+            Write-Host 'OWNER ACTION: open SCC V1 Callback Queue, allow location while using app, tap Start explicitly. No GPS coordinates exported.'
+          } finally {Remove-Item -LiteralPath $work -Recurse -Force}

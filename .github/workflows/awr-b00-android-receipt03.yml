@@ -25,13 +25,13 @@ jobs:
           path: awr-b00-receipt03-candidate
       - uses: actions/checkout@v4
         with:
-          ref: 6c52fee90551e8b126a865be262da6acafffc6fa
+          ref: 5f1178f841aec6a184e006c118c52348a7defea5
           persist-credentials: false
           path: awr-b00-receipt03-driver
       - uses: actions/setup-node@v4
         with:
           node-version: '22.23.5'
-      - name: Exact isolated Android 0.3 and receipt qualification
+      - name: Reuse exact installed Android 0.3 and qualify receipt
         shell: powershell
         working-directory: awr-b00-receipt03-candidate
         run: |
@@ -40,10 +40,10 @@ jobs:
           $temp=Join-Path ([IO.Path]::GetTempPath()) ('scc-b00-exact-driver-'+[guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $temp | Out-Null
           try {
-            git -C $driver archive --format=zip "--output=$temp\driver.zip" 6c52fee90551e8b126a865be262da6acafffc6fa qualification/Run-B00-Receipt03.ps1 qualification/b00-phone-pair-ack-localcode.mjs
+            git -C $driver archive --format=zip "--output=$temp\driver.zip" 5f1178f841aec6a184e006c118c52348a7defea5 qualification/Run-B00-Receipt03-Resume.ps1 qualification/b00-phone-pair-ack-localcode.mjs
             if($LASTEXITCODE -ne 0){throw 'Archive failed'}
             Expand-Archive -LiteralPath "$temp\driver.zip" -DestinationPath "$temp\exact"
-            if((git hash-object --no-filters "$temp\exact\qualification\Run-B00-Receipt03.ps1") -ne 'd546d0f51d336630ba68a03895dab81660b39c05'){throw 'Driver mismatch'}
-            & "$temp\exact\qualification\Run-B00-Receipt03.ps1" -DriverRoot "$temp\exact"
+            if((git hash-object --no-filters "$temp\exact\qualification\Run-B00-Receipt03-Resume.ps1") -ne '6ff2c25f9c965dff8459026eee468a12b2fd16aa'){throw 'Driver mismatch'}
+            & "$temp\exact\qualification\Run-B00-Receipt03-Resume.ps1" -DriverRoot "$temp\exact"
             if($LASTEXITCODE -ne 0){throw 'Receipt trial failed'}
           } finally {Remove-Item -LiteralPath $temp -Recurse -Force}

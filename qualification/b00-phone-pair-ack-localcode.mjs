@@ -141,12 +141,12 @@ try{
  assert.ok(!adb(['reverse','--list']).includes('tcp:55433'),'Existing reverse mapping: do not overwrite');
  assert.ok(adb(['shell','pm','path',pkg]).trim().startsWith('package:'),'Pairing test app must be installed');
  adb(['reverse','tcp:55433','tcp:'+server.address().port]);reverseOwned=true;
- const expires=Date.now()+300000;fixtureDeadline=expires;
+ const expires=Date.now()+600000;fixtureDeadline=expires;
  const fingerprint=createHash('sha256').update(new X509Certificate(readFileSync(certFile)).raw).digest().subarray(0,16);
  const pairCode=Buffer.concat([a.pairSecret,fingerprint]).toString('base64url');
- console.log('SYNTHETIC FIXTURE READY — open SCC Synthetic Pair on selected Android. Enter local one-time code and tap Start within 5 minutes.');
  writeFileSync(codeFile,pairCode+'\n',{flag:'wx',encoding:'utf8',mode:0o600});codeOwned=true;
- console.log('PAIR CODE AVAILABLE ON OWNER WINDOWS ONLY — see Downloads/B00-PairCode-0.3.txt; never share in logs or chat');
+ console.log('SYNTHETIC FIXTURE READY — local code file written, expires at '+new Date(expires).toISOString());
+ console.log('OPEN DIRECTLY ON OWNER WINDOWS: '+codeFile+' (not Explorer search; never share code). Enter code and tap Start within 10 minutes.');
  while(Date.now()<expires&&!clientAck)await new Promise(ok=>setTimeout(ok,200));
  console.log('B00 STAGE SUMMARY '+JSON.stringify({...trace,paired}));
  assert.ok(duplicateConfirmed,'No duplicate response written before test deadline');

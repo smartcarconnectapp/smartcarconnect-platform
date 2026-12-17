@@ -20,9 +20,11 @@ if((git hash-object --no-filters "$WorkRoot\src\SingleFixGate.java") -ne '132df7
 Copy-Item -LiteralPath "$src\SingleFixGateTest.java" -Destination "$WorkRoot\src\SingleFixGateTest.java"
 if((git hash-object --no-filters "$WorkRoot\src\SingleFixGateTest.java") -ne '776abbe4c4e52d2c47eca3aad2461d0f5bcf48d8'){throw 'Exact adapter mismatch'}
 Copy-Item -LiteralPath "$src\LifecycleFixSource.java" -Destination "$WorkRoot\src\LifecycleFixSource.java"
+Copy-Item -LiteralPath "$src\LanFixSource.java" -Destination "$WorkRoot\src\LanFixSource.java"
+if((git hash-object --no-filters "$WorkRoot\src\LanFixSource.java") -ne 'dbd94c9cf8bd62ecc0b2a26519d9623e633dd16e'){throw 'Exact LAN fix source mismatch'}
 if((git hash-object --no-filters "$WorkRoot\src\LifecycleFixSource.java") -ne '97a94ed01f217c837285f2d7a18775ff43546a50'){throw 'Exact adapter mismatch'}
 Copy-Item -LiteralPath "$src\LanTrialActivity.java" -Destination "$WorkRoot\src\LanTrialActivity.java"
-if((git hash-object --no-filters "$WorkRoot\src\LanTrialActivity.java") -ne 'bc1a85ba1b2db80adb4ab06c8b6302d9b96474f9'){throw 'Exact adapter mismatch'}
+if((git hash-object --no-filters "$WorkRoot\src\LanTrialActivity.java") -ne 'b0b710436cf0f5ceb96ca72cf258b060fe665741'){throw 'Exact adapter mismatch'}
 Copy-Item -LiteralPath "$src\PeriodicPlan.java" -Destination "$WorkRoot\src\PeriodicPlan.java"
 if((git hash-object --no-filters "$WorkRoot\src\PeriodicPlan.java") -ne '8e5f7bbdf6b65eacd4b273c037dd20c2b048c334'){throw 'Exact periodic source mismatch'}
 Copy-Item -LiteralPath "$src\PeriodicPlanTest.java" -Destination "$WorkRoot\src\PeriodicPlanTest.java"
@@ -32,7 +34,7 @@ if((git hash-object --no-filters "$WorkRoot\src\PeriodicPairWindow.java") -ne 'c
 Copy-Item -LiteralPath "$src\PeriodicPairWindowTest.java" -Destination "$WorkRoot\src\PeriodicPairWindowTest.java"
 if((git hash-object --no-filters "$WorkRoot\src\PeriodicPairWindowTest.java") -ne '55de7451364701828c9b7efd3d1819887c9f36c1'){throw 'Exact pair contract mismatch'}
 Copy-Item -LiteralPath "$src\LanPeriodicService.java" -Destination "$WorkRoot\src\LanPeriodicService.java"
-if((git hash-object --no-filters "$WorkRoot\src\LanPeriodicService.java") -ne '2681fe15b360a7fb6df835c4f6552a147133e889'){throw 'Exact service source mismatch'}
+if((git hash-object --no-filters "$WorkRoot\src\LanPeriodicService.java") -ne '2544b4836ead39d5a2370c0efcc722d49cb95eab'){throw 'Exact service source mismatch'}
 Copy-Item -LiteralPath "$src\LanConnectivityProbe.java" -Destination "$WorkRoot\src\LanConnectivityProbe.java"
 if((git hash-object --no-filters "$WorkRoot\src\LanConnectivityProbe.java") -ne '53ed0ddf65a82ed0ae2f995c31928cc18f3925ef'){throw 'Exact LAN source mismatch'}
 Copy-Item -LiteralPath "$src\PrivateEndpoint.java" -Destination "$WorkRoot\src\PrivateEndpoint.java"
@@ -41,7 +43,7 @@ Copy-Item -LiteralPath "$src\PrivateEndpointTest.java" -Destination "$WorkRoot\s
 if((git hash-object --no-filters "$WorkRoot\src\PrivateEndpointTest.java") -ne 'dea5a80ca014e7fde033ac29f313ea0f02cd1193'){throw 'Exact LAN source mismatch'}
 $enc=[Text.UTF8Encoding]::new($false)
 $manifest=@'
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smartcarconnect.b00lantrial" android:versionCode="4" android:versionName="0.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smartcarconnect.b00lantrial" android:versionCode="5" android:versionName="0.5">
  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -60,7 +62,7 @@ $manifest=@'
 '@
 [IO.File]::WriteAllText("$WorkRoot\AndroidManifest.xml",$manifest,$enc)
 $build=[IO.File]::ReadAllText("$owner\Build.ps1")
-$build=$build.Replace('TransportActivity.java','LanTrialActivity.java').Replace('"$root\src\PhoneQueue.java"','"$root\src\EphemeralFixQueue.java","$root\src\SingleFixGate.java" ,"$root\src\LifecycleFixSource.java" ,"$root\src\PeriodicPlan.java" ,"$root\src\PeriodicPairWindow.java" ,"$root\src\LanPeriodicService.java","$root\src\LanConnectivityProbe.java","$root\src\PrivateEndpoint.java"').Replace('SCC-Synthetic-Transport.apk','SCC-Private-WiFi-Trial.apk')
+$build=$build.Replace('TransportActivity.java','LanTrialActivity.java').Replace('"$root\src\PhoneQueue.java"','"$root\src\EphemeralFixQueue.java","$root\src\SingleFixGate.java" ,"$root\src\LifecycleFixSource.java" ,"$root\src\LanFixSource.java" ,"$root\src\PeriodicPlan.java" ,"$root\src\PeriodicPairWindow.java" ,"$root\src\LanPeriodicService.java","$root\src\LanConnectivityProbe.java","$root\src\PrivateEndpoint.java"').Replace('SCC-Synthetic-Transport.apk','SCC-Private-WiFi-Trial.apk')
 [IO.File]::WriteAllText("$WorkRoot\Build.ps1",$build,$enc)
 $jdk="$env:ProgramFiles\Android\Android Studio\jbr\bin"
 Run "$jdk\javac.exe" @('--release','8','-encoding','UTF-8','-d',"$WorkRoot\test-classes","$WorkRoot\src\PeriodicPlan.java","$WorkRoot\src\PeriodicPlanTest.java")

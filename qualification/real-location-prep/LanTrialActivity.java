@@ -22,13 +22,13 @@ public final class LanTrialActivity extends Activity {
  @Override public void onCreate(Bundle state){
   super.onCreate(state);
   LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(24,24,24,24);
-  TextView title=new TextView(this);title.setText("SmartCarConnect | B00 Private Wi-Fi Trial 0.4");title.setTextSize(22);l.addView(title);
+  TextView title=new TextView(this);title.setText("SmartCarConnect | B00 Private Wi-Fi Trial 0.5");title.setTextSize(22);l.addView(title);
   TextView note=new TextView(this);note.setText("ทดสอบโทรศัพท์ของคุณ สูงสุด 3 ตำแหน่ง / 12 นาที ผ่าน Wi-Fi ส่วนตัว + HTTPS ไป Windows เท่านั้น ถอดสายชาร์จและ USB ก่อนเริ่ม พักหน้าจอได้ มี Notification และ STOP ไม่ส่งผ่านมือถือหรือ VPN ไม่ส่งไป DEV ไม่เก็บพิกัดลงไฟล์หรือ Log");l.addView(note);
   host=new EditText(this);host.setSingleLine(true);host.setHint("Private Windows IPv4");host.setSaveEnabled(false);l.addView(host);
   code=new EditText(this);code.setSingleLine(true);code.setHint("PAIR CODE (43 characters)");code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);code.setSaveEnabled(false);code.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);code.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);l.addView(code);
   consent=new CheckBox(this);consent.setText("ยินยอมทดสอบพิกัดจริงขณะพักหน้าจอ สูงสุด 3 รายการ / 12 นาที");l.addView(consent);
-  probe=new Button(this);probe.setText("TEST WI-FI (NO GPS)");l.addView(probe);
-  start=new Button(this);start.setText("START PRIVATE WI-FI TRIAL");l.addView(start);
+  probe=new Button(this);probe.setText("TEST WI-FI (NO GPS) — ใช้รหัส Probe เท่านั้น");l.addView(probe);
+  start=new Button(this);start.setText("START PRIVATE WI-FI TRIAL — GPS");l.addView(start);
   stop=new Button(this);stop.setText("STOP");stop.setEnabled(false);l.addView(stop);
   report=new TextView(this);report.setTextSize(16);l.addView(report);setContentView(l);
   probe.setOnClickListener(v->testWifi());start.setOnClickListener(v->begin());stop.setOnClickListener(v->{

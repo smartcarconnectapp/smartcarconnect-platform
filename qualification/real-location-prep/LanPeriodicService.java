@@ -21,7 +21,7 @@ public final class LanPeriodicService extends Service {
     private volatile boolean cancelled=true;
     private volatile Thread worker;
     private volatile EphemeralFixQueue queue;
-    private volatile LifecycleFixSource source;
+    private volatile LanFixSource source;
     private final Object lock=new Object();
     private HttpsURLConnection active;
     private static final class Response {
@@ -84,7 +84,20 @@ public final class LanPeriodicService extends Service {
     }
     static boolean unplugged(android.content.Context c){android.content.Intent b=c.registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));return b!=null&&b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED,-1)==0;}
     private boolean sameWifi(){return trialNetwork!=null&&trialNetwork.equals(wifi(this));}
-    private boolean permitted(){return LifecycleFixSource.permitted(this)&&visiblePermission(this)&&sameWifi()&&unplugged(this);}
+    private String unavailable(){
+        if(cancelled)return "STOPPED";
+        if(!LanFixSource.permitted(this))return "LOCATION_PERMISSION_OR_GPS";
+        if(!visiblePermission(this))return "NOTIFICATION_PERMISSION";
+        if(!sameWifi())return "WIFI_CHANGED_OR_UNAVAILABLE";
+        if(!unplugged(this))return "POWER_CONNECTED";
+        return null;
+    }
+    private boolean permitted(){return LanFixSource.permitted(this)&&visiblePermission(this)&&sameWifi()&&unplugged(this);}
+    private void checkWait(long endMono)throws IOException{
+        String reason=unavailable();
+        if(reason!=null)throw new IOException(reason);
+        if(SystemClock.elapsedRealtime()>=endMono)throw new IOException("SESSION_DEADLINE");
+    }
     private void cancel(String reason){
         synchronized(lock){if(!cancelled)stopReason=reason;cancelled=true;if(queue!=null)queue.stop();if(source!=null)source.close();if(active!=null)active.disconnect();}
         Thread t=worker;if(t!=null)t.interrupt();
@@ -120,21 +133,22 @@ public final class LanPeriodicService extends Service {
                 stage="WAIT";
                 long due=plan.due();
                 while(plan.waitMs(SystemClock.elapsedRealtime())>0){
-                    if(cancelled||!permitted()||SystemClock.elapsedRealtime()>=endMono)throw new IOException("stopped");
+                    checkWait(endMono);
                     display("รอรอบ "+(plan.index()+1)+"/3 | ส่งสำเร็จ "+delivered+"\n"+history);
                     Thread.sleep(Math.min(1000,plan.waitMs(SystemClock.elapsedRealtime())));
                 }
-                if(cancelled||!permitted()||SystemClock.elapsedRealtime()>=endMono)throw new IOException("stopped");
+                checkWait(endMono);
                 long requestAt=SystemClock.elapsedRealtime();
                 if(plan.missedWindow(requestAt)){skipped++;history.append("รอบ ").append(plan.index()+1).append(": SKIPPED\n");plan.advance();continue;}
                 stage="GPS";attempts++;
-                synchronized(lock){if(cancelled)throw new IOException("stopped");source=new LifecycleFixSource(this,queue,()->cancelled||!permitted());}
+                synchronized(lock){if(cancelled)throw new IOException("stopped");source=new LanFixSource(this,queue,()->cancelled||!permitted());}
                 display("กำลังรับ GPS รอบ "+(plan.index()+1)+"/3\n"+history);
                 boolean fixed=source.acquire(Math.min(plan.requestBudget(requestAt),endMono-requestAt));
                 boolean requestScreenOn=source.requestScreenOn,fixScreenOn=source.fixScreenOn;
+                String fixResult=source.result;
                 synchronized(lock){source=null;}
                 if(cancelled||!permitted())throw new IOException("stopped");
-                if(!fixed){missed++;history.append("รอบ ").append(plan.index()+1).append(": MISSED\n");plan.advance();continue;}
+                if(!fixed){missed++;history.append("รอบ ").append(plan.index()+1).append(": MISSED (").append(fixResult).append(")\n");plan.advance();continue;}
                 accepted++;
                 EphemeralFixQueue.Event e=queue.next();if(e==null)throw new IOException("expired event");
                 double accuracy=new JSONObject(e.body).getJSONArray("events").getJSONObject(0).getDouble("accuracyMeters");
@@ -156,7 +170,8 @@ public final class LanPeriodicService extends Service {
             Response finalReceipt=exchange("/fixture/finish",totals.toString(),pair,tls,false);
             if(finalReceipt.status!=200||!finalReceipt.body.optBoolean("confirmed"))throw new IOException("finish rejected");
             complete=true;outcome=delivered==3?"สำเร็จ 3/3 — คิวว่าง":"จบรอบ — ผลบางส่วน "+delivered+"/3";
-        }catch(Exception e){failure=e.getClass().getSimpleName();if(e instanceof IllegalArgumentException&&("PAIR_CONTRACT".equals(e.getMessage())||"CLOCK_SKEW".equals(e.getMessage())||"PAIR_BUDGET".equals(e.getMessage())))failure=e.getMessage();outcome=cancelled?"หยุดแล้ว — ไม่ส่งข้อมูลใหม่":"ไม่สำเร็จ ["+stage+"] — "+failure;}
+        }catch(Exception e){failure=e.getClass().getSimpleName();if(e instanceof IllegalArgumentException&&("PAIR_CONTRACT".equals(e.getMessage())||"CLOCK_SKEW".equals(e.getMessage())||"PAIR_BUDGET".equals(e.getMessage())))failure=e.getMessage();outcome=cancelled?"หยุดแล้ว — ไม่ส่งข้อมูลใหม่":"ไม่สำเร็จ ["+stage+"] — "+failure;
+            if("WAIT".equals(stage)&&e instanceof IOException){String reason=e.getMessage();if(java.util.Arrays.asList("STOPPED","LOCATION_PERMISSION_OR_GPS","NOTIFICATION_PERMISSION","WIFI_CHANGED_OR_UNAVAILABLE","POWER_CONNECTED","SESSION_DEADLINE").contains(reason))outcome+=" ("+reason+")";}}
         finally{
             synchronized(lock){if(source!=null)source.close();source=null;if(queue!=null)queue.stop();queue=null;}
             if(!complete&&pair!=null&&tls!=null){try{Thread.interrupted();JSONObject diagnostic=new JSONObject();diagnostic.put("stage",stage);diagnostic.put("failure",failure);diagnostic.put("stopReason",stopReason);Response r=exchange("/fixture/stop",diagnostic.toString(),pair,tls,true);revoked=r.status==200&&r.body.optBoolean("stopped");}catch(Exception ignored){}}

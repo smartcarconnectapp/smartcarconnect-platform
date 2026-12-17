@@ -1,0 +1,92 @@
+name: AWR B00 bounded actual cellular synthetic qualification
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-cellular-synthetic-live.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  native-cellular:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 25
+    steps:
+      - name: Verify SmartCar capacity
+        shell: powershell
+        run: |
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+      - uses: actions/checkout@v4
+        with:
+          ref: 777fed14caaf6aa30f2381d81f680ebd2ae6ebce
+          path: cellular-driver
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: f7fc0383071c3af437d9ea75e10fb089f21d72ce
+          path: m42-candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Verify provider binary and run synthetic-only loopback gateway through temporary outbound tunnel
+        working-directory: m42-candidate
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+          $driver=(Resolve-Path '..\cellular-driver').Path
+          if((git -C $driver rev-parse HEAD) -ne '777fed14caaf6aa30f2381d81f680ebd2ae6ebce'){throw 'Wrong driver'}
+          $fixture=Join-Path $driver 'qualification\b00-cellular-synthetic.mjs'
+          if((git hash-object --no-filters $fixture) -ne '572e5087414017b8b5ccce68711d6e7e3cd57399'){throw 'Fixture source mismatch'}
+          if((git hash-object --no-filters '.\scripts\b00-archive-qualification.ps1') -ne 'c5dd252d17845c9cb84f4ef07f2cfd903d94ac42'){throw 'Native driver mismatch'}
+          node --check $fixture
+          if($LASTEXITCODE -ne 0){throw 'Fixture syntax failed'}
+          $root=Join-Path ([IO.Path]::GetTempPath()) ('b00-cellular-'+[guid]::NewGuid().ToString('N'))
+          $codeDir=Join-Path $env:USERPROFILE ('Downloads\B00-Cellular-Synthetic-Session-'+$env:GITHUB_RUN_ID+'-'+$env:GITHUB_RUN_ATTEMPT)
+          if(Test-Path -LiteralPath $codeDir){throw 'Existing session directory; no overwrite'}
+          if(Get-Process -Name cloudflared -ErrorAction SilentlyContinue){throw 'Existing cloudflared process; do not overlap'}
+          if(!(Get-NetFirewallProfile -Name Public -PolicyStore ActiveStore).Enabled){throw 'Existing Public protection required'}
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $ownedCode=$false
+          try{
+            New-Item -ItemType Directory -Path $codeDir | Out-Null
+            $ownedCode=$true
+            $acl=Get-Acl -LiteralPath $codeDir
+            $acl.SetAccessRuleProtection($true,$false)
+            $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+            $rule=[Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
+            $acl.SetAccessRule($rule)
+            Set-Acl -LiteralPath $codeDir -AclObject $acl
+            $check=Get-Acl -LiteralPath $codeDir
+            if(!$check.AreAccessRulesProtected -or @($check.Access).Count -ne 1 -or $check.Access[0].AccessControlType -ne 'Allow' -or $check.Access[0].IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw 'Private local code directory ACL mismatch'}
+            $exe=Join-Path $root 'cloudflared.exe'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-windows-amd64.exe' -OutFile $exe -TimeoutSec 120
+            if((Get-Item -LiteralPath $exe).Length -ne 56006800 -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne '6957105ACAF646BD45A85F651057BDE93738A7124DC41D6324F8ABFE530A7264'){throw 'Official pinned provider artifact mismatch'}
+            Write-Host 'B00 OFFICIAL CLOUDFLARED RELEASE DIGEST VERIFIED; NO SYSTEM INSTALL'
+            $env:B00_INET_SCOPE='OWNER_APPROVED_SYNTHETIC_CELLULAR'
+            $env:B00_INET_FIXTURE=$fixture
+            $env:B00_INET_HOME=$root
+            $env:B00_CLOUDFLARED=$exe
+            $env:B00_INET_CODEFILE=Join-Path $codeDir 'B00-CellularSyntheticCode.txt'
+            $source=Get-Content -LiteralPath '.\scripts\b00-archive-qualification.ps1' -Raw
+            $needle="Pg 'scc' @('-f','prisma/tests/b00-archive-retention-rehearsal.sql')"
+            if($source.Split([string[]]@($needle),[StringSplitOptions]::None).Count -ne 2){throw 'Unexpected native driver body'}
+            $replacement=@'
+            npm.cmd --prefix apps/api ci --ignore-scripts;Check-Native
+            node $env:B00_INET_FIXTURE;Check-Native
+            git diff --exit-code -- apps/api/package-lock.json;Check-Native
+          '@
+            & ([scriptblock]::Create($source.Replace($needle,$replacement))) -ExpectedSha 'f7fc0383071c3af437d9ea75e10fb089f21d72ce'
+            if($LASTEXITCODE -ne 0){throw 'Actual cellular qualification incomplete'}
+          }finally{
+            foreach($n in @('B00_INET_SCOPE','B00_INET_FIXTURE','B00_INET_HOME','B00_CLOUDFLARED','B00_INET_CODEFILE')){Remove-Item -LiteralPath ('Env:'+$n) -ErrorAction SilentlyContinue}
+            $owned=@(Get-Process -Name cloudflared -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq (Join-Path $root 'cloudflared.exe')})
+            foreach($p in $owned){Stop-Process -Id $p.Id -ErrorAction Stop;Wait-Process -Id $p.Id -Timeout 5 -ErrorAction SilentlyContinue}
+            if(@(Get-Process -Name cloudflared -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq (Join-Path $root 'cloudflared.exe')}).Count){throw 'Owned tunnel cleanup uncertain'}
+            if($ownedCode -and (Test-Path -LiteralPath $codeDir)){Remove-Item -LiteralPath $codeDir -Recurse -Force}
+            if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
+            if(@(Get-NetTCPConnection -State Listen -LocalPort 55432 -ErrorAction SilentlyContinue).Count){throw 'Isolated PG listener cleanup uncertain'}
+            Write-Host 'B00 OWNED TUNNEL / LOCAL CODE / TEMPORARY BINARY / PG LISTENER CLEANUP VERIFIED'
+          }

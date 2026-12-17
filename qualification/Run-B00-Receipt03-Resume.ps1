@@ -36,7 +36,7 @@ try {
  $env:B00_ADB_PATH=$adb
  $env:B00_LOCAL_PAIR_CODE_FILE=$codeFile
  $env:B00_NATIVE_DRIVER=Join-Path $DriverRoot 'qualification\b00-phone-pair-ack-localcode.mjs'
- if((git hash-object --no-filters $env:B00_NATIVE_DRIVER) -ne '6029aa481a96688043488ec39fc61469e8abf27a'){throw 'Exact receipt fixture mismatch'}
+ if((git hash-object --no-filters $env:B00_NATIVE_DRIVER) -ne '03a7c2d34b76d2d1d8d815075a4c014ecb94d6f4'){throw 'Exact receipt fixture mismatch'}
  $source=Get-Content -LiteralPath '.\scripts\b00-archive-qualification.ps1' -Raw
  $needle="Pg 'scc' @('-f','prisma/tests/b00-archive-retention-rehearsal.sql')"
  if($source.Split([string[]]@($needle),[StringSplitOptions]::None).Count -ne 2){throw 'Unexpected exact driver body'}

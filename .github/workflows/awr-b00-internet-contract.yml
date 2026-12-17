@@ -1,0 +1,74 @@
+name: AWR B00 isolated Internet transport contract qualification
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-internet-contract.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  native:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 20
+    steps:
+      - name: Verify SmartCar capacity
+        shell: powershell
+        run: |
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+      - uses: actions/checkout@v4
+        with:
+          ref: b773421098595886027c5706883d756a1d04fde9
+          path: internet-driver
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: f7fc0383071c3af437d9ea75e10fb089f21d72ce
+          path: m42-candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Qualify bounded retry policy and native synthetic HTTPS admission
+        shell: powershell
+        working-directory: m42-candidate
+        run: |
+          $ErrorActionPreference='Stop'
+          $driver=(Resolve-Path '..\internet-driver').Path
+          if((git -C $driver rev-parse HEAD) -ne 'b773421098595886027c5706883d756a1d04fde9'){throw 'Wrong driver'}
+          $fixture=Join-Path $driver 'qualification\b00-internet-loopback.mjs'
+          $queue=Join-Path $driver 'qualification\real-location-prep\EphemeralFixQueue.java'
+          $delivery=Join-Path $driver 'qualification\internet-prep\ResilientDelivery.java'
+          $test=Join-Path $driver 'qualification\internet-prep\ResilientDeliveryTest.java'
+          foreach($entry in @(@($fixture,'183c6b10a88b64cdec6dd192aec35c88d1969d06'),@($queue,'4053cb4609ff45060f1a581c814673b394f6bd34'),@($delivery,'3a3a7ea2235f0fb6dc3becaca49d68a1a6b0dbde'),@($test,'038ddd04e2229b726a22b6efc9a13cc571aebf5f'))){
+            if((git hash-object --no-filters $entry[0]) -ne $entry[1]){throw 'Source hash mismatch'}
+          }
+          $temp=Join-Path ([IO.Path]::GetTempPath()) ('b00-internet-contract-'+[guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $temp | Out-Null
+          try{
+            $jdk="$env:ProgramFiles\Android\Android Studio\jbr\bin"
+            & "$jdk\javac.exe" --release 8 -encoding UTF-8 -d $temp $queue $delivery $test
+            if($LASTEXITCODE -ne 0){throw 'Java compile failed'}
+            & "$jdk\java.exe" -cp $temp app.smartcarconnect.b00qualification.ResilientDeliveryTest
+            if($LASTEXITCODE -ne 0){throw 'Retry policy test failed'}
+            node --check $fixture
+            if($LASTEXITCODE -ne 0){throw 'Fixture syntax failed'}
+            $env:B00_INET_SCOPE='ISOLATED_SYNTHETIC_ONLY'
+            $env:B00_INET_FIXTURE=$fixture
+            if((git hash-object --no-filters '.\scripts\b00-archive-qualification.ps1') -ne 'c5dd252d17845c9cb84f4ef07f2cfd903d94ac42'){throw 'Native driver mismatch'}
+            $source=Get-Content -LiteralPath '.\scripts\b00-archive-qualification.ps1' -Raw
+            $needle="Pg 'scc' @('-f','prisma/tests/b00-archive-retention-rehearsal.sql')"
+            if($source.Split([string[]]@($needle),[StringSplitOptions]::None).Count -ne 2){throw 'Unexpected native driver body'}
+            $replacement=@'
+            npm.cmd --prefix apps/api ci --ignore-scripts;Check-Native
+            node $env:B00_INET_FIXTURE;Check-Native
+            git diff --exit-code -- apps/api/package-lock.json;Check-Native
+          '@
+            & ([scriptblock]::Create($source.Replace($needle,$replacement))) -ExpectedSha 'f7fc0383071c3af437d9ea75e10fb089f21d72ce'
+            if($LASTEXITCODE -ne 0){throw 'Native contract failed'}
+            Write-Host 'B00 LOOPBACK ONLY; NO DEVICE, FIREWALL, WAN, HOSTED OR ACTUAL GPS EFFECT'
+          }finally{
+            Remove-Item Env:B00_INET_SCOPE,Env:B00_INET_FIXTURE -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $temp -Recurse -Force
+          }

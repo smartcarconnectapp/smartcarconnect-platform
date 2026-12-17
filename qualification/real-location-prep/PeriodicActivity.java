@@ -8,6 +8,7 @@ import android.text.InputType;
 import org.json.JSONObject;
 import app.smartcarconnect.b00qualification.EphemeralFixQueue;
 import app.smartcarconnect.b00qualification.PeriodicPlan;
+import app.smartcarconnect.b00qualification.PeriodicPairWindow;
 import java.io.*;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -68,17 +69,19 @@ public final class PeriodicActivity extends Activity {
     }
     private void trial(String input){
         Pairing pair=null;SSLContext tls=null;boolean complete=false,revoked=false;
-        String stage="PAIR",outcome="ไม่สำเร็จ";
+        String stage="PAIR_CODE",outcome="ไม่สำเร็จ",failure="NONE";
         int accepted=0,delivered=0,missed=0,skipped=0,attempts=0,initialBattery=battery();
         StringBuilder history=new StringBuilder();
         try{
             pair=Pairing.parse(input);tls=pair.tls();
+            stage="PAIR_HTTP";long pairBegin=SystemClock.elapsedRealtime();
             Response paired=exchange("/fixture/pair",null,pair,tls,false);
+            long pairRtt=SystemClock.elapsedRealtime()-pairBegin;stage="PAIR_CONTRACT";
             if(paired.status!=200)throw new IOException("pair rejected");
             UUID sid=UUID.fromString(paired.body.getString("session"));
-            long remaining=paired.body.getLong("expires")-System.currentTimeMillis();
-            if(remaining<670000||remaining>PeriodicPlan.SESSION+5000||cancelled)throw new IOException("invalid deadline");
-            remaining=Math.min(remaining,PeriodicPlan.SESSION);
+            long remaining=PeriodicPairWindow.remaining(paired.body.getLong("issuedAt"),paired.body.getLong("expires"),paired.body.getLong("durationMs"),System.currentTimeMillis(),pairRtt);
+            if(cancelled)throw new IOException("stopped");
+            stage="QUEUE_INIT";
             long startMono=SystemClock.elapsedRealtime(),endMono=startMono+remaining;
             EphemeralFixQueue.Clock clock=new EphemeralFixQueue.Clock(){public long utcMillis(){return System.currentTimeMillis();}public long elapsedMillis(){return SystemClock.elapsedRealtime();}};
             synchronized(lock){if(cancelled)throw new IOException("stopped");queue=new EphemeralFixQueue(sid,clock,remaining,true);}
@@ -122,10 +125,10 @@ public final class PeriodicActivity extends Activity {
             Response finalReceipt=exchange("/fixture/finish",totals.toString(),pair,tls,false);
             if(finalReceipt.status!=200||!finalReceipt.body.optBoolean("confirmed"))throw new IOException("finish rejected");
             complete=true;outcome=delivered==3?"สำเร็จ 3/3 — คิวว่าง":"จบรอบ — ผลบางส่วน "+delivered+"/3";
-        }catch(Exception e){outcome=cancelled?"หยุดแล้ว — ไม่ส่งข้อมูลใหม่":"ไม่สำเร็จ ["+stage+"] — "+e.getClass().getSimpleName();}
+        }catch(Exception e){failure=e.getClass().getSimpleName();if(e instanceof IllegalArgumentException&&("PAIR_CONTRACT".equals(e.getMessage())||"CLOCK_SKEW".equals(e.getMessage())||"PAIR_BUDGET".equals(e.getMessage())))failure=e.getMessage();outcome=cancelled?"หยุดแล้ว — ไม่ส่งข้อมูลใหม่":"ไม่สำเร็จ ["+stage+"] — "+failure;}
         finally{
             synchronized(lock){if(source!=null)source.close();source=null;if(queue!=null)queue.stop();queue=null;}
-            if(!complete&&pair!=null&&tls!=null){try{Thread.interrupted();Response r=exchange("/fixture/stop","{}",pair,tls,true);revoked=r.status==200&&r.body.optBoolean("stopped");}catch(Exception ignored){}}
+            if(!complete&&pair!=null&&tls!=null){try{Thread.interrupted();JSONObject diagnostic=new JSONObject();diagnostic.put("stage",stage);diagnostic.put("failure",failure);Response r=exchange("/fixture/stop",diagnostic.toString(),pair,tls,true);revoked=r.status==200&&r.body.optBoolean("stopped");}catch(Exception ignored){}}
             if(!complete)outcome+=revoked?" — Server ยืนยัน Stop":" — ตรวจสอบการปิด Session บน Windows";
             synchronized(lock){cancelled=true;active=null;}
             worker=null;

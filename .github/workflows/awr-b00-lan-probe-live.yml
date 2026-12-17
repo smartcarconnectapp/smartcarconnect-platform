@@ -77,12 +77,35 @@ jobs:
             $profile=@($profiles | Where-Object InterfaceIndex -eq $selectedIp.InterfaceIndex)
             if($profile.Count -ne 1 -or $profile[0].NetworkCategory -ne 'Public'){throw 'Previously selected Public profile changed'}
             $fw=Get-NetFirewallProfile -Name Public -PolicyStore ActiveStore
-            Write-Host "B00 SELECTED PUBLIC FIREWALL enabled=$($fw.Enabled) inbound=$($fw.DefaultInboundAction) localRules=$($fw.AllowLocalFirewallRules) inboundRules=$($fw.AllowInboundRules)"
-            if([string]$fw.Enabled -ne 'True' -or [string]$fw.DefaultInboundAction -ne 'Block' -or [string]$fw.AllowLocalFirewallRules -eq 'False' -or [string]$fw.AllowInboundRules -eq 'False'){throw 'Effective Public protection not sufficient; no listener or rule change'}
             $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
             $admin=([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
             Write-Host "B00 RULE MANAGEMENT CAPACITY elevated=$admin"
             if(!$admin){throw 'Runner lacks authorized firewall rule management capacity'}
+            if([string]$fw.DefaultInboundAction -ne 'Block' -or [string]$fw.AllowLocalFirewallRules -eq 'False' -or [string]$fw.AllowInboundRules -eq 'False'){throw 'Existing Public policy not compatible; no policy alteration'}
+            $public=@($profiles | Where-Object NetworkCategory -eq Public)
+            if($public.Count -ne 1 -or $public[0].InterfaceIndex -ne $selectedIp.InterfaceIndex){throw 'Public firewall would affect additional active interfaces; stop before effect'}
+            $addresses=@(Get-NetIPAddress -InterfaceIndex $selectedIp.InterfaceIndex | Where-Object AddressState -eq Preferred | Select-Object -ExpandProperty IPAddress)
+            $listeners=@(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object {$_.LocalAddress -in $addresses -or $_.LocalAddress -in @('0.0.0.0','::')})
+            $established=@(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue | Where-Object {$_.LocalAddress -in $addresses -and $_.LocalPort -in $listeners.LocalPort})
+            $udp=@(Get-NetUDPEndpoint -ErrorAction Stop | Where-Object {$_.LocalAddress -in $addresses -or $_.LocalAddress -in @('0.0.0.0','::')})
+            Write-Host "B00 PUBLIC IMPACT INVENTORY activePublicProfiles=$($public.Count) listenerPorts=$(@($listeners.LocalPort|Select-Object -Unique).Count) establishedConnectionsOnListeningPorts=$($established.Count) udpListenerPorts=$(@($udp.LocalPort|Select-Object -Unique).Count)"
+            if([string]$fw.Enabled -ne 'True'){
+              if($established.Count -gt 0){throw 'Active connections on listening ports; enabling may disrupt existing service'}
+              # Explicit Owner approval applies only to enabling Public, not changing any rule or default policy.
+              $before=@(Get-NetFirewallProfile -PolicyStore ActiveStore | Select-Object Name,Enabled,DefaultInboundAction,DefaultOutboundAction,AllowLocalFirewallRules,AllowInboundRules)
+              Set-NetFirewallProfile -Name Public -Enabled True -ErrorAction Stop
+              $after=@(Get-NetFirewallProfile -PolicyStore ActiveStore | Select-Object Name,Enabled,DefaultInboundAction,DefaultOutboundAction,AllowLocalFirewallRules,AllowInboundRules)
+              foreach($p in $before){
+                $r=@($after|Where-Object Name -eq $p.Name)
+                if($r.Count -ne 1){throw 'Firewall profile readback uncertain'}
+                foreach($key in @('DefaultInboundAction','DefaultOutboundAction','AllowLocalFirewallRules','AllowInboundRules')){if([string]$r[0].$key -ne [string]$p.$key){throw 'Existing firewall policy unexpectedly changed'}}
+                if($p.Name -ne 'Public' -and [string]$r[0].Enabled -ne [string]$p.Enabled){throw 'Unrelated firewall profile unexpectedly changed'}
+              }
+              Write-Host 'B00 OWNER AUTHORIZED PUBLIC FIREWALL ENABLE EFFECT; existing policy readback preserved'
+            }
+            $fw=Get-NetFirewallProfile -Name Public -PolicyStore ActiveStore
+            Write-Host "B00 SELECTED PUBLIC FIREWALL enabled=$($fw.Enabled) inbound=$($fw.DefaultInboundAction) localRules=$($fw.AllowLocalFirewallRules) inboundRules=$($fw.AllowInboundRules)"
+            if([string]$fw.Enabled -ne 'True' -or [string]$fw.DefaultInboundAction -ne 'Block' -or [string]$fw.AllowLocalFirewallRules -eq 'False' -or [string]$fw.AllowInboundRules -eq 'False'){throw 'Effective Public protection not sufficient; no listener or rule change'}
             if(Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue){throw 'Owned rule name already exists'}
             $node=(Get-Command node.exe -ErrorAction Stop).Source
             $hostIp=$selectedIp.IPAddress
@@ -96,7 +119,7 @@ jobs:
             $app=$rule|Get-NetFirewallApplicationFilter
             $iface=$rule|Get-NetFirewallInterfaceFilter
             if([string]$rule.Enabled -ne 'True' -or [string]$rule.Profile -ne 'Public' -or [string]$rule.Action -ne 'Allow' -or [string]$rule.Direction -ne 'Inbound' -or [string]$rule.EdgeTraversalPolicy -ne 'Block' -or @($addr.LocalAddress).Count -ne 1 -or @($addr.RemoteAddress).Count -ne 1 -or $addr.LocalAddress -notin @($hostIp,"$hostIp/32") -or $addr.RemoteAddress -notin @($peerIp,"$peerIp/32") -or [string]$port.LocalPort -ne '55434' -or [string]$port.Protocol -ne 'TCP' -or $app.Program -ne $node -or @($iface.InterfaceAlias).Count -ne 1 -or $iface.InterfaceAlias -ne $alias){throw 'Effective exact-peer rule mismatch'}
-            Write-Host 'B00 PROTECTED EXACT PEER RULE VERIFIED; Public profile unchanged'
+            Write-Host 'B00 PROTECTED EXACT PEER RULE VERIFIED; Public classification unchanged'
             $env:B00_LAN_HOST=$hostIp
             $env:B00_LAN_PEER=$peerIp
             $env:B00_LOCAL_PAIR_CODE_FILE=$codeFile

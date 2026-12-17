@@ -1,0 +1,60 @@
+name: AWR B00 exact no-GPS cellular probe install
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-mobile-internet-install.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  install:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 5
+    steps:
+      - name: Install exact separate probe on selected handset only
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+          $adb="$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+          $raw=@(& $adb devices)
+          if($LASTEXITCODE -ne 0){throw 'ADB enumeration failed'}
+          $ids=@($raw | Where-Object {$_ -match '^\S+\s+device\s*$'} | ForEach-Object {($_ -split '\s+')[0]})
+          $sha=[Security.Cryptography.SHA256]::Create()
+          try{$selected=@($ids | Where-Object {([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($_))).Replace('-','').ToLowerInvariant()) -eq 'ef30c663395f69445a19e5a6e51fc483eec7c633b18e0c60c8fe499abecb8fbf'})}finally{$sha.Dispose()}
+          if($selected.Count -ne 1){Write-Host 'B00 DEVICE UNAVAILABLE';throw 'Selected device or route unavailable'}
+          $serial=$selected[0]
+          $apk='D:\AWR-Workspace\B00-Mobile-Internet-Readiness-eadd64f54f514f36a5bf18a4a7081583\apk\SCC-Mobile-Internet-Probe.apk'
+          $expected='FA05E869152B8A7D62EC339820860878826D0BE5C95C387B94E86B47870874B1'
+          if(!(Test-Path -LiteralPath $apk) -or (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash -ne $expected){throw 'Exact probe artifact unavailable'}
+          $badging=@(& "$env:LOCALAPPDATA\Android\Sdk\build-tools\36.0.0\aapt2.exe" dump badging $apk)
+          if($LASTEXITCODE -ne 0 -or ($badging -join ' ') -notmatch "package: name='app.smartcarconnect.b00mobileprobe'"){throw 'Unexpected package'}
+          $permissions=@($badging | ForEach-Object {if($_ -match "^uses-permission: name='([^']+)'"){$Matches[1]}} | Sort-Object -Unique)
+          if($permissions.Count -ne 2 -or 'android.permission.INTERNET' -notin $permissions -or 'android.permission.ACCESS_NETWORK_STATE' -notin $permissions){throw 'Unexpected permissions'}
+          function InstalledHash([string]$package,[bool]$optional=$false){
+            $paths=@(& $adb -s $serial shell pm path $package)
+            $rc=$LASTEXITCODE
+            if($optional -and $paths.Count -eq 0 -and $rc -in @(0,1)){return ''}
+            if($rc -ne 0 -or $paths.Count -ne 1 -or $paths[0] -notmatch '^package:(/data/app/\S+/base\.apk)$'){throw 'Exact installed APK unavailable'}
+            $baseApk=$Matches[1]
+            $tmp=Join-Path ([IO.Path]::GetTempPath()) ('b00-mobile-'+[guid]::NewGuid().ToString('N')+'.apk')
+            try{
+              & $adb -s $serial pull $baseApk $tmp | Out-Host
+              if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $tmp)){throw 'APK pull failed'}
+              return (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash
+            }finally{if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}}
+          }
+          $baselines=@{'app.smartcarconnect.b00periodic'='0DA18D960050825D9114B39BEDDB154D7C8952A31A855D4843CE8582B1750C51';'app.smartcarconnect.b00lantrial'='790AC03E56001B9448DC4542DFFD8A922F35CE8DCFB9AE8499908B09DBF586E4'}
+          foreach($pkg in $baselines.Keys){if((InstalledHash $pkg) -ne $baselines[$pkg]){throw 'Accepted baseline changed'}}
+          $probe='app.smartcarconnect.b00mobileprobe'
+          $existing=InstalledHash $probe $true
+          if($existing -eq ''){
+            & $adb -s $serial install $apk
+            if($LASTEXITCODE -ne 0){throw 'Probe install failed'}
+          }elseif($existing -ne $expected){throw 'Unexpected existing probe; no overwrite'}
+          if((InstalledHash $probe) -ne $expected){throw 'Installed probe digest mismatch'}
+          foreach($pkg in $baselines.Keys){if((InstalledHash $pkg) -ne $baselines[$pkg]){throw 'Accepted baseline changed after install'}}
+          Write-Host 'B00 EXACT MOBILE INTERNET PROBE INSTALLED AND VERIFIED; V0.3 AND V0.5 PRESERVED'
+          Write-Host 'B00 INTERNET AND NETWORK STATE ONLY; NO GPS, AUTO LAUNCH, NETWORK REQUEST OR SETTINGS CHANGE'

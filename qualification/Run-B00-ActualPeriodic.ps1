@@ -27,13 +27,17 @@ try {
  $expected=$ExpectedApkHash
  Check-Hash $apk $expected
  $paths=@(& $adb -s $serial shell pm path $pkg)
- if($paths.Count -eq 0){
-   Run $adb @('-s',$serial,'install',$apk)
-   $paths=@(& $adb -s $serial shell pm path $pkg)
- }
- if($LASTEXITCODE -ne 0 -or $paths.Count -ne 1){throw 'Exact installed APK not established'}
+ if($LASTEXITCODE -ne 0 -or $paths.Count -ne 1){throw 'Prior exact periodic package unavailable'}
  if($paths[0] -match '^package:(/data/app/\S+/base\.apk)$'){$base=$Matches[1]}else{throw 'Unexpected package path'}
  Run $adb @('-s',$serial,'pull',$base,"$work\installed.apk")
+ $installed=(Get-FileHash -LiteralPath "$work\installed.apk" -Algorithm SHA256).Hash
+ if($installed -eq 'A01A57724E040CB0F4024F0E18197482EF70DDD5DB09A0CDDEE92F8CC13278F5'){
+   Run $adb @('-s',$serial,'install','-r',$apk)
+   $paths=@(& $adb -s $serial shell pm path $pkg)
+   if($LASTEXITCODE -ne 0 -or $paths.Count -ne 1 -or $paths[0] -notmatch '^package:(/data/app/\S+/base\.apk)$'){throw 'Updated installed package not established'}
+   $base=$Matches[1]
+   Run $adb @('-s',$serial,'pull',$base,"$work\installed.apk")
+ }elseif($installed -ne $expected){throw 'Unexpected installed source; no update'}
  Check-Hash "$work\installed.apk" $expected
  Write-Host 'B00 EXACT PERIODIC APK INSTALLED; OWNER CONSENT AND START REQUIRED'
  $env:B00_SINGLE_FIX_AUTHORITY='OWNER_APPROVED_PERIODIC_ISOLATED_USB'
@@ -41,7 +45,7 @@ try {
  $env:B00_ADB_PATH=$adb
  $env:B00_LOCAL_PAIR_CODE_FILE=$codeFile
  $env:B00_NATIVE_DRIVER=Join-Path $DriverRoot 'qualification\b00-actual-periodic.mjs'
- if((git hash-object --no-filters $env:B00_NATIVE_DRIVER) -ne '2a76b7c587108569f18ee096c8ad91a4163aec7d'){throw 'Exact receipt fixture mismatch'}
+ if((git hash-object --no-filters $env:B00_NATIVE_DRIVER) -ne '52be4fa226b9bf844fcf8eecd8b44fe176ecb9f1'){throw 'Exact receipt fixture mismatch'}
  $source=Get-Content -LiteralPath '.\scripts\b00-archive-qualification.ps1' -Raw
  if((git hash-object --no-filters '.\scripts\b00-archive-qualification.ps1') -ne 'c5dd252d17845c9cb84f4ef07f2cfd903d94ac42'){throw 'Exact native driver mismatch'}
  $needle="Pg 'scc' @('-f','prisma/tests/b00-archive-retention-rehearsal.sql')"

@@ -10,7 +10,7 @@ Hash "$prior\apk\SCC-Periodic-Trial.apk" '0DA18D960050825D9114B39BEDDB154D7C8952
 Hash 'D:\AWR-Workspace\B00-Private-LAN-Readiness-6d80096e769d47e8bae96d362e7dfce6\apk\SCC-Private-WiFi-Trial.apk' '790AC03E56001B9448DC4542DFFD8A922F35CE8DCFB9AE8499908B09DBF586E4'
 New-Item -ItemType Directory -Path $WorkRoot,"$WorkRoot\src" | Out-Null
 Copy-Item -LiteralPath "$DriverRoot\qualification\mobile-internet-prep\CellularProbeActivity.java" -Destination "$WorkRoot\src\CellularProbeActivity.java"
-if((git hash-object --no-filters "$WorkRoot\src\CellularProbeActivity.java") -ne 'fb98bd971a217d35ad4c77a3857395fcf9e605a4'){throw 'Exact cellular source mismatch'}
+if((git hash-object --no-filters "$WorkRoot\src\CellularProbeActivity.java") -ne 'c0d16b93cf0908fe324b9f5161300444df9244a8'){throw 'Exact cellular source mismatch'}
 $enc=[Text.UTF8Encoding]::new($false)
 $manifest=@'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smartcarconnect.b00mobileprobe" android:versionCode="1" android:versionName="0.1">

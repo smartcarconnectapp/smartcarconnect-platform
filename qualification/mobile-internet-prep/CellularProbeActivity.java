@@ -49,7 +49,7 @@ public final class CellularProbeActivity extends Activity {
    long start=SystemClock.elapsedRealtime();
    try{
      if(closed||!n.equals(cellular()))return "เครือข่ายเปลี่ยนก่อนเริ่ม";
-     c=(HttpsURLConnection)n.openConnection(new URL(ENDPOINT),Proxy.NO_PROXY);active=c;
+     c=(HttpsURLConnection)n.openConnection(new URL(ENDPOINT),java.net.Proxy.NO_PROXY);active=c;
      if(closed)return "ยกเลิก";
      c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(60000);
      c.setRequestMethod("GET");c.setUseCaches(false);

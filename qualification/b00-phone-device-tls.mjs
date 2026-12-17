@@ -1,0 +1,133 @@
+// B00 disposable synthetic fixture. Never merge or deploy.
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
+import {createServer,request} from 'node:https';
+import {readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {resolve} from 'node:path';
+const require=createRequire(resolve('apps/api/package.json'));
+const {Pool}=require('pg');
+assert.ok(process.env.PGPASSWORD);
+const pool=new Pool({host:'127.0.0.1',port:55432,user:'scc',database:'scc',password:process.env.PGPASSWORD,ssl:false,max:8});
+const tokens=new Map();let server;
+const tlsDir=mkdtempSync(join(tmpdir(),'b00-tls-'));
+const certFile=join(tlsDir,'fixture.pem'),pfxFile=join(tlsDir,'fixture.p12');
+const tlsPass=randomBytes(24).toString('hex');
+function keytool(args){
+ const x=spawnSync(join(process.env.ProgramFiles,'Android','Android Studio','jbr','bin','keytool.exe'),args,{windowsHide:true,encoding:'utf8'});
+ if(x.status!==0)throw Error('Local JBR keytool failed');
+}
+let droppedBody=null, droppedId=null, duplicateConfirmed=false;
+const pkg='app.smartcarconnect.b00synthetic';
+const serial=process.env.B00_DEVICE_SERIAL;
+const adbPath=process.env.B00_ADB_PATH;
+assert.ok(serial&&/^[A-Za-z0-9._:-]+$/.test(serial)&&adbPath,'Explicit owner-selected device required');
+function adb(args,input){
+ const r=spawnSync(adbPath,['-s',serial,...args],{encoding:'utf8',input,windowsHide:true,timeout:10000});
+ if(r.status!==0)throw Error('ADB operation failed (no device data logged)');
+ return r.stdout;
+}
+let reverseOwned=false,session=null,configWritten=false;
+const query=(sql,params=[])=>pool.query(sql,params);
+async function seed(name){
+ const [u,d,g,v,p,fm,fa,co,pol,ms,mc,mb,win,sess]=Array.from({length:14},()=>randomUUID());
+ const c=await pool.connect();
+ try{
+  await c.query('BEGIN');
+  const exec=(sql,params)=>c.query(sql,params);
+  const {rows:[{t}]}=await exec("SELECT date_trunc('milliseconds',clock_timestamp()) AS t",[]);
+  await exec('INSERT INTO scc."AppUser"(id,"updatedAt") VALUES($1,$3),($2,$3)',[u,d,t]);
+  await exec('INSERT INTO scc."Garage"(id,kind,name,"createdById","updatedAt") VALUES($1,\'ORGANIZATION\',$2,$3,$4)',[g,'B00 synthetic '+name,u,t]);
+  await exec('INSERT INTO scc."FleetOrganization"(id,"garageId","displayName",status,"updatedAt") VALUES(gen_random_uuid(),$1,$2,\'ACTIVE\',$3)',[g,'B00 synthetic '+name,t]);
+  await exec('INSERT INTO scc."Vehicle"(id,"garageId","updatedAt") VALUES($1,$2,$3)',[v,g,t]);
+  await exec('INSERT INTO scc."VehicleOwnershipPeriod"(id,"vehicleId","garageId","startedAt","updatedAt") VALUES($1,$2,$3,$4::timestamptz-interval \'1 day\',$4)',[p,v,g,t]);
+  await exec('INSERT INTO scc."FleetMembership"(id,"garageId","userId",role,"joinedAt","grantedById","updatedAt") VALUES($1,$2,$3,\'DRIVER\',$5::timestamptz-interval \'1 day\',$4,$5)',[fm,g,d,u,t]);
+  await exec('INSERT INTO scc."FleetDriverAssignment"(id,"membershipId","garageId","userId","vehicleId","periodId","assignedById","startsAt","ownedPeriodGarageId","updatedAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8::timestamptz-interval \'1 day\',$3,$8)',[fa,fm,g,d,v,p,u,t]);
+  await exec('INSERT INTO scc."Consent"(id,"userId",purpose,"policyVersion","grantedAt","updatedAt") VALUES($1,$2,\'PHASE2_LOCATION_WORK_TIME\',\'fixture-only\',$3::timestamptz-interval \'1 hour\',$3)',[co,d,t]);
+  await exec('INSERT INTO scc."TrackingPolicyRevision"(id,"garageId",revision,"timeZone","retentionSeconds","maxDelaySeconds","movingIntervalSeconds","stationaryIntervalSeconds","effectiveFrom","createdById") VALUES($1,$2,1,\'Asia/Bangkok\',3600,900,300,300,$3::timestamptz-interval \'1 hour\',$4)',[pol,g,t,u]);
+  await exec('INSERT INTO scc."TelemetrySource"(id,"garageId","sourceKind","hardwareApprovalId","enrolledById","enrolledAt") VALUES($1,$2,\'PERSONAL_PHONE\',NULL,$3,$4::timestamptz-interval \'1 hour\')',[ms,g,d,t]);
+  await exec('INSERT INTO scc."TelemetryCredential"(id,"sourceId","garageId","sourceKind","keyRef","validFrom","validUntil") VALUES($1,$2,$3,\'PERSONAL_PHONE\',$4,$5::timestamptz-interval \'1 hour\',$5::timestamptz+interval \'1 hour\')',[mc,ms,g,'fixture-'+randomUUID(),t]);
+  await exec('INSERT INTO scc."TelemetryBinding"(id,"sourceId","garageId","sourceKind","vehicleId","periodId","ownershipGarageId","boundById","startsAt") VALUES($1,$2,$3,\'PERSONAL_PHONE\',$4,$5,$3,$6,$7::timestamptz-interval \'1 hour\')',[mb,ms,g,v,p,u,t]);
+  await exec('INSERT INTO scc."TrackingWorkWindow"(id,"policyId","garageId","driverAssignmentId","vehicleId","periodId","userId","startsAt","endsAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8::timestamptz-interval \'30 minutes\',$8::timestamptz+interval \'30 minutes\')',[win,pol,g,fa,v,p,d,t]);
+  await exec('INSERT INTO scc."MobileTrackingSession"(id,"bindingId","sourceId","garageId","sourceKind","vehicleId","periodId","windowId","driverAssignmentId","userId","consentId","permissionGrantedAt","startsAt","endsAt") VALUES($1,$2,$3,$4,\'PERSONAL_PHONE\',$5,$6,$7,$8,$9,$10,$11::timestamptz-interval \'1 hour\',$11::timestamptz-interval \'20 minutes\',$11::timestamptz+interval \'20 minutes\')',[sess,mb,ms,g,v,p,win,fa,d,co,t]);
+  await c.query('COMMIT');
+  const token=randomBytes(32).toString('hex');const principal={sess,mc,ms,g,v,p,co,t,token};tokens.set(token,principal);return principal;
+ }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
+}
+function authenticate(h){
+ if(typeof h!=='string'||!/^Bearer [0-9a-f]{64}$/.test(h))return null;
+ const raw=Buffer.from(h.slice(7));for(const [token,p] of tokens){if(timingSafeEqual(Buffer.from(token),raw))return p}return null;
+}
+function event(t,changes={}){return {producerEventId:randomUUID(),occurredAt:new Date(t.getTime()-2000).toISOString(),latitude:0,longitude:0,accuracyMeters:10,...changes}}
+function valid(e){return e&&typeof e==='object'&&Object.keys(e).every(k=>['producerEventId','occurredAt','latitude','longitude','accuracyMeters'].includes(k))&&typeof e.producerEventId==='string'&&/^[0-9a-f-]{36}$/.test(e.producerEventId)&&typeof e.occurredAt==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(e.occurredAt)&&Number.isFinite(Date.parse(e.occurredAt))&&[e.latitude,e.longitude,e.accuracyMeters].every(Number.isFinite)&&Math.abs(e.latitude)<=90&&Math.abs(e.longitude)<=180&&e.accuracyMeters>=0&&e.accuracyMeters<=99999999.99}
+async function admit(p,e){
+ if(!valid(e))return 'rejected';
+ const c=await pool.connect();
+ try{
+  await c.query('BEGIN');
+  // Lock the session and its linked consent for the tested revocation paths.
+  const {rows:[s]}=await c.query('SELECT m.*, w."policyId", pol."retentionSeconds", c.id AS credential FROM scc."MobileTrackingSession" m JOIN scc."TrackingWorkWindow" w ON w.id=m."windowId" JOIN scc."TrackingPolicyRevision" pol ON pol.id=w."policyId" JOIN scc."TelemetryCredential" c ON c."sourceId"=m."sourceId" JOIN scc."Consent" co ON co.id=m."consentId" WHERE m.id=$1 AND c.id=$2 FOR UPDATE OF m,co',[p.sess,p.mc]);
+  if(!s){await c.query('ROLLBACK');return 'rejected'}
+  const values=[s.bindingId,s.sourceId,s.garageId,s.sourceKind,s.vehicleId,s.periodId,s.credential,s.id,s.policyId,e.producerEventId,e.occurredAt,s.retentionSeconds,e.latitude,e.longitude,e.accuracyMeters];
+  const result=await c.query('INSERT INTO scc."TelemetryObservation"(id,"bindingId","sourceId","garageId","sourceKind","vehicleId","periodId","credentialId","mobileSessionId","policyId","producerEventId","occurredAt","receivedAt","expiresAt",latitude,longitude,"accuracyMeters") VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,date_trunc(\'milliseconds\',clock_timestamp()),$11::timestamptz+make_interval(secs=>$12),$13,$14,$15) ON CONFLICT("sourceId","producerEventId") DO NOTHING RETURNING id',values);
+  let status='accepted';
+  if(!result.rowCount){
+   // Native BEFORE INSERT trigger executes even for conflicting rows; scope is checked before dedupe.
+   const {rows:[r]}=await c.query('SELECT ("mobileSessionId"=$1 AND "periodId"=$2 AND "occurredAt"=$3 AND latitude=$4::numeric(9,6) AND longitude=$5::numeric(9,6) AND "accuracyMeters"=$6::numeric(10,2) AND "expiresAt">clock_timestamp()) AS same FROM scc."TelemetryObservation" WHERE "sourceId"=$7 AND "producerEventId"=$8',[s.id,s.periodId,e.occurredAt,e.latitude,e.longitude,e.accuracyMeters,s.sourceId,e.producerEventId]);status=r?.same?'duplicate':'rejected';
+  }
+  await c.query('COMMIT');return status;
+ }catch(e){await c.query('ROLLBACK');if(['23514','23503','22003','22P02','22007','22008'].includes(e.code))return 'rejected';throw e}finally{c.release()}
+}
+function reply(res,code,data){res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data))}
+async function handler(req,res){
+ const p=authenticate(req.headers.authorization);
+ if(!p)return reply(res,401,{error:'unauthorized'});
+ if(req.method!=='POST'||req.url!=='/api/telemetry/observations/batch')return reply(res,404,{error:'not_found'});
+ if(req.headers['content-type']!=='application/json')return reply(res,415,{error:'media_type'});
+ let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>32768)return reply(res,413,{error:'size'})}
+ let body;try{body=JSON.parse(raw)}catch{return reply(res,400,{error:'json'})}
+ if(!body||body.sessionId!==p.sess)return reply(res,403,{error:'scope'});
+ if(body.schemaVersion!==1||Object.keys(body).some(k=>!['schemaVersion','sessionId','events'].includes(k))||!Array.isArray(body.events)||body.events.length<1||body.events.length>20)return reply(res,400,{error:'contract'});
+ if(body.events.length!==1||body.events.some(e=>!valid(e)||e.latitude!==0||e.longitude!==0||e.accuracyMeters!==10))return reply(res,400,{error:'synthetic_only'});
+ const results=[];for(const e of body.events)results.push(await admit(p,e));
+ if(droppedBody===null){
+  assert.deepEqual(results,['accepted']);droppedBody=raw;droppedId=body.events[0].producerEventId;req.socket.destroy();return;
+ }
+ if(body.events.some(e=>e.producerEventId===droppedId)){assert.equal(raw,droppedBody);if(results[0]==='duplicate')res.on('finish',()=>{duplicateConfirmed=true});}
+ return reply(res,200,{results});
+}
+try{
+ const {rows:[id]}=await query("SELECT current_database() AS db,current_user AS u,current_setting('server_version') AS v,inet_server_port() AS port,inet_server_addr()::text AS host");
+ assert.equal(id.db,'scc');assert.equal(id.u,'scc');assert.match(id.v,/^17\.12/);assert.equal(id.port,55432);assert.equal(id.host,'127.0.0.1/32');
+ const {rows:[empty]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation"');assert.equal(empty.n,0);
+ const a=await seed('A');session=a.sess;
+ keytool(['-genkeypair','-alias','fixture','-keyalg','RSA','-keysize','2048','-validity','1','-dname','CN=localhost','-ext','SAN=dns:localhost,ip:127.0.0.1','-keystore',pfxFile,'-storetype','PKCS12','-storepass',tlsPass,'-keypass',tlsPass]);
+ keytool(['-exportcert','-rfc','-alias','fixture','-keystore',pfxFile,'-storepass',tlsPass,'-file',certFile]);
+ server=createServer({pfx:readFileSync(pfxFile),passphrase:tlsPass,minVersion:'TLSv1.2'},(req,res)=>handler(req,res).catch(e=>{console.error('Fixture error:',e.code||e.name);if(!res.headersSent)reply(res,500,{error:'internal'});else res.destroy()}));
+ await new Promise((ok,fail)=>{server.once('error',fail);server.listen(0,'127.0.0.1',ok)});
+ assert.equal(adb(['get-state']).trim(),'device');
+ assert.ok(!adb(['reverse','--list']).includes('tcp:55433'),'Existing reverse mapping: do not overwrite');
+ adb(['shell','run-as',pkg,'id']); // fail if not installed as debug package
+ adb(['reverse','tcp:55433','tcp:'+server.address().port]);reverseOwned=true;
+ const expires=Date.now()+120000;
+ const config='session='+a.sess+'\ntoken='+a.token+'\nexpires='+expires+'\ncert='+readFileSync(certFile).toString('base64')+'\n';
+ adb(['shell','-T',"run-as "+pkg+" sh -c 'mkdir -p files && cat > files/fixture.properties'"],config);configWritten=true;
+ console.log('SYNTHETIC FIXTURE READY — open SCC Synthetic Transport and tap Start while stationary. No GPS coordinates used. Local USB route only.');
+ while(Date.now()<expires&&!duplicateConfirmed)await new Promise(ok=>setTimeout(ok,200));
+ assert.ok(duplicateConfirmed,'No verified duplicate receipt before test deadline');
+ const {rows:[row]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation" WHERE "producerEventId"=$1',[droppedId]);assert.equal(row.n,1);
+ const {rows:[total]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation"');assert.equal(total.n,1);
+ await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=clock_timestamp() WHERE id=$1',[session]);session=null;
+ console.log('PASS actual Android synthetic HTTPS, native commit, dropped response, identical retry, duplicate receipt written, exactly one stored row, session revoked');
+ }finally{
+ let cleanupError=null;
+ try{if(session)await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=clock_timestamp() WHERE id=$1',[session]);}catch(e){cleanupError=e}
+ try{if(configWritten)adb(['shell','run-as',pkg,'rm','-f','files/fixture.properties']);}catch(e){cleanupError=e}
+ try{if(reverseOwned)adb(['reverse','--remove','tcp:55433']);}catch(e){cleanupError=e}
+ try{if(server){server.closeAllConnections();await new Promise(ok=>server.close(ok));}tokens.clear();await pool.end();}finally{rmSync(tlsDir,{recursive:true,force:true})}
+ if(cleanupError)throw Error('Fixture cleanup uncertain — inspect local device configuration/reverse and DB cleanup');
+}

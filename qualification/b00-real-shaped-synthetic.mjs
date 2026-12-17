@@ -25,7 +25,7 @@ let droppedBody=null, droppedId=null, duplicateConfirmed=false, clientAck=false;
 const trace={tlsConnections:0,tlsErrors:0,requests:0,authRejected:0,batchRequests:0,firstCommit:false,duplicateWritten:false,clientAck:false};
 const receiptNonce=randomBytes(16).toString('hex');
 const pkg='app.smartcarconnect.b00payloadtrial';
-let stopped=false;
+let stopped=false,batchInFlight=false;
 let committedEvent=null;
 const serial=process.env.B00_DEVICE_SERIAL;
 const adbPath=process.env.B00_ADB_PATH;
@@ -130,6 +130,9 @@ async function handler(req,res){
  if(body.schemaVersion!==1||Object.keys(body).some(k=>!['schemaVersion','sessionId','events'].includes(k))||!Array.isArray(body.events)||body.events.length<1||body.events.length>20)return reply(res,400,{error:'contract'});
  if(body.events.length!==1||body.events.some(e=>!valid(e)||e.latitude!==12.345679||e.longitude!==45.123457||e.accuracyMeters!==3.15||Date.now()-Date.parse(e.occurredAt)>60000||Date.parse(e.occurredAt)>Date.now()))return reply(res,400,{error:'synthetic_only'});
  if(Date.now()>=fixtureDeadline||(droppedBody!==null&&raw!==droppedBody))return reply(res,403,{error:'fixture_closed_or_conflict'});
+ if(batchInFlight)return reply(res,409,{error:'batch_in_flight'});
+ batchInFlight=true;
+ try{
  const results=[];for(const e of body.events)results.push(await admit(p,e));
  if(results[0]==='rejected')return reply(res,403,{error:'admission_rejected'});
  if(droppedBody===null){
@@ -137,6 +140,7 @@ async function handler(req,res){
  }
  if(body.events.some(e=>e.producerEventId===droppedId)){assert.equal(raw,droppedBody);if(results[0]==='duplicate'){res.setHeader('X-B00-Receipt',receiptNonce);res.on('finish',()=>{duplicateConfirmed=true;trace.duplicateWritten=true;console.log('B00 STAGE DUPLICATE RESPONSE WRITTEN')});}}
  return reply(res,200,{eventId:droppedId,status:results[0]});
+ }finally{batchInFlight=false;}
 }
 try{
  const {rows:[id]}=await query("SELECT current_database() AS db,current_user AS u,current_setting('server_version') AS v,inet_server_port() AS port,inet_server_addr()::text AS host");
@@ -146,6 +150,7 @@ try{
  keytool(['-genkeypair','-alias','fixture','-keyalg','RSA','-keysize','2048','-validity','1','-dname','CN=localhost','-ext','SAN=dns:localhost,ip:127.0.0.1','-keystore',pfxFile,'-storetype','PKCS12','-storepass',tlsPass,'-keypass',tlsPass]);
  keytool(['-exportcert','-rfc','-alias','fixture','-keystore',pfxFile,'-storepass',tlsPass,'-file',certFile]);
  server=createServer({pfx:readFileSync(pfxFile),passphrase:tlsPass,minVersion:'TLSv1.2'},(req,res)=>handler(req,res).catch(e=>{console.error('Fixture error:',e.code||e.name);if(!res.headersSent)reply(res,500,{error:'internal'});else res.destroy()}));
+ server.requestTimeout=10000;server.headersTimeout=10000;server.setTimeout(10000,socket=>socket.destroy());
  server.on('secureConnection',()=>{trace.tlsConnections++});
  server.on('tlsClientError',()=>{trace.tlsErrors++});
  await new Promise((ok,fail)=>{server.once('error',fail);server.listen(0,'127.0.0.1',ok)});
@@ -166,6 +171,7 @@ try{
  const {rows:[row]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation" WHERE "producerEventId"=$1 AND latitude=12.345679 AND longitude=45.123457 AND "accuracyMeters"=3.15 AND "occurredAt"=$2',[droppedId,committedEvent.occurredAt]);assert.equal(row.n,1);
  const {rows:[total]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation"');assert.equal(total.n,1);
  await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=clock_timestamp() WHERE id=$1',[session]);
+ assert.ok(Date.now()<fixtureDeadline,'Post-revoke check must be within prior deadline');
  assert.equal(await admit(a,committedEvent),'rejected');
  const {rows:[after]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation"');assert.equal(after.n,1);
  session=null;console.log('B00 EXACT PAYLOAD MAPPING AND POST-REVOCATION ADMISSION DENIAL PASS');
@@ -173,7 +179,7 @@ try{
  }finally{
  let cleanupError=null;
  try{if(codeOwned)unlinkSync(codeFile);}catch(e){cleanupError=e}
- try{if(session)await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=clock_timestamp() WHERE id=$1',[session]);}catch(e){cleanupError=e}
+ try{if(session)await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=COALESCE("revokedAt",clock_timestamp()) WHERE id=$1',[session]);}catch(e){cleanupError=e}
  // Stop admission and close idle sockets; allow the acknowledgement response to drain before removing USB routing.
  try{if(server){await new Promise(ok=>{const timer=setTimeout(()=>server.closeAllConnections(),5000);server.close(()=>{clearTimeout(timer);ok()});server.closeIdleConnections()});}}catch(e){cleanupError=e}
  try{if(reverseOwned)adb(['reverse','--remove','tcp:55433']);}catch(e){cleanupError=e}

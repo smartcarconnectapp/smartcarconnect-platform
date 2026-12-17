@@ -19,10 +19,10 @@ Copy-Item -LiteralPath "$src\SingleFixGate.java" -Destination "$WorkRoot\src\Sin
 if((git hash-object --no-filters "$WorkRoot\src\SingleFixGate.java") -ne '132df7154056325e83d0b381260c5055e99d799d'){throw 'Exact adapter mismatch'}
 Copy-Item -LiteralPath "$src\SingleFixGateTest.java" -Destination "$WorkRoot\src\SingleFixGateTest.java"
 if((git hash-object --no-filters "$WorkRoot\src\SingleFixGateTest.java") -ne '776abbe4c4e52d2c47eca3aad2461d0f5bcf48d8'){throw 'Exact adapter mismatch'}
-Copy-Item -LiteralPath "$src\V1SingleFixSource.java" -Destination "$WorkRoot\src\V1SingleFixSource.java"
-if((git hash-object --no-filters "$WorkRoot\src\V1SingleFixSource.java") -ne 'e42ea7351a116e9d5b2909fc8181b9d327eeaae2'){throw 'Exact adapter mismatch'}
-Copy-Item -LiteralPath "$src\PeriodicActivity.java" -Destination "$WorkRoot\src\PeriodicActivity.java"
-if((git hash-object --no-filters "$WorkRoot\src\PeriodicActivity.java") -ne '456b76658ac18c039c9918ac5f85df76ab57631a'){throw 'Exact adapter mismatch'}
+Copy-Item -LiteralPath "$src\LifecycleFixSource.java" -Destination "$WorkRoot\src\LifecycleFixSource.java"
+if((git hash-object --no-filters "$WorkRoot\src\LifecycleFixSource.java") -ne '97a94ed01f217c837285f2d7a18775ff43546a50'){throw 'Exact adapter mismatch'}
+Copy-Item -LiteralPath "$src\PeriodicLifecycleActivity.java" -Destination "$WorkRoot\src\PeriodicLifecycleActivity.java"
+if((git hash-object --no-filters "$WorkRoot\src\PeriodicLifecycleActivity.java") -ne 'f69aa8f02d913b9b87f06756ab0d882dd030270c'){throw 'Exact adapter mismatch'}
 Copy-Item -LiteralPath "$src\PeriodicPlan.java" -Destination "$WorkRoot\src\PeriodicPlan.java"
 if((git hash-object --no-filters "$WorkRoot\src\PeriodicPlan.java") -ne '8e5f7bbdf6b65eacd4b273c037dd20c2b048c334'){throw 'Exact periodic source mismatch'}
 Copy-Item -LiteralPath "$src\PeriodicPlanTest.java" -Destination "$WorkRoot\src\PeriodicPlanTest.java"
@@ -31,23 +31,29 @@ Copy-Item -LiteralPath "$src\PeriodicPairWindow.java" -Destination "$WorkRoot\sr
 if((git hash-object --no-filters "$WorkRoot\src\PeriodicPairWindow.java") -ne 'ceb55d8315931a5e2a001b2788c56268e9d5739b'){throw 'Exact pair contract mismatch'}
 Copy-Item -LiteralPath "$src\PeriodicPairWindowTest.java" -Destination "$WorkRoot\src\PeriodicPairWindowTest.java"
 if((git hash-object --no-filters "$WorkRoot\src\PeriodicPairWindowTest.java") -ne '55de7451364701828c9b7efd3d1819887c9f36c1'){throw 'Exact pair contract mismatch'}
+Copy-Item -LiteralPath "$src\PeriodicService.java" -Destination "$WorkRoot\src\PeriodicService.java"
+if((git hash-object --no-filters "$WorkRoot\src\PeriodicService.java") -ne '6068195694ab6c46197abb67db90eca517abbe8f'){throw 'Exact service source mismatch'}
 $enc=[Text.UTF8Encoding]::new($false)
 $manifest=@'
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smartcarconnect.b00periodic" android:versionCode="2" android:versionName="0.2">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smartcarconnect.b00periodic" android:versionCode="3" android:versionName="0.3">
  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
  <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+ <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
  <application android:label="SCC Periodic Trial" android:allowBackup="false" android:debuggable="true" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
-  <activity android:name="app.smartcarconnect.b00syntheticpair.PeriodicActivity" android:exported="true">
+  <activity android:name="app.smartcarconnect.b00syntheticpair.PeriodicLifecycleActivity" android:exported="true">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
+  <service android:name="app.smartcarconnect.b00syntheticpair.PeriodicService" android:exported="false" android:foregroundServiceType="location" android:stopWithTask="false"/>
  </application>
 </manifest>
 '@
 [IO.File]::WriteAllText("$WorkRoot\AndroidManifest.xml",$manifest,$enc)
 $build=[IO.File]::ReadAllText("$owner\Build.ps1")
-$build=$build.Replace('TransportActivity.java','PeriodicActivity.java').Replace('"$root\src\PhoneQueue.java"','"$root\src\EphemeralFixQueue.java","$root\src\SingleFixGate.java" ,"$root\src\V1SingleFixSource.java" ,"$root\src\PeriodicPlan.java","$root\src\PeriodicPairWindow.java"').Replace('SCC-Synthetic-Transport.apk','SCC-Periodic-Trial.apk')
+$build=$build.Replace('TransportActivity.java','PeriodicLifecycleActivity.java').Replace('"$root\src\PhoneQueue.java"','"$root\src\EphemeralFixQueue.java","$root\src\SingleFixGate.java" ,"$root\src\LifecycleFixSource.java" ,"$root\src\PeriodicPlan.java" ,"$root\src\PeriodicPairWindow.java","$root\src\PeriodicService.java"').Replace('SCC-Synthetic-Transport.apk','SCC-Periodic-Trial.apk')
 [IO.File]::WriteAllText("$WorkRoot\Build.ps1",$build,$enc)
 $jdk="$env:ProgramFiles\Android\Android Studio\jbr\bin"
 Run "$jdk\javac.exe" @('--release','8','-encoding','UTF-8','-d',"$WorkRoot\test-classes","$WorkRoot\src\PeriodicPlan.java","$WorkRoot\src\PeriodicPlanTest.java")
@@ -67,7 +73,7 @@ if($LASTEXITCODE -ne 0 -or $newCert.Count -ne 1 -or $newCert[0] -ne $oldCert[0])
 Write-Host 'B00 PERIODIC UPDATE SIGNER VERIFIED'
 $apk="$WorkRoot\apk\SCC-Periodic-Trial.apk"
 $badging=@(& "$env:LOCALAPPDATA\Android\Sdk\build-tools\36.0.0\aapt2.exe" dump badging $apk)
-if($LASTEXITCODE -ne 0 -or ($badging -join "`n") -match 'ACCESS_BACKGROUND_LOCATION|FOREGROUND_SERVICE_LOCATION'){throw 'Unexpected background permission'}
+if($LASTEXITCODE -ne 0 -or ($badging -join "`n") -match 'ACCESS_BACKGROUND_LOCATION|WAKE_LOCK|REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'){throw 'Unexpected unrestricted background or wake permission'}
 Write-Host "B00 BUILD ONLY PERIODIC APK SHA256=$((Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash)"
 Write-Host "B00 LOCAL ARTIFACT: $apk"
 Write-Host 'NOT INSTALLED; NO REAL LOCATION CAPTURE OR NETWORK TEST'

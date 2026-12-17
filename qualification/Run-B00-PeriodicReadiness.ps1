@@ -22,14 +22,18 @@ if((git hash-object --no-filters "$WorkRoot\src\SingleFixGateTest.java") -ne '77
 Copy-Item -LiteralPath "$src\V1SingleFixSource.java" -Destination "$WorkRoot\src\V1SingleFixSource.java"
 if((git hash-object --no-filters "$WorkRoot\src\V1SingleFixSource.java") -ne 'e42ea7351a116e9d5b2909fc8181b9d327eeaae2'){throw 'Exact adapter mismatch'}
 Copy-Item -LiteralPath "$src\PeriodicActivity.java" -Destination "$WorkRoot\src\PeriodicActivity.java"
-if((git hash-object --no-filters "$WorkRoot\src\PeriodicActivity.java") -ne 'e72b246c1dcba2b4c67b6b447951da190d8b54a4'){throw 'Exact adapter mismatch'}
+if((git hash-object --no-filters "$WorkRoot\src\PeriodicActivity.java") -ne '456b76658ac18c039c9918ac5f85df76ab57631a'){throw 'Exact adapter mismatch'}
 Copy-Item -LiteralPath "$src\PeriodicPlan.java" -Destination "$WorkRoot\src\PeriodicPlan.java"
 if((git hash-object --no-filters "$WorkRoot\src\PeriodicPlan.java") -ne '8e5f7bbdf6b65eacd4b273c037dd20c2b048c334'){throw 'Exact periodic source mismatch'}
 Copy-Item -LiteralPath "$src\PeriodicPlanTest.java" -Destination "$WorkRoot\src\PeriodicPlanTest.java"
 if((git hash-object --no-filters "$WorkRoot\src\PeriodicPlanTest.java") -ne '61271380e54abc09a340187533e2cb6606ba6915'){throw 'Exact periodic source mismatch'}
+Copy-Item -LiteralPath "$src\PeriodicPairWindow.java" -Destination "$WorkRoot\src\PeriodicPairWindow.java"
+if((git hash-object --no-filters "$WorkRoot\src\PeriodicPairWindow.java") -ne 'ceb55d8315931a5e2a001b2788c56268e9d5739b'){throw 'Exact pair contract mismatch'}
+Copy-Item -LiteralPath "$src\PeriodicPairWindowTest.java" -Destination "$WorkRoot\src\PeriodicPairWindowTest.java"
+if((git hash-object --no-filters "$WorkRoot\src\PeriodicPairWindowTest.java") -ne '55de7451364701828c9b7efd3d1819887c9f36c1'){throw 'Exact pair contract mismatch'}
 $enc=[Text.UTF8Encoding]::new($false)
 $manifest=@'
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smartcarconnect.b00periodic" android:versionCode="1" android:versionName="0.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smartcarconnect.b00periodic" android:versionCode="2" android:versionName="0.2">
  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
@@ -43,12 +47,24 @@ $manifest=@'
 '@
 [IO.File]::WriteAllText("$WorkRoot\AndroidManifest.xml",$manifest,$enc)
 $build=[IO.File]::ReadAllText("$owner\Build.ps1")
-$build=$build.Replace('TransportActivity.java','PeriodicActivity.java').Replace('"$root\src\PhoneQueue.java"','"$root\src\EphemeralFixQueue.java","$root\src\SingleFixGate.java" ,"$root\src\V1SingleFixSource.java","$root\src\PeriodicPlan.java"').Replace('SCC-Synthetic-Transport.apk','SCC-Periodic-Trial.apk')
+$build=$build.Replace('TransportActivity.java','PeriodicActivity.java').Replace('"$root\src\PhoneQueue.java"','"$root\src\EphemeralFixQueue.java","$root\src\SingleFixGate.java" ,"$root\src\V1SingleFixSource.java" ,"$root\src\PeriodicPlan.java","$root\src\PeriodicPairWindow.java"').Replace('SCC-Synthetic-Transport.apk','SCC-Periodic-Trial.apk')
 [IO.File]::WriteAllText("$WorkRoot\Build.ps1",$build,$enc)
 $jdk="$env:ProgramFiles\Android\Android Studio\jbr\bin"
 Run "$jdk\javac.exe" @('--release','8','-encoding','UTF-8','-d',"$WorkRoot\test-classes","$WorkRoot\src\PeriodicPlan.java","$WorkRoot\src\PeriodicPlanTest.java")
 Run "$jdk\java.exe" @('-cp',"$WorkRoot\test-classes",'app.smartcarconnect.b00qualification.PeriodicPlanTest')
+Run "$jdk\javac.exe" @('--release','8','-encoding','UTF-8','-d',"$WorkRoot\test-classes","$WorkRoot\src\PeriodicPairWindow.java","$WorkRoot\src\PeriodicPairWindowTest.java")
+Run "$jdk\java.exe" @('-cp',"$WorkRoot\test-classes",'app.smartcarconnect.b00qualification.PeriodicPairWindowTest')
+$prior='D:\AWR-Workspace\B00-Periodic-7db1cab672664aba912ebde5ef733f6a'
+Hash "$prior\apk\SCC-Periodic-Trial.apk" 'A01A57724E040CB0F4024F0E18197482EF70DDD5DB09A0CDDEE92F8CC13278F5'
+# Keep dedicated signer on owner machine; copy only within owner's local work directory.
+Copy-Item -LiteralPath "$prior\synthetic-debug.jks" -Destination "$WorkRoot\synthetic-debug.jks"
 & "$WorkRoot\Build.ps1" -OutputDirectory "$WorkRoot\apk"
+$signer="$env:LOCALAPPDATA\Android\Sdk\build-tools\36.0.0\apksigner.bat"
+$oldCert=@(& $signer verify --print-certs "$prior\apk\SCC-Periodic-Trial.apk" | Where-Object {$_ -match '^Signer #1 certificate SHA-256 digest:'})
+if($LASTEXITCODE -ne 0 -or $oldCert.Count -ne 1){throw 'Prior signer unavailable'}
+$newCert=@(& $signer verify --print-certs "$WorkRoot\apk\SCC-Periodic-Trial.apk" | Where-Object {$_ -match '^Signer #1 certificate SHA-256 digest:'})
+if($LASTEXITCODE -ne 0 -or $newCert.Count -ne 1 -or $newCert[0] -ne $oldCert[0]){throw 'Signer mismatch; no install'}
+Write-Host 'B00 PERIODIC UPDATE SIGNER VERIFIED'
 $apk="$WorkRoot\apk\SCC-Periodic-Trial.apk"
 $badging=@(& "$env:LOCALAPPDATA\Android\Sdk\build-tools\36.0.0\aapt2.exe" dump badging $apk)
 if($LASTEXITCODE -ne 0 -or ($badging -join "`n") -match 'ACCESS_BACKGROUND_LOCATION|FOREGROUND_SERVICE_LOCATION'){throw 'Unexpected background permission'}

@@ -128,7 +128,7 @@ public final class LanPeriodicService extends Service {
                 long requestAt=SystemClock.elapsedRealtime();
                 if(plan.missedWindow(requestAt)){skipped++;history.append("รอบ ").append(plan.index()+1).append(": SKIPPED\n");plan.advance();continue;}
                 stage="GPS";attempts++;
-                synchronized(lock){if(cancelled)throw new IOException("stopped");source=new LifecycleFixSource(this,queue,()->cancelled);}
+                synchronized(lock){if(cancelled)throw new IOException("stopped");source=new LifecycleFixSource(this,queue,()->cancelled||!permitted());}
                 display("กำลังรับ GPS รอบ "+(plan.index()+1)+"/3\n"+history);
                 boolean fixed=source.acquire(Math.min(plan.requestBudget(requestAt),endMono-requestAt));
                 boolean requestScreenOn=source.requestScreenOn,fixScreenOn=source.fixScreenOn;

@@ -24,7 +24,7 @@ function keytool(args){
  const x=spawnSync(join(process.env.ProgramFiles,'Android','Android Studio','jbr','bin','keytool.exe'),args,{windowsHide:true,encoding:'utf8'});
  if(x.status!==0)throw Error('Local JBR keytool failed');
 }
-const records=new Map();let finished=false,finalTotals=null,pairedAt=0;
+const records=new Map();let finished=false,finishing=false,finalTotals=null,pairedAt=0;
 const trace={tlsConnections:0,tlsErrors:0,requests:0,authRejected:0,batchRequests:0,firstCommit:false,duplicateWritten:false,clientAck:false};
 
 const pkg='app.smartcarconnect.b00periodic';
@@ -114,12 +114,12 @@ async function handler(req,res){
   console.log('B00 PERIODIC STOP REVOCATION RECORDED');
   return reply(res,200,{stopped:true});
  }
- if(!paired||stopped||finished)return reply(res,403,{error:'not_paired_or_stopped'});
+ if(!paired||stopped||finished||finishing)return reply(res,403,{error:'not_paired_or_stopped'});
  if(req.method!=='POST')return reply(res,404,{error:'not_found'});
  const parsed=await bodyOf(req);
  if(!parsed)return reply(res,400,{error:'invalid_body'});
  const {raw,data:body}=parsed;
- if(Date.now()>=fixtureDeadline||stopped||finished)return reply(res,403,{error:'fixture_closed'});
+ if(Date.now()>=fixtureDeadline||stopped||finished||finishing)return reply(res,403,{error:'fixture_closed'});
  if(req.url==='/fixture/receipt'){
   const r=records.get(body?.eventId);
   if(!r||!r.receiptIssued||body.sessionId!==p.sess||body.nonce!==r.nonce||body.queueSize!==0)return reply(res,403,{error:'receipt_mismatch'});
@@ -129,8 +129,9 @@ async function handler(req,res){
  if(req.url==='/fixture/finish'){
   const fields=['attempts','accepted','delivered','missed','skipped'];
   if(batchInFlight||!body||Object.keys(body).length!==5||!fields.every(k=>Number.isInteger(body[k])&&body[k]>=0&&body[k]<=3)||body.attempts+body.skipped!==3||body.accepted+body.missed!==body.attempts||body.delivered!==body.accepted||body.delivered!==records.size||[...records.values()].some(r=>!r.acked))return reply(res,409,{error:'incomplete_receipts'});
-  finalTotals=body;finished=true;
+  finishing=true;
   await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=COALESCE("revokedAt",clock_timestamp()) WHERE id=$1',[p.sess]);
+  finalTotals=body;finished=true;
   console.log('B00 PERIODIC FINISH '+JSON.stringify(finalTotals));
   return reply(res,200,{confirmed:true});
  }
@@ -141,6 +142,9 @@ async function handler(req,res){
  const e=body.events[0],now=Date.now();
  if(!valid(e)||now-Date.parse(e.occurredAt)>60000||Date.parse(e.occurredAt)>now||Date.parse(e.occurredAt)<pairedAt-5000)return reply(res,400,{error:'invalid_fix'});
  const prior=records.get(e.producerEventId);
+ const relative=Date.parse(e.occurredAt)-pairedAt,slot=Math.floor((relative+5000)/300000);
+ if(slot<0||slot>2||relative<slot*300000-5000||relative>slot*300000+65000)return reply(res,400,{error:'outside_slot'});
+ if(!prior&&[...records.values()].some(r=>r.slot===slot))return reply(res,403,{error:'slot_already_used'});
  if(prior&&(prior.raw!==raw||prior.acked))return reply(res,403,{error:'conflicting_or_closed_event'});
  if(!prior&&(records.size>=3||[...records.values()].some(r=>!r.acked)))return reply(res,403,{error:'event_cap_or_pending'});
  if(batchInFlight)return reply(res,409,{error:'batch_in_flight'});
@@ -152,9 +156,9 @@ async function handler(req,res){
    assert.equal(status,'accepted');
    const {rows:[match]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation" WHERE "producerEventId"=$1 AND latitude=$3::numeric(9,6) AND longitude=$4::numeric(9,6) AND "accuracyMeters"=$5::numeric(10,2) AND "occurredAt"=$2',[e.producerEventId,e.occurredAt,e.latitude,e.longitude,e.accuracyMeters]);
    assert.equal(match.n,1);
-   const r={raw,event:e,nonce:randomBytes(16).toString('hex'),acked:false,receiptIssued:false};
+   const r={raw,event:e,slot,nonce:randomBytes(16).toString('hex'),acked:false,receiptIssued:false};
    records.set(e.producerEventId,r);
-   console.log('B00 PERIODIC NATIVE COMMIT count='+records.size+' elapsedMs='+(Date.now()-pairedAt)+' fixAgeMs='+(Date.now()-Date.parse(e.occurredAt)));
+   console.log('B00 PERIODIC NATIVE COMMIT slot='+slot+' count='+records.size+' elapsedMs='+(Date.now()-pairedAt)+' fixAgeMs='+(Date.now()-Date.parse(e.occurredAt)));
    if(records.size===1){req.socket.destroy();return;} // one deliberate response loss
    r.receiptIssued=true;res.setHeader('X-B00-Receipt',r.nonce);
    return reply(res,200,{eventId:e.producerEventId,status});
@@ -199,6 +203,7 @@ try{
  const {rows:[after]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation"');assert.equal(after.n,records.size);
  session=null;
  assert.equal(records.size,3,'Not all three scheduled fixes delivered');
+ assert.equal(new Set([...records.values()].map(r=>r.slot)).size,3);
  assert.equal(finalTotals.delivered,3);assert.equal(finalTotals.missed,0);assert.equal(finalTotals.skipped,0);
  console.log('PASS periodic three unique native rows, per-event value equality, retry dedupe, all ACKs, revocation denial');
 

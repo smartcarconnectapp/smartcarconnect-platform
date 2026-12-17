@@ -19,15 +19,15 @@ jobs:
           if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
       - uses: actions/checkout@v4
         with:
-          ref: f8164d77b7080c775275e5c6f17e08b4dcb6d5fb
+          ref: cf7e662353b8d23f689dad7bf1a43c24a73856be
           persist-credentials: false
       - name: Build separate cellular probe with no location permission
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          if((git rev-parse HEAD) -ne 'f8164d77b7080c775275e5c6f17e08b4dcb6d5fb' -or (git status --porcelain)){throw 'Exact source mismatch'}
+          if((git rev-parse HEAD) -ne 'cf7e662353b8d23f689dad7bf1a43c24a73856be' -or (git status --porcelain)){throw 'Exact source mismatch'}
           $script=Join-Path (Get-Location) 'qualification\Run-B00-MobileInternetReadiness.ps1'
-          if((git hash-object --no-filters $script) -ne '682f7e2c54744731913d8de355719d98e8c1618c'){throw 'Exact build script mismatch'}
+          if((git hash-object --no-filters $script) -ne '4a1440151af410e3edc271a1688a047b366ace32'){throw 'Exact build script mismatch'}
           $tokens=$null;$errors=$null
           [void][System.Management.Automation.Language.Parser]::ParseFile($script,[ref]$tokens,[ref]$errors)
           if($errors.Count -gt 0){throw 'PowerShell parser failed'}

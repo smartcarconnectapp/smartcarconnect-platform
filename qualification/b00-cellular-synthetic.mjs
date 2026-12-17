@@ -15,7 +15,7 @@ const {Pool}=require('pg');
 assert.ok(process.env.PGPASSWORD);
 const pool=new Pool({host:'127.0.0.1',port:55432,user:'scc',database:'scc',password:process.env.PGPASSWORD,ssl:false,max:8,options:'-c log_statement=none -c log_min_error_statement=panic -c log_error_verbosity=terse -c log_parameter_max_length=0 -c log_parameter_max_length_on_error=0 -c log_min_duration_statement=-1 -c log_duration=off -c log_min_messages=panic -c log_min_duration_sample=-1 -c log_transaction_sample_rate=0'});
 
-const tokens=new Map();let server,child,codeOwned=false,principal=null;
+const tokens=new Map();let server,child,codeOwned=false,principal=null,stage='LOCAL_PREFLIGHT';
 let stopped=false,fixtureDeadline=0,paired=false,done=false,busy=false,bodyRaw=null,ev=null,attempts=0,commits=0,receiptIssued=false,nonce=randomBytes(16).toString('hex');
 const codeFile=process.env.B00_INET_CODEFILE,exe=process.env.B00_CLOUDFLARED;
 assert.ok(codeFile&&exe);
@@ -139,20 +139,30 @@ try{
  const ownedHome=process.env.B00_INET_HOME;assert.ok(ownedHome);
  const childEnv={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:process.env.PATH,TEMP:ownedHome,TMP:ownedHome,USERPROFILE:ownedHome,HOME:ownedHome,APPDATA:ownedHome,LOCALAPPDATA:ownedHome};
  for(const k of Object.keys(childEnv))if(typeof childEnv[k]!=='string')delete childEnv[k];
+ stage='TUNNEL_URL';
  child=spawn(exe,['tunnel','--no-autoupdate','--metrics','127.0.0.1:0','--url',origin],{windowsHide:true,stdio:['ignore','pipe','pipe'],cwd:ownedHome,env:childEnv});
  let url=null,log='';
  const collect=x=>{log=(log+x.toString()).slice(-16384);const m=log.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/);if(m)url=m[0];};
  child.stdout.on('data',collect);child.stderr.on('data',collect);let exited=false;child.on('exit',()=>exited=true);child.on('error',()=>exited=true);
- const readyBy=Date.now()+60000;
+ const readyBy=Date.now()+120000;
  while(!url&&!exited&&Date.now()<readyBy)await new Promise(r=>setTimeout(r,200));
- assert.ok(url&&!exited,'Tunnel unavailable');
+ if(!url||exited){
+  const tags=[['DNS',/dns|lookup|resolve/i],['CONNECTIVITY',/connectivity|7844|handshake|timeout/i],['TLS',/x509|certificate|tls/i],['PROVIDER_AUTH',/email|verification|unauthorized|forbidden/i],['RATE_LIMIT',/rate.limit|429/i],['CONFIG',/unknown flag|incorrect usage|config/i],['QUIC',/quic/i],['HTTP2',/http2/i]];
+  console.log('B00 TUNNEL START DIAGNOSTIC '+JSON.stringify({urlSeen:!!url,exited,exitCode:child.exitCode,categories:tags.filter(t=>t[1].test(log)).map(t=>t[0])}));
+  throw Error('TUNNEL_URL_UNAVAILABLE');
+ }
+ console.log('B00 TEMPORARY TUNNEL URL ASSIGNED — not disclosed');
+ stage='PUBLIC_DENIAL';
+ const publicReadyBy=Date.now()+120000;
+ let lastStatus=null,lastError=null;
  // Verify the public route refuses anonymous requests before handing out local secret.
  let publicDenied=false;
- while(!publicDenied&&!exited&&Date.now()<readyBy){
-  try{const r=await fetch(url+'/fixture/pair',{redirect:'error',signal:AbortSignal.timeout(5000)});publicDenied=r.status===401;}catch{}
+ while(!publicDenied&&!exited&&Date.now()<publicReadyBy){
+  try{const r=await fetch(url+'/fixture/pair',{redirect:'error',signal:AbortSignal.timeout(5000)});lastStatus=r.status;publicDenied=r.status===401;if(r.body)await r.body.cancel();}catch(e){lastError=e.name;}
   if(!publicDenied)await new Promise(r=>setTimeout(r,500));
  }
- assert.ok(publicDenied&&!exited,'Public denial preflight failed');
+ if(!publicDenied||exited){console.log('B00 PUBLIC DENIAL DIAGNOSTIC '+JSON.stringify({lastStatus,lastError,exited}));throw Error('PUBLIC_DENIAL_NOT_VERIFIED');}
+ stage='HANDSET_RECEIPT';
  writeFileSync(codeFile,url+'\n'+a.token+'\n',{flag:'wx',encoding:'utf8',mode:0o600});codeOwned=true;
  console.log('B00 CELLULAR SYNTHETIC FIXTURE READY — local code file only');
  while(!done&&!stopped&&!exited&&Date.now()<fixtureDeadline)await new Promise(r=>setTimeout(r,200));
@@ -164,7 +174,7 @@ try{
  // Keep the already revoked origin and owned tunnel alive briefly to drain final receipt.
  await new Promise(r=>setTimeout(r,2000));
  console.log('B00 ACTUAL SYNTHETIC CELLULAR RECEIPT / EXACT NATIVE ROW / DEDUPE / REVOKE PASS');
- }catch(e){console.error('B00 CELLULAR FIXTURE FAILURE '+(e.code||e.name));process.exitCode=1;}
+ }catch(e){console.error('B00 CELLULAR FIXTURE FAILURE stage='+stage+' code='+(e.code||e.name));process.exitCode=1;}
  finally{
   let cleanupFailed=false;
   stopped=true;

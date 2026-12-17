@@ -1,0 +1,43 @@
+name: AWR B00 ephemeral real payload preparation
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-real-payload-prep.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  payload-prep:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 4
+    steps:
+      - name: Verify runner
+        shell: powershell
+        run: |
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+      - uses: actions/checkout@v4
+        with:
+          ref: 8a1d4decc81efa712515657ea2ec8f2326100b3b
+          persist-credentials: false
+      - name: Qualify exact ephemeral payload contract with synthetic inputs only
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $tmp=Join-Path ([IO.Path]::GetTempPath()) ('scc-b00-real-prep-'+[guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $tmp | Out-Null
+          try {
+            git archive --format=zip "--output=$tmp\src.zip" 8a1d4decc81efa712515657ea2ec8f2326100b3b qualification/real-location-prep
+            if($LASTEXITCODE -ne 0){throw 'Archive failed'}
+            Expand-Archive -LiteralPath "$tmp\src.zip" -DestinationPath "$tmp\exact"
+            if((git hash-object --no-filters "$tmp\exact\qualification\real-location-prep\EphemeralFixQueue.java") -ne '4053cb4609ff45060f1a581c814673b394f6bd34'){throw 'Exact source mismatch'}
+            if((git hash-object --no-filters "$tmp\exact\qualification\real-location-prep\EphemeralFixQueueTest.java") -ne '547a9d60d8663663a04e42357618c40d38c04de6'){throw 'Exact source mismatch'}
+            $src="$tmp\exact\qualification\real-location-prep"
+            $jdk="$env:ProgramFiles\Android\Android Studio\jbr\bin"
+            New-Item -ItemType Directory -Path "$tmp\classes" | Out-Null
+            & "$jdk\javac.exe" --release 8 -encoding UTF-8 -d "$tmp\classes" "$src\EphemeralFixQueue.java" "$src\EphemeralFixQueueTest.java"
+            if($LASTEXITCODE -ne 0){throw 'Compile failed'}
+            & "$jdk\java.exe" -cp "$tmp\classes" app.smartcarconnect.b00qualification.EphemeralFixQueueTest
+            if($LASTEXITCODE -ne 0){throw 'Qualification failed'}
+          } finally {Remove-Item -LiteralPath $tmp -Recurse -Force}

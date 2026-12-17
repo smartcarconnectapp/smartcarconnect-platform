@@ -51,7 +51,7 @@ public final class PeriodicService extends Service {
         return ch==null||ch.getImportance()!=android.app.NotificationManager.IMPORTANCE_NONE;
     }
     private android.app.Notification notification(){
-        android.app.PendingIntent open=android.app.PendingIntent.getActivity(this,0,new android.content.Intent(this,PeriodicActivity.class),android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+        android.app.PendingIntent open=android.app.PendingIntent.getActivity(this,0,new android.content.Intent(this,PeriodicLifecycleActivity.class),android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
         android.app.PendingIntent stop=android.app.PendingIntent.getService(this,1,new android.content.Intent(this,PeriodicService.class).setAction(STOP),android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
         return new android.app.Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentTitle("SmartCarConnect — ทดสอบตำแหน่ง")
           .setContentText("สูงสุด 3 ตำแหน่ง / 12 นาที • กด Stop เพื่อหยุด").setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)

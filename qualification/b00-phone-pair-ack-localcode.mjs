@@ -22,6 +22,7 @@ function keytool(args){
  if(x.status!==0)throw Error('Local JBR keytool failed');
 }
 let droppedBody=null, droppedId=null, duplicateConfirmed=false, clientAck=false;
+const trace={tlsConnections:0,tlsErrors:0,requests:0,authRejected:0,batchRequests:0,firstCommit:false,duplicateWritten:false,clientAck:false};
 const receiptNonce=randomBytes(16).toString('hex');
 const pkg='app.smartcarconnect.b00syntheticpair';
 const serial=process.env.B00_DEVICE_SERIAL;
@@ -87,12 +88,14 @@ async function admit(p,e){
 }
 function reply(res,code,data){res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data))}
 async function handler(req,res){
+ trace.requests++;
  if(!fixtureDeadline||Date.now()>=fixtureDeadline)return reply(res,403,{error:'fixture_closed'});
  const p=authenticate(req.headers.authorization);
- if(!p)return reply(res,401,{error:'unauthorized'});
+ if(!p){trace.authRejected++;return reply(res,401,{error:'unauthorized'});}
  if(req.method==='GET'&&req.url==='/fixture/pair'){
   if(paired)return reply(res,409,{error:'already_paired'});
   paired=true;
+  console.log('B00 STAGE PAIR AUTHENTICATED');
   return reply(res,200,{session:p.sess,expires:fixtureDeadline});
  }
  if(!paired)return reply(res,403,{error:'not_paired'});
@@ -102,12 +105,13 @@ async function handler(req,res){
   let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>1024)return reply(res,413,{error:'size'})}
   let body;try{body=JSON.parse(raw)}catch{return reply(res,400,{error:'json'})}
   if(!body||body.sessionId!==p.sess||body.eventId!==droppedId||body.nonce!==receiptNonce||body.queueSize!==0)return reply(res,403,{error:'receipt_mismatch'});
-  clientAck=true;
+  clientAck=true;trace.clientAck=true;
   console.log('CLIENT ACK RECEIVED — verified duplicate response and empty local queue reported by paired client');
   return reply(res,200,{confirmed:true});
  }
  if(clientAck)return reply(res,403,{error:'fixture_closed'});
  if(req.method!=='POST'||req.url!=='/api/telemetry/observations/batch')return reply(res,404,{error:'not_found'});
+ trace.batchRequests++;
  if(req.headers['content-type']!=='application/json')return reply(res,415,{error:'media_type'});
  let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>32768)return reply(res,413,{error:'size'})}
  let body;try{body=JSON.parse(raw)}catch{return reply(res,400,{error:'json'})}
@@ -117,9 +121,9 @@ async function handler(req,res){
  if(Date.now()>=fixtureDeadline||(droppedBody!==null&&raw!==droppedBody))return reply(res,403,{error:'fixture_closed_or_conflict'});
  const results=[];for(const e of body.events)results.push(await admit(p,e));
  if(droppedBody===null){
-  assert.deepEqual(results,['accepted']);droppedBody=raw;droppedId=body.events[0].producerEventId;req.socket.destroy();return;
+  assert.deepEqual(results,['accepted']);droppedBody=raw;droppedId=body.events[0].producerEventId;trace.firstCommit=true;console.log('B00 STAGE NATIVE FIRST COMMIT; RESPONSE INTENTIONALLY DROPPED');req.socket.destroy();return;
  }
- if(body.events.some(e=>e.producerEventId===droppedId)){assert.equal(raw,droppedBody);if(results[0]==='duplicate'){res.setHeader('X-B00-Receipt',receiptNonce);res.on('finish',()=>{duplicateConfirmed=true});}}
+ if(body.events.some(e=>e.producerEventId===droppedId)){assert.equal(raw,droppedBody);if(results[0]==='duplicate'){res.setHeader('X-B00-Receipt',receiptNonce);res.on('finish',()=>{duplicateConfirmed=true;trace.duplicateWritten=true;console.log('B00 STAGE DUPLICATE RESPONSE WRITTEN')});}}
  return reply(res,200,{results});
 }
 try{
@@ -130,6 +134,8 @@ try{
  keytool(['-genkeypair','-alias','fixture','-keyalg','RSA','-keysize','2048','-validity','1','-dname','CN=localhost','-ext','SAN=dns:localhost,ip:127.0.0.1','-keystore',pfxFile,'-storetype','PKCS12','-storepass',tlsPass,'-keypass',tlsPass]);
  keytool(['-exportcert','-rfc','-alias','fixture','-keystore',pfxFile,'-storepass',tlsPass,'-file',certFile]);
  server=createServer({pfx:readFileSync(pfxFile),passphrase:tlsPass,minVersion:'TLSv1.2'},(req,res)=>handler(req,res).catch(e=>{console.error('Fixture error:',e.code||e.name);if(!res.headersSent)reply(res,500,{error:'internal'});else res.destroy()}));
+ server.on('secureConnection',()=>{trace.tlsConnections++});
+ server.on('tlsClientError',()=>{trace.tlsErrors++});
  await new Promise((ok,fail)=>{server.once('error',fail);server.listen(0,'127.0.0.1',ok)});
  assert.equal(adb(['get-state']).trim(),'device');
  assert.ok(!adb(['reverse','--list']).includes('tcp:55433'),'Existing reverse mapping: do not overwrite');
@@ -142,6 +148,7 @@ try{
  writeFileSync(codeFile,pairCode+'\n',{flag:'wx',encoding:'utf8',mode:0o600});codeOwned=true;
  console.log('PAIR CODE AVAILABLE ON OWNER WINDOWS ONLY — see Downloads/B00-PairCode-0.3.txt; never share in logs or chat');
  while(Date.now()<expires&&!clientAck)await new Promise(ok=>setTimeout(ok,200));
+ console.log('B00 STAGE SUMMARY '+JSON.stringify({...trace,paired}));
  assert.ok(duplicateConfirmed,'No duplicate response written before test deadline');
  assert.ok(clientAck,'Native duplicate written but no handset receipt acknowledgement before deadline');
  const {rows:[row]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation" WHERE "producerEventId"=$1',[droppedId]);assert.equal(row.n,1);

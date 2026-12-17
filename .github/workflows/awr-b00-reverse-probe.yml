@@ -1,0 +1,35 @@
+name: AWR B00 bounded USB transport probe
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-reverse-probe.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  usb-probe:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 4
+    steps:
+      - name: Verify runner
+        shell: powershell
+        run: |
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+      - uses: actions/checkout@v4
+        with:
+          ref: e963a93aa8a438827045d0e0d71569352ec14485
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Probe authorized handset reverse TCP route, no database
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if((git hash-object --no-filters qualification/b00-reverse-probe.mjs) -ne 'd705993c58d35b137e16200ba0230d84975bbfaf'){throw 'Exact probe mismatch'}
+          node --check qualification/b00-reverse-probe.mjs
+          if($LASTEXITCODE -ne 0){throw 'Syntax check failed'}
+          node qualification/b00-reverse-probe.mjs
+          if($LASTEXITCODE -ne 0){throw 'USB probe failed'}

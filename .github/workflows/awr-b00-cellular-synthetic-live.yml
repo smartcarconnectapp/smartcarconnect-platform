@@ -19,7 +19,7 @@ jobs:
           if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
       - uses: actions/checkout@v4
         with:
-          ref: cfda1cbc153dfa759c423c1ed39ebf6bd3922303
+          ref: 639f5f05fb5223ef9798d0cc094ca1eb10645d8a
           path: cellular-driver
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -37,9 +37,9 @@ jobs:
           $ErrorActionPreference='Stop'
           if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
           $driver=(Resolve-Path '..\cellular-driver').Path
-          if((git -C $driver rev-parse HEAD) -ne 'cfda1cbc153dfa759c423c1ed39ebf6bd3922303'){throw 'Wrong driver'}
+          if((git -C $driver rev-parse HEAD) -ne '639f5f05fb5223ef9798d0cc094ca1eb10645d8a'){throw 'Wrong driver'}
           $fixture=Join-Path $driver 'qualification\b00-cellular-synthetic.mjs'
-          if((git hash-object --no-filters $fixture) -ne '0901d4eb75eaeb16a6476abaeee1528bf7c3dc20'){throw 'Fixture source mismatch'}
+          if((git hash-object --no-filters $fixture) -ne 'd797a85ad92f7cc24dd22046db9c820b68fdbf1d'){throw 'Fixture source mismatch'}
           if((git hash-object --no-filters '.\scripts\b00-archive-qualification.ps1') -ne 'c5dd252d17845c9cb84f4ef07f2cfd903d94ac42'){throw 'Native driver mismatch'}
           node --check $fixture
           if($LASTEXITCODE -ne 0){throw 'Fixture syntax failed'}

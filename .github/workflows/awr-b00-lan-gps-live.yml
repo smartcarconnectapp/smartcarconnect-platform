@@ -1,4 +1,4 @@
-name: AWR B00 untethered owner GPS native qualification
+name: AWR B00 V0.5 untethered owner GPS native qualification
 on:
   push:
     branches: ['awr/b00-phone-native-f7fc038']
@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.23.5'
-      - name: Verify installed APK, protected route and isolated GPS fixture
+      - name: Update exact V0.5, verify protected route and isolated GPS fixture
         shell: powershell
         working-directory: awr-b00-lan-candidate
         run: |
@@ -59,13 +59,30 @@ jobs:
             try{$selected=@($ids | Where-Object {([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($_))).Replace('-','').ToLowerInvariant()) -eq 'ef30c663395f69445a19e5a6e51fc483eec7c633b18e0c60c8fe499abecb8fbf'})}finally{$sha.Dispose()}
             if($selected.Count -ne 1){Write-Host 'B00 DEVICE UNAVAILABLE';throw 'Selected device or route unavailable'}
             $serial=$selected[0]
-            $paths=@(& $adb -s $serial shell pm path app.smartcarconnect.b00lantrial)
-            if($LASTEXITCODE -ne 0 -or $paths.Count -ne 1 -or $paths[0] -notmatch '^package:(/data/app/\S+/base\.apk)$'){throw 'Exact installed LAN APK unavailable'}
-            $baseApk=$Matches[1]
-            & $adb -s $serial pull $baseApk "$tmp\installed.apk"
-            if($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath "$tmp\installed.apk" -Algorithm SHA256).Hash -ne 'B0437051C5186ADEBB6E4BC79A0B8DAF1C409176F32285EACDAEFA16F7ED73E5'){throw 'Installed LAN APK mismatch'}
-            Remove-Item -LiteralPath "$tmp\installed.apk"
-            Write-Host 'B00 EXACT V0.4 APK VERIFIED; NO INSTALL; OWNER CONSENT AND START REQUIRED'
+            $apk='D:\AWR-Workspace\B00-Private-LAN-Readiness-6d80096e769d47e8bae96d362e7dfce6\apk\SCC-Private-WiFi-Trial.apk'
+            $expected='790AC03E56001B9448DC4542DFFD8A922F35CE8DCFB9AE8499908B09DBF586E4'
+            if(!(Test-Path -LiteralPath $apk) -or (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash -ne $expected){throw 'Exact V0.5 artifact unavailable'}
+            function InstalledHash([string]$package){
+              $paths=@(& $adb -s $serial shell pm path $package)
+              if($LASTEXITCODE -ne 0 -or $paths.Count -ne 1 -or $paths[0] -notmatch '^package:(/data/app/\S+/base\.apk)$'){throw 'Exact installed APK unavailable'}
+              $baseApk=$Matches[1]
+              $dest=Join-Path $tmp ($package+'.apk')
+              try{
+                & $adb -s $serial pull $baseApk $dest | Out-Host
+                if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $dest)){throw 'APK pull failed'}
+                return (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+              }finally{if(Test-Path -LiteralPath $dest){Remove-Item -LiteralPath $dest}}
+            }
+            $prior='0DA18D960050825D9114B39BEDDB154D7C8952A31A855D4843CE8582B1750C51'
+            if((InstalledHash 'app.smartcarconnect.b00periodic') -ne $prior){throw 'Accepted V0.3 baseline changed'}
+            $installed=InstalledHash 'app.smartcarconnect.b00lantrial'
+            if($installed -eq 'B0437051C5186ADEBB6E4BC79A0B8DAF1C409176F32285EACDAEFA16F7ED73E5'){
+              & $adb -s $serial install -r $apk
+              if($LASTEXITCODE -ne 0){throw 'V0.5 scoped update failed'}
+            }elseif($installed -ne $expected){throw 'Unexpected installed LAN APK; no update'}
+            if((InstalledHash 'app.smartcarconnect.b00lantrial') -ne $expected){throw 'V0.5 installed hash mismatch'}
+            if((InstalledHash 'app.smartcarconnect.b00periodic') -ne $prior){throw 'Accepted V0.3 baseline changed after update'}
+            Write-Host 'B00 EXACT V0.5 APK INSTALLED AND VERIFIED; V0.3 PRESERVED; OWNER CONSENT AND START REQUIRED'
             function PrivateHost([string]$s){
               if($s -notmatch '^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$'){return $false}
               $o=@($s.Split('.') | ForEach-Object {[int]$_})

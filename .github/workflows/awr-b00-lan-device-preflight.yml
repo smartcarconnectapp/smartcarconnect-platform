@@ -1,0 +1,103 @@
+name: AWR B00 protected LAN device and route preflight
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-lan-device-preflight.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 6
+    steps:
+      - name: Verify runner and read effective host protection
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+          $profiles=@(Get-NetConnectionProfile | Where-Object NetworkCategory -eq Private)
+          $fw=Get-NetFirewallProfile -Name Private -PolicyStore ActiveStore
+          $listeners=@(Get-NetTCPConnection -State Listen -ErrorAction Stop)
+          $occupied=@($listeners | Where-Object LocalPort -eq 55434).Count
+          $external=@($listeners | Where-Object {$_.LocalAddress -notin @('127.0.0.1','::1')} | Select-Object -ExpandProperty LocalPort -Unique).Count
+          $allows=@(Get-NetFirewallRule -PolicyStore ActiveStore -Enabled True -Direction Inbound -Action Allow).Count
+          Write-Host "B00 HOST PROTECTION privateProfiles=$($profiles.Count) effectivePrivateFirewall=$($fw.Enabled) defaultInbound=$($fw.DefaultInboundAction) existing55434=$occupied nonLoopbackListenerPorts=$external activeInboundAllowRules=$allows"
+          Write-Host 'B00 HOST POLICY READ ONLY; no listener, firewall or router mutation'
+      - name: Install exact separate V0.4 only on authorized handset and resolve private route
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          function Run([string]$exe,[string[]]$argv){ & $exe @argv; if($LASTEXITCODE -ne 0){throw 'Device operation failed'} }
+          function Verify($p,$hash){if(!(Test-Path -LiteralPath $p) -or (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne $hash){throw 'Exact artifact mismatch'}}
+          $baseline='D:\AWR-Workspace\B00-Periodic-4079a0fa3e2446a4b6b217be2fd3d995\apk\SCC-Periodic-Trial.apk'
+          $apk='D:\AWR-Workspace\B00-Private-LAN-Readiness-2394e4fba9b445e2927431fe7c1a6ff8\apk\SCC-Private-WiFi-Trial.apk'
+          $baselineHash='0DA18D960050825D9114B39BEDDB154D7C8952A31A855D4843CE8582B1750C51'
+          $apkHash='B0437051C5186ADEBB6E4BC79A0B8DAF1C409176F32285EACDAEFA16F7ED73E5'
+          Verify $baseline $baselineHash
+          Verify $apk $apkHash
+          $adb="$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+          $raw=@(& $adb devices)
+          if($LASTEXITCODE -ne 0){throw 'ADB enumeration failed'}
+          $ids=@($raw | Where-Object {$_ -match '^\S+\s+device\s*$'} | ForEach-Object {($_ -split '\s+')[0]})
+          $sha=[Security.Cryptography.SHA256]::Create()
+          try{$selected=@($ids | Where-Object {([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($_))).Replace('-','').ToLowerInvariant()) -eq 'ef30c663395f69445a19e5a6e51fc483eec7c633b18e0c60c8fe499abecb8fbf'})}finally{$sha.Dispose()}
+          if($selected.Count -ne 1){Write-Host 'B00 DEVICE UNAVAILABLE — no installation or route inference';exit 0}
+          $serial=$selected[0]
+          $reverse=@(& $adb -s $serial reverse --list)
+          if($LASTEXITCODE -ne 0 -or ($reverse -join ' ') -match 'tcp:55433|tcp:55434'){throw 'Existing trial reverse route or unknown; do not alter'}
+          $tmp=Join-Path ([IO.Path]::GetTempPath()) ('scc-b00-lan-preflight-'+[guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $tmp | Out-Null
+          try{
+            function Read-Installed($pkg,$dest){
+              $paths=@(& $adb -s $serial shell pm path $pkg)
+              if($paths.Count -eq 0){return $false}
+              if($LASTEXITCODE -ne 0 -or $paths.Count -ne 1 -or $paths[0] -notmatch '^package:(/data/app/\S+/base\.apk)$'){throw 'Unexpected installed package path'}
+              $base=$Matches[1]
+              $null=Run $adb @('-s',$serial,'pull',$base,$dest)
+              return $true
+            }
+            if(!(Read-Installed 'app.smartcarconnect.b00periodic' "$tmp\baseline.apk")){throw 'Accepted installed baseline unavailable'}
+            Verify "$tmp\baseline.apk" $baselineHash
+            if(!(Read-Installed 'app.smartcarconnect.b00lantrial' "$tmp\lan.apk")){
+              Run $adb @('-s',$serial,'install',$apk)
+              if(!(Read-Installed 'app.smartcarconnect.b00lantrial' "$tmp\lan.apk")){throw 'LAN APK installation not established'}
+            }
+            Verify "$tmp\lan.apk" $apkHash
+            if(!(Read-Installed 'app.smartcarconnect.b00periodic' "$tmp\baseline.apk")){throw 'Accepted baseline unavailable after installation'}
+            Verify "$tmp\baseline.apk" $baselineHash
+            Write-Host 'B00 EXACT LAN V0.4 INSTALLED AND V0.3 BASELINE UNCHANGED; no launch or permission grant'
+            function PrivateHost([string]$s){
+              if($s -notmatch '^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$'){return $false}
+              $o=@($s.Split('.') | ForEach-Object {[int]$_})
+              return ($o.Count -eq 4 -and @($o | Where-Object {$_ -gt 255}).Count -eq 0 -and $o[3] -gt 0 -and $o[3] -lt 255 -and ($o[0] -eq 10 -or ($o[0] -eq 172 -and $o[1] -ge 16 -and $o[1] -le 31) -or ($o[0] -eq 192 -and $o[1] -eq 168)))
+            }
+            function SameSubnet([string]$a,[string]$b,[int]$prefix){
+              if($prefix -lt 1 -or $prefix -gt 30){return $false}
+              $ab=([Net.IPAddress]::Parse($a)).GetAddressBytes()
+              $bb=([Net.IPAddress]::Parse($b)).GetAddressBytes()
+              for($i=0;$i -lt 4;$i++){
+                $bits=[Math]::Max(0,[Math]::Min(8,$prefix-8*$i))
+                if($bits -gt 0){$mask=256-[Math]::Pow(2,8-$bits);if(($ab[$i] -band [int]$mask) -ne ($bb[$i] -band [int]$mask)){return $false}}
+              }
+              return $true
+            }
+            $wifi=@(& $adb -s $serial shell ip -4 addr show wlan0)
+            if($LASTEXITCODE -ne 0){Write-Host 'B00 PRIVATE ROUTE UNVERIFIED — WLAN inventory unavailable';exit 0}
+            $peers=@($wifi | ForEach-Object {if($_ -match '\binet\s+(\d+\.\d+\.\d+\.\d+)/\d+'){ $Matches[1] }} | Where-Object {PrivateHost $_} | Select-Object -Unique)
+            $private=@(Get-NetConnectionProfile | Where-Object NetworkCategory -eq Private)
+            $routes=@()
+            if($peers.Count -eq 1){
+              foreach($profile in $private){
+                foreach($ip in @(Get-NetIPAddress -InterfaceIndex $profile.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue)){
+                  if($ip.AddressState -eq 'Preferred' -and (PrivateHost $ip.IPAddress) -and $ip.IPAddress -ne $peers[0] -and (SameSubnet $ip.IPAddress $peers[0] $ip.PrefixLength)){$routes+=1}
+                }
+              }
+            }
+            Write-Host "B00 PRIVATE ROUTE INVENTORY handsetWifiPrivateAddressCount=$($peers.Count) matchingPrivateHostInterfaces=$($routes.Count)"
+            if($routes.Count -eq 1){Write-Host 'B00 UNIQUE PRIVATE SAME-SUBNET CANDIDATE; actual connectivity and protection NOT_VERIFIED'}
+            else{Write-Host 'B00 PRIVATE ROUTE UNRESOLVED; no listener opened'}
+          }finally{Remove-Item -LiteralPath $tmp -Recurse -Force}
+          Write-Host 'B00 PREFLIGHT COMPLETE; no GPS, no DB, no listener, no firewall change'

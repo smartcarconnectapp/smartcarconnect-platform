@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {randomUUID,randomBytes,timingSafeEqual,createHash,X509Certificate} from 'node:crypto';
 import {createServer} from 'node:http';
+import {lookup,resolve4,resolve6} from 'node:dns/promises';
 import {readFileSync,writeFileSync,unlinkSync} from 'node:fs';
 import {spawn,spawnSync} from 'node:child_process';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -143,7 +144,16 @@ try{
  stage='TUNNEL_URL';
  child=spawn(exe,['tunnel','--no-autoupdate','--metrics','127.0.0.1:0','--url',origin],{windowsHide:true,stdio:['ignore','pipe','pipe'],cwd:ownedHome,env:childEnv});
  let url=null,log='';
- const collect=x=>{log=(log+x.toString()).slice(-16384);const m=log.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/);if(m)url=m[0];};
+ // Use only the exact standalone URL row emitted by the pinned provider LogTable,
+ // after its provisioning message. Never accept an arbitrary URL from diagnostic logs.
+ const collect=x=>{
+  log=(log+x.toString()).slice(-16384);
+  if(url)return;
+  const marker=log.indexOf('Your quick Tunnel has been created!');
+  if(marker<0)return;
+  const m=log.slice(marker).match(/\|\s+(https:\/\/[a-z0-9-]{1,63}\.trycloudflare\.com)\s+\|/);
+  if(m)url=m[1];
+ };
  child.stdout.on('data',collect);child.stderr.on('data',collect);let exited=false;child.on('exit',()=>exited=true);child.on('error',()=>exited=true);
  const readyBy=Date.now()+120000;
  while(!url&&!exited&&Date.now()<readyBy)await new Promise(r=>setTimeout(r,200));
@@ -152,7 +162,7 @@ try{
   console.log('B00 TUNNEL START DIAGNOSTIC '+JSON.stringify({urlSeen:!!url,exited,exitCode:child.exitCode,categories:tags.filter(t=>t[1].test(log)).map(t=>t[0])}));
   throw Error('TUNNEL_URL_UNAVAILABLE');
  }
- console.log('B00 TEMPORARY TUNNEL URL ASSIGNED — not disclosed');
+ console.log('B00 EXACT PROVIDER TABLE URL ASSIGNED — not disclosed');
  stage='PUBLIC_DENIAL';
  const publicReadyBy=Date.now()+120000;
  let lastStatus=null,lastError=null,lastCurl=null,verifiedVia=null;
@@ -185,6 +195,21 @@ try{
   if(!publicDenied)await new Promise(r=>setTimeout(r,500));
  }
  if(!publicDenied||exited){
+  // Diagnostic-only comparison. Do not use returned addresses for HTTP,
+  // change DNS settings, flush caches or override TLS/hostname validation.
+  const host=new URL(url).hostname;
+  const bounded=async fn=>{let timer;try{return await Promise.race([fn(),new Promise(r=>{timer=setTimeout(()=>r({error:'DIAG_TIMEOUT'}),6000)})]);}catch(e){return {error:safeCode(e.code)||safeCode(e.cause?.code)||'DIAG_ERROR'};}finally{clearTimeout(timer);}};
+  const os=async h=>bounded(async()=>{const r=await lookup(h,{all:true});return {v4:r.filter(x=>x.family===4).length,v6:r.filter(x=>x.family===6).length};});
+  const dns=async(h,type)=>bounded(async()=>({count:(await(type===4?resolve4(h):resolve6(h))).length}));
+  const doh=async(h,type)=>bounded(async()=>{
+   const target=new URL('https://cloudflare-dns.com/dns-query');target.searchParams.set('name',h);target.searchParams.set('type',type);
+   const r=await fetch(target,{headers:{Accept:'application/dns-json'},redirect:'error',signal:AbortSignal.timeout(5000)});
+   if(!r.ok)return {http:r.status};
+   const x=await r.json();
+   return {status:Number.isInteger(x.Status)?x.Status:null,addressCount:(x.Answer||[]).filter(y=>y.type===(type==='A'?1:28)).length};
+  });
+  const [system,configuredA,configuredAAAA,publicA,publicAAAA,control]=await Promise.all([os(host),dns(host,4),dns(host,6),doh(host,'A'),doh(host,'AAAA'),os('cloudflare-dns.com')]);
+  console.log('B00 DNS COMPARISON (counts/status only) '+JSON.stringify({system,configuredA,configuredAAAA,publicA,publicAAAA,control}));
   const tags=[['REGISTERED',/registered tunnel connection/i],['DNS',/dns|lookup|resolve/i],['CONNECTIVITY',/connectivity|7844|handshake|timeout/i],['TLS',/x509|certificate|tls/i],['QUIC',/quic/i],['HTTP2',/http2/i]];
   console.log('B00 PUBLIC DENIAL DIAGNOSTIC '+JSON.stringify({lastStatus,lastError,lastCurl,exited,provider:tags.filter(t=>t[1].test(log)).map(t=>t[0])}));
   throw Error('PUBLIC_DENIAL_NOT_VERIFIED');

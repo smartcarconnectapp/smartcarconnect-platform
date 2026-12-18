@@ -1,0 +1,2 @@
+# B08 - Capacity, retention and sustainability
+Owner NextAction 18 December 2026; Blueprint sections 21.7 and 21.10. Engineering assumptions are separate from measured fixture capacity and field evidence. Optional GPS must not remove access to core data or require a paid subscription. No real handset battery/network/installation, hardware/SIM, pricing, Production or commercial readiness is claimed.

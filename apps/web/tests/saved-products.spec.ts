@@ -354,3 +354,42 @@ test('#138 owner replaces an incomplete link on the same saved product',async({p
  await expect(row.getByText('ลิงก์ไม่สมบูรณ์',{exact:true})).toHaveCount(0);
  expect(edits).toBe(1);
 });
+
+test('#138 user can find and confirm removal of one saved link',async({page})=>{
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'saved-fixture',providers:['google']}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000101',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+
+
+ const selected={id:'a1100000-0000-4000-8000-000000000111',url:'https://th.shp.ee/fixtureRepair',title:'สินค้าที่จะลบทดสอบ',scope:'UNCLASSIFIED',revision:3,createdAt:'2026-12-12T00:00:00Z',clickCount:2,purchaseCount:1,lastPurchase:null,linkIncomplete:true};
+ const retained={...selected,id:'a1100000-0000-4000-8000-000000000112',title:'สินค้าที่เก็บไว้',url:'https://th.shp.ee/fixtureKeep',linkIncomplete:false};
+ let items=[selected,retained],removed=0;
+ await page.route('**/api/saved-products',r=>{
+  const p=r.request().postDataJSON();
+  if(p.action==='remove'){expect(p).toEqual({action:'remove',id:selected.id,expectedRevision:3});removed++;items=[retained];}
+  return r.fulfill({json:{status:'ready',items}});
+ });
+ await page.goto('/');
+ await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ const row=page.locator('article').filter({hasText:selected.title});
+ await row.getByRole('button',{name:'แก้ลิงก์',exact:true}).click();
+ const button=row.getByRole('button',{name:'ลบลิงก์ที่บันทึก',exact:true});
+ await expect(button).toBeVisible();
+ await expect(row.locator('details[open]')).toHaveCount(0);
+ page.once('dialog',d=>{expect(d.message()).toContain('ประวัติซื้อซ้ำส่วนตัว');return d.dismiss();});
+ await button.click();
+ expect(removed).toBe(0);
+ await expect(row).toBeVisible();
+ page.once('dialog',d=>d.accept());
+ await button.click();
+ await expect(row).toHaveCount(0);
+ await expect(page.getByText(retained.title,{exact:true})).toBeVisible();
+ expect(removed).toBe(1);
+});

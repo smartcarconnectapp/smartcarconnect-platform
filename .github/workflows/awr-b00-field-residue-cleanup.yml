@@ -1,0 +1,37 @@
+name: B00 cancelled field database residue cleanup
+on:
+  push:
+    branches: ['awr/b00-clean-field-50249847779']
+    paths: ['.github/workflows/awr-b00-field-residue-cleanup.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 5
+    steps:
+      - name: Verify and remove only the exact stopped disposable database directory
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_NAME -ne 'SmartCar') { throw 'Unexpected runner' }
+          $root = Join-Path ([IO.Path]::GetTempPath()) 'scc-b00-dbdc8f0a15f54dd3bb70a0f600bb0f66'
+          $expected = 'C:\Users\Administrator\AppData\Local\Temp\scc-b00-dbdc8f0a15f54dd3bb70a0f600bb0f66'
+          if ([IO.Path]::GetFullPath($root) -ine $expected) { throw 'Exact cancelled run root mismatch' }
+          if (@(Get-NetTCPConnection -State Listen -LocalPort 55432 -ErrorAction SilentlyContinue).Count) { throw 'Unexpected PostgreSQL listener; do not delete' }
+          $owned = @(Get-CimInstance Win32_Process -Filter "Name = 'postgres.exe' OR Name = 'pg_ctl.exe'" | Where-Object { $_.CommandLine -match 'scc-b00-dbdc8f0a15f54dd3bb70a0f600bb0f66' })
+          if ($owned.Count) { throw 'Owned cluster process still exists; do not delete' }
+          if (Test-Path -LiteralPath $root) {
+            $ri = Get-Item -LiteralPath $root -Force
+            if (!$ri.PSIsContainer -or ($ri.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid root' }
+            if ($ri.CreationTimeUtc -lt [datetime]'2026-12-18T07:39:00Z' -or $ri.CreationTimeUtc -gt [datetime]'2026-12-18T07:44:00Z') { throw 'Root creation outside exact run' }
+            if (@(Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -ne 'clean' -or !$_.PSIsContainer }).Count) { throw 'Unexpected stage layout' }
+            if (@(Get-ChildItem -LiteralPath $root -Force -Recurse | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count) { throw 'Unexpected reparse point' }
+            if (Test-Path -LiteralPath (Join-Path $root 'clean\data\postmaster.pid')) { throw 'PID file remains; investigate without deleting' }
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
+          if (Test-Path -LiteralPath $root) { throw 'Exact disposable database residue remains' }
+          Write-Host 'B00 CANCELLED FIELD DISPOSABLE DATABASE ROOT ABSENCE VERIFIED; NO GPS READ OR NEW TRIAL'

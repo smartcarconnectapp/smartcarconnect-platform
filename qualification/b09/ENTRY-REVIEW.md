@@ -14,3 +14,11 @@ Owner approves one consolidated review after evidence and fixes, not interim acc
 
 Recommended sequence for the next local engineering round: close cross-vehicle prioritization, audit remaining fail-closed gates and retention design; then use one exact consolidated private qualification with existing B01 test boundaries, stable candidate, explicit synthetic/owner-only scope, expiry/reset verified, no employee rollout. A product acceptance event needs qualifying field evidence and explicit disposition of genuine deferrals; do not call this local stack delivered to DEV or accepted.
 Combined local B02--B08 unit/HTTP checks: 26/26 passing. This is engineering evidence, not release or field acceptance.
+
+
+## Engineering checkpoint before B09 field entry
+Owner overview now ranks each loaded company-owned vehicle page by open attention without selecting a default driver/assignment. The combined feature remains off by default; HTTP strips coordinates, case keys and personal names, and uses scoped organization authorization. Disposable PG17.12 proof: 15 synthetic vehicles across two pages with no duplicates; no default answer for multiple assignments; wrong organization/session/role denied; case and GPS raw rows unchanged. Local enabled web and API builds pass. Combined Phase 2 unit/HTTP suite after these changes: 29/29.
+
+The B08 retention helper only plans candidate IDs; absent, stale, foreign or ambiguous approvals cannot proceed. Protected hold rows never enter an archive plan. For an archive-required path the receipt must match the precise scope, policy and intended row IDs; even then the result cannot authorize export or deletion. Verified unit-level simulation, not deployed purge, scheduled backup or legal approval.
+
+The scoped engineering candidate is ready for an internal test-plan handoff, not Owner product acceptance. The next integrated session requires a disposable, securely isolated endpoint and a fixture-only consent/work window; full test order and no hosted effect remain binding. Basemap and longer-term retention/cross-assignment decisions remain open from the preceding table. Do not promote this to shared DEV or Production.

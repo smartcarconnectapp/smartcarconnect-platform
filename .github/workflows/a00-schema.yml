@@ -74,9 +74,21 @@ jobs:
           pending="$(mktemp -d)"
           successor=prisma/migrations/20261218_zz_scc138_saved_links_only
           test -f "$successor/migration.sql"
-          mv "$successor" "$pending/"
-          restore() { mv "$pending/20261218_zz_scc138_saved_links_only" "$successor"; rmdir "$pending"; }
+          restore() {
+            for held in "$pending"/*; do
+              [[ -d "$held" ]] || continue
+              mv "$held" prisma/migrations/
+            done
+            rmdir "$pending"
+          }
           trap restore EXIT
+          # Hold the entire ordered successor suffix, not just its first migration.
+          for migration_dir in prisma/migrations/*/; do
+            migration_dir="${migration_dir%/}"
+            if [[ "$migration_dir" == "$successor" || "$migration_dir" > "$successor" ]]; then
+              mv "$migration_dir" "$pending/"
+            fi
+          done
           npx --no-install prisma migrate deploy
           npx --no-install prisma migrate status
           npx --no-install prisma migrate deploy
@@ -357,6 +369,10 @@ jobs:
           npx --no-install prisma migrate deploy
           npx --no-install prisma migrate status
           psql_ci < prisma/tests/scc138-saved-links-only.sql
+          # Actual final candidate inventory; the historical predecessor stage remains 132.
+          test "$(psql_ci -At -c "SELECT count(*) FROM pg_tables WHERE schemaname='scc';")" = 141
+          psql_ci < prisma/tests/b00-closed-foundation.sql
+          psql_ci < prisma/tests/b00-telemetry-scope.sql
           npx --no-install prisma migrate deploy
           git diff --exit-code -- package-lock.json prisma/migrations/
 

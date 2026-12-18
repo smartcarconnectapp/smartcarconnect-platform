@@ -156,7 +156,7 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     const action=payload&&typeof payload==='object'&&!Array.isArray(payload)?(payload as {action?:unknown}).action:undefined;
     let r:any;
     const binding=async(input:unknown)=>{const result=await pool.query('SELECT scc.c01_saved_link_binding($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(input)]);return result.rows[0]?.result;};
-    if(action==='c01BindingAccess'||action==='c01RecordSavedLinkTest'||action==='c01BindTestPassed'){
+    if(action==='c01BindingAccess'||action==='c01RecordSavedLinkTest'||action==='c01BindTestPassed'||action==='c01ReportIncomplete'){
      const outcome=await binding(payload);
      if(outcome?.status!=='ready')return {status:outcome?.status==='denied'?'denied':outcome?.status==='invalid'?'invalid':outcome?.status==='conflict'?'conflict':'unavailable'};
      if(action==='c01BindingAccess'||action==='c01RecordSavedLinkTest')return {status:'ready',accounts:[],offers:[],links:[],observations:[],activationEnabled:false,payoutEnabled:false};

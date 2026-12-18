@@ -181,6 +181,13 @@ export function createApi(db:{accountRights?:AccountRightsService;pa03?:Pa03Serv
       if(action==='pushRetry'&&push)await deliverCommerceNotices(push,r,(claimId,result)=>db.affiliateAdmin!(verified.subject,verified.sessionId,{action:'pushOwnerFinish',claimId,result}));
       return send(200,{status:'ready',available:!!push,publicKey:push?.publicKey??null,registered:(r as {registered?:unknown}).registered===true});
     }
+    if(body.action==='c01ReportIncomplete'){
+      if(Object.keys(body).some(k=>!['action','id','sourceUrl'].includes(k))||typeof body.id!=='string'||!uuid.test(body.id)||typeof body.sourceUrl!=='string'||!body.sourceUrl||body.sourceUrl.length>2048)return send(400,{error:'invalid_affiliate'});
+      const reported=await db.affiliateAdmin?.(verified.subject,verified.sessionId,body);
+      if(!reported||reported.status==='unavailable')return send(503,{error:'affiliate_unavailable'});
+      if(reported.status!=='ready')return send(reported.status==='denied'?403:409,{error:'affiliate_report_conflict'});
+      return send(200,reported);
+    }
     if(body.action==='c01TestSavedLink'||body.action==='c01SaveTestedLink'){
       if(Object.keys(body).some(k=>!['action','requestId','sourceUrl','affiliateUrl'].includes(k))||typeof body.requestId!=='string'||!uuid.test(body.requestId)||typeof body.sourceUrl!=='string'||body.sourceUrl.length>2048||typeof body.affiliateUrl!=='string'||!shopeeAffiliateProbeUrl(body.affiliateUrl))return send(400,{error:'invalid_affiliate'});
       if(body.action==='c01TestSavedLink'){

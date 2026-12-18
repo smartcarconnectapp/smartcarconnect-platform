@@ -190,3 +190,38 @@ test('C01 only saves after a successful test opens the product; edits and failed
  await expect(card).toHaveCount(0);
  await expect(page.getByText('ไม่มีรายการที่รอผูก Affiliate Link',{exact:true})).toBeVisible();
 });
+
+test('#138 sends an incomplete-link notice only for the chosen bookmark',async({page})=>{
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['custom:line'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'workspace-fixture',providers:['custom:line']}}));
+ await page.route('**/api/admin/team',r=>r.fulfill({json:{status:'ready',role:'OWNER',members:[]}}));
+ await page.route('**/api/catalog/curated',r=>r.fulfill({json:{status:'ready',items:[],categories:[],truncated:false}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ const sourceUrl='https://th.shp.ee/fixture_repair',id='90000000-0000-4000-8000-000000000001';
+ let reported=false;
+ await page.route('**/api/admin/affiliate',r=>{
+  const p=r.request().postDataJSON();
+  if(p.action==='c01ReportIncomplete'){expect(p).toEqual({action:'c01ReportIncomplete',id,sourceUrl});reported=true;}
+  return r.fulfill({json:{status:'ready',accounts:[],offers:[],links:[],observations:[],activationEnabled:false,payoutEnabled:false,bindingQueue:{offset:0,waiting:reported?0:1,passed:0,reported:reported?1:0,rows:[{id,sourceUrl,affiliateUrl:null,testedAt:null,linkIncomplete:reported}]}}});
+ });
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated',session_id:'10000000-0000-4000-8000-000000000001'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'custom:line'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+ await page.goto('/admin');
+ const menu=page.getByRole('button',{name:'เมนู',exact:true}),nav=page.locator('#platform-navigation');
+ await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
+ if(!await nav.isVisible())await menu.click();
+ await nav.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
+ const card=page.getByRole('region',{name:'งาน Affiliate เร่งด่วน'}).locator('article').filter({hasText:sourceUrl});
+ page.once('dialog',d=>d.dismiss());
+ await card.getByRole('button',{name:'แจ้งลิงก์ไม่สมบูรณ์'}).click();
+ expect(reported).toBe(false);
+ page.once('dialog',d=>d.accept());
+ await card.getByRole('button',{name:'แจ้งลิงก์ไม่สมบูรณ์'}).click();
+ await expect(card.getByText('แจ้งแล้ว: ลิงก์ไม่สมบูรณ์ · รอผู้ใช้แก้ไข')).toBeVisible();
+ await expect(card.getByRole('button',{name:'ทดสอบลิงก์ใหม่'})).toHaveCount(0);
+ expect(reported).toBe(true);
+});

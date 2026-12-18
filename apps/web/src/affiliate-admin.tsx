@@ -14,8 +14,8 @@ type ReviewEvidence={offerId:string;evidenceId:string;reference:string};
 type SubmittedTask={sellerId:string;itemId:string;listingUrl:string;status:'MISSING'|'UNDER_REVIEW'};
 type LinkReport={linkId:string;title:string;sellerName:string;sellerId:string;itemId:string;variantId:string;listingUrl:string;affiliateUrl:string;reportedAt:string};
 type UnlinkedRow={status:'NEEDS_REVIEW';originalUrl:string;draftAffiliateUrl?:string|null}|{status:'MISSING';sellerId:string;itemId:string;listingUrl:string;originalUrl:string;draftAffiliateUrl?:string|null};
-type BindingRow={sourceUrl:string;affiliateUrl:string|null;testedAt:string|null};
-type Data={bindingQueue?:{offset:number;waiting:number;passed:number;rows:BindingRow[]};c01UnlinkedCount?:number;c01UnlinkedRows?:UnlinkedRow[];c01Offset?:number;centralCategories?:CentralCategory[];c01MissingTasks?:SubmittedTask[];c01MissingCount?:number;publicQueueAvailable?:boolean;comparisonVariants?:{id:string;title:string}[];comparisonGroups?:Group[];comparisonMembers?:Member[];demandOpportunities?:Opportunity[];comparisonEvidence?:ReviewEvidence[];queueEnabled?:boolean;linkReports?:LinkReport[];status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
+type BindingRow={id?:string;linkIncomplete?:boolean;sourceUrl:string;affiliateUrl:string|null;testedAt:string|null};
+type Data={bindingQueue?:{offset:number;waiting:number;passed:number;reported?:number;rows:BindingRow[]};c01UnlinkedCount?:number;c01UnlinkedRows?:UnlinkedRow[];c01Offset?:number;centralCategories?:CentralCategory[];c01MissingTasks?:SubmittedTask[];c01MissingCount?:number;publicQueueAvailable?:boolean;comparisonVariants?:{id:string;title:string}[];comparisonGroups?:Group[];comparisonMembers?:Member[];demandOpportunities?:Opportunity[];comparisonEvidence?:ReviewEvidence[];queueEnabled?:boolean;linkReports?:LinkReport[];status:'ready';accounts:Account[];offers:Offer[];links:Link[];observations:Observation[];activationEnabled:false;payoutEnabled:false};
 type Payload=Record<string,unknown>;
 // Local revenue collection is retained as dormant source; Shopee is the reporting authority for this release.
 const LOCAL_REVENUE_ENABLED:boolean=false;
@@ -89,6 +89,7 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
    if(p.action==='comparisonGroupCreate'){setGroupName('');setBasis('');setVariantId('');setGroupId(String(p.requestId));}
    if(p.action==='comparisonMemberDraft'||p.action==='comparisonMemberEdit'){setEditMember(null);setBrand('');setSpec('');setEvidenceId('');setMemberOffer('');}
    if(p.action==='c01SaveTestedLink'){setPassedTests({});setMessage('บันทึกและผูก Affiliate Link เรียบร้อยแล้ว');}
+   else if(p.action==='c01ReportIncomplete'){setPassedTests({});setMessage('บันทึกแจ้งลิงก์ไม่สมบูรณ์กลับไปที่รายการของผู้ใช้แล้ว');}
    else if(p.action==='c01SavedUrlDraft')setMessage('บันทึก Affiliate Link เป็นฉบับร่างแล้ว — ยังไม่เปิดใช้ซื้อซ้ำ');
    else if(p.action==='c01SavedListingDraft')setMessage('ผูก Affiliate Link เรียบร้อยแล้ว ดูสถานะการซื้อซ้ำที่รายการลิงก์ส่วนกลาง');
    else if(p.action==='c01ConfirmSavedAlias')setMessage('เชื่อมโยง Short Link กับสินค้าส่วนกลางแล้ว — ใช้ลิงก์เดียวกันเมื่อเปิดใช้งาน');
@@ -116,26 +117,28 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  {data&&<>
  <section aria-label="งาน Affiliate เร่งด่วน" className="space-y-3 rounded-xl border border-border bg-accent p-3">
  <h3 className="text-lg font-bold">ผูก Affiliate Link กับสินค้าที่บันทึก</h3>
- <p aria-live="polite" className="font-semibold">รอทดสอบและผูก: {data.bindingQueue?.waiting??'ยังไม่พร้อม'} · ผูกแล้ว: {data.bindingQueue?.passed??'ยังไม่พร้อม'}</p>
+ <p aria-live="polite" className="font-semibold">รอทดสอบและผูก: {data.bindingQueue?.waiting??'ยังไม่พร้อม'} · ผูกแล้ว: {data.bindingQueue?.passed??'ยังไม่พร้อม'}{data.bindingQueue?.reported!==undefined&&<> · รอผู้ใช้แก้ไข: {data.bindingQueue.reported}</>}</p>
  <p className="text-xs">วางลิงก์แล้วกดทดสอบ เมื่อเปิดหน้าสินค้าได้จึงกดบันทึก ไม่เปิดค่าคอมมิชชันและไม่สร้างคำสั่งซื้อ</p>
  {data.bindingQueue?.waiting===0&&<p role="status">ไม่มีรายการที่รอผูก Affiliate Link</p>}
  {(data.bindingQueue?.rows??[]).filter(t=>!t.testedAt).map((t,i)=>{
  const value=c01DraftValues[t.sourceUrl]??t.affiliateUrl??'';
  const tested=passedTests[t.sourceUrl];
  const canSave=!!tested&&tested.url===value.trim()&&tested.until>Date.now();
- return <article key={t.sourceUrl} className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
+ return <article key={t.id??t.sourceUrl} className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
  <p className="font-semibold">รายการที่ {(data.bindingQueue?.offset??0)+i+1}</p>
  <div className="flex flex-wrap items-end gap-2"><p className="min-w-0 flex-1 break-all">URL ต้นฉบับ: <code>{t.sourceUrl}</code></p><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>void copyC01SourceUrl(t.sourceUrl)}>{c01CopiedUrl===t.sourceUrl?'คัดลอกแล้ว ✓':'คัดลอกลิงก์ต้นฉบับ'}</Button></div>
  {safeSavedUrl(t.sourceUrl)&&<a href={safeSavedUrl(t.sourceUrl)!} target="_blank" rel="noopener noreferrer nofollow" className="underline text-action-ink">เปิดลิงก์ต้นฉบับ</a>}
+ {t.linkIncomplete?<p role="status" className="font-semibold">แจ้งแล้ว: ลิงก์ไม่สมบูรณ์ · รอผู้ใช้แก้ไข</p>:<>
  <label className="block">Affiliate Link<div className="mt-1 flex flex-wrap gap-2"><textarea rows={2} inputMode="url" autoComplete="off" spellCheck={false} className="admin-input min-w-0 flex-1" value={value} disabled={blocked} onChange={e=>setC01DraftValue(t.sourceUrl,e.target.value)} placeholder="วางลิงก์จาก Shopee Affiliate Portal"/><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>void pasteC01AffiliateUrl(t.sourceUrl)}>วาง</Button></div></label>
  <div className="flex flex-wrap gap-2"><Button type="button" className="admin-secondary" disabled={blocked||!value.trim()} onClick={()=>void testC01AffiliateUrl(t.sourceUrl,value)}>ทดสอบลิงก์ใหม่</Button>
  <Button type="button" disabled={blocked||!canSave} onClick={()=>{if(!tested||tested.url!==value.trim()||tested.until<=Date.now()){setMessage('กรุณาทดสอบลิงก์ใหม่ก่อนบันทึก');return;}void call({action:'c01SaveTestedLink',requestId:tested.id,sourceUrl:t.sourceUrl,affiliateUrl:tested.url});}}>บันทึก</Button></div>
- {testFeedback[t.sourceUrl]&&<p role="status" className="text-sm">{testFeedback[t.sourceUrl]}</p>}
+ {t.id&&<Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>{if(window.confirm('บันทึกแจ้งผู้ใช้ว่าลิงก์ของรายการนี้ไม่สมบูรณ์?'))void call({action:'c01ReportIncomplete',id:t.id,sourceUrl:t.sourceUrl});}}>แจ้งลิงก์ไม่สมบูรณ์</Button>}
+ {testFeedback[t.sourceUrl]&&<p role="status" className="text-sm">{testFeedback[t.sourceUrl]}</p>}</>}
  </article>;
  })}
- {data.bindingQueue&&((data.bindingQueue.offset>0)||(data.bindingQueue.waiting>50))&&<div className="flex gap-2">
+ {data.bindingQueue&&((data.bindingQueue.offset>0)||(data.bindingQueue.waiting+(data.bindingQueue.reported??0)>50))&&<div className="flex gap-2">
  <Button type="button" className="admin-secondary" disabled={blocked||data.bindingQueue.offset===0} onClick={()=>void call({action:'list',c01Offset:Math.max(0,(data.bindingQueue?.offset??0)-50)})}>หน้าก่อนหน้า</Button>
- <Button type="button" className="admin-secondary" disabled={blocked||data.bindingQueue.offset+50>=data.bindingQueue.waiting} onClick={()=>void call({action:'list',c01Offset:(data.bindingQueue?.offset??0)+50})}>หน้าถัดไป</Button>
+ <Button type="button" className="admin-secondary" disabled={blocked||data.bindingQueue.offset+50>=data.bindingQueue.waiting+(data.bindingQueue.reported??0)} onClick={()=>void call({action:'list',c01Offset:(data.bindingQueue?.offset??0)+50})}>หน้าถัดไป</Button>
  </div>}
  </section>
  <nav aria-label="งาน Commerce" className="flex flex-wrap gap-2">{([['links','ลิงก์ส่วนกลาง'],['tasks','ความต้องการสินค้า'],['compare','สินค้าเปรียบเทียบ']] as const).map(([key,label])=><Button key={key} type="button" className={section===key?'admin-nav-active':'admin-secondary'} aria-pressed={section===key} disabled={busy||!!pending} onClick={()=>{if(section!==key&&canLeave())setSection(key);}}>{label}</Button>)}</nav>

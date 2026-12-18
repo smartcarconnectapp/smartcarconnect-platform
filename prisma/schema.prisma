@@ -2966,6 +2966,7 @@ model CareOutcome {
 }
 
 model SavedProduct {
+  linkIncompleteAt DateTime? @db.Timestamptz(3)
   id String @id @default(uuid()) @db.Uuid
   userId String @db.Uuid
   originalUrl String

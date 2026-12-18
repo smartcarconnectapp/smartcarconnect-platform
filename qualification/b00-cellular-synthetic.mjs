@@ -141,9 +141,13 @@ try{
  const ownedHome=process.env.B00_INET_HOME;assert.ok(ownedHome);
  const childEnv={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:process.env.PATH,TEMP:ownedHome,TMP:ownedHome,USERPROFILE:ownedHome,HOME:ownedHome,APPDATA:ownedHome,LOCALAPPDATA:ownedHome};
  for(const k of Object.keys(childEnv))if(typeof childEnv[k]!=='string')delete childEnv[k];
+ let url=null,exited=false,verifiedVia=null;
+ const rejectedUrls=new Set();
+ for(let registration=1;registration<=2;registration++){
  stage='TUNNEL_URL';
+ url=null;exited=false;verifiedVia=null;
  child=spawn(exe,['tunnel','--no-autoupdate','--metrics','127.0.0.1:0','--url',origin],{windowsHide:true,stdio:['ignore','pipe','pipe'],cwd:ownedHome,env:childEnv});
- let url=null,log='';
+ let log='';
  // Use only the exact standalone URL row emitted by the pinned provider LogTable,
  // after its provisioning message. Never accept an arbitrary URL from diagnostic logs.
  const collect=x=>{
@@ -154,18 +158,19 @@ try{
   const m=log.slice(marker).match(/\|\s+(https:\/\/[a-z0-9-]{1,63}\.trycloudflare\.com)\s+\|/);
   if(m)url=m[1];
  };
- child.stdout.on('data',collect);child.stderr.on('data',collect);let exited=false;child.on('exit',()=>exited=true);child.on('error',()=>exited=true);
- const readyBy=Date.now()+120000;
+ child.stdout.on('data',collect);child.stderr.on('data',collect);child.on('exit',()=>exited=true);child.on('error',()=>exited=true);
+ const readyBy=Math.min(Date.now()+120000,fixtureDeadline-120000);
  while(!url&&!exited&&Date.now()<readyBy)await new Promise(r=>setTimeout(r,200));
  if(!url||exited){
   const tags=[['DNS',/dns|lookup|resolve/i],['CONNECTIVITY',/connectivity|7844|handshake|timeout/i],['TLS',/x509|certificate|tls/i],['PROVIDER_AUTH',/email|verification|unauthorized|forbidden/i],['RATE_LIMIT',/rate.limit|429/i],['CONFIG',/unknown flag|incorrect usage|config/i],['QUIC',/quic/i],['HTTP2',/http2/i]];
   console.log('B00 TUNNEL START DIAGNOSTIC '+JSON.stringify({urlSeen:!!url,exited,exitCode:child.exitCode,categories:tags.filter(t=>t[1].test(log)).map(t=>t[0])}));
   throw Error('TUNNEL_URL_UNAVAILABLE');
  }
- console.log('B00 EXACT PROVIDER TABLE URL ASSIGNED — not disclosed');
+ if(rejectedUrls.has(url))throw Error('PROVIDER_REISSUED_UNRESOLVABLE_HOST');
+ console.log('B00 EXACT PROVIDER TABLE URL ASSIGNED — registration '+registration+'; not disclosed');
  stage='PUBLIC_DENIAL';
- const publicReadyBy=Date.now()+120000;
- let lastStatus=null,lastError=null,lastCurl=null,verifiedVia=null;
+ const publicReadyBy=Math.min(Date.now()+120000,fixtureDeadline-120000);
+ let lastStatus=null,lastError=null,lastCurl=null;
  // Verify the public route refuses anonymous requests before handing out local secret.
  let publicDenied=false;
  const safeCode=x=>typeof x==='string'&&/^[A-Z0-9_]{1,64}$/.test(x)?x:null;
@@ -212,8 +217,23 @@ try{
   console.log('B00 DNS COMPARISON (counts/status only) '+JSON.stringify({system,configuredA,configuredAAAA,publicA,publicAAAA,control}));
   const tags=[['REGISTERED',/registered tunnel connection/i],['DNS',/dns|lookup|resolve/i],['CONNECTIVITY',/connectivity|7844|handshake|timeout/i],['TLS',/x509|certificate|tls/i],['QUIC',/quic/i],['HTTP2',/http2/i]];
   console.log('B00 PUBLIC DENIAL DIAGNOSTIC '+JSON.stringify({lastStatus,lastError,lastCurl,exited,provider:tags.filter(t=>t[1].test(log)).map(t=>t[0])}));
+  // A public NXDOMAIN corroborated by the local resolver indicates the
+  // assigned name is not usable; retrying DNS/HTTP against it is not recovery.
+  // Replace only that registration once, before revealing any bearer.
+  const publicNameAbsent=system.error==='ENOTFOUND'&&publicA.status===3&&publicAAAA.status===3&&((control.v4||0)+(control.v6||0)>0);
+  if(registration===1&&publicNameAbsent&&!exited&&!paired&&!codeOwned&&Date.now()+125000<fixtureDeadline){
+   rejectedUrls.add(url);
+   child.kill();
+   await new Promise(r=>{if(child.exitCode!==null||child.signalCode!==null)return r();child.once('exit',r);setTimeout(r,3000);});
+   assert.ok(child.exitCode!==null||child.signalCode!==null,'Owned registration termination uncertain');
+   console.log('B00 PUBLIC NXDOMAIN CONFIRMED; FAILED OWNED REGISTRATION TERMINATED; one distinct replacement permitted');
+   continue;
+  }
   throw Error('PUBLIC_DENIAL_NOT_VERIFIED');
  }
+ break;
+ }
+ assert.ok(verifiedVia&&!exited&&fixtureDeadline-Date.now()>=110000,'No verified endpoint with sufficient remaining handset window');
  console.log('B00 EXACT PUBLIC ORIGIN DENIAL VERIFIED via '+verifiedVia);
  stage='HANDSET_RECEIPT';
  writeFileSync(codeFile,url+'\n'+a.token+'\n',{flag:'wx',encoding:'utf8',mode:0o600});codeOwned=true;

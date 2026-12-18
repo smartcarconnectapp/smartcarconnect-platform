@@ -23,7 +23,7 @@ export function MemberOverview({access,mode='overview',onGrowth,onCommerce}:{acc
   async function load(){if(!alive||working||document.visibilityState!=='visible')return;working=true;ctrl=new AbortController();const timer=setTimeout(()=>ctrl?.abort(),15000);
    try{const r=await fetch('/api/admin/affiliate',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({action:'list'}),cache:'no-store',signal:ctrl.signal});if(!r.ok)throw Error();const d=await r.json();if(d.status!=='ready'||d.activationEnabled!==false)throw Error();
    const valid=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0?v:null;
-   if(alive)setQueue({unlinkedCount:valid(d.c01UnlinkedCount)});
+   if(alive)setQueue({unlinkedCount:valid(d.bindingQueue?.waiting ?? d.c01UnlinkedCount)});
    }catch{if(alive)setQueue(null);}finally{clearTimeout(timer);working=false;}
   }
   void load();const tick=setInterval(()=>void load(),45000);const visible=()=>void load();document.addEventListener('visibilitychange',visible);

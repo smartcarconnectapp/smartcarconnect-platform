@@ -155,7 +155,14 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
    try{
     const action=payload&&typeof payload==='object'&&!Array.isArray(payload)?(payload as {action?:unknown}).action:undefined;
     let r:any;
-    if(action==='c01SavedUrlDraft'||action==='c01ConfirmSavedAlias'){
+    const binding=async(input:unknown)=>{const result=await pool.query('SELECT scc.c01_saved_link_binding($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(input)]);return result.rows[0]?.result;};
+    if(action==='c01BindingAccess'||action==='c01RecordSavedLinkTest'||action==='c01BindTestPassed'){
+     const outcome=await binding(payload);
+     if(outcome?.status!=='ready')return {status:outcome?.status==='denied'?'denied':outcome?.status==='invalid'?'invalid':outcome?.status==='conflict'?'conflict':'unavailable'};
+     if(action==='c01BindingAccess'||action==='c01RecordSavedLinkTest')return {status:'ready',accounts:[],offers:[],links:[],observations:[],activationEnabled:false,payoutEnabled:false};
+     const listed=await pool.query('SELECT scc.a11_central_admin($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify({action:'list'})]);
+     r=listed.rows[0]?.result;
+    }else if(action==='c01SavedUrlDraft'||action==='c01ConfirmSavedAlias'){
      const sql=action==='c01ConfirmSavedAlias'?'SELECT scc.c01_confirm_saved_alias($1::uuid,$2::uuid,$3::jsonb) AS result':'SELECT scc.c01_save_saved_url_affiliate_draft($1::uuid,$2::uuid,$3::jsonb) AS result';
      const saved=await pool.query(sql,[subject,session,JSON.stringify(payload)]);
      const outcome=saved.rows[0]?.result;
@@ -174,6 +181,11 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
      const bySource=new Map<string,string>();
      for(const draft of draftResult.drafts){if(draft&&typeof draft.sourceUrl==='string'&&typeof draft.affiliateUrl==='string')bySource.set(draft.sourceUrl,draft.affiliateUrl);}
      if(Array.isArray(r.c01UnlinkedRows))r.c01UnlinkedRows=r.c01UnlinkedRows.map((row:unknown)=>row&&typeof row==='object'&&!Array.isArray(row)?{...(row as Record<string,unknown>),draftAffiliateUrl:typeof (row as Record<string,unknown>).originalUrl==='string'?bySource.get((row as Record<string,string>).originalUrl)??null:null}:row);
+    }
+    if(action==='list'||action==='c01BindTestPassed'){
+     const bindingQueue=await binding({action:'c01BindingList',offset:action==='list'?(payload as {c01Offset?:unknown}).c01Offset:0});
+     if(bindingQueue?.status!=='ready'||!Array.isArray(bindingQueue.rows))return {status:'unavailable'};
+     r.bindingQueue=bindingQueue;
     }
     return r as AffiliateResult;
    }catch{return {status:'unavailable'};}

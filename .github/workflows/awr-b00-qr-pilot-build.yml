@@ -1,0 +1,30 @@
+name: AWR B00 QR pilot build and private pairing proof
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-qr-pilot-build.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  pilot-build:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 10
+    steps:
+      - name: Verify runner
+        shell: powershell
+        run: |
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build pilot and test QR contract without GPS
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if((git rev-parse HEAD) -ne $env:GITHUB_SHA){throw 'Wrong source'}
+          $work=Join-Path 'D:\AWR-Workspace' ('B00-QR-Pilot-'+[guid]::NewGuid().ToString('N'))
+          & '.\qualification\pilot\Build-Pilot.ps1' -DriverRoot (Get-Location).Path -WorkRoot $work
+          if($LASTEXITCODE -ne 0){throw 'Pilot build failed'}

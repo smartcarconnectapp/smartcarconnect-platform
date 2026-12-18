@@ -18,12 +18,12 @@ BEGIN
  OR scc.identity_admit(member_subject,member_session)->>'status'<>'active'
  OR scc.identity_admit(other_subject,other_session)->>'status'<>'active' THEN RAISE EXCEPTION 'identity fixture failed'; END IF;
  INSERT INTO scc."PlatformOperator"(id,"userId","authorityKind",status,"activatedAt","updatedAt")
- SELECT gen_random_uuid(),u.id,'OWNER','ACTIVE',statement_timestamp(),statement_timestamp()
+ SELECT gen_random_uuid(),u.id,'OWNER','ACTIVE',statement_timestamp()-interval '1 second',statement_timestamp()
  FROM scc."AppUser" u WHERE u."authSubject"=owner_subject;
  SELECT o.id INTO owner_op FROM scc."PlatformOperator" o JOIN scc."AppUser" u ON u.id=o."userId" WHERE u."authSubject"=owner_subject;
  SELECT id INTO member_user FROM scc."AppUser" WHERE "authSubject"=member_subject;
  INSERT INTO scc."Consent"(id,"userId",purpose,"policyVersion","grantedAt","updatedAt")
- VALUES(gen_random_uuid(),member_user,'COMMERCE_AUTO_PUBLIC_HISTORY','PA02_AUTO_INTAKE_V1',statement_timestamp(),statement_timestamp());
+ VALUES(gen_random_uuid(),member_user,'COMMERCE_AUTO_PUBLIC_HISTORY','PA02_AUTO_INTAKE_V1',statement_timestamp()-interval '1 second',statement_timestamp());
  SELECT count(*) INTO prior_count FROM scc."CommerceListingSubmission";
  result:=scc.a11_saved_products(member_subject,member_session,jsonb_build_object('action','save','requestId',saved_id,'url',original,'scope','UNCLASSIFIED'));
  IF result->>'status' IS DISTINCT FROM 'ready' OR result->'legacyAutoIntakeConsent' IS DISTINCT FROM 'true'::jsonb

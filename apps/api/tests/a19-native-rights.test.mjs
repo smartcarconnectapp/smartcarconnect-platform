@@ -32,8 +32,9 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   const m39='20261216_m39_c01_saved_url_link_drafts';
   const m40='20261216_m40_c01_verified_short_alias';
   const m41='20261216_m41_a12_analytics_reporting';
-  assert.equal(dirs.length,43);
-  assert.deepEqual(dirs.slice(-12),[
+  const scc138='20261218_zz_scc138_saved_links_only';
+  assert.equal(dirs.length,44);
+  assert.deepEqual(dirs.slice(-13),[
    '20261214_m30b_pa03_partner_support',
    '20261214_m31_ux02_activity_recording',
    '20261214_m32_ux04_saved_link_replacement',
@@ -46,6 +47,7 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
    m39,
    m40,
    m41,
+   scc138,
   ]);
   // Rehearse A19's M33 against its exact 34-migration predecessor baseline.
   // The exact pre-M33 inventory is 130 RLS tables; downstream Commerce migrations are tested in the full isolated replay.

@@ -33,6 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -68,9 +69,19 @@ jobs:
           test -f prisma/migrations/20261210_m06_identity_access/migration.sql
           test -f prisma/migrations/20261210_m07_personal_garage/migration.sql
           test -f prisma/migrations/migration_lock.toml
+          # Replay the predecessor for historical positive PA02/offer fixtures.
+          # The current candidate is applied and verified after those fixtures.
+          pending="$(mktemp -d)"
+          successor=prisma/migrations/20261218_zz_scc138_saved_links_only
+          test -f "$successor/migration.sql"
+          mv "$successor" "$pending/"
+          restore() { mv "$pending/20261218_zz_scc138_saved_links_only" "$successor"; rmdir "$pending"; }
+          trap restore EXIT
           npx --no-install prisma migrate deploy
           npx --no-install prisma migrate status
           npx --no-install prisma migrate deploy
+          restore
+          trap - EXIT
           git diff --exit-code -- package-lock.json prisma/migrations/
       - name: Verify isolated database inventory
         env:
@@ -120,7 +131,7 @@ jobs:
           replay -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
           replay < prisma/tests/identity-provider-fixture.sql
           replay < scripts/a01-auth-provider-boundary.sql
-          mapfile -t ordered < <(printf '%s\n' prisma/migrations/*/migration.sql | LC_ALL=C sort)
+          mapfile -t ordered < <(printf '%s\n' prisma/migrations/*/migration.sql | LC_ALL=C sort | awk -v target="$migration" '!seen {print; if ($0 == target) seen=1}')
           test "${#ordered[@]}" = 43
           test "${ordered[-1]}" = "$migration"
           for file in "${ordered[@]}"; do
@@ -326,10 +337,28 @@ jobs:
           # PA02 corrective functions are installed by canonical Prisma replay above.
           psql_ci < prisma/pa02-corrective/automatic-public-intake.test.sql
           node apps/api/tests/a12-analytics-driver-integration.mjs
-          node apps/api/tests/a11-central-driver-integration.mjs
+          # Run the historical positive public-write assertions only at their supported revision.
+          # The separate C01 lane uses the exact candidate API and the successor schema.
+          legacy="$(mktemp -d)"
+          git archive ccd0d2a0ff36a01c8e345c03de845c2369e996bd apps/api | tar -x -C "$legacy"
+          npm ci --prefix "$legacy/apps/api"
+          npm run build --prefix "$legacy/apps/api"
+          node "$legacy/apps/api/tests/a11-central-driver-integration.mjs"
           bash prisma/pa03/isolated-qualification.sh
           # Record existing root-tooling audit separately from application audit gates.
           if npm audit --json; then echo 'Root audit: clean'; else echo 'Root audit: nonzero; review reported advisory details before release'; fi
+
+      - name: Cut over isolated commerce and prove saved-link-only policy
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
+          npx --no-install prisma migrate deploy
+          npx --no-install prisma migrate status
+          psql_ci < prisma/tests/scc138-saved-links-only.sql
+          npx --no-install prisma migrate deploy
+          git diff --exit-code -- package-lock.json prisma/migrations/
 
       # Scoped UX03 import proof on this candidate only; no hosted database connection.
       - name: Qualify UX03 exact starter import and replay in disposable PostgreSQL

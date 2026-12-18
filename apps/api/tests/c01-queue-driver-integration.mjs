@@ -184,21 +184,21 @@ try {
 
  const routedUrl = 'https://s.shopee.co.th/fixture_c01_routing';
  const mapping = {
-  action: 'publicListing',
+  action: 'c01SavedListingDraft',
   requestId: randomUUID(),
   accountId,
-  sellerId: '654321011',
-  itemId: '654321012',
-  variantId: 'SINGLE_VERIFIED',
-  publicTitle: 'Synthetic C01 product',
-  sellerName: 'Synthetic C01 shop',
-  providerUrl: routedUrl,
+  sourceUrl: listingUrl,
+  affiliateUrl: routedUrl,
   confirmed: true,
  };
+ await post('/api/admin/affiliate', 'owner', {action:'publicListing'}, 410);
  await post('/api/admin/affiliate', 'member', mapping, 403);
+ await post('/api/admin/affiliate', 'owner', {...mapping,sourceUrl:'https://shopee.co.th/product/654321011/654321099'}, 409);
  const mapped = await post('/api/admin/affiliate', 'owner', mapping);
  await post('/api/admin/affiliate', 'owner', mapping);
  assert.equal(mapped.c01UnlinkedCount, 2);
+ assert.equal(mapped.links.find(l=>l.shortUrl===routedUrl)?.savedBindingState,'LINKED_PENDING');
+ assert.equal((await queue()).links.find(l=>l.shortUrl===routedUrl)?.savedBindingState,'LINKED_PENDING');
  assert.equal(mapped.c01UnlinkedRows.some(row => row.originalUrl === listingUrl ||
   row.originalUrl === listingUrl + '/'), false, 'mapped items leave the saved URL queue');
 
@@ -255,6 +255,7 @@ try {
   SELECT gen_random_uuid(),key,'DEV',1,'ACTIVE',100,now()-interval '1 minute',now()+interval '1 day',$1,now()
   FROM unnest(ARRAY['A11_PRIVATE_MATCHING','A11_AFFILIATE_HANDOFF']) AS fixture(key)`, [ownerOperatorId]);
 
+ assert.equal((await queue()).links.find(l=>l.shortUrl===routedUrl)?.savedBindingState,'LINKED_READY');
  for (const [actor, id, url] of [
   ['member', existingBookmarkId, listingUrl],
   ['other', duplicateBookmarkId, listingUrl + '/'],

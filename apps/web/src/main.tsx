@@ -17,6 +17,7 @@ import {registerPwa} from './pwa';
 import {hasOwnerDraft} from './owner-draft-recovery';
 import {InstallApp} from './install-app';
 import {B01Pairing,readB01PairSetup} from './b01-pairing';
+import {B09PhoneApproval,loadB09PhoneRequest} from './b09-phone-approval';
 import './style.css';
 const FleetWorkspace=React.lazy(()=>import('./fleet-workspace').then(m=>({default:m.FleetWorkspace})));
 const PartnerWorkspace=React.lazy(()=>import('./partner-ecosystem').then(m=>({default:m.PartnerWorkspace})));
@@ -164,6 +165,7 @@ function App(){
   </nav></footer>
  </div></NavigationContext.Provider>;
 }
-const b01Pair=import.meta.env.VITE_SCC_B01_ANDROID_ENABLED==='true'?readB01PairSetup(window.location.hash):null;
+const b09Phone=import.meta.env.VITE_SCC_B09_ACCOUNT_ENROLL_ENABLED==='true'&&!adminPath?loadB09PhoneRequest():null;
+const b01Pair=import.meta.env.VITE_SCC_B01_ANDROID_ENABLED==='true'&&import.meta.env.VITE_SCC_B09_ACCOUNT_ENROLL_ENABLED!=='true'?readB01PairSetup(window.location.hash):null;
 if(b01Pair)history.replaceState(history.state,'',window.location.pathname+window.location.search);
-createRoot(document.getElementById('root')!).render(<React.StrictMode>{b01Pair?<B01Pairing setup={b01Pair}/>:<App/>}</React.StrictMode>);
+createRoot(document.getElementById('root')!).render(<React.StrictMode>{b09Phone?<B09PhoneApproval request={b09Phone}/>:b01Pair?<B01Pairing setup={b01Pair}/>:<App/>}</React.StrictMode>);

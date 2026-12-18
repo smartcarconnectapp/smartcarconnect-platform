@@ -41,6 +41,18 @@ final class CellularGpsCrypto implements AutoCloseable {
   Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,new SecretKeySpec(key,"AES"),new GCMParameterSpec(128,iv));c.updateAAD(aad(direction,path));
   return new String(c.doFinal(ct),StandardCharsets.UTF_8);
  }
+ static void selfTest()throws GeneralSecurityException{
+  byte[] fixture=new byte[32],iv=unhex("000102030405060708090a0b");
+  byte[] send=derive(fixture,"c2s"),receive=derive(fixture,"s2c");
+  try{
+   if(!hex(derive(fixture,"bearer")).equals("4be220b2589f0fe40062387d293e0e7a49a96874f1be2f1957a8d5c4cb22af87"))throw new GeneralSecurityException("KAT bearer");
+   if(!seal(send,"c2s","/fixture/pair",iv,"B00-test").equals("000102030405060708090a0b.9878728766465fa6c14838fb588132c6b5e4cd6de05126d6"))throw new GeneralSecurityException("KAT send");
+   String response="000102030405060708090a0b.f3be2d9cc9ee9cd8e6929b8cb4a93b8b73151d7c03047f23";
+   if(!open(receive,"s2c","/fixture/receipt",response).equals("B00-test"))throw new GeneralSecurityException("KAT receive");
+   boolean rejected=false;try{open(receive,"s2c","/fixture/pair",response);}catch(GeneralSecurityException expected){rejected=true;}
+   if(!rejected)throw new GeneralSecurityException("KAT binding");
+  }finally{Arrays.fill(send,(byte)0);Arrays.fill(receive,(byte)0);}
+ }
  String request(String path,String clear)throws GeneralSecurityException{byte[] iv=new byte[12];RANDOM.nextBytes(iv);return seal(outgoing,"c2s",path,iv,clear);}
  String response(String path,String envelope)throws GeneralSecurityException{return open(incoming,"s2c",path,envelope);}
  @Override public void close(){Arrays.fill(outgoing,(byte)0);Arrays.fill(incoming,(byte)0);}

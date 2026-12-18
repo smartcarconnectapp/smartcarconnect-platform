@@ -70,3 +70,34 @@ export function evaluateRoutineRoute(profile:Profile,fixes:readonly HistoryFix[]
  return {...slice,status:'review',reason:'phone_samples_outside_all_approved_corridors',
     reviewKey:JSON.stringify([profile.id,a.sourceId,a.sessionId,a.id,b.id])};
 }
+
+
+/**
+ * One open review per already-authorized vehicle + profile. Caller must use transaction locking
+ * and a scoped uniqueness constraint; a pure decision by itself cannot deduplicate concurrent writes.
+ */
+export type RouteIncident={id:string;profileId:string;openedAtMs:number;lastEvidenceAtMs:number;clearSinceMs:number|null};
+export type RouteIncidentDecision=
+ | {action:'none'}
+ | {action:'open';evidenceIds:string[];reviewKey:string;atMs:number}
+ | {action:'update';id:string;lastEvidenceAtMs:number;clearSinceMs:number|null}
+ | {action:'resolve';id:string;atMs:number;reason:'returned_to_corridor'};
+export function decideRouteIncident(profileId:string,current:RouteIncident|null,finding:RouteFinding,clearAfterMs:number):RouteIncidentDecision{
+ const end=finding.toMs;
+ if(!profileId||end===null||!Number.isSafeInteger(end)||!Number.isSafeInteger(clearAfterMs)||clearAfterMs<=0||
+    (current&&(current.profileId!==profileId||end<=current.lastEvidenceAtMs)))return {action:'none'};
+ if(!current){
+  if(finding.status==='review'&&finding.reviewKey&&finding.evidenceIds.length===2)
+   return {action:'open',evidenceIds:[...finding.evidenceIds],reviewKey:finding.reviewKey,atMs:end};
+  return {action:'none'};
+ }
+ if(finding.status==='review')return {action:'update',id:current.id,lastEvidenceAtMs:end,clearSinceMs:null};
+ if(finding.status==='within'){
+  const since=current.clearSinceMs!==null&&finding.fromMs!==null&&finding.fromMs<=current.lastEvidenceAtMs?current.clearSinceMs:end;
+  if(end-since>=clearAfterMs)return {action:'resolve',id:current.id,atMs:end,reason:'returned_to_corridor'};
+  return {action:'update',id:current.id,lastEvidenceAtMs:end,clearSinceMs:since};
+ }
+ // Unknown and authorized exceptions never resolve an incident or trigger a new alert.
+ // Reset the qualifying return run so an evidence gap cannot be counted as continuous normal use.
+ return {action:'update',id:current.id,lastEvidenceAtMs:end,clearSinceMs:null};
+}

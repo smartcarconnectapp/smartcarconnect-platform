@@ -64,7 +64,7 @@ public final class CellularGpsActivity extends Activity {
   EphemeralFixQueue q=null;boolean complete=false;long began=SystemClock.elapsedRealtime();int[] attempts={0};String[] nonce={null};
   CellularGpsCrypto keys=null;
   try{
-   keys=new CellularGpsCrypto(token);final CellularGpsCrypto cipher=keys;
+   CellularGpsCrypto.selfTest();keys=new CellularGpsCrypto(token);final CellularGpsCrypto cipher=keys;
    R p=exchange(n,host,cipher,"/fixture/pair","{\"intent\":\"one-owner-gps-fix\"}",25000);
    if(p.http!=200||p.json==null)throw new IOException("pair");
    UUID sid=UUID.fromString(p.json.getString("session"));long duration=Math.min(160000,p.json.getLong("expires")-System.currentTimeMillis());

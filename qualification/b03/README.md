@@ -1,0 +1,3 @@
+# B03 — Automatic Vehicle Memory (engineering in progress)
+Owner NextAction 18 December 2026; Blueprint §§21.7 and 21.10. Based on local B02 visibility candidate and previously verified B01 protected ingestion.
+Scope: derived history segments, offline gaps and source reconciliation. No job records, canonical odometer or expense writes. No hosted effects or schema reservation. The pure deterministic contract takes only one already-authorized vehicle/ownership/tenant. End-to-end private data, playback, archival/retention, representative journeys and Owner acceptance remain unproven.

@@ -474,6 +474,10 @@ test('buyer logs a product visit separately from a self-reported purchase',async
  await row.getByRole('link',{name:'ซื้อซ้ำ '+item.title,exact:true}).click();
  const opened=await popup;await opened.waitForURL(item.url);await opened.close();
  await expect(report).toBeVisible();
+ await expect(row.getByText('เปิดดูสินค้าแล้ว ยังไม่ได้แจ้งว่าซื้อ',{exact:true})).toHaveCount(0);
+ const linkBox=await row.getByRole('link',{name:'ซื้อซ้ำ '+item.title,exact:true}).boundingBox(),reportBox=await report.boundingBox();
+ expect(reportBox!.x).toBeGreaterThan(linkBox!.x);
+ expect(Math.abs(reportBox!.y+reportBox!.height/2-linkBox!.y-linkBox!.height/2)).toBeLessThan(3);
  expect(actions.filter(a=>a!=='list')).toEqual(['click']);
  await expect(row.getByText(/รอตรวจสอบ/)).toHaveCount(0);
  page.once('dialog',d=>d.dismiss());

@@ -10,6 +10,6 @@ DO $parity$ DECLARE q record; BEGIN
   EXECUTE format('ALTER FUNCTION %s OWNER TO scc_migration_login',q.signature);
  END LOOP;
  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='scc_migration_login' AND NOT rolcanlogin AND NOT rolbypassrls)
- OR NOT has_function_privilege('scc_app_login','scc.b01_android_work(uuid,uuid,text,uuid,jsonb)','EXECUTE')
+ OR NOT has_function_privilege('scc_app_login','scc.b01_android_work(uuid,uuid,text,text,jsonb)','EXECUTE')
  THEN RAISE EXCEPTION 'Protected provision failed'; END IF;
 END $parity$;

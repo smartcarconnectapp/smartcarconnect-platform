@@ -1,0 +1,64 @@
+name: AWR B00 encrypted GPS native loopback qualification
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-cellular-gps-loopback.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  native-loopback:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 12
+    steps:
+      - name: Verify SmartCar capacity
+        shell: powershell
+        run: |
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+      - uses: actions/checkout@v4
+        with:
+          ref: 3c2758286273a5d0c45e7c0bb6735564f29295dd
+          path: gps-driver
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: f7fc0383071c3af437d9ea75e10fb089f21d72ce
+          path: m42-candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Encrypted synthetic loopback using actual GPS gateway and native disposable DB
+        working-directory: m42-candidate
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+          $driver=(Resolve-Path '..\gps-driver').Path
+          if((git -C $driver rev-parse HEAD) -ne '3c2758286273a5d0c45e7c0bb6735564f29295dd'){throw 'Wrong driver'}
+          $fixture=Join-Path $driver 'qualification\b00-cellular-gps.mjs'
+          if((git hash-object --no-filters $fixture) -ne '40434bd4438826efe50ee79607d3c3c85177e27f'){throw 'Fixture source mismatch'}
+          if((git hash-object --no-filters '.\scripts\b00-archive-qualification.ps1') -ne 'c5dd252d17845c9cb84f4ef07f2cfd903d94ac42'){throw 'Native driver mismatch'}
+          node --check $fixture
+          if($LASTEXITCODE -ne 0){throw 'Fixture syntax failed'}
+          try{
+            $env:B00_INET_SCOPE='TEST_ENCRYPTED_LOOPBACK_ONLY'
+            $env:B00_GPS_LOOPBACK_ONLY='1'
+            $env:B00_INET_FIXTURE=$fixture
+            $source=Get-Content -LiteralPath '.\scripts\b00-archive-qualification.ps1' -Raw
+            $needle="Pg 'scc' @('-f','prisma/tests/b00-archive-retention-rehearsal.sql')"
+            if($source.Split([string[]]@($needle),[StringSplitOptions]::None).Count -ne 2){throw 'Unexpected native driver body'}
+            $replacement=@'
+            npm.cmd --prefix apps/api ci --ignore-scripts;Check-Native
+            node $env:B00_INET_FIXTURE;Check-Native
+            git diff --exit-code -- apps/api/package-lock.json;Check-Native
+          '@
+            & ([scriptblock]::Create($source.Replace($needle,$replacement))) -ExpectedSha 'f7fc0383071c3af437d9ea75e10fb089f21d72ce'
+            if($LASTEXITCODE -ne 0){throw 'Encrypted loopback qualification incomplete'}
+          }finally{
+            foreach($n in @('B00_INET_SCOPE','B00_GPS_LOOPBACK_ONLY','B00_INET_FIXTURE')){Remove-Item -LiteralPath ('Env:'+$n) -ErrorAction SilentlyContinue}
+            if(@(Get-NetTCPConnection -State Listen -LocalPort 55432 -ErrorAction SilentlyContinue).Count){throw 'Isolated PG listener cleanup uncertain'}
+          }
+          Write-Host 'B00 GPS GATEWAY ENCRYPTED LOOPBACK COMPLETE / NO HANDSET / NO ACTUAL GPS / NO TUNNEL / NO HOSTED MUTATION'

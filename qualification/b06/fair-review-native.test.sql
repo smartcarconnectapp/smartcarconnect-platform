@@ -89,6 +89,16 @@ BEGIN
  IF (SELECT count(*) FROM scc."RouteReviewIncident" WHERE "profile_id"=test_profile AND resolved_at IS NULL)<>1
  THEN RAISE EXCEPTION 'route incident replay not deduplicated'; END IF;
 
+
+ IF scc.b06_driver_assignment(driver_subject,driver_session,(SELECT id FROM scc."FleetOrganization" WHERE "garageId"=g),v,p) IS DISTINCT FROM a
+ OR scc.b06_driver_assignment(owner_subject,owner_session,(SELECT id FROM scc."FleetOrganization" WHERE "garageId"=g),v,p) IS NOT NULL
+ OR scc.b06_driver_assignment(driver_subject,driver_session,(SELECT id FROM scc."FleetOrganization" WHERE "garageId"=other_g),v,p) IS NOT NULL
+ OR scc.b06_driver_assignment(driver_subject,foreign_session,(SELECT id FROM scc."FleetOrganization" WHERE "garageId"=g),v,p) IS NOT NULL
+ OR scc.b06_driver_assignment(driver_subject,driver_session,(SELECT id FROM scc."FleetOrganization" WHERE "garageId"=g),v,gen_random_uuid()) IS NOT NULL
+ THEN RAISE EXCEPTION 'driver context resolver exposed a wrong assignment'; END IF;
+ IF has_function_privilege('authenticated','scc.b06_driver_assignment(uuid,uuid,uuid,uuid,uuid)','EXECUTE')
+ THEN RAISE EXCEPTION 'resolver grants too broad'; END IF;
+
  SELECT id INTO case_ref FROM scc."RouteReviewIncident" WHERE profile_id=test_profile AND resolved_at IS NULL;
  IF case_ref IS NULL THEN RAISE EXCEPTION 'B06 fixture incident missing'; END IF;
  IF scc.b06_route_review_case(foreign_subject,foreign_session,a,case_ref,'read','{}') IS DISTINCT FROM '{"status":"denied"}'::jsonb

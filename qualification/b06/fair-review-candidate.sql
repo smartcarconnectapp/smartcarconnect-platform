@@ -81,7 +81,7 @@ BEGIN
    SELECT coalesce(jsonb_agg(jsonb_build_object('version',e.version,'role',e.actor_role,'kind',e.kind,'label',e.label,
     'note',e.note,'at',e.created_at,'result',e.status_after) ORDER BY e.version),'[]'::jsonb) INTO items
     FROM scc."FairRouteReviewEvent" e WHERE e.incident_id=incident.id;
-   RETURN jsonb_build_object('status','ready','revision',revision,'caseState',state,'items',items);
+   RETURN jsonb_build_object('status','ready','revision',revision,'caseState',state,'expiresAt',incident.expires_at,'items',items);
  END IF;
  IF p_body-ARRAY['expectedVersion','kind','label','note']<>'{}'::jsonb
  OR jsonb_typeof(p_body->'expectedVersion') IS DISTINCT FROM 'number'
@@ -107,4 +107,25 @@ END $body$;
 ALTER FUNCTION scc.b06_route_review_case(uuid,uuid,uuid,uuid,text,jsonb) OWNER TO scc_migration_login;
 REVOKE ALL ON FUNCTION scc.b06_route_review_case(uuid,uuid,uuid,uuid,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION scc.b06_route_review_case(uuid,uuid,uuid,uuid,text,jsonb) TO scc_app_login;
+CREATE FUNCTION scc.b06_driver_assignment(p_subject uuid,p_session uuid,p_org uuid,p_vehicle uuid,p_period uuid)
+RETURNS uuid LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $f$
+ SELECT CASE WHEN count(*)=1 THEN (array_agg(q.id))[1] END FROM (
+  SELECT a.id FROM scc."FleetDriverAssignment" a
+  JOIN scc."FleetOrganization" org ON org."garageId"=a."garageId" AND org.id=p_org AND org.status='ACTIVE'
+  JOIN scc."FleetMembership" m ON m.id=a."membershipId" AND m."garageId"=a."garageId"
+    AND m."userId"=a."userId" AND m.role='DRIVER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL
+  JOIN scc."AppUser" u ON u.id=m."userId" AND u."authSubject"=p_subject AND u.status='ACTIVE'
+  JOIN scc."Vehicle" v ON v.id=a."vehicleId" AND v."garageId"=a."garageId" AND v.status='ACTIVE'
+  JOIN scc."VehicleOwnershipPeriod" op ON op.id=a."periodId" AND op."vehicleId"=a."vehicleId" AND op."garageId"=a."garageId"
+    AND op."endedAt" IS NULL AND op."startedAt"<=statement_timestamp()
+  WHERE coalesce(scc_auth_private.is_live_session(p_subject,p_session),false)
+    AND a."vehicleId"=p_vehicle AND a."periodId"=p_period AND a."revokedAt" IS NULL AND a."fleetUseId" IS NULL
+    AND a."startsAt"<=statement_timestamp() AND (a."endsAt" IS NULL OR statement_timestamp()<a."endsAt")
+  LIMIT 2
+ ) q
+$f$;
+ALTER FUNCTION scc.b06_driver_assignment(uuid,uuid,uuid,uuid,uuid) OWNER TO scc_migration_login;
+REVOKE ALL ON FUNCTION scc.b06_driver_assignment(uuid,uuid,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION scc.b06_driver_assignment(uuid,uuid,uuid,uuid,uuid) TO scc_app_login;
+
 COMMIT;

@@ -1,5 +1,5 @@
 import {useRecentReorders} from './recent-reorders';
-import {PurchaseCashbackDemo,showPurchaseCashbackDemo} from './purchase-cashback-demo';
+import {PurchaseHistory} from './purchase-history';
 import {useContext,useEffect,useRef,useState} from 'react';
 import type {MouseEvent} from 'react';
 import {ClipboardPlus,Package,Car,House,Wrench,PawPrint,ShoppingBag,Shirt,Utensils,Monitor,Pencil,ArrowLeftRight,Bike,Smartphone,Headphones,Plug,Sprout,HeartPulse,Dumbbell,NotebookPen,Baby,Search,X} from 'lucide-react';
@@ -84,7 +84,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  const [careReady,setCareReady]=useState(false),[showVerified,setShowVerified]=useState(false);
  const recentReorders=useRecentReorders(access.accountId);
  const [selectedCategory,setSelectedCategory]=useState<string|null>(null),[naming,setNaming]=useState<Item|null>(null),[showTools,setShowTools]=useState(false),[affiliateDetailsOpen,setAffiliateDetailsOpen]=useState(false),[searchOpen,setSearchOpen]=useState(false),[reportConsentId,setReportConsentId]=useState<string|null>(null),[attemptedAffiliateIds,setAttemptedAffiliateIds]=useState<Set<string>>(()=>new Set());
- const [loaded,setLoaded]=useState(false);
+ const [loaded,setLoaded]=useState(false),[historyRevision,setHistoryRevision]=useState(0);
  const [persistentCategories,setPersistentCategories]=useState<SavedCategory[]|null>(null),[manageCategories,setManageCategories]=useState(false),[categoryDraft,setCategoryDraft]=useState<CategoryDraft|null>(null);
  const [ownedVehicles,setOwnedVehicles]=useState<OwnedVehicle[]>([]),[comparison,setComparison]=useState<{itemId:string;data:Comparison}|null>(null);
  const {canLeave}=useContext(NavigationContext);
@@ -119,6 +119,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     const blob=new Blob([JSON.stringify({exportedAt:d.exportedAt,items:d.items,...(Array.isArray(d.categories)?{categories:d.categories}:{}),...(Array.isArray(d.publicSubmissions)?{publicSubmissions:d.publicSubmissions}:{}),...(Array.isArray(d.autoPublicSubmissions)?{autoPublicSubmissions:d.autoPublicSubmissions,autoIntakeEnabled:d.autoIntakeEnabled,autoIntakeHistoryEnabled:d.autoIntakeHistoryEnabled}:{})},null,2)],{type:'application/json'});
     const href=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=href;anchor.download='smartcarconnect-saved-products.json';anchor.click();setTimeout(()=>URL.revokeObjectURL(href),1000);setMessage('ส่งออกข้อมูลสินค้าส่วนตัวแล้ว');return true;
    }
+   if(['list','confirmPurchase','remove','edit'].includes(String(payload.action)))setHistoryRevision(n=>n+1);
    const serverCategories=readCategories(d.categories);const serverSubmissions=readPublicSubmissions(d.publicSubmissions);setPublicSubmissions(serverSubmissions);setAutoIntake(d.legacyAutoIntakeConsent===true||d.autoIntakeEnabled===true?{enabled:true,history:d.autoIntakeHistoryEnabled===true}:null);setItems(d.items);setLoaded(true);setPersistentCategories(serverCategories);setOwnedVehicles(Array.isArray(d.ownedVehicles)?d.ownedVehicles:[]);
    if(payload.action==='save'&&!finishSave(d.items,payload))throw Error('saved item missing');
    if(payload.action==='list'&&pending){
@@ -297,7 +298,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     <Button type="button" aria-label="เพิ่มสินค้า" className="min-h-11 w-full" disabled={captureDisabled} onClick={()=>void quickCapture()}><ClipboardPlus size={18}/>{reading?'กำลังอ่านลิงก์…':'＋ เพิ่มสินค้า'}</Button>
    </section>
   </>}
-{!compact&&showPurchaseCashbackDemo(window.location.hostname)&&<PurchaseCashbackDemo/>}
+{!compact&&<PurchaseHistory key={access.accountId} token={access.token} revision={historyRevision}/>}
   {(manual||!!url)&&<form className="space-y-2 rounded-xl border border-border bg-surface p-3" onSubmit={e=>{e.preventDefault();void saveLink(url.trim());}}>
    <label className="block text-sm font-medium">วางลิงก์สินค้า<input className={control} required value={url} maxLength={2000} inputMode="url" placeholder="https://shopee.co.th/..." onChange={e=>setUrl(e.target.value)} disabled={blocked}/></label>
    <div className="flex gap-2"><Button disabled={blocked||!!edit||!!naming||!!categoryDraft||!url.trim()}>บันทึกสินค้า</Button><Button type="button" className="bg-surface text-action-ink ring-1 ring-border" disabled={blocked} onClick={cancelCapture}>ยกเลิก</Button></div>

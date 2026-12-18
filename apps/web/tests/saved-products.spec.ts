@@ -404,7 +404,7 @@ test('#138 user can find and confirm removal of one saved link',async({page})=>{
  expect(removed).toBe(1);
 });
 
-test('DEV purchase and cashback preview shows synthetic totals and filters orders',async({page})=>{
+test('real purchase history loads only on open, retries and paginates without fake balances',async({page})=>{
  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true}}));
  await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
@@ -417,29 +417,35 @@ test('DEV purchase and cashback preview shows synthetic totals and filters order
  });
 
 
- const actions:string[]=[];
- await page.route('**/api/saved-products',r=>{actions.push(r.request().postDataJSON().action);return r.fulfill({json:{status:'ready',items:[]}});});
+
+ const actions:Record<string,unknown>[]=[];
+ let firstStatus=503;
+ const report=(n:number)=>({id:String(n),title:'สินค้าที่แจ้งซื้อ '+n,reportedAt:'2026-12-18T10:00:00.000Z'});
+ await page.route('**/api/saved-products',r=>{
+  const p=r.request().postDataJSON();
+  actions.push(p);
+  if(p.action==='list')return r.fulfill({json:{status:'ready',items:[]}});
+  expect(r.request().headers().authorization).toMatch(/^Bearer /);
+  expect(p.action).toBe('purchaseHistory');
+  if(firstStatus===503){firstStatus=200;return r.fulfill({status:503});}
+  const rows=p.before?Array.from({length:2},(_,i)=>report(26+i)):Array.from({length:25},(_,i)=>report(i+1));
+  return r.fulfill({json:{status:'ready',items:[],purchaseReports:{total:27,rows,nextCursor:p.before?null:'25'}}});
+ });
  await page.goto('/');
  await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
- const entry=page.getByText('ประวัติซื้อและเงินคืน',{exact:false}).filter({hasText:'(ตัวอย่าง)'});
- await entry.click();
- const demo=page.getByRole('region',{name:'ตัวอย่างประวัติซื้อและเงินคืน'});
- await expect(demo.getByText('ข้อมูลจำลอง · DEV',{exact:true})).toBeVisible();
- const totals=demo.getByLabel('ยอดตามสถานะ');
- await expect(totals.getByText('฿12.50',{exact:true})).toBeVisible();
- await expect(totals.getByText('฿30.00',{exact:true})).toBeVisible();
- await expect(totals.getByText('฿18.00',{exact:true})).toBeVisible();
- await expect(demo.getByText('฿48.00',{exact:true})).toBeVisible();
- await expect(demo.getByRole('article')).toHaveCount(4);
- const select=demo.getByRole('combobox',{name:'สถานะเงินคืน'});
- await select.selectOption('paid');
- await expect(demo.getByRole('article')).toHaveCount(1);
- await expect(demo.getByRole('article',{name:'คำสั่งซื้อ DEMO-102'}).getByText('฿18.00',{exact:true})).toBeVisible();
- await select.selectOption('excluded');
- await expect(demo.getByRole('article',{name:'คำสั่งซื้อ DEMO-101'}).getByText('฿0.00',{exact:true})).toBeVisible();
- await expect(demo.getByText('฿48.00',{exact:true})).toBeVisible();
+ await page.getByText('ประวัติการซื้อและเงินคืน',{exact:true}).click();
+ const history=page.getByRole('region',{name:'ประวัติการซื้อและเงินคืน'});
+ await expect(history.getByText('โหลดประวัติการซื้อไม่ได้',{exact:true})).toBeVisible();
+ await history.getByRole('button',{name:'ลองใหม่'}).click();
+ await expect(history.getByText('ยังไม่มียอดยืนยัน',{exact:true})).toBeVisible();
+ await expect(history.getByText('27',{exact:true})).toBeVisible();
+ await expect(history.getByRole('article')).toHaveCount(25);
+ await expect(history.getByText('รอตรวจสอบ',{exact:true})).toHaveCount(25);
+ await history.getByRole('button',{name:'ดูรายการเพิ่มเติม'}).click();
+ await expect(history.getByRole('article')).toHaveCount(27);
+ await expect(history.getByRole('button',{name:'ดูรายการเพิ่มเติม'})).toHaveCount(0);
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
- expect(actions).toEqual(['list']);
+ expect(actions).toEqual([{action:'list'},{action:'purchaseHistory'},{action:'purchaseHistory'},{action:'purchaseHistory',before:'25'}]);
 });
 
 test('buyer logs a visit, reopens after checkout and gets a purchase prompt for 24 hours only',async({page,context})=>{
@@ -463,6 +469,9 @@ test('buyer logs a visit, reopens after checkout and gets a purchase prompt for 
  await page.route('**/api/saved-products',r=>{
   const p=r.request().postDataJSON();
   actions.push(p.action);
+  if(p.action==='purchaseHistory')return r.fulfill({json:{status:'ready',items:[],purchaseReports:{
+   total:item.purchaseCount,rows:item.lastPurchase?[{id:'report-fixture',title:item.title,reportedAt:item.lastPurchase}]:[],nextCursor:null,
+  }}});
   if(p.action==='click'){const target=[item,other].find(i=>i.id===p.id)!;target.clickCount++;return r.fulfill({json:{status:'ready',items:[item,other],reorder:{originalUrl:target.url,effectiveUrl:target.url,source:'ORIGINAL'}}});}
   if(p.action==='confirmPurchase'){expect(p).toEqual({action:'confirmPurchase',id:item.id,requestId:expect.stringMatching(/^[0-9a-f-]{36}$/)});item.purchaseCount++;item.lastPurchase='2026-12-18T10:00:00.000Z';}
   return r.fulfill({json:{status:'ready',items:[item,other]}});
@@ -513,4 +522,11 @@ test('buyer logs a visit, reopens after checkout and gets a purchase prompt for 
  await page.reload();
  await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  await expect(page.getByRole('button',{name:'บันทึกว่าซื้อแล้ว',exact:true})).toHaveCount(0);
+ await page.getByText('ประวัติการซื้อและเงินคืน',{exact:true}).click();
+ const history=page.getByRole('region',{name:'ประวัติการซื้อและเงินคืน'});
+ await expect(history.getByRole('article')).toHaveCount(1);
+ await expect(history.getByText(item.title,{exact:true})).toBeVisible();
+ await expect(history.getByText(other.title,{exact:true})).toHaveCount(0);
+ await expect(history.locator('time')).toHaveAttribute('datetime',item.lastPurchase!);
+
 });

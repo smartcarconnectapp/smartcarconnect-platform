@@ -21,7 +21,11 @@ Write-Output 'B01_ANDROID_UNSIGNED_PACKAGE_VERIFIED_NOT_INSTALLED'
 $bin=Join-Path $jdk 'bin'
 $jvm=Join-Path $out 'jvm'
 New-Item -ItemType Directory -Path $jvm -Force|Out-Null
-& "$bin\javac.exe" -encoding UTF-8 -d $jvm @('qualification/b01/android/ProtectedWorkAuthority.java','qualification/b01/android/ProtectedControlState.java','qualification/b01/android/ProtectedWorkAuthorityTest.java','qualification/b01/android/EphemeralFixQueue.java','qualification/b01/android/PeriodicPlan.java')
+& "$bin\javac.exe" -encoding UTF-8 -d $jvm @('qualification/b01/android/ProtectedWorkAuthority.java','qualification/b01/android/ProtectedControlState.java','qualification/b01/android/ProtectedControlPresentation.java','qualification/b01/android/ProtectedControlPresentationTest.java','qualification/b01/android/ProtectedWorkAuthorityTest.java','qualification/b01/android/EphemeralFixQueue.java','qualification/b01/android/PeriodicPlan.java')
 if($LASTEXITCODE -ne 0){throw 'B01 JVM compilation failed'}
 & "$bin\java.exe" -cp $jvm app.smartcarconnect.b00syntheticpair.ProtectedWorkAuthorityTest
 if($LASTEXITCODE -ne 0){throw 'B01 JVM proof failed'}
+& "$bin\java.exe" -cp $jvm app.smartcarconnect.b00syntheticpair.ProtectedControlPresentationTest
+if($LASTEXITCODE -ne 0){throw 'B01 control presentation proof failed'}
+& node qualification/b01/check-android-labels.cjs "$out\B01-android-unsigned.apk"
+if($LASTEXITCODE -ne 0){throw 'B01 Thai source and packaged DEX proof failed'}

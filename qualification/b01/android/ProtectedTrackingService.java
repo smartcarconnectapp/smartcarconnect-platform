@@ -15,8 +15,9 @@ import app.smartcarconnect.b00qualification.PeriodicPlan;
 public final class ProtectedTrackingService extends Service {
     static final String START="app.smartcarconnect.b01.START",STOP="app.smartcarconnect.b01.STOP";
     private static final String CHANNEL="b01_work_location";
-    static volatile String status="???????",lastConfirmed="";
+    static volatile String status="หยุดงาน",lastConfirmed="";
     static volatile boolean working;
+    static final ProtectedControlPresentation controlUi=new ProtectedControlPresentation();
     private final Handler main=new Handler(Looper.getMainLooper());
     private volatile boolean cancelled;
     private volatile LanFixSource location;
@@ -37,9 +38,9 @@ public final class ProtectedTrackingService extends Service {
         PendingIntent content=PendingIntent.getActivity(this,91,view,PendingIntent.FLAG_IMMUTABLE);
         PendingIntent cancel=PendingIntent.getService(this,92,stop,PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle("SmartCarConnect: GPS ???????").setContentText(status).setContentIntent(content)
+            .setContentTitle("SmartCarConnect: GPS เวลางาน").setContentText(status).setContentIntent(content)
             .setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE)
-            .addAction(new Notification.Action.Builder(null,"???????",cancel).build()).build();
+            .addAction(new Notification.Action.Builder(null,"หยุดงาน",cancel).build()).build();
     }
     private void show(String s){status=s;if(!cancelled)main.post(()->{
         if(working&&!cancelled)getSystemService(NotificationManager.class).notify(891,notice());
@@ -48,16 +49,18 @@ public final class ProtectedTrackingService extends Service {
         if(intent==null||STOP.equals(intent.getAction())){cancelNow();if(worker==null)stopSelf();return START_NOT_STICKY;}
         if(!START.equals(intent.getAction())||working)return START_NOT_STICKY;
         getSystemService(NotificationManager.class).createNotificationChannel(
-            new NotificationChannel(CHANNEL,"???????????????????",NotificationManager.IMPORTANCE_LOW));
-        if(!permitted(this)){status="??????????????: ?????????? GPS ???????????????";stopSelf();return START_NOT_STICKY;}
-        cancelled=false;working=true;status="?????????????????????";
+            new NotificationChannel(CHANNEL,"ตำแหน่งเฉพาะเวลางาน",NotificationManager.IMPORTANCE_LOW));
+        if(!permitted(this)){status="ไม่ได้เริ่มงาน: ตรวจสิทธิ์ตำแหน่งและการแจ้งเตือน";stopSelf();return START_NOT_STICKY;}
+        controlUi.beginWork();
+        cancelled=false;working=true;status="กำลังขออนุญาตเริ่มงาน";
         try{startForeground(891,notice(),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);}
-        catch(RuntimeException e){working=false;status="??????????????: ?????????? GPS ?????????";stopSelf();return START_NOT_STICKY;}
+        catch(RuntimeException e){working=false;status="ไม่ได้เริ่มงาน: เปิดบริการ GPS ไม่สำเร็จ";stopSelf();return START_NOT_STICKY;}
         worker=new Thread(this::run,"scc-b01-location");worker.start();
         return START_NOT_STICKY;
     }
     private void cancelNow(){
-        cancelled=true;status="???????? GPS ????";
+        cancelled=true;
+        if(working)status="หยุดเก็บตำแหน่งบนเครื่องแล้ว";
         LanFixSource source=location;if(source!=null)source.close();
         EphemeralFixQueue q=queue;if(q!=null)q.stop();
         ProtectedTransport w=wire;if(w!=null)w.close();
@@ -104,14 +107,15 @@ public final class ProtectedTrackingService extends Service {
         try{
             ProtectedLifecycle.Access access=lifecycle.access(http,true);
             token=access.token;
-            if(token==null||!allowed()){show("??????????????????????????");return;}
+            if(token==null||!allowed()){show("ไม่ได้เริ่มงาน: ยังยืนยันสิทธิ์โทรศัพท์ไม่ได้");return;}
             wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"SCC:B01Work");
             wake.setReferenceCounted(false);wake.acquire(60000L);
             if(!allowed())return;
             ProtectedControlState control=lifecycle.begin(access.revision);
+            startAttempted=true; // The journal exists even if Stop wins before the HTTP request.
             String sid=control.session.toString();
             JSONObject session=new JSONObject().put("sessionId",sid);
-            long started=now();startAttempted=true;
+            long started=now();
             if(!allowed())return;
             ProtectedTransport.Reply startedReply=http.post("start",token,new JSONObject().put("sessionId",sid)
                 .put("controlRevision",control.rev).put("permission",true).put("consent",true).toString());
@@ -123,14 +127,14 @@ public final class ProtectedTrackingService extends Service {
                 while(allowed()&&plan.waitMs(now())>0&&lease.remaining(now())>0)
                     Thread.sleep(Math.max(1,Math.min(1000,Math.min(plan.waitMs(now()),lease.remaining(now())))));
                 if(!allowed()||lease.remaining(now())==0)break;
-                if(plan.missedWindow(now())){show("???????????????????");plan.skipMissed(now());continue;}
+                if(plan.missedWindow(now())){show("ข้ามรอบนี้: เลยเวลารับตำแหน่ง");plan.skipMissed(now());continue;}
                 long checked=now();
                 ProtectedTransport.Reply admitted;
                 try{admitted=http.post("permit",token,session.toString());}
-                catch(java.io.IOException e){show("???????: ??????????????? ?????????? GPS");plan.advance();continue;}
+                catch(java.io.IOException e){show("ข้ามรอบนี้: เชื่อมต่อไม่ได้ จึงไม่ได้เก็บตำแหน่ง");plan.advance();continue;}
                 if(!admitted.ok()){
-                    if(admitted.retry()){show("???????: ??????????????????????");plan.advance();continue;}
-                    show("????: ????????????????????");break;
+                    if(admitted.retry()){show("ข้ามรอบนี้: ยังยืนยันเวลางานไม่ได้");plan.advance();continue;}
+                    show("หยุดเก็บตำแหน่ง: สิทธิ์หรือช่วงเวลางานสิ้นสุด");break;
                 }
                 ProtectedWorkAuthority slotLease=authority(admitted,checked);lease=slotLease;
                 long budget=Math.min(Math.min(plan.requestBudget(now()),slotLease.remaining(now())),slotLease.maxDelayMs);
@@ -143,17 +147,17 @@ public final class ProtectedTrackingService extends Service {
                 LanFixSource fix=new LanFixSource(this,q,()->!allowed()||slotLease.remaining(now())==0);
                 location=fix;
                 try{
-                    show("???????? GPS ?????????????");
+                    show("กำลังรับตำแหน่งในช่วงเวลางาน");
                     boolean fixed;
                     try{fixed=fix.acquire(budget);}catch(java.io.IOException e){fixed=false;}
                     if(fixed&&allowed()&&slotLease.remaining(now())>0)
-                        show(deliver(http,token,q,slotLease)?"???????????????????":"???????????????????????????");
-                    else show("???????: ?????????????????????");
+                        show(deliver(http,token,q,slotLease)?"เซิร์ฟเวอร์ยืนยันตำแหน่งแล้ว":"รอบนี้ยังไม่ได้รับการยืนยันจากเซิร์ฟเวอร์");
+                    else show("ข้ามรอบนี้: ไม่พบตำแหน่งที่ใช้ได้");
                 }finally{fix.close();location=null;q.stop();queue=null;}
                 plan.advance();
             }
         }catch(InterruptedException e){/* Explicit Stop; local collection already cancelled. */}
-        catch(Exception e){if(!cancelled)show("????: ????????????????????");}
+        catch(Exception e){if(!cancelled)show("หยุดเก็บตำแหน่ง: ยืนยันสถานะงานไม่ได้");}
         finally{
             http.close();wire=null;
             if(wake!=null&&wake.isHeld())wake.release();
@@ -166,7 +170,7 @@ public final class ProtectedTrackingService extends Service {
             }
             boolean confirmed=stopConfirmed,startWasAttempted=startAttempted;
             main.post(()->{worker=null;working=false;
-                status=confirmed?"???????????":"???????? GPS ?????????????";
+                if(startWasAttempted)controlUi.finishStop(confirmed);
                 stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
             });
         }

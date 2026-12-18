@@ -9,7 +9,8 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {resolve} from 'node:path';
-assert.equal(process.env.B00_INET_SCOPE,'OWNER_APPROVED_ENCRYPTED_SINGLE_GPS');
+const loopbackOnly=process.env.B00_GPS_LOOPBACK_ONLY==='1';
+assert.equal(process.env.B00_INET_SCOPE,loopbackOnly?'TEST_ENCRYPTED_LOOPBACK_ONLY':'OWNER_APPROVED_ENCRYPTED_SINGLE_GPS');
 assert.equal(process.env.RUNNER_NAME,'SmartCar');
 const require=createRequire(resolve('apps/api/package.json'));
 const {Pool}=require('pg');
@@ -45,7 +46,7 @@ const tokens=new Map();let server,child,codeOwned=false,principal=null,stage='LO
 let stopped=false,fixtureDeadline=0,paired=false,done=false,busy=false,bodyRaw=null,ev=null,attempts=0,commits=0,receiptIssued=false,nonce=randomBytes(16).toString('hex');
 const edgeChallenge=randomBytes(16).toString('hex');
 const codeFile=process.env.B00_INET_CODEFILE,exe=process.env.B00_CLOUDFLARED;
-assert.ok(codeFile&&exe);
+if(!loopbackOnly)assert.ok(codeFile&&exe);
 const query=(sql,params=[])=>pool.query(sql,params);
 async function seed(name){
  const [u,d,g,v,p,fm,fa,co,pol,ms,mc,mb,win,sess]=Array.from({length:14},()=>randomUUID());
@@ -141,11 +142,11 @@ async function handler(req,res){
   if(b.schemaVersion!==1||Object.keys(b).length!==3||!Array.isArray(b.events)||b.events.length!==1||!fresh(b.events[0]))return reply(res,400,{error:'fresh_contract'});
   if(bodyRaw!==null&&bodyRaw!==parsed.raw)return reply(res,403,{error:'conflict'});
   bodyRaw=parsed.raw;ev=b.events[0];attempts++;
-  if(attempts===1){console.log('B00 CELLULAR GPS INDUCED 503');return reply(res,503,{error:'temporary'});}
+  if(attempts===1){console.log(loopbackOnly?'B00 LOCAL TEST INDUCED 503':'B00 CELLULAR GPS INDUCED 503');return reply(res,503,{error:'temporary'});}
   const status=await admit(p,ev);
   if(status==='rejected')return reply(res,403,{error:'admission'});
-  if(status==='accepted'){commits++;console.log('B00 CELLULAR GPS NATIVE COMMIT; RESPONSE DROPPED');req.socket.destroy();return;}
-  if(status==='duplicate'){receiptIssued=true;console.log('B00 CELLULAR GPS DUPLICATE ENCRYPTED RESPONSE');return replyProtected(res,p,req.url,{eventId:ev.producerEventId,status,nonce});}
+  if(status==='accepted'){commits++;console.log(loopbackOnly?'B00 LOCAL TEST NATIVE COMMIT; RESPONSE DROPPED':'B00 CELLULAR GPS NATIVE COMMIT; RESPONSE DROPPED');req.socket.destroy();return;}
+  if(status==='duplicate'){receiptIssued=true;console.log(loopbackOnly?'B00 LOCAL TEST DUPLICATE ENCRYPTED RESPONSE':'B00 CELLULAR GPS DUPLICATE ENCRYPTED RESPONSE');return replyProtected(res,p,req.url,{eventId:ev.producerEventId,status,nonce});}
   return reply(res,500,{error:'internal'});
  }finally{busy=false;}
 }
@@ -175,7 +176,21 @@ try{
  const badPair=await fetch(origin+'/fixture/pair',{method:'POST',headers:{Authorization:'Bearer '+a.token,'Content-Type':'application/json'},body:JSON.stringify({sealed:tampered.slice(0,-1)+(tampered.endsWith('0')?'1':'0')}),redirect:'error'});assert.equal(badPair.status,403);
  assert.equal(paired,false);assert.equal(fresh(event(new Date(Date.now()-61000))),false);
  console.log('B00 GPS LOOPBACK AUTH / ENCRYPTED CONTRACT / PRE-PAIR / TAMPER DENIAL PASS');
- // No public exposure until synthetic-only local gateway and PG checks pass.
+ if(loopbackOnly){
+  stage='ENCRYPTED_LOOPBACK_ONLY';
+  const exchange=async(path,b)=>{
+   const r=await fetch(origin+path,{method:'POST',headers:{Authorization:'Bearer '+a.token,'Content-Type':'application/json'},body:JSON.stringify({sealed:sealed(a.c2s,'c2s',path,JSON.stringify(b))}),redirect:'error',signal:AbortSignal.timeout(5000)});
+   const j=await r.json();return {status:r.status,data:r.status===200?JSON.parse(opened(a.s2c,'s2c',path,j.sealed)):j};
+  };
+  const p=await exchange('/fixture/pair',{intent:'one-owner-gps-fix'});assert.equal(p.status,200);assert.equal(p.data.session,a.sess);
+  const e=event(new Date(),{latitude:12.345679,longitude:45.123457,accuracyMeters:3.15});
+  const b={schemaVersion:1,sessionId:a.sess,events:[e]},route='/api/telemetry/observations/batch';
+  assert.equal((await exchange(route,b)).status,503);
+  await assert.rejects(exchange(route,b));
+  const ack=await exchange(route,b);assert.equal(ack.status,200);assert.equal(ack.data.eventId,e.producerEventId);assert.equal(ack.data.status,'duplicate');
+  const doneAck=await exchange('/fixture/receipt',{sessionId:a.sess,eventId:e.producerEventId,nonce:ack.data.nonce,queueSize:0,cellular:true});assert.equal(doneAck.status,200);assert.equal(doneAck.data.confirmed,true);
+ }else{
+ // No public exposure until encrypted-only local gateway and PG checks pass.
  const ownedHome=process.env.B00_INET_HOME;assert.ok(ownedHome);
  const childEnv={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:process.env.PATH,TEMP:ownedHome,TMP:ownedHome,USERPROFILE:ownedHome,HOME:ownedHome,APPDATA:ownedHome,LOCALAPPDATA:ownedHome};
  for(const k of Object.keys(childEnv))if(typeof childEnv[k]!=='string')delete childEnv[k];
@@ -277,14 +292,15 @@ try{
  writeFileSync(codeFile,url+'\n'+a.pairSecret.toString('hex')+'\n',{flag:'wx',encoding:'utf8',mode:0o600});codeOwned=true;a.pairSecret.fill(0);
  console.log('B00 ENCRYPTED CELLULAR GPS FIXTURE READY — local code file only');
  while(!done&&!stopped&&!exited&&Date.now()<fixtureDeadline)await new Promise(r=>setTimeout(r,200));
- assert.ok(done&&!stopped,'No completed cellular receipt');
+ }
+ assert.ok(done&&!stopped,'No completed authenticated receipt');
  assert.ok(ev&&attempts>=3&&commits===1);
  const {rows:[row]}=await query('SELECT count(*)::int AS n, count(*) FILTER (WHERE "garageId"=$1 AND "vehicleId"=$2 AND "mobileSessionId"=$3 AND "producerEventId"=$4 AND "occurredAt"=$5 AND latitude=$6 AND longitude=$7 AND "accuracyMeters"=$8)::int AS exact FROM scc."TelemetryObservation"',[a.g,a.v,a.sess,ev.producerEventId,ev.occurredAt,ev.latitude,ev.longitude,ev.accuracyMeters]);
  assert.equal(row.n,1);assert.equal(row.exact,1);
  assert.equal(await admit(a,ev),'rejected');
  // Keep the already revoked origin and owned tunnel alive briefly to drain final receipt.
  await new Promise(r=>setTimeout(r,2000));
- console.log('B00 ACTUAL ENCRYPTED CELLULAR GPS RECEIPT / EXACT NATIVE ROW / DEDUPE / REVOKE PASS');
+ console.log(loopbackOnly?'B00 ENCRYPTED LOOPBACK SYNTHETIC RECEIPT / EXACT NATIVE ROW / DEDUPE / REVOKE PASS; NO HANDSET OR ACTUAL GPS':'B00 ACTUAL ENCRYPTED CELLULAR GPS RECEIPT / EXACT NATIVE ROW / DEDUPE / REVOKE PASS');
  }catch(e){console.error('B00 CELLULAR FIXTURE FAILURE stage='+stage+' code='+(e.code||e.name));process.exitCode=1;}
  finally{
   let cleanupFailed=false;

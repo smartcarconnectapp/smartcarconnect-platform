@@ -1,3 +1,4 @@
+import {PurchaseCashbackDemo,showPurchaseCashbackDemo} from './purchase-cashback-demo';
 import {useContext,useEffect,useRef,useState} from 'react';
 import type {MouseEvent} from 'react';
 import {ClipboardPlus,Package,Car,House,Wrench,PawPrint,ShoppingBag,Shirt,Utensils,Monitor,Pencil,ArrowLeftRight,Bike,Smartphone,Headphones,Plug,Sprout,HeartPulse,Dumbbell,NotebookPen,Baby,Search,X} from 'lucide-react';
@@ -290,6 +291,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     <Button type="button" aria-label="เพิ่มสินค้า" className="min-h-11 w-full" disabled={captureDisabled} onClick={()=>void quickCapture()}><ClipboardPlus size={18}/>{reading?'กำลังอ่านลิงก์…':'＋ เพิ่มสินค้า'}</Button>
    </section>
   </>}
+{!compact&&showPurchaseCashbackDemo(window.location.hostname)&&<PurchaseCashbackDemo/>}
   {(manual||!!url)&&<form className="space-y-2 rounded-xl border border-border bg-surface p-3" onSubmit={e=>{e.preventDefault();void saveLink(url.trim());}}>
    <label className="block text-sm font-medium">วางลิงก์สินค้า<input className={control} required value={url} maxLength={2000} inputMode="url" placeholder="https://shopee.co.th/..." onChange={e=>setUrl(e.target.value)} disabled={blocked}/></label>
    <div className="flex gap-2"><Button disabled={blocked||!!edit||!!naming||!!categoryDraft||!url.trim()}>บันทึกสินค้า</Button><Button type="button" className="bg-surface text-action-ink ring-1 ring-border" disabled={blocked} onClick={cancelCapture}>ยกเลิก</Button></div>

@@ -403,3 +403,41 @@ test('#138 user can find and confirm removal of one saved link',async({page})=>{
  await expect(page.getByText(retained.title,{exact:true})).toBeVisible();
  expect(removed).toBe(1);
 });
+
+test('DEV purchase and cashback preview shows synthetic totals and filters orders',async({page})=>{
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'saved-fixture',providers:['google']}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000101',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+
+
+ const actions:string[]=[];
+ await page.route('**/api/saved-products',r=>{actions.push(r.request().postDataJSON().action);return r.fulfill({json:{status:'ready',items:[]}});});
+ await page.goto('/');
+ await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ const entry=page.getByText('ประวัติซื้อและเงินคืน',{exact:false}).filter({hasText:'(ตัวอย่าง)'});
+ await entry.click();
+ const demo=page.getByRole('region',{name:'ตัวอย่างประวัติซื้อและเงินคืน'});
+ await expect(demo.getByText('ข้อมูลจำลอง · DEV',{exact:true})).toBeVisible();
+ const totals=demo.getByLabel('ยอดตามสถานะ');
+ await expect(totals.getByText('฿12.50',{exact:true})).toBeVisible();
+ await expect(totals.getByText('฿30.00',{exact:true})).toBeVisible();
+ await expect(totals.getByText('฿18.00',{exact:true})).toBeVisible();
+ await expect(demo.getByText('฿48.00',{exact:true})).toBeVisible();
+ await expect(demo.getByRole('article')).toHaveCount(4);
+ const select=demo.getByRole('combobox',{name:'สถานะเงินคืน'});
+ await select.selectOption('paid');
+ await expect(demo.getByRole('article')).toHaveCount(1);
+ await expect(demo.getByRole('article',{name:'คำสั่งซื้อ DEMO-102'}).getByText('฿18.00',{exact:true})).toBeVisible();
+ await select.selectOption('excluded');
+ await expect(demo.getByRole('article',{name:'คำสั่งซื้อ DEMO-101'}).getByText('฿0.00',{exact:true})).toBeVisible();
+ await expect(demo.getByText('฿48.00',{exact:true})).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ expect(actions).toEqual(['list']);
+});

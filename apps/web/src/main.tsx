@@ -16,6 +16,7 @@ import {NavigationContext,clearWorkLocation} from './navigation';
 import {registerPwa} from './pwa';
 import {hasOwnerDraft} from './owner-draft-recovery';
 import {InstallApp} from './install-app';
+import {B01Pairing,readB01PairSetup} from './b01-pairing';
 import './style.css';
 const FleetWorkspace=React.lazy(()=>import('./fleet-workspace').then(m=>({default:m.FleetWorkspace})));
 const PartnerWorkspace=React.lazy(()=>import('./partner-ecosystem').then(m=>({default:m.PartnerWorkspace})));
@@ -163,4 +164,6 @@ function App(){
   </nav></footer>
  </div></NavigationContext.Provider>;
 }
-createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
+const b01Pair=import.meta.env.VITE_SCC_B01_ANDROID_ENABLED==='true'?readB01PairSetup(window.location.hash):null;
+if(b01Pair)history.replaceState(history.state,'',window.location.pathname+window.location.search);
+createRoot(document.getElementById('root')!).render(<React.StrictMode>{b01Pair?<B01Pairing setup={b01Pair}/>:<App/>}</React.StrictMode>);

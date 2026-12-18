@@ -120,12 +120,12 @@ test('A11 deliberate reorder resolves latest central destination with visible or
  const item={id:'a1100000-0000-4000-8000-000000000111',url:'https://shopee.co.th/product/123/456',title:'Synthetic recurring product',category:null,scope:'VEHICLE',revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:0,lastPurchase:null,affiliateAvailable:false};
  const central='https://s.shopee.co.th/fixture_reorder';
  const alternate='https://s.shopee.co.th/fixture_comparison';
- let eligible=true;let requests:any[]=[];
+ let eligible=true,bound=false;let requests:any[]=[];
  await context.route('https://shopee.co.th/**',r=>r.fulfill({body:'original fixture'}));
  await context.route('https://s.shopee.co.th/**',r=>r.fulfill({body:'affiliate fixture'}));
  await page.route('**/api/saved-products',async r=>{
   const p=r.request().postDataJSON();requests.push(p);
-  const result:any={status:'ready',items:[{...item,compareAvailable:eligible,affiliateAvailable:eligible}]};
+  const result:any={status:'ready',items:[{...item,compareAvailable:eligible,affiliateAvailable:eligible,affiliateBound:bound}]};
   if(p.action==='compare')result.comparison=eligible?{group:'ของใช้',basis:'Synthetic reviewed size',original:{title:item.title,brand:'Fixture A',specification:'Same size'},alternatives:[{offerId:'fixture-alt',title:'Synthetic alternative',brand:'Fixture B',specification:'Same size'}]}:null;
   if(p.action==='compareOpen')result.comparison={destination:alternate,disclosure:'fixture disclosure'};
   if(p.action==='click'){item.clickCount++;result.reorder={originalUrl:item.url,effectiveUrl:eligible&&!p.preferOriginal?central:item.url,source:eligible&&!p.preferOriginal?'AFFILIATE':'ORIGINAL',disclosure:eligible&&!p.preferOriginal?'fixture disclosure':null};}
@@ -163,6 +163,12 @@ test('A11 deliberate reorder resolves latest central destination with visible or
  await expect(row).not.toHaveAttribute('data-affiliate-ready','true');
  await expect(row.getByText('ซื้อซ้ำผ่าน Affiliate',{exact:true})).toHaveCount(0);
  await expect(row).not.toHaveClass(/bg-accent/);
+ await expect(reorder).toHaveAccessibleName('ซื้อซ้ำ Synthetic recurring product');
+ bound=true;
+ await open(reorder,item.url);
+ await expect(row.getByText('ผูก Affiliate แล้ว',{exact:true})).toBeVisible();
+ await expect(row).toHaveClass(/bg-accent/);
+ await expect(row).not.toHaveAttribute('data-affiliate-ready','true');
  await expect(reorder).toHaveAccessibleName('ซื้อซ้ำ Synthetic recurring product');
  await expect(page.getByRole('button',{name:'เปรียบเทียบ Synthetic recurring product'})).toHaveCount(0);
  // A blocked popup is a transport condition, not a change of Affiliate eligibility.

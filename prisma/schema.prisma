@@ -3009,6 +3009,7 @@ model C01PublicListingAlias {
 }
 
 model C01SavedAffiliateLinkDraft {
+  testedSourceDigest String?
   testedAt DateTime? @db.Timestamptz(3)
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   savedProductId String @unique @db.Uuid

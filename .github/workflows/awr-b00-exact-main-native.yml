@@ -1,0 +1,41 @@
+name: B00 exact-main native foundation qualification
+on:
+  push:
+    branches: ['awr/b00-native-main-a67d854']
+    paths: ['.github/workflows/awr-b00-exact-main-native.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  exact-native:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 30
+    steps:
+      - name: Verify scoped project runner
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_NAME -ne 'SmartCar') { throw 'Unexpected runner identity' }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: b00-main-driver
+      - uses: actions/checkout@v4
+        with:
+          ref: a67d854c00d1eea3c69f332bfbf30572edaddc9a
+          persist-credentials: false
+          path: b00-main-candidate
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Execute exact B00 isolated native qualification
+        working-directory: b00-main-candidate
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $driver = Join-Path $env:GITHUB_WORKSPACE 'b00-main-driver\scripts\b00-exact-main-native.ps1'
+          & $driver -ExpectedSha 'a67d854c00d1eea3c69f332bfbf30572edaddc9a'
+          if ($LASTEXITCODE -ne 0) { throw "B00 native command failed ($LASTEXITCODE)" }

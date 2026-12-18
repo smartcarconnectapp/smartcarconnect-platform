@@ -112,6 +112,72 @@ BEGIN
  THEN RETURN NULL; END IF;
  RETURN i.ends_at;
 END $b09$;
+
+-- Authenticated account-native chooser. No assignment is fabricated for owners.
+-- Cursor is the last returned (scope,vehicle); scope is part of the selection.
+CREATE FUNCTION scc.b09_drive_vehicle_choices(
+ p_subject uuid,p_session uuid,p_after_scope uuid,p_after_vehicle uuid
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $b09$
+DECLARE actor uuid; t timestamptz;
+BEGIN
+ IF (p_after_scope IS NULL) <> (p_after_vehicle IS NULL) THEN RETURN '{"status":"invalid"}'; END IF;
+ IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false)
+  THEN RETURN '{"status":"denied"}'; END IF;
+ SELECT id INTO actor FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE';
+ IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
+ t:=clock_timestamp();
+ RETURN jsonb_build_object('status','ready','choices',coalesce((
+  WITH candidates(scope_id,vehicle_id) AS (
+   SELECT g.id,v.id FROM scc."Garage" g JOIN scc."Vehicle" v ON v."garageId"=g.id
+   WHERE g.kind='PERSONAL' AND g."createdById"=actor AND v.status='ACTIVE'
+   UNION
+   SELECT m."garageId",v.id FROM scc."FleetMembership" m JOIN scc."Vehicle" v ON v."garageId"=m."garageId"
+   WHERE m."userId"=actor AND m.role='OWNER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL AND v.status='ACTIVE'
+   UNION
+   SELECT m."garageId",f."vehicleId" FROM scc."FleetMembership" m JOIN scc."FleetVehicleUse" f ON f."garageId"=m."garageId"
+   WHERE m."userId"=actor AND m.role='OWNER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL AND f."revokedAt" IS NULL
+   UNION
+   SELECT a."garageId",a."vehicleId" FROM scc."FleetDriverAssignment" a
+   WHERE a."userId"=actor AND a."revokedAt" IS NULL
+   UNION
+   SELECT i.garage_id,i.vehicle_id FROM scc.b09_personal_drive_invitation i
+   WHERE i.invitee_id=actor AND i.accepted_at IS NOT NULL AND i.revoked_at IS NULL
+  ), eligible AS (
+   SELECT c.scope_id,c.vehicle_id,vp.id period_id,
+    d.scope_kind,d.access_basis,l.id invitation_id,
+    coalesce(nullif(btrim(v.nickname),''),nullif(btrim(concat_ws(' ',v."enteredMake",v."enteredModel")),''),'รถ') vehicle,
+    coalesce(o."displayName",g.name) label
+   FROM candidates c
+   JOIN scc."Vehicle" v ON v.id=c.vehicle_id AND v.status='ACTIVE'
+   JOIN scc."Garage" g ON g.id=c.scope_id
+   JOIN scc."VehicleOwnershipPeriod" vp ON vp."vehicleId"=v.id AND vp."garageId"=v."garageId"
+    AND vp."endedAt" IS NULL AND vp."startedAt"<=statement_timestamp()
+   LEFT JOIN scc."FleetOrganization" o ON o."garageId"=c.scope_id
+   LEFT JOIN LATERAL (
+    SELECT a.scope_kind,a.access_basis FROM scc.b09_vehicle_drive_admission(actor,c.vehicle_id,c.scope_id) a
+    WHERE a.period_id=vp.id ORDER BY a.access_basis LIMIT 1
+   ) d ON true
+   LEFT JOIN LATERAL (
+    -- This is for display only. Start must recheck with b09_lock_active_personal_invitation.
+    SELECT i.id FROM scc.b09_personal_drive_invitation i
+    WHERE d.access_basis IS NULL AND g.kind='PERSONAL' AND i.invitee_id=actor AND i.vehicle_id=c.vehicle_id
+     AND i.garage_id=c.scope_id AND i.period_id=vp.id AND i.revoked_at IS NULL AND i.accepted_at IS NOT NULL
+     AND i.starts_at<=t AND i.ends_at>t
+     AND EXISTS (SELECT 1 FROM scc.b09_vehicle_drive_admission(i.owner_id,i.vehicle_id,i.garage_id) a
+       WHERE a.period_id=i.period_id AND a.access_basis='VEHICLE_OWNER')
+    ORDER BY i.ends_at DESC,i.id LIMIT 1
+   ) l ON true
+   WHERE (p_after_scope IS NULL OR (c.scope_id,c.vehicle_id)>(p_after_scope,p_after_vehicle))
+    AND (d.access_basis IS NOT NULL OR l.id IS NOT NULL)
+   ORDER BY c.scope_id,c.vehicle_id LIMIT 51
+  )
+  SELECT jsonb_agg(jsonb_build_object('scopeId',scope_id,'vehicleId',vehicle_id,'periodId',period_id,
+   'scopeKind',coalesce(scope_kind,'PERSONAL'),'accessBasis',coalesce(access_basis,'INVITED_DRIVER'),
+   'invitationId',invitation_id,'vehicle',vehicle,'scope',label) ORDER BY scope_id,vehicle_id) FROM eligible
+ ),'[]'::jsonb));
+END $b09$;
+ALTER FUNCTION scc.b09_drive_vehicle_choices(uuid,uuid,uuid,uuid) OWNER TO scc_migration_login;
+REVOKE ALL ON FUNCTION scc.b09_drive_vehicle_choices(uuid,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 ALTER FUNCTION scc.b09_personal_drive_invitation_action(uuid,uuid,text,uuid,uuid,uuid,uuid,timestamptz,timestamptz) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.b09_lock_active_personal_invitation(uuid,uuid,uuid,uuid,uuid) OWNER TO scc_migration_login;
 REVOKE ALL ON FUNCTION scc.b09_personal_drive_invitation_action(uuid,uuid,text,uuid,uuid,uuid,uuid,timestamptz,timestamptz),

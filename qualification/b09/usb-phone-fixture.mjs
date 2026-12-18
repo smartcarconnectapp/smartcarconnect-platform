@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
 import {randomUUID, randomBytes, createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {createRequire} from 'node:module';
@@ -32,14 +33,14 @@ function json(res,status,data){
  res.end(JSON.stringify(data));
 }
 const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartCarConnect B09 USB TEST</title><h1>SmartCarConnect B09 USB TEST</h1><p>ระบบทดสอบแยก ไม่ใช่ DEV เลือกยืนยันเฉพาะเมื่อพร้อมอนุญาตตำแหน่งระหว่างรอบทดสอบนี้</p><button id="confirm" disabled>ยืนยันจับคู่โทรศัพท์ทดสอบ</button><p id="status" role="status"></p><script src="/pair.js" defer></script>';
-const browserJS="const p=new URLSearchParams(location.hash.replace(/^#b01-pair\\?/,''));history.replaceState(null,'','/');const ticket=p.get('ticket'),deviceDigest=p.get('deviceDigest'),button=document.getElementById('confirm'),status=document.getElementById('status');button.disabled=!ticket||!deviceDigest;button.onclick=async()=>{button.disabled=true;try{const r=await fetch('/fixture/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket,deviceDigest,acceptWorkLocationConsent:true})});if(!r.ok)throw Error();status.textContent='จับคู่แล้ว กลับไปที่แอปทดสอบ';}catch{status.textContent='จับคู่ไม่สำเร็จ กรุณาตรวจตั๋วทดสอบ';}};";
+const browserJS="const p=new URLSearchParams(location.hash.replace(/^#b01-pair\\?/,''));history.replaceState(null,'','/');const ticket=p.get('ticket'),deviceDigest=p.get('deviceDigest'),button=document.getElementById('confirm'),status=document.getElementById('status');button.disabled=!ticket||!deviceDigest;if(button.disabled)status.textContent='กรุณาเปิดหน้านี้จากปุ่มลงทะเบียนในแอปทดสอบ';button.onclick=async()=>{button.disabled=true;try{const r=await fetch('/fixture/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket,deviceDigest,acceptWorkLocationConsent:true})});if(!r.ok)throw Error();status.textContent='จับคู่แล้ว กลับไปที่แอปทดสอบ';}catch{status.textContent='จับคู่ไม่สำเร็จ กรุณาตรวจตั๋วทดสอบ';}};";
 const android=a=>'/api/b01/android/'+a;
 async function post(path,token,body){
  const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body),signal:AbortSignal.timeout(7500)});
  return [r.status,await r.json()];
 }
 function ok(result){assert.equal(result[0],200); return result[1];}
-let server, timer, interval, signalHandler;
+let server, timer, interval, watchdog, signalHandler;
 try {
  const initial=(await sql("SELECT current_database() AS db, inet_server_addr()::text AS addr, (SELECT count(*)::int FROM scc.\"Garage\") AS garages, (SELECT count(*)::int FROM scc.\"TelemetryObservation\") AS points")).rows[0];
  assert.deepEqual(initial,{db:'scc',addr:'127.0.0.1/32',garages:0,points:0});
@@ -57,28 +58,35 @@ try {
  const [api]=server.listeners('request');assert.ok(api);
  server.removeAllListeners('request');
  let ticket, paired=false, pairing=false;
+const trace=(event,code)=>{if(mode==='--usb-session')console.log('B09_USB_STEP '+JSON.stringify({event,code}));};
+admin.on('error',()=>trace('database_unavailable',503));
+app.on('error',()=>trace('database_unavailable',503));
  async function route(req,res){
   if(req.headers.host!=='127.0.0.1:27841'||(req.headers.origin&&req.headers.origin!==base))return json(res,403,{status:'denied'});
   if(req.method==='GET'&&(req.url==='/'||req.url==='/pair.js')){
-   const page=req.url==='/';
+   const page=req.url==='/';if(page)trace('pair_page_opened',200);
    res.writeHead(200,{'Content-Type':page?'text/html; charset=utf-8':'text/javascript; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"});
    return res.end(page?html:browserJS);
   }
-  if(req.method==='POST'&&req.url==='/fixture/pair'){
-   if(!ticket||paired||pairing||req.headers['content-type']!=='application/json')return json(res,403,{status:'denied'});
+  if(req.method==='POST'&&req.url==='/fixture/pair'){res.once('finish',()=>trace('pair_confirmation',res.statusCode));
+   if(!ticket||paired||pairing){trace('pair_ticket_not_available',409);return json(res,409,{status:'ticket_unavailable'});}
+const contentType=(req.headers['content-type']??'').split(';')[0].trim().toLowerCase();
+if(contentType!=='application/json'){trace('pair_media_type_mismatch',415);return json(res,415,{status:'media_type'});}
    pairing=true;
    try {
     const parts=[];let n=0;
     for await(const c of req){if((n+=c.length)>1024){return json(res,400,{status:'bad_request'});} parts.push(c);}
     const payload=JSON.parse(Buffer.concat(parts).toString('utf8'));
-    if(payload.ticket!==ticket||payload.acceptWorkLocationConsent!==true||!(/^[0-9a-f]{64}$/).test(payload.deviceDigest??''))return json(res,403,{status:'denied'});
+    if(payload.ticket!==ticket){trace('pair_ticket_mismatch',403);return json(res,403,{status:'ticket_mismatch'});}
+if(payload.acceptWorkLocationConsent!==true||!(/^[0-9a-f]{64}$/).test(payload.deviceDigest??'')){trace('pair_payload_invalid',400);return json(res,400,{status:'invalid'});}
     const [status,result]=await post(android('redeem'),driverToken,{ticket,deviceDigest:payload.deviceDigest,acceptWorkLocationConsent:true});
-    if(status===200){paired=true;ticket=undefined;}
+    trace('protected_redeem',status);if(status===200){paired=true;ticket=undefined;}
     return json(res,status,{status:result.status});
    } catch{return json(res,400,{status:'bad_request'});} finally{pairing=false;}
   }
   if(req.method!=='POST'||!/^\/api\/b0(?:1\/android\/(?:issue|redeem|verify|start|permit|ingest|stop|rotate|withdraw)|2\/android\/visibility|3\/android\/history)$/.test(req.url))return json(res,404,{status:'not_found'});
-  return api(req,res);
+  if(req.url===android('verify'))res.once('finish',()=>trace('device_verify',res.statusCode));
+return api(req,res);
  }
  server.on('request',(req,res)=>{route(req,res).catch(()=>{if(!res.headersSent)json(res,500,{status:'unavailable'});else res.destroy();});});
  server.listen(27841,'127.0.0.1');await once(server,'listening');
@@ -92,8 +100,10 @@ try {
   const digest=createHash('sha256').update(JSON.stringify(['scc-b01-v1','device',pair.sourceId,assignment,secret])).digest('hex');
   const body={ticket,deviceDigest:digest,acceptWorkLocationConsent:true};
   assert.equal((await post('/fixture/pair',null,{...body,ticket:'wrong'}))[0],403);
-  ok(await post('/fixture/pair',null,body));
-  assert.equal((await post('/fixture/pair',null,body))[0],403);
+  assert.equal((await fetch(base+'/fixture/pair',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(body)})).status,415);
+const browserLike=await fetch(base+'/fixture/pair',{method:'POST',headers:{Origin:base,'Content-Type':'application/json; charset=UTF-8'},body:JSON.stringify(body)});
+assert.equal(browserLike.status,200);
+  assert.equal((await post('/fixture/pair',null,body))[0],409);
   const key=['b01d',pair.sourceId,assignment,secret].join('.'), sessionId=randomUUID();
   assert.equal(ok(await post(android('start'),key,{sessionId,permission:true,consent:true,controlRevision:1})).intervalSeconds,300);
   const fix={sessionId,eventId:randomUUID(),occurredAt:new Date().toISOString(),latitude:0.5,longitude:0.7,accuracyMeters:8};
@@ -115,13 +125,19 @@ try {
     try{
      const [history,visibility,stored]=await Promise.all([post('/api/b03/android/history',ownerToken,range()),post('/api/b02/android/visibility',ownerToken,{assignmentId:assignment}),count()]);
      const times=history[0]===200?history[1].points.map(x=>x.occurredAtMs):[];
-     console.log('B09_USB_COUNTS '+JSON.stringify({at:new Date().toISOString(),stored,visible:times.length,state:visibility[1].state??'unknown',sampleSpacingSeconds:times.slice(1).map((t,i)=>Math.round((t-times[i])/1000))}));
+     console.log('B09_USB_COUNTS '+JSON.stringify({at:new Date().toISOString(),paired,stored,visible:times.length,state:visibility[1].state??'unknown',sampleSpacingSeconds:times.slice(1).map((t,i)=>Math.round((t-times[i])/1000))}));
     }catch{console.log('B09_USB_STATUS_UNAVAILABLE');}finally{busy=false;}
   },15000);
-  await new Promise(resolve=>{timer=setTimeout(resolve,55*60000);signalHandler=resolve;process.once('SIGINT',resolve);process.once('SIGTERM',resolve);});
+  const stopPath=process.env.SCC_B09_USB_STOP_FILE;
+const pairDeadline=Date.now()+9*60000;
+await new Promise(resolve=>{
+ timer=setTimeout(resolve,55*60000);signalHandler=resolve;
+ process.once('SIGINT',resolve);process.once('SIGTERM',resolve);
+ watchdog=setInterval(()=>{if((!paired&&Date.now()>pairDeadline)||(stopPath&&existsSync(stopPath)))resolve();},1000);
+});
  }
 } finally {
- clearInterval(interval);clearTimeout(timer);
+ clearInterval(interval);clearInterval(watchdog);clearTimeout(timer);
  if(signalHandler){process.off('SIGINT',signalHandler);process.off('SIGTERM',signalHandler);}
  if(server?.listening){const done=once(server,'close');server.close();server.closeAllConnections();await done;}
  await Promise.all([admin.end(),app.end()]);

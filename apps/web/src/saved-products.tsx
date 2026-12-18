@@ -1,3 +1,4 @@
+import {useRecentReorders} from './recent-reorders';
 import {PurchaseCashbackDemo,showPurchaseCashbackDemo} from './purchase-cashback-demo';
 import {useContext,useEffect,useRef,useState} from 'react';
 import type {MouseEvent} from 'react';
@@ -81,7 +82,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  const [reading,setReading]=useState(false),[manual,setManual]=useState(false);
  const [purchasePrice,setPurchasePrice]=useState('');
  const [careReady,setCareReady]=useState(false),[showVerified,setShowVerified]=useState(false);
- const [purchaseActionId,setPurchaseActionId]=useState<string|null>(null);
+ const recentReorders=useRecentReorders(access.accountId);
  const [selectedCategory,setSelectedCategory]=useState<string|null>(null),[naming,setNaming]=useState<Item|null>(null),[showTools,setShowTools]=useState(false),[affiliateDetailsOpen,setAffiliateDetailsOpen]=useState(false),[searchOpen,setSearchOpen]=useState(false),[reportConsentId,setReportConsentId]=useState<string|null>(null),[attemptedAffiliateIds,setAttemptedAffiliateIds]=useState<Set<string>>(()=>new Set());
  const [loaded,setLoaded]=useState(false);
  const [persistentCategories,setPersistentCategories]=useState<SavedCategory[]|null>(null),[manageCategories,setManageCategories]=useState(false),[categoryDraft,setCategoryDraft]=useState<CategoryDraft|null>(null);
@@ -137,17 +138,17 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     if(pending.action==='categoryEdit')confirmed=!!serverCategories?.some(c=>c.id===pending.id&&c.name===pending.name&&c.iconKey===pending.iconKey&&c.revision===Number(pending.expectedRevision)+1);
     if(pending.action==='categoryRemove')confirmed=serverCategories!==null&&!serverCategories.some(c=>c.id===pending.id);
     if(!confirmed){setMessage('ยังยืนยันคำขอก่อนหน้าไม่ได้ กรุณาลองคำขอเดิม');return false;}
-    if(pending.action==='confirmPurchase'&&confirmed){setPurchaseActionId(id=>id===pending.id?null:id);setPurchasePrice('');setEdit(null);setMessage('บันทึกว่าซื้อแล้ว · รอตรวจสอบ');}
+    if(pending.action==='confirmPurchase'&&confirmed){recentReorders.clear(pending.id);setPurchasePrice('');setEdit(null);setMessage('บันทึกว่าซื้อแล้ว · รอตรวจสอบ');}
     if(String(pending.action).startsWith('category')){setCategoryDraft(null);setSelectedCategory(null);setMessage('จัดการหมวดหมู่แล้ว');}
    }
    clearPending();
    if(String(payload.action).startsWith('category')){setCategoryDraft(null);setSelectedCategory(null);setMessage('จัดการหมวดหมู่แล้ว');}
    if(payload.action==='edit'||payload.action==='vehicleAssociation'){setComparison(null);setSelectedCategory(null);setEdit(null);setNaming(null);setMessage('แก้ไขแล้ว');}
-   if(payload.action==='remove'){setEdit(null);setNaming(null);}
+   if(payload.action==='remove'){recentReorders.clear(payload.id);setEdit(null);setNaming(null);}
    if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
    if(payload.action==='autoIntakeGrant'||payload.action==='autoIntakeRevoke'){setMessage('บันทึกการตั้งค่าความเป็นส่วนตัวแล้ว');}
    if(payload.action==='withdrawPublicListing')setMessage('ถอนคำขอแล้ว');
-   if(payload.action==='confirmPurchase'){setPurchaseActionId(id=>id===payload.id?null:id);setPurchasePrice('');setEdit(null);setMessage('บันทึกว่าซื้อแล้ว · รอตรวจสอบ');}
+   if(payload.action==='confirmPurchase'){recentReorders.clear(payload.id);setPurchasePrice('');setEdit(null);setMessage('บันทึกว่าซื้อแล้ว · รอตรวจสอบ');}
    if(payload.action==='reportLink'){setReportConsentId(null);setMessage(d.reportAlreadyOpen===true?'รายการนี้มีรายงานปัญหาที่กำลังตรวจสอบอยู่แล้ว':'ส่งรายงานปัญหาลิงก์แล้ว ทีมงานจะตรวจสอบ');}
    if(careContext){setCareReady(true);const admitted=careContext.accountId===access.accountId&&Array.isArray(d.ownedVehicles)&&d.ownedVehicles.some((v:OwnedVehicle)=>v?.periodId===careContext.periodId);if(!admitted)setShowVerified(false);if(payload.action==='click'&&(!admitted||!d.items.some((i:Item)=>i.id===payload.id&&matchesCare(careContext,i)))){setMessage('ไม่สามารถยืนยันสิทธิ์รถหรือสินค้ารายการนี้ กรุณาตรวจสอบรายการล่าสุด');return false;}}
    if(payload.action==='click')onResolved?.(d.reorder);
@@ -157,7 +158,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   finally{clearTimeout(timer);if(n===generation.current){lock.current=false;setBusy(false);}}
  }
  // Keep the same account-scoped component mounted when moving between Home and Saved.
- useEffect(()=>{setPurchaseActionId(null);setAttemptedAffiliateIds(new Set());setReportConsentId(null);if(retained?.accountId===access.accountId)setMessage('มีคำขอก่อนหน้าที่ยังต้องตรวจผล');return()=>{generation.current++;controller.current?.abort();lock.current=false;clipboardLock.current=false;};},[access.accountId]);
+ useEffect(()=>{setAttemptedAffiliateIds(new Set());setReportConsentId(null);if(retained?.accountId===access.accountId)setMessage('มีคำขอก่อนหน้าที่ยังต้องตรวจผล');return()=>{generation.current++;controller.current?.abort();lock.current=false;clipboardLock.current=false;};},[access.accountId]);
  useEffect(()=>{if(!compact&&retained?.accountId!==access.accountId)void call({action:'list'});},[access.accountId,compact]);
  async function readEditLink(){
   if(lock.current||clipboardLock.current||pending||!edit)return;
@@ -190,7 +191,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  }
 
  // Resolve the current server policy on every ordinary reorder, including a blocked popup.
- function navigateResolved(payload:Payload,item:Item,showPurchaseAction=false){
+ function navigateResolved(payload:Payload,item:Item,purchasePromptClickedAt?:number){
   const popup=window.open('about:blank','_blank');
   if(popup)popup.opener=null;
   const account=access.accountId;
@@ -207,19 +208,19 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    if(r.source==='AFFILIATE')setAttemptedAffiliateIds(current=>new Set(current).add(item.id));
    const doc=popup?.document??document;
    const a=doc.createElement('a');a.href=destination;a.rel='noopener noreferrer';a.referrerPolicy='no-referrer';a.target='_self';doc.body.append(a);a.click();a.remove();
-   if(showPurchaseAction)setPurchaseActionId(item.id);
+   if(purchasePromptClickedAt!==undefined)recentReorders.remember(item.id,purchasePromptClickedAt);
   }).then(ok=>{if(!ok&&popup&&!popup.closed)popup.close();});
  }
  function reorder(e:MouseEvent<HTMLAnchorElement>,item:Item,preferOriginal=false){
   if(busy||reading||pending||lock.current){e.preventDefault();return;}
-  if(!preferOriginal)setPurchaseActionId(null);
+  const clickedAt=Date.now();
   // Deliberate secondary original choice and browser-native modified navigation remain original.
   if(preferOriginal||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey){
    const account=access.accountId;
-   void call({action:'click',id:item.id,requestId:crypto.randomUUID(),preferOriginal:true}).then(ok=>{if(ok&&!preferOriginal&&latest.current.accountId===account)setPurchaseActionId(item.id);});return;
+   void call({action:'click',id:item.id,requestId:crypto.randomUUID(),preferOriginal:true}).then(ok=>{if(ok&&!preferOriginal&&latest.current.accountId===account)recentReorders.remember(item.id,clickedAt);});return;
   }
   e.preventDefault();
-  navigateResolved({action:'click',id:item.id,requestId:crypto.randomUUID(),preferOriginal:false},item,true);
+  navigateResolved({action:'click',id:item.id,requestId:crypto.randomUUID(),preferOriginal:false},item,clickedAt);
  }
  function viewComparison(item:Item){
   setComparison(null);
@@ -337,7 +338,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    <div className="divide-y divide-border rounded-xl border border-border bg-surface">{visible.map(i=>{const Icon=iconFor(i),affiliateReady=i.affiliateAvailable===true&&!i.linkIncomplete,affiliateBound=i.affiliateBound===true&&!i.linkIncomplete;return <article key={i.id} data-affiliate-ready={affiliateReady?'true':undefined} data-affiliate-bound={affiliateBound?'true':undefined} className={`min-w-0 border-l-4 ${affiliateReady||affiliateBound?'border-l-primary bg-accent':'border-l-transparent bg-slate-50'}`}>
     <div className="flex min-w-0 items-center gap-1 px-2">
      {i.linkIncomplete?<span className="min-w-0 flex-1 truncate py-3 text-sm font-medium">{i.title?.trim()||'กรุณาตั้งชื่อสินค้า'}</span>:<a href={i.url} target="_blank" rel="noopener noreferrer" aria-disabled={blocked} aria-label={(affiliateReady?'ซื้อซ้ำผ่าน Affiliate':'ซื้อซ้ำ')+' '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} onClick={e=>reorder(e,i)} className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-lg py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep"><Icon size={20} strokeWidth={1.75} className="shrink-0 text-action-ink" aria-hidden="true"/><span className="min-w-0 flex-1 truncate font-medium" title={i.title??undefined}>{i.title?.trim()||'กรุณาตั้งชื่อสินค้า'}{affiliateBound&&!affiliateReady&&<span className="block text-[11px] font-medium text-action-ink">ผูก Affiliate แล้ว</span>}</span><span className="max-w-24 shrink-0 text-right font-semibold leading-tight text-action-ink" title={affiliateReady?'คำสั่งซื้อที่เข้าเงื่อนไขอาจสร้างค่าคอมมิชชันให้แพลตฟอร์ม':undefined}>{affiliateReady?'ซื้อซ้ำผ่าน Affiliate':'ซื้อซ้ำ'}</span></a>}
-     {!i.linkIncomplete&&purchaseActionId===i.id&&<button type="button" className="min-h-11 max-w-24 shrink-0 px-1 text-right text-xs leading-tight font-semibold text-action-ink underline underline-offset-2 disabled:opacity-50" disabled={blocked||reading||!!edit||!!naming||!!categoryDraft} onClick={()=>{if(window.confirm('ยืนยันว่าคุณสั่งซื้อสินค้านี้แล้ว? รายการจะรอตรวจสอบและยังไม่มียอดเงินคืน'))void call({action:'confirmPurchase',id:i.id,requestId:crypto.randomUUID()});}}>บันทึกว่าซื้อแล้ว</button>}
+     {!i.linkIncomplete&&recentReorders.has(i.id)&&<button type="button" className="min-h-11 max-w-24 shrink-0 px-1 text-right text-xs leading-tight font-semibold text-action-ink underline underline-offset-2 disabled:opacity-50" disabled={blocked||reading||!!edit||!!naming||!!categoryDraft} onClick={()=>{if(window.confirm('ยืนยันว่าคุณสั่งซื้อสินค้านี้แล้ว? รายการจะรอตรวจสอบและยังไม่มียอดเงินคืน'))void call({action:'confirmPurchase',id:i.id,requestId:crypto.randomUUID()});}}>บันทึกว่าซื้อแล้ว</button>}
      {i.compareAvailable===true&&<button type="button" aria-label={'เปรียบเทียบ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!edit||!!naming||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>viewComparison(i)}><ArrowLeftRight size={18} aria-hidden="true"/></button>}
      <button type="button" aria-label={'แก้ไข '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!naming||!!edit||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>{setPurchasePrice('');setEdit(i);}}><Pencil size={18} aria-hidden="true"/></button>
     </div>

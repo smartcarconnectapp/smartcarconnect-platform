@@ -442,7 +442,7 @@ test('DEV purchase and cashback preview shows synthetic totals and filters order
  expect(actions).toEqual(['list']);
 });
 
-test('buyer logs a product visit separately from a self-reported purchase',async({page,context})=>{
+test('buyer logs a visit, reopens after checkout and gets a purchase prompt for 24 hours only',async({page,context})=>{
  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true}}));
  await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
@@ -472,6 +472,7 @@ test('buyer logs a product visit separately from a self-reported purchase',async
  const row=page.getByRole('article').filter({hasText:item.title});
  const report=row.getByRole('button',{name:'บันทึกว่าซื้อแล้ว',exact:true});
  await expect(page.getByRole('button',{name:'บันทึกว่าซื้อแล้ว',exact:true})).toHaveCount(0);
+ const clickedAt=Date.now();
  const popup=context.waitForEvent('page');
  await row.getByRole('link',{name:'ซื้อซ้ำ '+item.title,exact:true}).click();
  const opened=await popup;await opened.waitForURL(item.url);await opened.close();
@@ -482,6 +483,13 @@ test('buyer logs a product visit separately from a self-reported purchase',async
  expect(Math.abs(reportBox!.y+reportBox!.height/2-linkBox!.y-linkBox!.height/2)).toBeLessThan(3);
  expect(actions.filter(a=>a!=='list')).toEqual(['click']);
  await expect(row.getByText(/รอตรวจสอบ/)).toHaveCount(0);
+ const storedExpiry=await page.evaluate(id=>JSON.parse(localStorage.getItem('scc-reorder-purchase-prompt:v1:saved-fixture')??'{}')[id],item.id);
+ expect(storedExpiry-clickedAt).toBeGreaterThanOrEqual(24*60*60*1000);
+ expect(storedExpiry-clickedAt).toBeLessThan(24*60*60*1000+3000);
+ await page.reload();
+ await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ await expect(report).toBeVisible();
+ await expect(page.getByRole('article').filter({hasText:other.title}).getByRole('button',{name:'บันทึกว่าซื้อแล้ว',exact:true})).toHaveCount(0);
  page.once('dialog',d=>d.dismiss());
  await report.click();
  expect(actions.filter(a=>a!=='list')).toEqual(['click']);
@@ -499,5 +507,10 @@ test('buyer logs a product visit separately from a self-reported purchase',async
  await page.reload();
  await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  await expect(row.getByText('แจ้งว่าซื้อแล้ว · รอตรวจสอบ',{exact:true})).toBeVisible();
+ await expect(report).toHaveCount(0);
+ await expect(page.getByRole('article').filter({hasText:other.title}).getByRole('button',{name:'บันทึกว่าซื้อแล้ว',exact:true})).toBeVisible();
+ await page.evaluate(id=>{const k='scc-reorder-purchase-prompt:v1:saved-fixture';const entries=JSON.parse(localStorage.getItem(k)??'{}');entries[id]=Date.now()-1;localStorage.setItem(k,JSON.stringify(entries));},other.id);
+ await page.reload();
+ await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  await expect(page.getByRole('button',{name:'บันทึกว่าซื้อแล้ว',exact:true})).toHaveCount(0);
 });

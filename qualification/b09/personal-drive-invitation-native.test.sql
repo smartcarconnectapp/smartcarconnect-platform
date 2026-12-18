@@ -37,6 +37,14 @@ BEGIN
  IF scc.b09_personal_drive_invitation_action(ds,db,'accept',i,NULL,NULL,NULL,NULL,NULL)->>'status' IS DISTINCT FROM 'ready'
   OR scc.b09_personal_drive_invitation_action(xs,xb,'accept',j,NULL,NULL,NULL,NULL,NULL)->>'status' IS DISTINCT FROM 'ready'
   THEN RAISE EXCEPTION 'accept failed'; END IF;
+
+ IF jsonb_array_length(scc.b09_drive_vehicle_choices(os,ob,NULL,NULL)->'choices') IS DISTINCT FROM 1
+  OR scc.b09_drive_vehicle_choices(os,ob,NULL,NULL)#>>'{choices,0,accessBasis}' IS DISTINCT FROM 'VEHICLE_OWNER'
+  OR jsonb_array_length(scc.b09_drive_vehicle_choices(ds,db,NULL,NULL)->'choices') IS DISTINCT FROM 1
+  OR jsonb_array_length(scc.b09_drive_vehicle_choices(xs,xb,NULL,NULL)->'choices') IS DISTINCT FROM 0
+  OR jsonb_array_length(scc.b09_drive_vehicle_choices(os,ob,g,v)->'choices') IS DISTINCT FROM 0
+  OR scc.b09_drive_vehicle_choices(os,xb,NULL,NULL)->>'status' IS DISTINCT FROM 'denied'
+  THEN RAISE EXCEPTION 'vehicle chooser leaked or omitted vehicle'; END IF;
  IF scc.b09_lock_active_personal_invitation(i,d,v,g,p) IS NULL
   OR scc.b09_lock_active_personal_invitation(i,d,v,g,gen_random_uuid()) IS NOT NULL
   OR scc.b09_lock_active_personal_invitation(i,x,v,g,p) IS NOT NULL
@@ -45,6 +53,7 @@ BEGIN
  IF scc.b09_personal_drive_invitation_action(os,ob,'revoke',i,NULL,NULL,NULL,NULL,NULL)->>'status' IS DISTINCT FROM 'ready'
   THEN RAISE EXCEPTION 'owner revoke failed'; END IF;
  IF scc.b09_lock_active_personal_invitation(i,d,v,g,p) IS NOT NULL
+  OR jsonb_array_length(scc.b09_drive_vehicle_choices(ds,db,NULL,NULL)->'choices') IS DISTINCT FROM 0
   OR scc.b09_personal_drive_invitation_action(ds,db,'accept',i,NULL,NULL,NULL,NULL,NULL)->>'status' IS DISTINCT FROM 'denied'
   THEN RAISE EXCEPTION 'revoked grant usable'; END IF;
  IF scc.b09_personal_drive_invitation_action(xs,xb,'revoke',j,NULL,NULL,NULL,NULL,NULL)->>'status' IS DISTINCT FROM 'ready'

@@ -1,4 +1,4 @@
-param([switch]$RestrictedUpgrade)
+param([switch]$RestrictedUpgrade,[ValidateSet("Ingress","UsbSelfTest","UsbSession")][string]$Mode="Ingress")
 
 
 $ErrorActionPreference='Stop'
@@ -99,7 +99,9 @@ SELECT (SELECT count(*) FROM scc_migration._prisma_migrations WHERE finished_at 
  & "$pg\bin\psql.exe" @conn -d scc -c 'SET ROLE scc_migration_login' -f qualification/b02/visibility-candidate.sql -f qualification/b03/history-candidate.sql -f qualification/b04/route-review-candidate.sql -f qualification/b05/vehicle-cost-candidate.sql -f qualification/b06/fair-review-candidate.sql -f qualification/b07/owner-answer-candidate.sql -f qualification/b09/owner-fleet-candidate.sql
  if($LASTEXITCODE -ne 0){throw 'B09 fleet function install failed'}
  $env:SCC_B09_ISOLATED_URL="postgresql://scc:${secret}@127.0.0.1:$port/scc"
- & node qualification/b09/protected-ingress.mjs
+ if($Mode -eq 'UsbSelfTest'){ & node qualification/b09/usb-phone-fixture.mjs --self-test }
+ elseif($Mode -eq 'UsbSession'){ & node qualification/b09/usb-phone-fixture.mjs --usb-session }
+ else { & node qualification/b09/protected-ingress.mjs }
  if($LASTEXITCODE -ne 0){throw 'B09 protected synthetic ingress failed'}
 } finally {
  Remove-Item Env:SCC_B09_ISOLATED_URL -ErrorAction SilentlyContinue

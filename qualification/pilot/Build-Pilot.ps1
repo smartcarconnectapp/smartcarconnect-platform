@@ -27,7 +27,13 @@ if($jdk.Count -eq 0){throw 'No local JDK resolved from approved installed roots'
 $bin=$jdk[0];$env:JAVA_HOME=Split-Path $bin -Parent;$env:Path="$bin;$env:Path"
 $java=Join-Path $bin 'java.exe';$javac=Join-Path $bin 'javac.exe';$jar=Join-Path $bin 'jar.exe';$keytool=Join-Path $bin 'keytool.exe'
 Write-Host "B00 LOCAL JDK BIN=$bin"
-if(!(Test-Path -LiteralPath $android)){throw 'Expected Android platform 37 missing'}
+if(!(Test-Path -LiteralPath $android)){
+ $platforms=@(Get-ChildItem -LiteralPath "$sdk\platforms" -Directory | Where-Object {Test-Path -LiteralPath (Join-Path $_.FullName 'android.jar')})
+ $chosen=@($platforms | Where-Object {$prop=Join-Path $_.FullName 'source.properties';(Test-Path -LiteralPath $prop) -and ((Get-Content -LiteralPath $prop -Raw) -match '(?m)^AndroidVersion.ApiLevel=37\s*$')})
+ if($chosen.Count -ne 1){throw 'No unique previously used Android API 37 platform'}
+ $android=Join-Path $chosen[0].FullName 'android.jar'
+}
+Write-Host "B00 LOCAL ANDROID PLATFORM=$android"
 New-Item -ItemType Directory -Path $WorkRoot,"$WorkRoot\src","$WorkRoot\classes","$WorkRoot\host","$WorkRoot\dex","$WorkRoot\apk" | Out-Null
 $lib="$WorkRoot\zxing-core-3.5.3.jar"
 $uri='https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar'

@@ -1,0 +1,70 @@
+name: AWR B00 cleanup reconciliation 50234245246
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-cellular-cleanup-50234245246.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  reconcile-owned-residue:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 5
+    steps:
+      - name: Reconcile only completed periodic trial residue without replay
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+          if(@(Get-NetTCPConnection -State Listen -LocalPort 55432 -ErrorAction SilentlyContinue).Count){throw 'Isolated PG listener still present; no mutation'}
+          $codeDir=Join-Path $env:USERPROFILE 'Downloads\B00-Cellular-Periodic-Session-50234245246-1'
+          $tmp=[IO.Path]::GetTempPath()
+          $from=[datetime]::Parse('2026-12-18T05:43:00Z').ToUniversalTime()
+          $until=[datetime]::Parse('2026-12-18T05:43:57Z').ToUniversalTime()
+          $all=@(Get-ChildItem -LiteralPath $tmp -Directory -Force | Where-Object {$_.Name -match '^b00-cellulargps-[a-f0-9]{32}$'})
+          $candidates=@($all | Where-Object {$_.CreationTimeUtc -ge $from -and $_.CreationTimeUtc -le $until})
+          if($candidates.Count -gt 1){throw 'Ambiguous owned temporary-root identity; no mutation'}
+          if($candidates.Count -eq 0 -and $all.Count -gt 0){throw 'Other B00 temporary root present; cannot certify this root absent'}
+          $root=$null
+          if($candidates.Count -eq 1){
+            $item=$candidates[0]
+            if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected temporary-root reparse point'}
+            $root=$item.FullName
+            $exe=Join-Path $root 'cloudflared.exe'
+            if(!(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Missing provider artifact identity'}
+            $binary=Get-Item -LiteralPath $exe -Force
+            if($binary.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected artifact reparse point'}
+            if($binary.Length -ne 56006800 -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne '6957105ACAF646BD45A85F651057BDE93738A7124DC41D6324F8ABFE530A7264'){throw 'Owned artifact identity mismatch'}
+            if(@(Get-Process -Name cloudflared -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe}).Count){throw 'Owned cloudflared still running; no deletion'}
+            if(@(Get-ChildItem -LiteralPath $root -Force -Recurse | Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count){throw 'Unexpected child reparse point'}
+          }
+          if(Test-Path -LiteralPath $codeDir){
+            $dir=Get-Item -LiteralPath $codeDir -Force
+            if(!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unexpected session path type'}
+            $acl=Get-Acl -LiteralPath $codeDir
+            $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+            if(!$acl.AreAccessRulesProtected -or @($acl.Access).Count -ne 1 -or $acl.Access[0].AccessControlType -ne 'Allow' -or $acl.Access[0].IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw 'Session ACL identity mismatch'}
+            $remaining=@(Get-ChildItem -LiteralPath $codeDir -Force)
+            if($remaining.Count){throw 'Session folder not empty after fixture unlink; do not remove unknown content'}
+          }
+          Write-Host 'B00 EXACT RESIDUE PREFLIGHT PASS; no credential content accessed'
+          $cleanupError=$false
+          if($root){
+            try { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop } catch { $cleanupError=$true; Write-Host 'B00 TEMP ROOT CLEANUP BLOCKED' }
+          }
+          if(Test-Path -LiteralPath $codeDir){
+            $deadline=[datetime]::UtcNow.AddSeconds(75)
+            do {
+              try {
+                if(@(Get-ChildItem -LiteralPath $codeDir -Force -ErrorAction Stop).Count){throw 'Unexpected new contents'}
+                Remove-Item -LiteralPath $codeDir -Force -ErrorAction Stop
+              } catch { Start-Sleep -Seconds 3 }
+            } while((Test-Path -LiteralPath $codeDir) -and [datetime]::UtcNow -lt $deadline)
+          }
+          if($cleanupError -or ($root -and (Test-Path -LiteralPath $root)) -or (Test-Path -LiteralPath $codeDir)){throw 'Owned residue cleanup incomplete'}
+          if(@(Get-NetTCPConnection -State Listen -LocalPort 55432 -ErrorAction SilentlyContinue).Count){throw 'Isolated PG listener unexpected'}
+          if(@(Get-Process -Name cloudflared -ErrorAction SilentlyContinue).Count){throw 'Cloudflared process present; absence not verified, no process killed'}
+          if(@(Get-ChildItem -LiteralPath $tmp -Directory -Force | Where-Object {$_.Name -match '^b00-cellulargps-[a-f0-9]{32}$'}).Count){throw 'B00 temporary root still present'}
+          Write-Host 'B00 OWNED TUNNEL ABSENT; LOCAL CODE DIRECTORY / TEMP BINARY ROOT ABSENT; ISOLATED PG LISTENER ABSENT; CLEANUP RECONCILED'

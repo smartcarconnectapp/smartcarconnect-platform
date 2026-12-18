@@ -455,21 +455,23 @@ test('buyer logs a product visit separately from a self-reported purchase',async
  });
 
 
- const item={id:'a1100000-0000-4000-8000-000000000115',url:'https://shopee.co.th/product/12345/987654321',title:'สินค้ายืนยันเอง',scope:'UNCLASSIFIED',revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:0,lastPurchase:null as string|null};
+ const item={id:'a1100000-0000-4000-8000-000000000115',url:'https://shopee.co.th/product/12345/987654321',title:'สินค้ายืนยันเอง',scope:'UNCLASSIFIED',revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:4,purchaseCount:0,lastPurchase:null as string|null};
+ const other={...item,id:'a1100000-0000-4000-8000-000000000116',title:'รายการที่เคยเปิด',url:'https://shopee.co.th/product/12345/987654322'};
  const actions:string[]=[];
+ await context.route(other.url,r=>r.fulfill({body:'Second test product'}));
  await context.route(item.url,r=>r.fulfill({body:'Synthetic product destination'}));
  await page.route('**/api/saved-products',r=>{
   const p=r.request().postDataJSON();
   actions.push(p.action);
-  if(p.action==='click'){expect(p.id).toBe(item.id);item.clickCount++;return r.fulfill({json:{status:'ready',items:[item],reorder:{originalUrl:item.url,effectiveUrl:item.url,source:'ORIGINAL'}}});}
+  if(p.action==='click'){const target=[item,other].find(i=>i.id===p.id)!;target.clickCount++;return r.fulfill({json:{status:'ready',items:[item,other],reorder:{originalUrl:target.url,effectiveUrl:target.url,source:'ORIGINAL'}}});}
   if(p.action==='confirmPurchase'){expect(p).toEqual({action:'confirmPurchase',id:item.id,requestId:expect.stringMatching(/^[0-9a-f-]{36}$/)});item.purchaseCount++;item.lastPurchase='2026-12-18T10:00:00.000Z';}
-  return r.fulfill({json:{status:'ready',items:[item]}});
+  return r.fulfill({json:{status:'ready',items:[item,other]}});
  });
  await page.goto('/');
  await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  const row=page.getByRole('article').filter({hasText:item.title});
  const report=row.getByRole('button',{name:'บันทึกว่าซื้อแล้ว',exact:true});
- await expect(report).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'บันทึกว่าซื้อแล้ว',exact:true})).toHaveCount(0);
  const popup=context.waitForEvent('page');
  await row.getByRole('link',{name:'ซื้อซ้ำ '+item.title,exact:true}).click();
  const opened=await popup;await opened.waitForURL(item.url);await opened.close();
@@ -488,7 +490,14 @@ test('buyer logs a product visit separately from a self-reported purchase',async
  await expect(row.getByText('แจ้งว่าซื้อแล้ว · รอตรวจสอบ',{exact:true})).toBeVisible();
  await expect(row.locator('time')).toHaveAttribute('datetime',item.lastPurchase!);
  expect(actions.filter(a=>a!=='list')).toEqual(['click','confirmPurchase']);
+ await expect(report).toHaveCount(0);
+ const otherPopup=context.waitForEvent('page');
+ await page.getByRole('link',{name:'ซื้อซ้ำ '+other.title,exact:true}).click();
+ const openedOther=await otherPopup;await openedOther.waitForURL(other.url);await openedOther.close();
+ await expect(page.getByRole('article').filter({hasText:other.title}).getByRole('button',{name:'บันทึกว่าซื้อแล้ว',exact:true})).toBeVisible();
+ await expect(report).toHaveCount(0);
  await page.reload();
  await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
  await expect(row.getByText('แจ้งว่าซื้อแล้ว · รอตรวจสอบ',{exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'บันทึกว่าซื้อแล้ว',exact:true})).toHaveCount(0);
 });

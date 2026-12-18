@@ -1,4 +1,4 @@
-name: B00 Field GPS 0.4 — automatic USB setup and actual route
+name: B00 SmartCarConnect Driver — actual field acceptance
 on:
   push:
     branches: ['awr/b00-phone-native-f7fc038']
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   native-cellular:
     runs-on: [self-hosted, Windows, X64]
-    timeout-minutes: 300
+    timeout-minutes: 350
     steps:
       - name: Verify SmartCar capacity
         shell: powershell
@@ -51,7 +51,7 @@ jobs:
           $work=Join-Path 'D:\AWR-Workspace' ('B00-Field-'+$env:GITHUB_RUN_ID+'-'+$env:GITHUB_RUN_ATTEMPT)
           & (Join-Path $driver 'qualification\field\Build-Field.ps1') -DriverRoot $driver -WorkRoot $work
           if($LASTEXITCODE -ne 0){throw 'Field build failed'}
-          $apk=Join-Path $work 'apk\SCC-Field-GPS-0.4.apk'
+          $apk=Join-Path $work 'apk\SmartCarConnect-Driver.apk'
           $expected=(Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash
           $badging=@(& "$env:LOCALAPPDATA\Android\Sdk\build-tools\36.0.0\aapt2.exe" dump badging $apk)
           if($LASTEXITCODE -ne 0 -or ($badging -join ' ') -notmatch "package: name='app.smartcarconnect.b00cellularfield'"){throw 'Unexpected package'}
@@ -77,8 +77,13 @@ jobs:
           $existing=InstalledHash $probe $true
           if($existing -eq ''){
             & $adb -s $serial install $apk
-            if($LASTEXITCODE -ne 0){throw 'Probe install failed'}
-          }elseif($existing -ne $expected){throw 'Unexpected existing probe; no overwrite'}
+            if($LASTEXITCODE -ne 0){throw 'Driver install failed'}
+          }elseif($existing -ne $expected){
+            $previous='D:\AWR-Workspace\B00-Field-50244264388-1\apk\SCC-Field-GPS-0.4.apk'
+            if(!(Test-Path -LiteralPath $previous) -or (Get-FileHash -LiteralPath $previous -Algorithm SHA256).Hash -ne $existing){throw 'Unrecognized previous package; no overwrite'}
+            & $adb -s $serial install -r $apk
+            if($LASTEXITCODE -ne 0){throw 'Same-package driver update failed'}
+          }
           if((InstalledHash $probe) -ne $expected){throw 'Installed probe digest mismatch'}
           foreach($pkg in $baselines.Keys){if((InstalledHash $pkg) -ne $baselines[$pkg]){throw 'Accepted baseline changed after install'}}
           Write-Host 'B00 EXACT FIELD APK INSTALLED; PRIOR BASELINES PRESERVED'

@@ -17,7 +17,7 @@ import java.math.RoundingMode;
  */
 public final class EphemeralFixQueue {
     public interface Clock { long utcMillis(); long elapsedMillis(); }
-    private static final long MAX_AGE=60000L, MAX_SESSION=14400000L;
+    private static final long MAX_AGE=60000L;
     private final UUID session;
     private final Clock clock;
     private final long endWall,endMono,startWall,startMono;
@@ -34,7 +34,7 @@ public final class EphemeralFixQueue {
         }
     }
     public EphemeralFixQueue(UUID session,Clock clock,long durationMs,boolean explicitConsent) {
-        if(!explicitConsent || session==null || clock==null || durationMs<=0 || durationMs>MAX_SESSION)
+        if(!explicitConsent || session==null || clock==null || durationMs<=0)
             throw new IllegalArgumentException("Bounded explicit consent required");
         this.session=session;this.clock=clock;
         startWall=lastWall=clock.utcMillis();startMono=lastMono=clock.elapsedMillis();

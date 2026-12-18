@@ -32,7 +32,14 @@ public final class CellularPeriodicService extends Service {
     private static final int NOTICE=803;
     static final String START="app.smartcarconnect.b00cellularfield.START", STOP="app.smartcarconnect.b00cellularfield.STOP";
     static volatile boolean busy;
-    static volatile String status="พร้อมเมื่อ Windows เปิด Fixture";
+    static volatile String status="พร้อมเริ่มงาน";
+    static volatile String phase="IDLE";
+    static volatile long workSince=0, lastAckAt=0, workElapsed=0;
+    static volatile int ackCount=0, missedCount=0;
+    static volatile boolean serverStopConfirmed=false;
+    private void state(String p){if(!cancelled)phase=p;}
+    private void miss(String reason){missedCount++;state(reason);}
+    static long elapsedWork(){return busy&&workSince>0?SystemClock.elapsedRealtime()-workSince:workElapsed;}
     private static String pending,pendingHost;
     private String host;
     private android.net.Network trialNetwork;
@@ -40,9 +47,9 @@ public final class CellularPeriodicService extends Service {
     private volatile String stopReason="NONE";
     static synchronized boolean prepare(String host,String code){
         if(busy||code==null||!code.matches("[0-9a-f]{64}"))return false;
-        if(host==null||!host.matches("https://[a-z0-9-]{1,63}\\.trycloudflare\\.com"))return false;pendingHost=host;pending=code;pendingAt=SystemClock.elapsedRealtime();busy=true;status="กำลังเริ่ม Session";return true;
+        if(host==null||!host.matches("https://[a-z0-9-]{1,63}\\.trycloudflare\\.com"))return false;pendingHost=host;pending=code;pendingAt=SystemClock.elapsedRealtime();busy=true;phase="STARTING";workSince=SystemClock.elapsedRealtime();workElapsed=0;lastAckAt=0;ackCount=0;missedCount=0;serverStopConfirmed=false;status="กำลังเริ่มงาน";return true;
     }
-    static synchronized void abortPending(){pending=null;pendingHost=null;busy=false;status="ไม่สามารถเริ่มบริการได้";}
+    static synchronized void abortPending(){pending=null;pendingHost=null;busy=false;phase="ERROR";workElapsed=0;status="ไม่สามารถเริ่มบริการได้";}
     private static synchronized String[] take(){
         String[] v=SystemClock.elapsedRealtime()-pendingAt<=10000L&&pending!=null&&pendingHost!=null?new String[]{pendingHost,pending}:null;pending=null;pendingHost=null;return v;
     }
@@ -57,8 +64,8 @@ public final class CellularPeriodicService extends Service {
         android.app.PendingIntent open=android.app.PendingIntent.getActivity(this,0,new android.content.Intent(this,CellularPilotActivity.class),android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
         android.app.PendingIntent stop=android.app.PendingIntent.getService(this,1,new android.content.Intent(this,CellularPeriodicService.class).setAction(STOP),android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
         return new android.app.Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentTitle("SmartCarConnect — ทดสอบตำแหน่ง")
-          .setContentText("ทุก 5 นาที / สูงสุด 4 ชั่วโมง • กด Stop เพื่อหยุด").setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
-          .addAction(new android.app.Notification.Action.Builder(null,"STOP",stop).build()).build();
+          .setContentText("กำลังบันทึกตำแหน่ง • กดสิ้นสุดงานเพื่อหยุด").setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
+          .addAction(new android.app.Notification.Action.Builder(null,"สิ้นสุดงาน",stop).build()).build();
     }
     @Override public int onStartCommand(android.content.Intent intent,int flags,int startId){
         String action=intent==null?null:intent.getAction();
@@ -100,7 +107,7 @@ public final class CellularPeriodicService extends Service {
     private void cancel(String reason){
         synchronized(lock){if(!cancelled)stopReason=reason;cancelled=true;if(queue!=null)queue.stop();if(source!=null)source.close();if(active!=null)active.disconnect();}
         Thread t=worker;if(t!=null)t.interrupt();
-        status="หยุดรับข้อมูลใหม่แล้ว — กำลังปิด Session";
+        phase="STOPPING";status="หยุดเก็บตำแหน่งแล้ว";
     }
     @Override public void onTaskRemoved(android.content.Intent root){cancel("TASK_REMOVED");super.onTaskRemoved(root);}
     @Override public void onDestroy(){if(worker!=null)cancel("SERVICE_DESTROYED");super.onDestroy();}
@@ -118,61 +125,73 @@ public final class CellularPeriodicService extends Service {
         android.os.PowerManager.WakeLock wake=null;
         try{
             android.os.PowerManager pm=getSystemService(android.os.PowerManager.class);
-            wake=pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,"SCC:B00CellularPeriodic");wake.setReferenceCounted(false);wake.acquire(14400000L);
-            endMono=SystemClock.elapsedRealtime()+14400000;
+            wake=pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,"SCC:B00CellularPeriodic");wake.setReferenceCounted(false);wake.acquire(60000L);
+            // Only bootstrap request is bounded locally; actual work duration follows server authorization.
+            endMono=SystemClock.elapsedRealtime()+60000;
             CellularGpsCrypto.selfTest();keys=new CellularGpsCrypto(input);final CellularGpsCrypto cipher=keys;
             Network n=trialNetwork;
-            R p=exchange(n,host,cipher,"/fixture/pair","{\"intent\":\"owner-field-work\"}",15000);
+            R p=null;for(int retry=0;retry<3&&!cancelled;retry++){try{p=exchange(n,host,cipher,"/fixture/pair","{\"intent\":\"owner-field-work\"}",15000);if(p.http==200||p.http<500)break;}catch(SSLException security){throw security;}catch(IOException transientFailure){if(retry==2)throw transientFailure;}Thread.sleep(1000L<<retry);}
+            if(p==null)throw new IOException("pair unavailable");
             if(p.http!=200||p.json==null||p.json.getLong("periodMs")!=300000)throw new IOException("pair");
             UUID sid=UUID.fromString(p.json.getString("session"));
-            long duration=Math.min(endMono-SystemClock.elapsedRealtime(),p.json.getLong("expires")-System.currentTimeMillis());
-            if(duration<300000)throw new IOException("short session");
-            long startMono=SystemClock.elapsedRealtime();endMono=startMono+duration;
+            long now=SystemClock.elapsedRealtime(),serverTime=p.json.getLong("serverTime"),serverStart=p.json.getLong("startAt");
+            long duration=p.json.getLong("expires")-serverTime;
+            if(serverStart>serverTime||serverStart<=0)throw new IOException("invalid authorization");
+            if(duration<=0)throw new IOException("expired authorization");
+            long startMono=Math.subtractExact(now,serverTime-serverStart);endMono=Math.addExact(now,duration);workSince=startMono;state("WORKING");
             EphemeralFixQueue.Clock clock=new EphemeralFixQueue.Clock(){public long utcMillis(){return System.currentTimeMillis();}public long elapsedMillis(){return SystemClock.elapsedRealtime();}};
-            PeriodicPlan plan=new PeriodicPlan(startMono,duration);
-            while(!plan.finished()&&SystemClock.elapsedRealtime()<endMono){
+            PeriodicPlan plan=new PeriodicPlan(startMono);
+            while(!cancelled&&SystemClock.elapsedRealtime()<endMono){
+                // Renew a short partial wake-lock around the next scheduled interval instead of setting an overall shift cap.
+                if(wake.isHeld())wake.release();wake.acquire(420000L);
                 stage="WAIT";
-                while(plan.waitMs(SystemClock.elapsedRealtime())>0){checkWait(endMono);display("กำลังรอรอบ "+(plan.index()+1)+" | ACK="+delivered+"\n"+history);Thread.sleep(Math.min(1000,plan.waitMs(SystemClock.elapsedRealtime())));}
+                while(plan.waitMs(SystemClock.elapsedRealtime())>0&&SystemClock.elapsedRealtime()<endMono){checkWait(endMono);Thread.sleep(Math.min(1000,Math.min(plan.waitMs(SystemClock.elapsedRealtime()),Math.max(1,endMono-SystemClock.elapsedRealtime()))));}
+                if(cancelled||SystemClock.elapsedRealtime()>=endMono)break;
                 checkWait(endMono);long requested=SystemClock.elapsedRealtime();
-                if(plan.missedWindow(requested)){plan.advance();continue;}
+                if(plan.missedWindow(requested)){long before=plan.index();plan.skipMissed(requested);missedCount+=(int)Math.min(Integer.MAX_VALUE-missedCount,plan.index()-before);state("GPS_WAIT");continue;}
                 trialNetwork=cellular(this);final Network slotNetwork=trialNetwork;
-                if(slotNetwork==null){display("รอเครือข่ายมือถือ • ACK="+delivered);plan.advance();continue;}
+                if(slotNetwork==null){state("NETWORK_WAIT");while(!cancelled&&cellular(this)==null&&SystemClock.elapsedRealtime()<Math.min(plan.due()+45000,endMono)){checkWait(endMono);Thread.sleep(1000);}trialNetwork=cellular(this);}
+                final Network deliveryNetwork=trialNetwork;
+                if(deliveryNetwork==null){miss("NETWORK_WAIT");plan.advance();continue;}
+                requested=SystemClock.elapsedRealtime();if(plan.missedWindow(requested)){miss("NETWORK_WAIT");plan.advance();continue;}
+                state("GPS_WAIT");
                 synchronized(lock){if(cancelled)throw new IOException("stopped");if(queue!=null)queue.stop();queue=new EphemeralFixQueue(sid,clock,endMono-requested,true);}
                 stage="GPS";
-                LanFixSource fix=new LanFixSource(this,queue,()->!allowed(slotNetwork));
+                LanFixSource fix=new LanFixSource(this,queue,()->!allowed(deliveryNetwork));
                 synchronized(lock){if(cancelled)throw new IOException("stopped");source=fix;}
                 display("กำลังรับ GPS รอบ "+(plan.index()+1)+"\n"+history);
                 boolean fixed;try{fixed=fix.acquire(Math.min(plan.requestBudget(requested),endMono-requested));}catch(IOException unavailable){fixed=false;}finally{fix.close();synchronized(lock){source=null;}}
-                if(!fixed||!allowed(slotNetwork)||queue.next()==null){checkWait(endMono);plan.advance();continue;}
+                if(!fixed||!allowed(deliveryNetwork)||queue.next()==null){checkWait(endMono);miss(cellular(this)==null?"NETWORK_WAIT":"GPS_WAIT");plan.advance();continue;}
                 UUID event=queue.next().id;String[] nonce={null};
-                stage="SEND";
+                stage="SEND";state("SYNCING");
                 ResilientDelivery.Time time=new ResilientDelivery.Time(){public long elapsed(){return SystemClock.elapsedRealtime();}public void sleep(long ms)throws InterruptedException{Thread.sleep(ms);}};
-                ResilientDelivery.Result r=ResilientDelivery.deliver(queue,time,()->allowed(slotNetwork),(body,budget)->{
-                    attempts[0]++;R x=exchange(slotNetwork,host,cipher,"/api/telemetry/observations/batch",body,budget);
+                ResilientDelivery.Result r=ResilientDelivery.deliver(queue,time,()->allowed(deliveryNetwork),(body,budget)->{
+                    attempts[0]++;R x=exchange(deliveryNetwork,host,cipher,"/api/telemetry/observations/batch",body,budget);
                     if(x.http!=200)return new ResilientDelivery.Receipt(x.http==520?502:x.http,null,null);
                     if(x.json==null||x.nonce==null||!x.nonce.matches("[0-9a-f]{32}"))return new ResilientDelivery.Receipt(200,null,null);
                     nonce[0]=x.nonce;try{return new ResilientDelivery.Receipt(200,UUID.fromString(x.json.getString("eventId")),x.json.getString("status"));}catch(Exception invalid){return new ResilientDelivery.Receipt(200,null,null);}
                 });
                 if(r==ResilientDelivery.Result.DENIED||r==ResilientDelivery.Result.INVALID_RECEIPT)throw new IOException("admission denied");
-                if(r!=ResilientDelivery.Result.DELIVERED||queue.size()!=0||!allowed(slotNetwork)){plan.advance();continue;}
+                if(r!=ResilientDelivery.Result.DELIVERED||queue.size()!=0||!allowed(deliveryNetwork)){miss("NETWORK_WAIT");plan.advance();continue;}
                 stage="RECEIPT";
                 JSONObject proof=new JSONObject();proof.put("sessionId",sid.toString());proof.put("eventId",event.toString());proof.put("nonce",nonce[0]);proof.put("queueSize",0);proof.put("cellular",true);proof.put("requestScreenOn",fix.requestScreenOn);proof.put("fixScreenOn",fix.fixScreenOn);
-                R ack;try{ack=exchange(slotNetwork,host,cipher,"/fixture/receipt",proof.toString(),15000);}catch(SSLException security){throw security;}catch(IOException transientFailure){plan.advance();continue;}
-                if(!allowed(slotNetwork)){plan.advance();continue;}
-                if(ack.http>=500){plan.advance();continue;}
+                R ack=null;for(int retry=0;retry<3&&allowed(deliveryNetwork);retry++){try{ack=exchange(deliveryNetwork,host,cipher,"/fixture/receipt",proof.toString(),5000);if(ack.http==200||ack.http<500)break;}catch(SSLException security){throw security;}catch(IOException transientFailure){/* same authenticated immutable receipt may be retried */}Thread.sleep(1000L<<retry);}
+                if(ack==null){miss("NETWORK_WAIT");plan.advance();continue;}
+                if(!allowed(deliveryNetwork)){miss("NETWORK_WAIT");plan.advance();continue;}
+                if(ack.http>=500){miss("NETWORK_WAIT");plan.advance();continue;}
                 if(ack.http!=200||ack.json==null||!ack.json.optBoolean("confirmed"))throw new IOException("receipt");
-                delivered++;history+="รอบ "+delivered+": ACK | screen request/fix="+(fix.requestScreenOn?"ON":"OFF")+"/"+(fix.fixScreenOn?"ON":"OFF")+"\n";display(history);plan.advance();
+                delivered++;ackCount=delivered;lastAckAt=System.currentTimeMillis();state("WORKING");plan.advance();
             }
-            while(SystemClock.elapsedRealtime()<endMono){checkWait(endMono);Thread.sleep(Math.min(1000,Math.max(1,endMono-SystemClock.elapsedRealtime())));}
-            complete=true;outcome="สิ้นสุดเวลาทำงาน — GPS ACK="+delivered;
-        }catch(Exception e){outcome=cancelled?"หยุดแล้ว — ไม่ส่งข้อมูลใหม่":"ไม่สำเร็จ ["+stage+"] "+e.getClass().getSimpleName();}
+            complete=!cancelled;outcome=cancelled?"หยุดเก็บตำแหน่งแล้ว":"สิทธิ์ทำงานสิ้นสุด";
+        }catch(Exception e){complete=!cancelled&&!"PAIR".equals(stage)&&SystemClock.elapsedRealtime()>=endMono;outcome=cancelled?"หยุดเก็บตำแหน่งแล้ว":complete?"สิทธิ์ทำงานสิ้นสุด":"ตรวจสอบการเชื่อมต่อ";}
         finally{
             synchronized(lock){if(source!=null)source.close();source=null;if(queue!=null)queue.stop();queue=null;}
-            if(keys!=null){if(sameCellular()){try{Thread.interrupted();R x=exchange(trialNetwork,host,keys,"/fixture/stop","{}",5000);revoked=x.http==200&&x.json!=null&&x.json.optBoolean("stopped");}catch(Exception ignored){}}keys.close();}
+            if(keys!=null){trialNetwork=cellular(this);if(sameCellular()){try{Thread.interrupted();R x=exchange(trialNetwork,host,keys,"/fixture/stop","{}",5000);revoked=x.http==200&&x.json!=null&&x.json.optBoolean("stopped");}catch(Exception ignored){}}keys.close();}
             if(wake!=null&&wake.isHeld())wake.release();
             outcome+=revoked?" — Server ยืนยัน Stop":" — ตรวจสอบ Session บน Windows";
-            final String result=outcome+"\nAttempts="+attempts[0]+" ACK="+delivered+" Queue=0\n"+history;
-            new android.os.Handler(getMainLooper()).post(()->{status=result;worker=null;busy=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});
+            final String result=outcome;final boolean stoppedOnServer=revoked;final boolean userStopped=cancelled;final boolean ended=complete;
+            workElapsed=workSince>0?Math.max(0,SystemClock.elapsedRealtime()-workSince):0;serverStopConfirmed=stoppedOnServer;
+            new android.os.Handler(getMainLooper()).post(()->{status=result;phase=userStopped?"STOPPED":ended?"AUTH_ENDED":"ERROR";worker=null;busy=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});
         }
     }
  private static final class R{int http;JSONObject json;String nonce;R(int h,JSONObject j,String n){http=h;json=j;nonce=n;}}

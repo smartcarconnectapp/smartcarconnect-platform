@@ -45,6 +45,7 @@ function cryptoPreflight(){
 }
 const tokens=new Map();let server,child,codeOwned=false,principal=null,stage='LOCAL_PREFLIGHT';
 let stopped=false,fixtureDeadline=0,paired=false,done=false,busy=false,bodyRaw=null,ev=null,attempts=0,commits=0,receiptIssued=false,nonce=randomBytes(16).toString('hex');
+const RUNNER_SHIFT_BUDGET=18000000,SETUP_BUDGET=1200000; // isolated Windows runner only, not product shift policy
 const completed=[];const records=new Map();let provisionServer=null,adb=null,serial=null,reverseOwned=false;let slotAttempts=0,pairAt=0;const period=loopbackOnly?200:300000,slotWindow=loopbackOnly?60000:60000;
 const edgeChallenge=randomBytes(16).toString('hex');
 const codeFile=process.env.B00_INET_CODEFILE,exe=process.env.B00_CLOUDFLARED;
@@ -65,12 +66,12 @@ async function seed(name){
   await exec('INSERT INTO scc."FleetMembership"(id,"garageId","userId",role,"joinedAt","grantedById","updatedAt") VALUES($1,$2,$3,\'DRIVER\',$5::timestamptz-interval \'1 day\',$4,$5)',[fm,g,d,u,t]);
   await exec('INSERT INTO scc."FleetDriverAssignment"(id,"membershipId","garageId","userId","vehicleId","periodId","assignedById","startsAt","ownedPeriodGarageId","updatedAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8::timestamptz-interval \'1 day\',$3,$8)',[fa,fm,g,d,v,p,u,t]);
   await exec('INSERT INTO scc."Consent"(id,"userId",purpose,"policyVersion","grantedAt","updatedAt") VALUES($1,$2,\'PHASE2_LOCATION_WORK_TIME\',\'fixture-only\',$3::timestamptz-interval \'1 hour\',$3)',[co,d,t]);
-  await exec('INSERT INTO scc."TrackingPolicyRevision"(id,"garageId",revision,"timeZone","retentionSeconds","maxDelaySeconds","movingIntervalSeconds","stationaryIntervalSeconds","effectiveFrom","createdById") VALUES($1,$2,1,\'Asia/Bangkok\',18000,900,300,300,$3::timestamptz-interval \'1 hour\',$4)',[pol,g,t,u]);
+  await exec('INSERT INTO scc."TrackingPolicyRevision"(id,"garageId",revision,"timeZone","retentionSeconds","maxDelaySeconds","movingIntervalSeconds","stationaryIntervalSeconds","effectiveFrom","createdById") VALUES($1,$2,1,\'Asia/Bangkok\',21600,900,300,300,$3::timestamptz-interval \'1 hour\',$4)',[pol,g,t,u]);
   await exec('INSERT INTO scc."TelemetrySource"(id,"garageId","sourceKind","hardwareApprovalId","enrolledById","enrolledAt") VALUES($1,$2,\'PERSONAL_PHONE\',NULL,$3,$4::timestamptz-interval \'1 hour\')',[ms,g,d,t]);
-  await exec('INSERT INTO scc."TelemetryCredential"(id,"sourceId","garageId","sourceKind","keyRef","validFrom","validUntil") VALUES($1,$2,$3,\'PERSONAL_PHONE\',$4,$5::timestamptz-interval \'1 hour\',$5::timestamptz+interval \'5 hours\')',[mc,ms,g,'fixture-'+randomUUID(),t]);
+  await exec('INSERT INTO scc."TelemetryCredential"(id,"sourceId","garageId","sourceKind","keyRef","validFrom","validUntil") VALUES($1,$2,$3,\'PERSONAL_PHONE\',$4,$5::timestamptz-interval \'1 hour\',$5::timestamptz+interval \'6 hours\')',[mc,ms,g,'fixture-'+randomUUID(),t]);
   await exec('INSERT INTO scc."TelemetryBinding"(id,"sourceId","garageId","sourceKind","vehicleId","periodId","ownershipGarageId","boundById","startsAt") VALUES($1,$2,$3,\'PERSONAL_PHONE\',$4,$5,$3,$6,$7::timestamptz-interval \'1 hour\')',[mb,ms,g,v,p,u,t]);
-  await exec('INSERT INTO scc."TrackingWorkWindow"(id,"policyId","garageId","driverAssignmentId","vehicleId","periodId","userId","startsAt","endsAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8::timestamptz-interval \'30 minutes\',$8::timestamptz+interval \'5 hours\')',[win,pol,g,fa,v,p,d,t]);
-  await exec('INSERT INTO scc."MobileTrackingSession"(id,"bindingId","sourceId","garageId","sourceKind","vehicleId","periodId","windowId","driverAssignmentId","userId","consentId","permissionGrantedAt","startsAt","endsAt") VALUES($1,$2,$3,$4,\'PERSONAL_PHONE\',$5,$6,$7,$8,$9,$10,$11::timestamptz-interval \'1 hour\',$11::timestamptz-interval \'20 minutes\',$11::timestamptz+interval \'5 hours\')',[sess,mb,ms,g,v,p,win,fa,d,co,t]);
+  await exec('INSERT INTO scc."TrackingWorkWindow"(id,"policyId","garageId","driverAssignmentId","vehicleId","periodId","userId","startsAt","endsAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8::timestamptz-interval \'30 minutes\',$8::timestamptz+interval \'6 hours\')',[win,pol,g,fa,v,p,d,t]);
+  await exec('INSERT INTO scc."MobileTrackingSession"(id,"bindingId","sourceId","garageId","sourceKind","vehicleId","periodId","windowId","driverAssignmentId","userId","consentId","permissionGrantedAt","startsAt","endsAt") VALUES($1,$2,$3,$4,\'PERSONAL_PHONE\',$5,$6,$7,$8,$9,$10,$11::timestamptz-interval \'1 hour\',$11::timestamptz-interval \'20 minutes\',$11::timestamptz+interval \'6 hours\')',[sess,mb,ms,g,v,p,win,fa,d,co,t]);
   await c.query('COMMIT');
   const pairSecret=randomBytes(32);const token=derive(pairSecret,'bearer').toString('hex');const principal={sess,mc,ms,g,v,p,co,t,token,pairSecret,c2s:derive(pairSecret,'c2s'),s2c:derive(pairSecret,'s2c')};tokens.set(token,principal);return principal;
  }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
@@ -128,9 +129,9 @@ async function handler(req,res){
   if(!b||typeof b!=='object'||Array.isArray(b))return reply(res,403,{error:'encrypted_contract'});
   if(stopped||done||Date.now()>=fixtureDeadline)return reply(res,403,{error:'closed'});
   if(req.url==='/fixture/pair'){
-   if(paired||Object.keys(b).length!==1||b.intent!=='owner-field-work')return reply(res,403,{error:'pair'});
-   paired=true;pairAt=Date.now();fixtureDeadline=Math.min(fixtureDeadline,pairAt+14400000);
-   return replyProtected(res,p,req.url,{session:p.sess,expires:fixtureDeadline,periodMs:period});
+   if(Object.keys(b).length!==1||b.intent!=='owner-field-work')return reply(res,403,{error:'pair'});
+   if(!paired){paired=true;pairAt=Date.now();fixtureDeadline=Math.min(fixtureDeadline,pairAt+RUNNER_SHIFT_BUDGET);}
+   return replyProtected(res,p,req.url,{session:p.sess,expires:fixtureDeadline,startAt:pairAt,serverTime:Date.now(),periodMs:period});
   }
   if(!paired)return reply(res,403,{error:'not_paired'});
   if(req.url==='/fixture/stop'&&Object.keys(b).length===0){stopped=true;await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=clock_timestamp() WHERE id=$1',[p.sess]);return replyProtected(res,p,req.url,{stopped:true});}
@@ -144,7 +145,7 @@ async function handler(req,res){
   if(req.url!=='/api/telemetry/observations/batch')return reply(res,404,{error:'route'});
   if(b.schemaVersion!==1||Object.keys(b).length!==3||!Array.isArray(b.events)||b.events.length!==1||!fresh(b.events[0]))return reply(res,400,{error:'fresh_contract'});
   const e=b.events[0], id=e.producerEventId, delta=Date.parse(e.occurredAt)-pairAt,slot=loopbackOnly?records.size:Math.floor((delta+5000)/period);
-  if(!loopbackOnly&&(slot<0||delta>=14400000||delta-slot*period>=slotWindow+5000))return reply(res,403,{error:'slot_time'});
+  if(!loopbackOnly&&(slot<0||Date.parse(e.occurredAt)>=fixtureDeadline||delta-slot*period>=slotWindow+5000))return reply(res,403,{error:'slot_time'});
   let rec=records.get(id);
   if(rec){
    if(rec.raw!==parsed.raw)return reply(res,403,{error:'conflict'});
@@ -171,7 +172,7 @@ try{
 
 
  const a=await seed('A');principal=a;
- fixtureDeadline=Date.now()+15600000;
+ fixtureDeadline=Date.now()+RUNNER_SHIFT_BUDGET+SETUP_BUDGET;
  server=createServer({maxHeaderSize:4096,requestTimeout:10000,headersTimeout:10000},(req,res)=>handler(req,res).catch(()=>{if(!res.headersSent)reply(res,500,{error:'internal'});else res.destroy()}));
  server.setTimeout(10000,s=>s.destroy());server.maxConnections=16;
  await new Promise((ok,fail)=>{server.once('error',fail);server.listen(0,'127.0.0.1',ok)});
@@ -230,7 +231,7 @@ try{
   if(m)url=m[1];
  };
  child.stdout.on('data',collect);child.stderr.on('data',collect);child.on('exit',()=>exited=true);child.on('error',()=>exited=true);
- const readyBy=Math.min(Date.now()+120000,fixtureDeadline-14400000);
+ const readyBy=Math.min(Date.now()+120000,fixtureDeadline-RUNNER_SHIFT_BUDGET);
  while(!url&&!exited&&Date.now()<readyBy)await new Promise(r=>setTimeout(r,200));
  if(!url||exited){
   const tags=[['DNS',/dns|lookup|resolve/i],['CONNECTIVITY',/connectivity|7844|handshake|timeout/i],['TLS',/x509|certificate|tls/i],['PROVIDER_AUTH',/email|verification|unauthorized|forbidden/i],['RATE_LIMIT',/rate.limit|429/i],['CONFIG',/unknown flag|incorrect usage|config/i],['QUIC',/quic/i],['HTTP2',/http2/i]];
@@ -240,7 +241,7 @@ try{
  if(rejectedUrls.has(url))throw Error('PROVIDER_REISSUED_UNRESOLVABLE_HOST');
  console.log('B00 EXACT PROVIDER TABLE URL ASSIGNED — registration '+registration+'; not disclosed');
  stage='PUBLIC_DENIAL';
- const publicReadyBy=Math.min(Date.now()+120000,fixtureDeadline-14400000);
+ const publicReadyBy=Math.min(Date.now()+120000,fixtureDeadline-RUNNER_SHIFT_BUDGET);
  let lastStatus=null,lastError=null,lastCurl=null;
  // Verify the public route refuses anonymous requests before handing out local secret.
  let publicDenied=false;
@@ -292,7 +293,7 @@ try{
   // assigned name is not usable; retrying DNS/HTTP against it is not recovery.
   // Replace only that registration once, before revealing any bearer.
   const publicNameAbsent=system.error==='ENOTFOUND'&&publicA.status===3&&publicAAAA.status===3&&((control.v4||0)+(control.v6||0)>0);
-  if(registration===1&&publicNameAbsent&&!exited&&!paired&&!codeOwned&&Date.now()+14400000<fixtureDeadline){
+  if(registration===1&&publicNameAbsent&&!exited&&!paired&&!codeOwned&&Date.now()+RUNNER_SHIFT_BUDGET<fixtureDeadline){
    rejectedUrls.add(url);
    child.kill();
    await new Promise(r=>{if(child.exitCode!==null||child.signalCode!==null)return r();child.once('exit',r);setTimeout(r,3000);});
@@ -304,7 +305,7 @@ try{
  }
  break;
  }
- assert.ok(verifiedVia&&!exited&&fixtureDeadline-Date.now()>=14400000,'No verified endpoint with sufficient remaining handset window');
+ assert.ok(verifiedVia&&!exited&&fixtureDeadline-Date.now()>=RUNNER_SHIFT_BUDGET,'No verified endpoint with sufficient remaining handset window');
  console.log('B00 EXACT PUBLIC ORIGIN DENIAL VERIFIED via '+verifiedVia);
  stage='HANDSET_RECEIPT';
  adb=join(process.env.LOCALAPPDATA,'Android','Sdk','platform-tools','adb.exe');
@@ -320,7 +321,7 @@ try{
    buffer+=chunk.toString('utf8');if(buffer.length>256){sock.destroy();return;}
    if(!sent&&buffer.includes('\n')){
     if(buffer!==secretNonce+'\n'||claimed){sock.destroy();return;}
-    claimed=true;sent=true;buffer='';sock.write(JSON.stringify({host:url,secret:a.pairSecret.toString('hex'),expiry:fixtureDeadline-14400000})+'\n');
+    claimed=true;sent=true;buffer='';sock.write(JSON.stringify({host:url,secret:a.pairSecret.toString('hex'),expiry:fixtureDeadline-RUNNER_SHIFT_BUDGET})+'\n');
    }else if(sent&&buffer==='READY\n'){provisioned=true; sock.end();}
   });sock.on('error',()=>{});
  });
@@ -331,7 +332,7 @@ try{
  assert.equal(adbCall(['reverse','--remove','tcp:51996']).status,0);reverseOwned=false;
  await new Promise(ok=>provisionServer.close(ok));provisionServer=null;a.pairSecret.fill(0);
  console.log('B00 FIELD READY — USB PROVISIONED; DISCONNECT USB, OPEN APP AND PRESS START WORK');
- while(!done&&!stopped&&!exited&&Date.now()<(paired?fixtureDeadline:fixtureDeadline-14400000))await new Promise(r=>setTimeout(r,500));
+ while(!done&&!stopped&&!exited&&Date.now()<(paired?fixtureDeadline:fixtureDeadline-RUNNER_SHIFT_BUDGET))await new Promise(r=>setTimeout(r,500));
  assert.ok(!exited,'Tunnel exited');
  }
  if(!stopped){stopped=true;await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=clock_timestamp() WHERE id=$1',[a.sess]);}

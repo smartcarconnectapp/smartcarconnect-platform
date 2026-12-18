@@ -58,6 +58,9 @@ foreach($p in $map){
  $want=git -C $DriverRoot rev-parse "HEAD:$p";Check
  if((git hash-object --no-filters $dest) -ne $want){throw 'Exact file mismatch'}
 }
+$test=Join-Path $DriverRoot "qualification\field\FieldLifecycleTest.java"
+& $javac -encoding UTF-8 -d "$WorkRoot\host" "$WorkRoot\src\PeriodicPlan.java" "$WorkRoot\src\EphemeralFixQueue.java" $test;Check
+& $java -cp "$WorkRoot\host" app.smartcarconnect.b00qualification.FieldLifecycleTest;Check
 $files=@(Get-ChildItem -LiteralPath "$WorkRoot\src" -Filter '*.java' | ForEach-Object {$_.FullName})
 & $javac -encoding UTF-8 -source 8 -target 8 -cp $android -d "$WorkRoot\classes" @files;Check
 & $jar cf "$WorkRoot\classes.jar" -C "$WorkRoot\classes" .;Check
@@ -70,7 +73,7 @@ Copy-Item -LiteralPath "$prior\synthetic-debug.jks" -Destination "$WorkRoot\synt
 # Debug key only, same signer as accepted qualification APK. No production signing material.
 $aliases=@(& $keytool -list -keystore "$WorkRoot\synthetic-debug.jks" -storepass android -v | Select-String '^Alias name: (.+)$' | ForEach-Object {$_.Matches[0].Groups[1].Value});Check
 if($aliases.Count -ne 1){throw 'Expected unique prior test key'}
-$apk="$WorkRoot\apk\SCC-Field-GPS-0.4.apk"
+$apk="$WorkRoot\apk\SmartCarConnect-Driver.apk"
 & "$bt\apksigner.bat" sign --ks "$WorkRoot\synthetic-debug.jks" --ks-key-alias $aliases[0] --ks-pass pass:android --key-pass pass:android --out $apk "$WorkRoot\aligned.apk";Check
 $old=@(& "$bt\apksigner.bat" verify --print-certs $baseline | Where-Object {$_ -match '^Signer #1 certificate SHA-256 digest:'});Check
 $new=@(& "$bt\apksigner.bat" verify --print-certs $apk | Where-Object {$_ -match '^Signer #1 certificate SHA-256 digest:'});Check

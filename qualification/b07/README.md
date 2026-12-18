@@ -1,0 +1,2 @@
+# B07 - Vehicle-first Owner Answer Surface
+Owner NextAction 18 Dec 2026; Blueprint sections 21.7 and 21.10. Pure policy distinguishes intentionally inactive, unknown, fresh scoped phone evidence and review needed. Prioritizes and groups genuine unresolved matters; cost completeness stays independent. Next: owner-only server-derived read, UI and integrated evidence. No automatic classification of an employee, provider or hosted effects. No measured real-world benefit or final acceptance claimed.

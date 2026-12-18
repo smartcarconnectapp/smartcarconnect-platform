@@ -38,7 +38,7 @@ END $$;
 
 CREATE FUNCTION scc.a11_central_admin(p_subject uuid,p_session uuid,p_payload jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
-DECLARE result jsonb; parts text[]; source_url text; affiliate_url text;
+DECLARE result jsonb; parts text[]; source_url text; affiliate_url text; bindings jsonb;
 BEGIN
  IF p_payload->>'action' IN ('publicListing','taskDraft') THEN
   RETURN jsonb_build_object('status','invalid');
@@ -68,14 +68,42 @@ BEGIN
   -- Reuse the audited same-product draft writer, with source-derived identity only.
   -- Seller/Offer rows are internal marketplace identities, not SCC stores/listings.
   -- The existing writer rechecks Owner/session and the account and does not activate a link.
-  result:=scc.scc138_central_admin_legacy(p_subject,p_session,jsonb_build_object(
-   'action','publicListing','requestId',p_payload->'requestId','accountId',p_payload->'accountId',
-   'sellerId',parts[2],'itemId',parts[3],'variantId','SINGLE_VERIFIED',
-   'publicTitle','สินค้า Shopee #'||parts[3]||' (ยังไม่ระบุชื่อ)',
-   'sellerName','ร้าน Shopee #'||parts[2]||' (ยังไม่ระบุชื่อ)',
-   'providerUrl',affiliate_url,'confirmed',true));
+  BEGIN
+   result:=scc.scc138_central_admin_legacy(p_subject,p_session,jsonb_build_object(
+    'action','publicListing','requestId',p_payload->'requestId','accountId',p_payload->'accountId',
+    'sellerId',parts[2],'itemId',parts[3],'variantId','SINGLE_VERIFIED',
+    'publicTitle','สินค้า Shopee #'||parts[3]||' (ยังไม่ระบุชื่อ)',
+    'sellerName','ร้าน Shopee #'||parts[2]||' (ยังไม่ระบุชื่อ)',
+    'providerUrl',affiliate_url,'confirmed',true));
+   -- A central draft can exist without a unique persisted association. Do not
+   -- report success (or leave a new draft behind) unless it actually bound.
+   IF result->>'status'='ready' AND NOT EXISTS(
+    SELECT 1 FROM scc."SavedProduct" p JOIN scc."AffiliateLink" l ON l.id=p."affiliateLinkId"
+    WHERE p."originalUrl"=source_url AND l."shortUrl"=affiliate_url
+      AND l.id=scc.c01_public_listing_link(source_url)
+   ) THEN RAISE EXCEPTION 'saved affiliate binding did not become unique' USING ERRCODE='P0138'; END IF;
+  EXCEPTION WHEN SQLSTATE 'P0138' THEN
+   RETURN jsonb_build_object('status','conflict');
+  END;
  ELSE
   result:=scc.scc138_central_admin_legacy(p_subject,p_session,p_payload);
+ END IF;
+ -- Owner-only response: a per-link state, never bookmark/member IDs or counts.
+ -- Use the indexed stored binding and the same eligibility check as Buy Again.
+ IF result->>'status'='ready' AND jsonb_typeof(result->'links')='array'
+  AND p_payload->>'action' NOT IN ('pushStatus','pushRegister','pushRevoke','pushRetry','pushOwnerFinish')
+ THEN
+  SELECT coalesce(jsonb_agg(j.link||jsonb_build_object('savedBindingState',
+   CASE WHEN EXISTS(
+    SELECT 1 FROM scc."SavedProduct" p JOIN scc."AppUser" u ON u.id=p."userId" AND u.status='ACTIVE'
+    WHERE p."affiliateLinkId"=(j.link->>'id')::uuid
+      AND scc.a11_effective_saved(p.id)=j.link->>'shortUrl'
+   ) THEN 'LINKED_READY' WHEN EXISTS(
+    SELECT 1 FROM scc."SavedProduct" p JOIN scc."AppUser" u ON u.id=p."userId" AND u.status='ACTIVE'
+    WHERE p."affiliateLinkId"=(j.link->>'id')::uuid
+   ) THEN 'LINKED_PENDING' ELSE 'UNLINKED' END) ORDER BY j.ord),'[]'::jsonb)
+   INTO bindings FROM jsonb_array_elements(result->'links') WITH ORDINALITY j(link,ord);
+  result:=jsonb_set(result,'{links}',bindings);
  END IF;
  -- Keep the account eligibility and bookmark-based queue used by the Affiliate workbench.
  RETURN result-'publicTasks'-'publicMissingCount'-'tasks'-'missingCount';

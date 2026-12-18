@@ -4,7 +4,7 @@ import type {GarageAccess} from './identity';
 import {useNavigationGuard,NavigationContext} from './navigation';
 type Account={id:string;externalAccountRef:string;status:string;channelAuthorizationStatus:string};
 type Offer={id:string;title:string;seller:string;variant:string;url:string;availability:string};
-type Link={id:string;accountId:string;offerId:string;shortUrl:string;status:string;title:string;seller:string;variant:string;originalUrl:string};
+type Link={id:string;accountId:string;offerId:string;shortUrl:string;status:string;title:string;seller:string;variant:string;originalUrl:string;savedBindingState?:'LINKED_READY'|'LINKED_PENDING'|'UNLINKED'};
 type Observation={id:string;accountId:string;orderKey:string;lineKey:string;eventKey:string;status:string;amount:string;currency:string;occurredAt:string};
 type CentralCategory={id:string;name:string;parentId:string|null};
 type Group={centralCategoryId?:string|null;id:string;name:string;basis:string;variantId:string|null;active:boolean};
@@ -63,7 +63,7 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
    if(p.action==='comparisonGroupCreate'){setGroupName('');setBasis('');setVariantId('');setGroupId(String(p.requestId));}
    if(p.action==='comparisonMemberDraft'||p.action==='comparisonMemberEdit'){setEditMember(null);setBrand('');setSpec('');setEvidenceId('');setMemberOffer('');}
    if(p.action==='c01SavedUrlDraft')setMessage('บันทึก Affiliate Link เป็นฉบับร่างแล้ว — ยังไม่เปิดใช้ซื้อซ้ำ');
-   else if(p.action==='c01SavedListingDraft')setMessage('ผูกลิงก์กับสินค้าที่บันทึกไว้เป็นฉบับร่างแล้ว — ยังไม่เปิดใช้ซื้อซ้ำ');
+   else if(p.action==='c01SavedListingDraft')setMessage('ผูก Affiliate Link เรียบร้อยแล้ว ดูสถานะการซื้อซ้ำที่รายการลิงก์ส่วนกลาง');
    else if(p.action==='c01ConfirmSavedAlias')setMessage('เชื่อมโยง Short Link กับสินค้าส่วนกลางแล้ว — ใช้ลิงก์เดียวกันเมื่อเปิดใช้งาน');
    else if(p.action==='retireLink')setMessage(p.decision==='RETIRE'?'ระงับลิงก์ใน SmartCarConnect แล้ว — ไม่ได้ยกเลิกลิงก์ใน Shopee Portal':'ปิดรายงานหลังตรวจสอบแล้ว — ไม่ได้เปลี่ยนสถานะลิงก์');
    else if(p.action!=='list')setMessage('บันทึกข้อมูลแล้ว — ไม่ได้เปิด Affiliate หรือรับเงินจริง');
@@ -195,12 +195,14 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmed} disabled={blocked} onChange={e=>setConfirmed(e.target.checked)}/>ตรวจว่าลิงก์มาจากบัญชีที่เลือกและปลายทางเป็นร้าน สินค้า และตัวเลือกเดียวกันแล้ว (เก็บเป็นฉบับร่างเท่านั้น)</label>
  <Button disabled={blocked||!accountId||!chosen||!!existingDraft||!providerUrl.trim()||!confirmed}>บันทึกลิงก์ฉบับร่าง</Button>
  </form>
- <h3 className="font-semibold">ลิงก์ส่วนกลาง (ยังไม่เผยแพร่)</h3>
+ <h3 className="font-semibold">ลิงก์ส่วนกลางและสถานะการผูก</h3>
  <label className="block text-sm">ค้นหาลิงก์ส่วนกลาง<input className="admin-input mt-1" value={linkQuery} onChange={e=>setLinkQuery(e.target.value)} placeholder="สินค้า ร้านค้า ตัวเลือก สถานะ หรือ URL"/></label>
  <p className="text-sm">แสดง {visibleLinks.length} จาก {data.links.length} รายการที่โหลด</p>
  {data.links.length===0&&<p className="text-sm">ยังไม่มีลิงก์</p>}
  {data.links.length>0&&visibleLinks.length===0&&<p className="text-sm">ไม่พบลิงก์ตามคำค้น</p>}
- {visibleLinks.map(l=><article key={l.id} className="space-y-1 rounded-xl border border-border p-3 text-sm"><p className="font-semibold">{l.title} · {l.seller} · {l.variant}</p><p>{l.status}</p><p className="break-all">ต้นฉบับ: {l.originalUrl}</p><p className="break-all">ฉบับร่าง: {l.shortUrl}</p>{l.status==='DRAFT'&&<Button className="admin-secondary" disabled={blocked} onClick={()=>{if(window.confirm('ยกเลิกลิงก์ฉบับร่างนี้?'))void call({action:'retireLink',requestId:crypto.randomUUID(),linkId:l.id});}}>ยกเลิกลิงก์</Button>}</article>)}
+ {visibleLinks.map(l=><article key={l.id} className="space-y-1 rounded-xl border border-border p-3 text-sm"><p className="font-semibold">{l.title} · {l.seller} · {l.variant}</p><div className="flex flex-wrap items-center gap-2"><span>{l.status==='DRAFT'?'ฉบับร่าง':l.status==='ACTIVE'?'เปิดใช้งาน':l.status==='RETIRED'?'ระงับ':l.status}</span>{l.savedBindingState==='LINKED_READY'||l.savedBindingState==='LINKED_PENDING'?<span data-binding-state={l.savedBindingState} className="rounded-full bg-accent px-2 py-1 text-xs font-semibold text-action-ink">ผูก Affiliate Link เรียบร้อยแล้ว</span>:null}</div>
+ {l.savedBindingState==='LINKED_READY'?<p className="text-xs text-action-ink">มีรายการที่พร้อมซื้อซ้ำผ่าน Affiliate</p>:l.savedBindingState==='LINKED_PENDING'?<p className="text-xs text-muted-foreground">ยังไม่พร้อมซื้อซ้ำผ่าน Affiliate</p>:null}
+ <p className="break-all">ต้นฉบับ: {l.originalUrl}</p><p className="break-all">ฉบับร่าง: {l.shortUrl}</p>{l.status==='DRAFT'&&<Button className="admin-secondary" disabled={blocked} onClick={()=>{if(window.confirm('ยกเลิกลิงก์ฉบับร่างนี้?'))void call({action:'retireLink',requestId:crypto.randomUUID(),linkId:l.id});}}>ยกเลิกลิงก์</Button>}</article>)}
  </>:<>
  <h3 className="font-semibold">ข้อมูลค่าคอมมิชชันจากรายงาน</h3>
  <p className="text-sm text-muted-foreground">เฉพาะข้อมูลที่ผู้ให้บริการแสดงจริงและมีรหัสรายการ/เหตุการณ์ที่ยืนยันได้ ไม่ใช่รูปแบบ CSV ที่รับรองแล้ว ห้ามใส่ข้อมูลผู้ซื้อหรือประมาณเอง ยังไม่รวมยอดรายได้หรือบันทึกการจ่ายเงินจริง</p>

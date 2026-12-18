@@ -5,7 +5,7 @@ DECLARE
  owner_subject uuid:=gen_random_uuid(); owner_session uuid:=gen_random_uuid();
  member_subject uuid:=gen_random_uuid(); member_session uuid:=gen_random_uuid();
  other_subject uuid:=gen_random_uuid(); other_session uuid:=gen_random_uuid();
- owner_op uuid; account_evidence uuid:=gen_random_uuid(); link_evidence uuid:=gen_random_uuid();
+ owner_op uuid; second_account uuid; account_evidence uuid:=gen_random_uuid(); link_evidence uuid:=gen_random_uuid();
  member_user uuid; saved_id uuid:=gen_random_uuid(); account_id uuid:=gen_random_uuid();
  original text:='https://shopee.co.th/product/10000001/20000002';
  draft text:='https://s.shopee.co.th/scc138_fixture';
@@ -50,9 +50,25 @@ BEGIN
  OR scc.a11_central_admin(owner_subject,owner_session,req||'{"sellerName":"arbitrary store"}')->>'status' IS DISTINCT FROM 'invalid'
  THEN RAISE EXCEPTION 'draft provenance failed'; END IF;
  result:=scc.a11_central_admin(owner_subject,owner_session,req);
- IF result->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'saved listing draft failed: %',result; END IF;
+ IF result->>'status' IS DISTINCT FROM 'ready'
+ OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(result->'links') AS l
+               WHERE l->>'shortUrl'=draft AND l->>'savedBindingState'='LINKED_PENDING')
+ THEN RAISE EXCEPTION 'saved listing draft/pending status failed: %',result; END IF;
+ result:=scc.a11_central_admin(owner_subject,owner_session,'{"action":"list"}');
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(result->'links') AS l
+               WHERE l->>'shortUrl'=draft AND l->>'savedBindingState'='LINKED_PENDING')
+ THEN RAISE EXCEPTION 'linked status did not survive reload'; END IF;
  IF scc.a11_central_admin(owner_subject,owner_session,req)->>'status' IS DISTINCT FROM 'ready'
  OR (SELECT count(*) FROM scc."AffiliateLink" WHERE "shortUrl"=draft AND status='DRAFT')<>1 THEN RAISE EXCEPTION 'draft replay failed'; END IF;
+ result:=scc.a11_central_admin(owner_subject,owner_session,jsonb_build_object(
+  'action','draftAccount','requestId',gen_random_uuid(),'externalAccountRef','scc138-fixture-2'));
+ IF result->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'second draft account fixture failed';END IF;
+ SELECT id INTO second_account FROM scc."AffiliateAccount" WHERE "externalAccountRef"='scc138-fixture-2';
+ result:=scc.a11_central_admin(owner_subject,owner_session,req||jsonb_build_object(
+  'requestId',gen_random_uuid(),'accountId',second_account,'affiliateUrl','https://s.shopee.co.th/scc138_conflict'));
+ IF result->>'status' IS DISTINCT FROM 'conflict'
+ OR EXISTS(SELECT 1 FROM scc."AffiliateLink" WHERE "shortUrl"='https://s.shopee.co.th/scc138_conflict')
+ THEN RAISE EXCEPTION 'ambiguous draft falsely succeeded or remained after rollback: %',result;END IF;
  result:=scc.a11_saved_products(member_subject,member_session,jsonb_build_object('action','click','id',saved_id,'requestId',gen_random_uuid()));
  IF result#>>'{reorder,effectiveUrl}' IS DISTINCT FROM original OR result#>>'{reorder,source}' IS DISTINCT FROM 'ORIGINAL'
  OR (SELECT "originalUrl" FROM scc."SavedProduct" WHERE id=saved_id) IS DISTINCT FROM original
@@ -72,6 +88,10 @@ BEGIN
  INSERT INTO scc."FeatureRelease"(id,"featureKey",environment,version,state,"rolloutPercent","startsAt","endsAt","changedById","updatedAt")
  SELECT gen_random_uuid(),key,'DEV',1,'ACTIVE',100,now()-interval '1 minute',now()+interval '1 day',owner_op,now()
  FROM unnest(ARRAY['A11_PRIVATE_MATCHING','A11_AFFILIATE_HANDOFF']) AS fixture(key);
+ result:=scc.a11_central_admin(owner_subject,owner_session,'{"action":"list"}');
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(result->'links') AS l
+               WHERE l->>'shortUrl'=draft AND l->>'savedBindingState'='LINKED_READY')
+ THEN RAISE EXCEPTION 'eligible linked status was not reflected'; END IF;
  result:=scc.a11_saved_products(member_subject,member_session,jsonb_build_object('action','click','id',saved_id,'requestId',gen_random_uuid()));
  IF result#>>'{reorder,effectiveUrl}' IS DISTINCT FROM draft OR result#>>'{reorder,source}' IS DISTINCT FROM 'AFFILIATE'
     OR result#>>'{reorder,originalUrl}' IS DISTINCT FROM original THEN RAISE EXCEPTION 'eligible affiliate route failed: %',result; END IF;

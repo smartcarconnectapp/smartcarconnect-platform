@@ -127,8 +127,8 @@ test('C01 saved URL card copies, pastes, saves a non-routable draft and checks f
  await page.route('**/api/admin/affiliate',r=>{
   const p=r.request().postDataJSON();
   if(p.action==='c01SavedUrlDraft'){submitted=p;savedUrl=String(p.affiliateUrl);}
-  if(p.action==='c01SavedListingDraft'){submitted=p;linked=true;}
-  return r.fulfill({json:{status:'ready',accounts:[{id:testAccountId,externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'},...(ambiguousAccount?[{id:'00000000-0000-4000-8000-000000000010',externalAccountRef:'second fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}]:[])],offers:[],links:[],observations:[],activationEnabled:false,payoutEnabled:false,queueEnabled:false,c01UnlinkedCount:rows().length,c01Offset:0,c01UnlinkedRows:rows(),publicQueueAvailable:true}});
+  if(p.action==='c01SavedListingDraft'){submitted=p;linked=true;savedUrl=String(p.affiliateUrl);}
+  return r.fulfill({json:{status:'ready',accounts:[{id:testAccountId,externalAccountRef:'fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'},...(ambiguousAccount?[{id:'00000000-0000-4000-8000-000000000010',externalAccountRef:'second fixture',status:'DRAFT',channelAuthorizationStatus:'UNVERIFIED'}]:[])],offers:[],links:linked?[{id:'saved-link-fixture',accountId:testAccountId,offerId:'existing-offer',shortUrl:savedUrl,status:'DRAFT',title:'Fixture bound product',seller:'Original shop',variant:'SINGLE_VERIFIED',originalUrl:sourceUrl,savedBindingState:'LINKED_PENDING'}]:[],observations:[],activationEnabled:false,payoutEnabled:false,queueEnabled:false,c01UnlinkedCount:rows().length,c01Offset:0,c01UnlinkedRows:rows(),publicQueueAvailable:true}});
  });
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
@@ -187,6 +187,14 @@ test('C01 saved URL card copies, pastes, saves a non-routable draft and checks f
  await expect(card.getByText(/บันทึกและผูกลิงก์ส่วนกลางเป็นฉบับร่างในครั้งเดียว/)).toBeVisible();
  await save.click();
  await expect(card).toHaveCount(0);
+ const bound=page.locator('article').filter({hasText:'Fixture bound product'});
+ await expect(bound.getByText('ผูก Affiliate Link เรียบร้อยแล้ว',{exact:true})).toBeVisible();
+ await expect(bound.getByText('ยังไม่พร้อมซื้อซ้ำผ่าน Affiliate',{exact:true})).toBeVisible();
+ await page.reload();
+ await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
+ if(await nav.isVisible())await nav.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
+ else{await menu.click();await nav.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();}
+ await expect(bound.getByText('ผูก Affiliate Link เรียบร้อยแล้ว',{exact:true})).toBeVisible();
  expect(submitted).toEqual({
   action:'c01SavedListingDraft',requestId:expect.any(String),accountId:testAccountId,
   sourceUrl,affiliateUrl:replacementUrl,confirmed:true,

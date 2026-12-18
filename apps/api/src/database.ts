@@ -182,7 +182,7 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
      for(const draft of draftResult.drafts){if(draft&&typeof draft.sourceUrl==='string'&&typeof draft.affiliateUrl==='string')bySource.set(draft.sourceUrl,draft.affiliateUrl);}
      if(Array.isArray(r.c01UnlinkedRows))r.c01UnlinkedRows=r.c01UnlinkedRows.map((row:unknown)=>row&&typeof row==='object'&&!Array.isArray(row)?{...(row as Record<string,unknown>),draftAffiliateUrl:typeof (row as Record<string,unknown>).originalUrl==='string'?bySource.get((row as Record<string,string>).originalUrl)??null:null}:row);
     }
-    if(action==='list'||action==='c01BindTestPassed'){
+    if(action==='list'||action==='c01BindTestPassed'||action==='c01ReportIncomplete'){
      const bindingQueue=await binding({action:'c01BindingList',offset:action==='list'?(payload as {c01Offset?:unknown}).c01Offset:0});
      if(bindingQueue?.status!=='ready'||!Array.isArray(bindingQueue.rows))return {status:'unavailable'};
      r.bindingQueue=bindingQueue;

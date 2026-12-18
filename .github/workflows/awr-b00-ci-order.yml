@@ -1,0 +1,47 @@
+name: B00 shared migration CI staging proof
+on:
+  push:
+    branches: ['awr/b00-ci-order-f8d4aa6']
+    paths: ['.github/workflows/awr-b00-ci-order.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  exact-order:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 5
+    steps:
+      - name: Verify project runner
+        shell: powershell
+        run: |
+          if ($env:RUNNER_NAME -ne 'SmartCar') { throw 'Unexpected runner identity' }
+      - uses: actions/checkout@v4
+        with:
+          ref: f8d4aa64b7280402f51b3b286c640200957e7d01
+          persist-credentials: false
+          path: b00-ci-order-candidate
+      - name: Exercise exact historical hold and restoration
+        shell: bash
+        working-directory: b00-ci-order-candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f8d4aa64b7280402f51b3b286c640200957e7d01"
+          test -z "$(git status --porcelain)"
+          # Extract the exact workflow's Bash script and check syntax, then exercise only the hold/restore statements.
+          stage="$(awk '/^      - name: Replay committed migrations/{p=1;next} p&&/^      - name:/{exit} p&&/^          /{sub(/^          /,""); print}' .github/workflows/a00-schema.yml)"
+          bash -n <<< "$stage"
+          hold="$(printf '%s\n' "$stage" | awk '/^pending=/{p=1} /^npx /{p=0} p')"
+          test -n "$hold"
+          eval "$hold"
+          test "$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')" = 43
+          test "$(find "$pending" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')" = 6
+          test -f "$pending/20261218_zzzzzz_purchase_reporting_history/migration.sql"
+          test -f "$pending/20261218_zzzzzzz_m42_b00_telemetry_foundation/migration.sql"
+          restore
+          trap - EXIT
+          test "$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')" = 49
+          git diff --exit-code -- prisma/migrations/
+          test -z "$(git status --porcelain)"
+          echo 'B00 CI ORDER STAGING PASS: 43 historical, 6 held, 49 restored; no DB or hosted effect'

@@ -29,10 +29,17 @@ $java=Join-Path $bin 'java.exe';$javac=Join-Path $bin 'javac.exe';$jar=Join-Path
 Write-Host "B00 LOCAL JDK BIN=$bin"
 if(!(Test-Path -LiteralPath $android)){
  $platforms=@(Get-ChildItem -LiteralPath "$sdk\platforms" -Directory | Where-Object {Test-Path -LiteralPath (Join-Path $_.FullName 'android.jar')})
- $chosen=@($platforms | Where-Object {$prop=Join-Path $_.FullName 'source.properties';(Test-Path -LiteralPath $prop) -and ((Get-Content -LiteralPath $prop -Raw) -match '(?m)^AndroidVersion.ApiLevel=37\s*$')})
- if($chosen.Count -ne 1){throw 'No unique previously used Android API 37 platform'}
- $android=Join-Path $chosen[0].FullName 'android.jar'
+ foreach($pinfo in $platforms){Write-Host ('B00 INSTALLED PLATFORM '+$pinfo.Name)}
+ $stable=@($platforms|Where-Object {$_.Name -match '^android-(34|35|36|37)(\.\d+)?$'}|Sort-Object Name -Descending)
+ if($stable.Count){$android=Join-Path $stable[0].FullName 'android.jar'}
+ else{
+   $ref=@($platforms|Where-Object {$driverText.Contains($_.Name)})
+   if($ref.Count -eq 1){$android=Join-Path $ref[0].FullName 'android.jar'}
+   elseif($platforms.Count -eq 1){$android=Join-Path $platforms[0].FullName 'android.jar'}
+   else{throw 'No unique prior SDK platform resolved'}
+ }
 }
+
 Write-Host "B00 LOCAL ANDROID PLATFORM=$android"
 New-Item -ItemType Directory -Path $WorkRoot,"$WorkRoot\src","$WorkRoot\classes","$WorkRoot\host","$WorkRoot\dex","$WorkRoot\apk" | Out-Null
 $lib="$WorkRoot\zxing-core-3.5.3.jar"

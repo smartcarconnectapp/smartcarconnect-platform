@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build pilot using installed Android API 37 platform
+      - name: Build pilot using existing compatible SDK platform
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'

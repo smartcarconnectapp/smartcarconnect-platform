@@ -1,0 +1,7 @@
+# B09 local protected-ingress receipt
+
+8 synthetic drivers, 8 authorized vehicles, and 8 distinct work sessions. 16 concurrent requests (two exact requests for each observation), 8 unique committed rows, 8 idempotent replays, same receipt per pair. All 8 found through owner scope using B02 current view, B03 history and B07 summary without returning map coordinates in B07. Wrong tenant/driver denied. Explicit Stop blocked subsequent ingress and removed current visibility without erasing valid pre-stop history; withdrawal then hid that history. Direct app SELECT on precise data remained denied. Disposable loopback PostgreSQL 17.12 was stopped and the temporary cluster removed.
+
+Measured locally for this single synthetic burst only: wall 200 ms, median 108 ms, p95 199 ms. No throughput SLA, mobile battery/network, current provider capacity, field, or actual employee findings. No publication or write outside the disposable test.
+
+Recommended next action: one previously bounded consenting Owner-phone session only after the isolated endpoint, exact direct USB/ADB link and fixture reset are prepared, then targeted consent/Start/Stop, five-minute evidence, offline recovery and withdrawal checks. Keep hosted GPS OFF and dispose of the test company and trial data. Field product acceptance is not granted. Basemap decision, production-authorized retention and operational gaps remain in the entry and browser handoffs and cannot be substituted by this result.

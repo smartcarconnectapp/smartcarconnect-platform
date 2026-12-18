@@ -1,0 +1,14 @@
+{
+  "syntheticStreams": 8,
+  "requests": 16,
+  "committed": 8,
+  "replayed": 8,
+  "readBackStreams": 8,
+  "postStopDenied": true,
+  "withdrawalHidesHistory": true,
+  "otherScopeDenied": true,
+  "wallMs": 200,
+  "p50Ms": 108,
+  "p95Ms": 199,
+  "pg": "17.12"
+}

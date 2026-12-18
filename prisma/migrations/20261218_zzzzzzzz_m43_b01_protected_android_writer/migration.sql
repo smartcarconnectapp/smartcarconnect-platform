@@ -1,5 +1,4 @@
--- Isolated B01 candidate only. Not part of the shared Prisma migration history.
--- Attach only to disposable localhost PostgreSQL during candidate qualification.
+-- B01 function-only Protected Writer. Candidate migration: no data or table grants.
 BEGIN;
 CREATE OR REPLACE FUNCTION scc.b01_android_enrollment(p_subject uuid,p_session uuid,p_action text,
  p_assignment uuid,p_source uuid,p_proof text,p_device text)
@@ -64,8 +63,8 @@ BEGIN
    INSERT INTO scc."TelemetryBinding"(id,"sourceId","garageId","sourceKind","vehicleId","periodId","ownershipGarageId","fleetUseId","boundById","startsAt","endsAt")
      VALUES(gen_random_uuid(),p_source,a."garageId",'PERSONAL_PHONE',a."vehicleId",a."periodId",a."ownedPeriodGarageId",a."fleetUseId",u,t,a."endsAt");
    lim:=least(a."endsAt",t+interval '10 minutes');
-   INSERT INTO scc."TelemetryCredential"(id,"sourceId","garageId","sourceKind","keyRef","validFrom","validUntil")
-     VALUES(gen_random_uuid(),p_source,a."garageId",'PERSONAL_PHONE','b01-pair:'||p_assignment::text||':'||p_proof,t,lim);
+   INSERT INTO scc."TelemetryCredential"(id,"sourceId","garageId","sourceKind","keyRef","validFrom","validUntil","createdAt")
+     VALUES(gen_random_uuid(),p_source,a."garageId",'PERSONAL_PHONE','b01-pair:'||p_assignment::text||':'||p_proof,t,lim,t);
    RETURN jsonb_build_object('status','ready','validUntil',lim);
  END IF;
  IF u<>a."userId" THEN RETURN '{"status":"denied"}'; END IF;
@@ -79,14 +78,15 @@ BEGIN
    AND "revokedAt" IS NULL AND t>="validFrom" AND t<"validUntil" FOR UPDATE;
  IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
  UPDATE scc."TelemetryCredential" SET "revokedAt"=t WHERE id=old.id;
+ PERFORM pg_advisory_xact_lock(hashtextextended('scc-b01-consent:'||u::text||':'||a."garageId"::text,0));
  lim:=least(a."endsAt",t+interval '30 days');
  IF NOT EXISTS(SELECT 1 FROM scc."Consent" WHERE "userId"=u AND purpose='PHASE2_LOCATION_WORK_TIME'
    AND "policyVersion"='b01-candidate-v1:'||a."garageId"::text AND "revokedAt" IS NULL) THEN
    INSERT INTO scc."Consent"(id,"userId",purpose,"policyVersion","grantedAt","updatedAt")
     VALUES(gen_random_uuid(),u,'PHASE2_LOCATION_WORK_TIME','b01-candidate-v1:'||a."garageId"::text,t,t);
  END IF;
- INSERT INTO scc."TelemetryCredential"(id,"sourceId","garageId","sourceKind","keyRef","validFrom","validUntil")
-   VALUES(gen_random_uuid(),p_source,a."garageId",'PERSONAL_PHONE','b01-device:'||p_assignment::text||':'||p_device,t,lim);
+ INSERT INTO scc."TelemetryCredential"(id,"sourceId","garageId","sourceKind","keyRef","validFrom","validUntil","createdAt")
+   VALUES(gen_random_uuid(),p_source,a."garageId",'PERSONAL_PHONE','b01-device:'||p_assignment::text||':'||p_device,t,lim,t);
  RETURN jsonb_build_object('status','ready','validUntil',lim);
 EXCEPTION WHEN unique_violation THEN RETURN '{"status":"conflict"}';
 END $body$;
@@ -102,14 +102,16 @@ DECLARE
  op scc."VehicleOwnershipPeriod"%ROWTYPE; u scc."FleetVehicleUse"%ROWTYPE;
  sid uuid; eid uuid; at_time timestamptz(3); cutoff timestamptz(3); expiry timestamptz(3);
  lat numeric; lon numeric; acc numeric; new_id uuid;
+ control_rev bigint; last_rev bigint:=0; control_action text; control_sid text; consent_key text;
 BEGIN
  IF p_source IS NULL OR p_assignment IS NULL OR p_device IS NULL OR p_device !~ '^[0-9a-f]{64}$'
-   OR p_action IS NULL OR p_action NOT IN ('start','stop','permit','ingest','rotate','verify')
+   OR p_action IS NULL OR p_action NOT IN ('start','stop','permit','ingest','rotate','verify','withdraw')
    OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object'
  THEN RETURN '{"status":"invalid"}'; END IF;
  IF EXISTS(SELECT 1 FROM jsonb_object_keys(p_payload) AS k
-     WHERE NOT ((p_action='start' AND k IN ('sessionId','permission','consent'))
-         OR (p_action IN ('stop','permit') AND k='sessionId')
+     WHERE NOT ((p_action='start' AND k IN ('sessionId','permission','consent','controlRevision'))
+         OR (p_action='permit' AND k='sessionId')
+         OR (p_action IN ('stop','withdraw') AND k IN ('sessionId','controlRevision'))
          OR (p_action='rotate' AND k='nextDigest')
          OR (p_action='ingest' AND k IN ('sessionId','eventId','occurredAt','latitude','longitude','accuracyMeters'))))
  THEN RETURN '{"status":"invalid"}'; END IF;
@@ -118,6 +120,12 @@ BEGIN
       '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
    THEN RETURN '{"status":"invalid"}'; END IF;
    sid:=(p_payload->>'sessionId')::uuid;
+ END IF;
+ IF p_action IN ('start','stop','withdraw') THEN
+   IF jsonb_typeof(p_payload->'controlRevision') IS DISTINCT FROM 'number'
+      OR (p_payload->>'controlRevision') !~ '^[1-9][0-9]{0,14}$'
+   THEN RETURN '{"status":"invalid"}'; END IF;
+   control_rev:=(p_payload->>'controlRevision')::bigint;
  END IF;
  IF p_action='start' AND (p_payload->'permission' IS DISTINCT FROM 'true'::jsonb
    OR p_payload->'consent' IS DISTINCT FROM 'true'::jsonb)
@@ -141,17 +149,39 @@ BEGIN
  IF p_source IS NOT NULL THEN PERFORM pg_advisory_xact_lock(hashtextextended('scc-b01:'||p_source::text,0)); END IF;
  t:=date_trunc('milliseconds',clock_timestamp());
  SELECT * INTO src FROM scc."TelemetrySource" WHERE id=p_source AND "sourceKind"='PERSONAL_PHONE'
-   AND "revokedAt" IS NULL AND "enrolledAt"<=t FOR SHARE;
+   AND "enrolledAt"<=t FOR SHARE;
  IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
- SELECT * INTO cred FROM scc."TelemetryCredential" WHERE "sourceId"=p_source AND "keyRef"='b01-device:'||p_assignment::text||':'||p_device
-   AND "revokedAt" IS NULL AND t>="validFrom" AND t<"validUntil" FOR UPDATE;
+ SELECT * INTO cred FROM scc."TelemetryCredential" WHERE "sourceId"=p_source
+   AND "keyRef"='b01-device:'||p_assignment::text||':'||p_device AND t>="validFrom" FOR UPDATE;
  IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
- IF p_action='stop' THEN
-   -- Always allow the authenticated device to stop its own session even if the work window just expired.
-   UPDATE scc."MobileTrackingSession" SET "revokedAt"=coalesce("revokedAt",greatest("startsAt",t))
-   WHERE id=sid AND "sourceId"=p_source AND "driverAssignmentId"=p_assignment;
-   IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
-   RETURN '{"status":"ready"}';
+ IF src."revokedAt" IS NOT NULL OR cred."revokedAt" IS NOT NULL THEN RETURN '{"status":"revoked"}'; END IF;
+ IF t>=cred."validUntil" AND (p_action NOT IN ('rotate','stop','withdraw') OR t>=cred."validUntil"+interval '48 hours')
+ THEN RETURN '{"status":"expired"}'; END IF;
+ SELECT (e."safeMetadata"->>'revision')::bigint,e.action,e."requestId"
+   INTO last_rev,control_action,control_sid FROM scc."AuditEvent" e
+   WHERE e."entityType"='B01_ANDROID_CONTROL' AND e."entityRef"=p_source::text
+   ORDER BY (e."safeMetadata"->>'revision')::bigint DESC LIMIT 1;
+ last_rev:=coalesce(last_rev,0);
+ IF p_action IN ('start','stop','withdraw') AND (control_rev<last_rev
+   OR (control_rev=last_rev AND (control_action IS DISTINCT FROM p_action OR control_sid IS DISTINCT FROM sid::text)))
+ THEN RETURN '{"status":"conflict"}'; END IF;
+ IF p_action IN ('stop','withdraw') THEN
+   -- Commit the fence even for a session that never reached us. This blocks a delayed Start.
+   IF control_rev>last_rev THEN
+     UPDATE scc."MobileTrackingSession" SET "revokedAt"=greatest("startsAt",t)
+      WHERE "sourceId"=p_source AND "driverAssignmentId"=p_assignment AND "revokedAt" IS NULL;
+     IF p_action='withdraw' THEN
+       PERFORM pg_advisory_xact_lock(hashtextextended('scc-b01-consent:'||(SELECT a3."userId"::text FROM scc."FleetDriverAssignment" a3 WHERE a3.id=p_assignment)||':'||src."garageId"::text,0));
+       UPDATE scc."Consent" c SET "revokedAt"=t,"updatedAt"=t
+        FROM scc."FleetDriverAssignment" a2
+        WHERE a2.id=p_assignment AND a2."garageId"=src."garageId" AND c."userId"=a2."userId"
+          AND c.purpose='PHASE2_LOCATION_WORK_TIME' AND c."policyVersion"='b01-candidate-v1:'||src."garageId"::text
+          AND c."revokedAt" IS NULL;
+     END IF;
+     INSERT INTO scc."AuditEvent"(id,action,"entityType","entityRef","occurredAt","requestId","safeMetadata","updatedAt")
+       VALUES(gen_random_uuid(),p_action,'B01_ANDROID_CONTROL',p_source::text,t,sid::text,jsonb_build_object('revision',control_rev),t);
+   END IF;
+   RETURN jsonb_build_object('status','ready','controlRevision',control_rev);
  END IF;
  SELECT * INTO a FROM scc."FleetDriverAssignment" WHERE id=p_assignment AND "garageId"=src."garageId"
    AND "startsAt"<=t AND "revokedAt" IS NULL AND ("endsAt" IS NULL OR t<"endsAt") FOR SHARE;
@@ -175,20 +205,26 @@ BEGIN
      AND "startsAt"<=t AND ("endsAt" IS NULL OR t<"endsAt") FOR SHARE;
    IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
  END IF;
+ consent_key:='b01-candidate-v1:'||a."garageId"::text;
+ IF p_action IN ('verify','rotate') AND NOT EXISTS(
+    SELECT 1 FROM scc."Consent" WHERE "userId"=a."userId" AND purpose='PHASE2_LOCATION_WORK_TIME'
+      AND "policyVersion"=consent_key AND "revokedAt" IS NULL AND "grantedAt"<=cred."createdAt" FOR SHARE)
+ THEN RETURN '{"status":"consent_required"}'; END IF;
  IF p_action='verify' THEN
-    IF NOT EXISTS(SELECT 1 FROM scc."Consent" WHERE "userId"=a."userId" AND purpose='PHASE2_LOCATION_WORK_TIME' AND "policyVersion"='b01-candidate-v1:'||a."garageId"::text AND "revokedAt" IS NULL) THEN RETURN '{"status":"denied"}'; END IF;
-    RETURN '{"status":"ready"}';
+   RETURN jsonb_build_object('status','ready','validUntil',cred."validUntil",'serverNow',t,'controlRevision',last_rev);
  END IF;
  IF p_action='rotate' THEN
    IF jsonb_typeof(p_payload->'nextDigest') IS DISTINCT FROM 'string' OR (p_payload->>'nextDigest') !~ '^[0-9a-f]{64}$'
     THEN RETURN '{"status":"invalid"}'; END IF;
    UPDATE scc."TelemetryCredential" SET "revokedAt"=greatest("validFrom",t) WHERE id=cred.id;
    cutoff:=least(a."endsAt",b."endsAt",u."endsAt",t+interval '30 days');
-   INSERT INTO scc."TelemetryCredential"(id,"sourceId","garageId","sourceKind","keyRef","validFrom","validUntil")
-     VALUES(gen_random_uuid(),p_source,a."garageId",src."sourceKind",'b01-device:'||p_assignment::text||':'||(p_payload->>'nextDigest'),t,cutoff);
+   INSERT INTO scc."TelemetryCredential"(id,"sourceId","garageId","sourceKind","keyRef","validFrom","validUntil","createdAt")
+     VALUES(gen_random_uuid(),p_source,a."garageId",src."sourceKind",'b01-device:'||p_assignment::text||':'||(p_payload->>'nextDigest'),t,cutoff,t);
    RETURN jsonb_build_object('status','ready','validUntil',cutoff);
  END IF;
  SELECT * INTO m FROM scc."MobileTrackingSession" WHERE id=sid AND "sourceId"=p_source AND "driverAssignmentId"=p_assignment FOR UPDATE;
+ IF p_action='start' AND ((m.id IS NULL AND control_rev=last_rev) OR (m.id IS NOT NULL AND control_rev<>last_rev))
+ THEN RETURN '{"status":"conflict"}'; END IF;
  IF p_action IN ('ingest','permit') OR m.id IS NOT NULL THEN
    IF m.id IS NULL OR m."bindingId"<>b.id OR m."revokedAt" IS NOT NULL OR t>=m."endsAt" THEN
     RETURN '{"status":"denied"}'; END IF;
@@ -207,19 +243,21 @@ BEGIN
  IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
  cutoff:=least(w."endsAt",a."endsAt",b."endsAt",pol."effectiveUntil",u."endsAt");
  IF p_action='start' AND m.id IS NULL THEN
-   IF EXISTS(SELECT 1 FROM scc."MobileTrackingSession" x WHERE x."sourceId"=p_source
-       AND x."revokedAt" IS NULL AND t<x."endsAt") THEN RETURN '{"status":"conflict"}'; END IF;
    SELECT * INTO co FROM scc."Consent" c WHERE c."userId"=a."userId" AND c.purpose='PHASE2_LOCATION_WORK_TIME'
        AND c."policyVersion"='b01-candidate-v1:'||a."garageId"::text
-       AND c."revokedAt" IS NULL AND c."grantedAt"<=t ORDER BY c."grantedAt" DESC,c.id LIMIT 1 FOR SHARE;
-   IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
+       AND c."revokedAt" IS NULL AND c."grantedAt"<=cred."createdAt" ORDER BY c."grantedAt" DESC,c.id LIMIT 1 FOR SHARE;
+   IF NOT FOUND THEN RETURN '{"status":"consent_required"}'; END IF;
+   UPDATE scc."MobileTrackingSession" SET "revokedAt"=greatest("startsAt",t)
+     WHERE "sourceId"=p_source AND "driverAssignmentId"=p_assignment AND "revokedAt" IS NULL;
+   INSERT INTO scc."AuditEvent"(id,action,"entityType","entityRef","occurredAt","requestId","safeMetadata","updatedAt")
+     VALUES(gen_random_uuid(),'start','B01_ANDROID_CONTROL',p_source::text,t,sid::text,jsonb_build_object('revision',control_rev),t);
    INSERT INTO scc."MobileTrackingSession"(id,"bindingId","sourceId","garageId","sourceKind","vehicleId","periodId","windowId","driverAssignmentId","userId","consentId","permissionGrantedAt","startsAt","endsAt")
     VALUES(sid,b.id,p_source,b."garageId",b."sourceKind",b."vehicleId",b."periodId",w.id,a.id,a."userId",co.id,t,t,cutoff)
     RETURNING * INTO m;
  ELSE
    SELECT * INTO co FROM scc."Consent" WHERE id=m."consentId" AND "userId"=a."userId"
      AND purpose='PHASE2_LOCATION_WORK_TIME' AND "policyVersion"='b01-candidate-v1:'||a."garageId"::text
-     AND "revokedAt" IS NULL AND "grantedAt"<=m."startsAt" FOR SHARE;
+     AND "revokedAt" IS NULL AND "grantedAt"<=cred."createdAt" AND "grantedAt"<=m."startsAt" FOR SHARE;
    IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
  END IF;
  t:=date_trunc('milliseconds',clock_timestamp());

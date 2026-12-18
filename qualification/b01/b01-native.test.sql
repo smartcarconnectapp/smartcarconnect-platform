@@ -33,7 +33,7 @@ BEGIN
  IF scc.b01_android_enrollment(foreign_subject,foreign_session,'redeem',a,src,pair,device)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'foreign redemption accepted'; END IF;
  IF scc.b01_android_enrollment(driver_subject,driver_session,'redeem',a,src,pair,device)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'authorized redemption failed'; END IF;
  IF scc.b01_android_enrollment(driver_subject,driver_session,'redeem',a,src,pair,next_device)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'one-time code replayed'; END IF;
- body:=jsonb_build_object('sessionId',sid,'permission',true,'consent',true);
+ body:=jsonb_build_object('sessionId',sid,'permission',true,'consent',true,'controlRevision',1);
  IF scc.b01_android_work(src,a,device,'start',body)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'start outside work allowed'; END IF;
  INSERT INTO scc."TrackingWorkWindow"(id,"policyId","garageId","driverAssignmentId","vehicleId","periodId","userId","startsAt","endsAt")
  VALUES(gen_random_uuid(),pol,g,a,v,p,d,t-interval '5 minutes',t+interval '5 minutes');
@@ -52,18 +52,18 @@ BEGIN
  r:=scc.b01_android_work(src,a,device,'ingest',body);
  IF r->>'replayed' IS DISTINCT FROM 'true' OR r->>'receiptId' IS DISTINCT FROM receipt::text THEN RAISE EXCEPTION 'exact retry not idempotent'; END IF;
  IF scc.b01_android_work(src,a,device,'ingest',body||'{"accuracyMeters":22}')->>'status' IS DISTINCT FROM 'conflict' THEN RAISE EXCEPTION 'conflicting retry accepted'; END IF;
- IF scc.b01_android_work(src,a,device,'stop',jsonb_build_object('sessionId',sid))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'stop failed'; END IF;
+ IF scc.b01_android_work(src,a,device,'stop',jsonb_build_object('sessionId',sid,'controlRevision',2))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'stop failed'; END IF;
  IF scc.b01_android_work(src,a,device,'ingest',body)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'receipt after stop accepted'; END IF;
  IF scc.b01_android_work(src,a,device,'permit',jsonb_build_object('sessionId',sid))->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'slot after stop accepted'; END IF;
  IF scc.b01_android_work(src,a,device,'rotate',jsonb_build_object('nextDigest',next_device))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'rotation failed'; END IF;
- body:=jsonb_build_object('sessionId',sid2,'permission',true,'consent',true);
- IF scc.b01_android_work(src,a,device,'start',body)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'old credential survived rotation'; END IF;
+ body:=jsonb_build_object('sessionId',sid2,'permission',true,'consent',true,'controlRevision',3);
+ IF scc.b01_android_work(src,a,device,'start',body)->>'status' IS DISTINCT FROM 'revoked' THEN RAISE EXCEPTION 'old credential survived rotation'; END IF;
  IF scc.b01_android_work(src,a,next_device,'start',body)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'restart after rotation failed'; END IF;
  UPDATE scc."Consent" SET "revokedAt"=clock_timestamp(),"updatedAt"=clock_timestamp() WHERE "userId"=d;
  body:=jsonb_build_object('sessionId',sid2,'eventId',gen_random_uuid(),'occurredAt',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'latitude',0.5,'longitude',0.7,'accuracyMeters',12.25);
  IF scc.b01_android_work(src,a,next_device,'ingest',body)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'revoked consent still ingests'; END IF;
  IF scc.b01_android_enrollment(owner_subject,owner_session,'revoke',a,src,NULL,NULL)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'source revoke failed'; END IF;
- IF scc.b01_android_work(src,a,next_device,'start',jsonb_build_object('sessionId',gen_random_uuid(),'permission',true,'consent',true))->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'revoked device retained access'; END IF;
+ IF scc.b01_android_work(src,a,next_device,'start',jsonb_build_object('sessionId',gen_random_uuid(),'permission',true,'consent',true,'controlRevision',4))->>'status' IS DISTINCT FROM 'revoked' THEN RAISE EXCEPTION 'revoked device retained access'; END IF;
  IF (SELECT count(*) FROM scc."TelemetryObservation")<>1 OR NOT EXISTS(
    SELECT 1 FROM scc."TelemetryObservation" WHERE id=receipt AND "sourceId"=src AND "producerEventId"=ev::text)
  THEN RAISE EXCEPTION 'rejected or duplicate coordinates retained'; END IF;

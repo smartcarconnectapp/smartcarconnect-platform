@@ -23,10 +23,15 @@ public final class ProtectedTrackingActivity extends Activity {
     private final Handler main=new Handler(Looper.getMainLooper());
     private EditText ticket;
     private TextView state,receipt;
-    private Button enroll,verify,start,stop;
-    private boolean provisioned,checking;
+    private Button enroll,verify,start,stop,withdraw;
+    private boolean provisioned,checking,hasDevice,queuedControl;
+    private long nextReconcile;
     private final Runnable refresh=new Runnable(){public void run(){
-        if(!isFinishing()){update();main.postDelayed(this,600);}
+        if(!isFinishing()){
+            if(queuedControl&&!checking&&!ProtectedTrackingService.working&&SystemClock.elapsedRealtime()>=nextReconcile)
+                checkEnrollment(false);
+            update();main.postDelayed(this,600);
+        }
     }};
     private void update(){
         boolean working=ProtectedTrackingService.working;
@@ -36,8 +41,10 @@ public final class ProtectedTrackingActivity extends Activity {
         for(View view:new View[]{ticket,enroll,verify})view.setVisibility(provisioned?View.GONE:View.VISIBLE);
         enroll.setEnabled(!checking&&!working);
         verify.setEnabled(!checking&&!working);
-        start.setEnabled(provisioned&&!working);
+        start.setEnabled(provisioned&&!working&&!checking);
         stop.setEnabled(working);
+        withdraw.setVisibility(hasDevice?View.VISIBLE:View.GONE);
+        withdraw.setEnabled(!checking);
     }
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
@@ -56,11 +63,18 @@ public final class ProtectedTrackingActivity extends Activity {
         verify=new Button(this);verify.setText("ตรวจการลงทะเบียน");layout.addView(verify);
         start=new Button(this);start.setText("เริ่มงาน");layout.addView(start);
         stop=new Button(this);stop.setText("หยุดงาน");layout.addView(stop);
+        withdraw=new Button(this);withdraw.setText("ถอนความยินยอมเก็บตำแหน่งเวลางาน");layout.addView(withdraw);
         state=new TextView(this);receipt=new TextView(this);layout.addView(state);layout.addView(receipt);
         enroll.setOnClickListener(v->openPairing());
         verify.setOnClickListener(v->checkEnrollment(true));
         start.setOnClickListener(v->startWork());
-        stop.setOnClickListener(v->startService(new Intent(this,ProtectedTrackingService.class).setAction(ProtectedTrackingService.STOP)));
+        stop.setOnClickListener(v->{
+            queuedControl=true;nextReconcile=SystemClock.elapsedRealtime()+3000;
+            startService(new Intent(this,ProtectedTrackingService.class).setAction(ProtectedTrackingService.STOP));
+        });
+        withdraw.setOnClickListener(v->new AlertDialog.Builder(this)
+            .setMessage("ถอนความยินยอมเก็บตำแหน่งเวลางาน? โทรศัพท์จะหยุดเก็บทันที และต้องยืนยันการลงทะเบียนใหม่ก่อนใช้อีกครั้ง")
+            .setPositiveButton("ถอนความยินยอม",(dialog,which)->withdrawConsent()).setNegativeButton("ยกเลิก",null).show());
         update();
     }
     @Override protected void onStart(){super.onStart();main.post(refresh);checkEnrollment(false);}
@@ -96,23 +110,57 @@ public final class ProtectedTrackingActivity extends Activity {
         update();
     }
     private void checkEnrollment(boolean explicit){
-        if(checking||provisioned||ProtectedTrackingService.working)return;
-        checking=true;update();
+        if(checking||ProtectedTrackingService.working)return;
+        checking=true;nextReconcile=SystemClock.elapsedRealtime()+15000;update();
         new Thread(()->{
-            boolean ok=false,has=false;ProtectedTransport http=new ProtectedTransport();
+            boolean has=false,pending=false;String status="unavailable";
+            ProtectedTransport http=new ProtectedTransport();
             try{
-                String credential=new ProtectedDeviceVault(this).read();
-                has=credential!=null;
-                if(has)ok=http.post("verify",credential,new JSONObject().toString()).ok();
-            }catch(Exception ignored){}finally{http.close();}
-            boolean confirmed=ok,pending=has;
+                ProtectedDeviceVault vault=new ProtectedDeviceVault(this);
+                has=vault.read()!=null;
+                if(has){
+                    ProtectedLifecycle lifecycle=new ProtectedLifecycle(this);
+                    ProtectedLifecycle.StateResult stateResult=lifecycle.reconcile(http,true);
+                    pending=stateResult.control.pending();
+                    if(stateResult.control.withdrawn())status=pending?"withdraw_wait":"withdrawn";
+                    else if(pending)status="stop_wait";
+                    else status=lifecycle.access(http,true).status;
+                }else status="unenrolled";
+            }catch(Exception ignored){
+                try{pending=new ProtectedDeviceVault(this).state().pending();}catch(Exception ignored2){}
+                if(pending)status="stop_wait";
+            }finally{http.close();}
+            final String result=status;final boolean device=has,waiting=pending;
             main.post(()->{
-                checking=false;provisioned=confirmed;
-                if(confirmed){ticket.setText("");ProtectedTrackingService.status="ลงทะเบียนแล้ว พร้อมเริ่มงาน";}
-                else if(pending||explicit)ProtectedTrackingService.status="ยังไม่ยืนยันโทรศัพท์ กรุณาตรวจบัญชีและรหัส";
+                checking=false;provisioned="ready".equals(result);hasDevice=device;queuedControl=waiting;
+                if(provisioned){ticket.setText("");ProtectedTrackingService.status="ลงทะเบียนแล้ว พร้อมเริ่มงาน";}
+                else if("withdraw_wait".equals(result))ProtectedTrackingService.status="หยุดเก็บตำแหน่งแล้ว รอส่งคำขอถอนความยินยอม";
+                else if("withdrawn".equals(result)||"consent_required".equals(result))
+                    ProtectedTrackingService.status="ถอนความยินยอมแล้ว หากต้องการเริ่มใหม่ให้ลงทะเบียนและยืนยันอีกครั้ง";
+                else if("revoked".equals(result))ProtectedTrackingService.status="โทรศัพท์นี้ถูกยกเลิกสิทธิ์แล้ว";
+                else if("expired".equals(result))ProtectedTrackingService.status="สิทธิ์โทรศัพท์หมดอายุ กรุณาขอรหัสลงทะเบียนใหม่";
+                else if("stop_wait".equals(result))ProtectedTrackingService.status="หยุดเก็บ GPS บนเครื่องแล้ว รอเซิร์ฟเวอร์ยืนยัน";
+                else if(device||explicit)ProtectedTrackingService.status="ยังตรวจสิทธิ์โทรศัพท์ไม่ได้ กรุณาเชื่อมต่อและลองใหม่";
                 update();
             });
         },"scc-b01-enrollment-check").start();
+    }
+    private void withdrawConsent(){
+        if(checking||!hasDevice)return;
+        if(ProtectedTrackingService.working)
+            startService(new Intent(this,ProtectedTrackingService.class).setAction(ProtectedTrackingService.STOP));
+        checking=true;provisioned=false;queuedControl=true;update();
+        new Thread(()->{
+            boolean confirmed=false;ProtectedTransport wire=new ProtectedTransport();
+            try{confirmed="confirmed".equals(new ProtectedLifecycle(this).withdraw(wire).status);}
+            catch(Exception ignored){}finally{wire.close();}
+            boolean ack=confirmed;
+            main.post(()->{
+                checking=false;queuedControl=!ack;nextReconcile=SystemClock.elapsedRealtime()+3000;
+                ProtectedTrackingService.status=ack?"ถอนความยินยอมแล้ว":"หยุดเก็บตำแหน่งแล้ว รอส่งคำขอถอนความยินยอม";
+                update();
+            });
+        },"scc-b01-withdraw").start();
     }
     private void startWork(){
         if(!provisioned)return;

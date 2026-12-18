@@ -18,7 +18,7 @@ final class ProtectedTransport {
         boolean retry(){return code>=500||code==429;}
     }
     Reply post(String action,String bearer,String json) throws Exception {
-        if(!action.matches("verify|start|permit|ingest|stop|rotate")||bearer==null||bearer.length()>12000)
+        if(!action.matches("verify|start|permit|ingest|stop|rotate|withdraw")||bearer==null||bearer.length()>12000)
             throw new IOException("Invalid request state");
         HttpsURLConnection c=(HttpsURLConnection)new URL(ORIGIN+"/api/b01/android/"+action).openConnection();
         synchronized(this){if(closed)throw new IOException("Connection closed");if(active!=null)throw new IOException("Request in flight");active=c;}
@@ -33,8 +33,10 @@ final class ProtectedTransport {
             c.setFixedLengthStreamingMode(body.length);
             try(OutputStream stream=c.getOutputStream()){stream.write(body);}
             int code=c.getResponseCode();
-            if(code!=200)return new Reply(code,new JSONObject());
-            try(InputStream in=c.getInputStream(); ByteArrayOutputStream result=new ByteArrayOutputStream()){
+            if(code!=200&&code!=400&&code!=401&&code!=403&&code!=409)return new Reply(code,new JSONObject());
+            InputStream raw=code==200?c.getInputStream():c.getErrorStream();
+            if(raw==null)return new Reply(code,new JSONObject());
+            try(InputStream in=raw; ByteArrayOutputStream result=new ByteArrayOutputStream()){
                 byte[] chunk=new byte[1024];
                 for(int n;(n=in.read(chunk))!=-1;){if(result.size()+n>8192)throw new IOException("Invalid response");result.write(chunk,0,n);}
                 return new Reply(code,new JSONObject(result.toString("UTF-8")));

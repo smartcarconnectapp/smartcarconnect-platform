@@ -28,6 +28,20 @@ public final class ProtectedWorkAuthorityTest {
         check(!queue.acknowledge(UUID.randomUUID(),"accepted")&&queue.acknowledge(original.id,"duplicate"),"wrong receipt accepted");
         clock.step(10);check(queue.offer(true,false,clock.wall,clock.mono,0.5,0.7,12.25),"next fix");
         queue.stop();check(queue.next()==null&&!queue.offer(true,false,clock.wall,clock.mono,0.5,0.7,12.25),"Stop retained location");
+        UUID session=UUID.randomUUID();
+        ProtectedControlState active=ProtectedControlState.idle().start(session,41);
+        ProtectedControlState stopped=ProtectedControlState.decode(active.encode()).stop();
+        check(stopped.rev==43&&session.equals(stopped.session)&&stopped.pending(),"process death lost control intent");
+        check(ProtectedControlState.decode(stopped.encode()).confirm(42).pending(),"stale ACK cleared stop");
+        check(!stopped.confirm(43).pending(),"valid Stop ACK did not clear");
+        UUID restart=UUID.randomUUID();
+        ProtectedControlState next=stopped.start(restart,50);
+        check(next.rev==51&&restart.equals(next.session),"explicit restart failed to fence old session");
+        ProtectedControlState withdrawal=ProtectedControlState.decode(next.withdraw(51).encode());
+        check(withdrawal.pending()&&withdrawal.withdrawn()&&withdrawal.confirm(52).withdrawn(),"withdrawal lost on reload/ACK");
+        try{withdrawal.start(UUID.randomUUID(),53);throw new AssertionError("start after withdrawal");}
+        catch(IllegalStateException expected){}
+        System.out.println("PASS Android durable control: process death, stale ACK, explicit restart fence and withdrawal");
         System.out.println("PASS Android JVM: 300s cadence, monotonic server deadline, immutable retry, stale/mock guard, Stop clears memory");
     }
 }

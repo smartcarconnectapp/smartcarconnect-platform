@@ -12,7 +12,7 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-/** Store only encrypted device credential. No auth-provider bearer, ticket or GPS on disk. */
+/** Encrypted active and staged device keys; only non-coordinate control revision metadata persists. */
 final class ProtectedDeviceVault {
     private static final String ALIAS="scc-b01-tracking-v1",NAME="scc_b01_private";
     private final SharedPreferences prefs;
@@ -28,18 +28,39 @@ final class ProtectedDeviceVault {
                 .setRandomizedEncryptionRequired(true).build());
         return gen.generateKey();
     }
-    synchronized void write(String value)throws Exception{
+    private String encrypt(String value)throws Exception{
         if(value==null||!value.startsWith("b01d.")||value.length()>128)throw new IllegalArgumentException("Invalid device");
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key(true));
         String iv=Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP);
         String encrypted=Base64.encodeToString(cipher.doFinal(value.getBytes(StandardCharsets.UTF_8)),Base64.NO_WRAP);
-        if(!prefs.edit().putString("credential",iv+"."+encrypted).commit())throw new IllegalStateException("Save failed");
+        return iv+"."+encrypted;
     }
-    synchronized String read()throws Exception{
-        String v=prefs.getString("credential",null);if(v==null)return null;
+    private String decrypt(String v)throws Exception{
+        if(v==null)return null;
         String[] parts=v.split("\\.",2);if(parts.length!=2)throw new IllegalStateException("Invalid vault");
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,Base64.decode(parts[0],Base64.NO_WRAP)));
         return new String(cipher.doFinal(Base64.decode(parts[1],Base64.NO_WRAP)),StandardCharsets.UTF_8);
+    }
+    synchronized void write(String value)throws Exception{
+        if("withdraw".equals(state().action))throw new IllegalStateException("Pending withdrawal");
+        String old=read();
+        String[] target=value.split("\\.",4);
+        if(old!=null&&target.length==4&&old.startsWith("b01d."+target[1]+"."+target[2]+"."))return;
+        if(!prefs.edit().putString("credential",encrypt(value)).remove("rotation").remove("workControl").commit())
+            throw new IllegalStateException("Save failed");
+    }
+    synchronized String read()throws Exception{return decrypt(prefs.getString("credential",null));}
+    synchronized void stage(String value)throws Exception{
+        if(!prefs.edit().putString("rotation",encrypt(value)).commit())throw new IllegalStateException("Stage failed");
+    }
+    synchronized String pending()throws Exception{return decrypt(prefs.getString("rotation",null));}
+    synchronized void promote(String value)throws Exception{
+        if(!value.equals(pending()))throw new IllegalStateException("Rotation changed");
+        if(!prefs.edit().putString("credential",encrypt(value)).remove("rotation").commit())throw new IllegalStateException("Promotion failed");
+    }
+    synchronized ProtectedControlState state(){return ProtectedControlState.decode(prefs.getString("workControl",null));}
+    synchronized void state(ProtectedControlState value){
+        if(!prefs.edit().putString("workControl",value.encode()).commit())throw new IllegalStateException("Work control save failed");
     }
 }

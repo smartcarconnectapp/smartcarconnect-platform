@@ -57,7 +57,7 @@ try{
  const redeemed=await post('redeem','driver',{ticket:pair.body.enrollmentTicket,deviceDigest,acceptWorkLocationConsent:true});assert.equal(redeemed.code,200);
  assert.equal((await post('redeem','driver',{ticket:pair.body.enrollmentTicket,deviceDigest,acceptWorkLocationConsent:true})).code,403);
  assert.equal(redeemed.body.deviceCredential,undefined);
- const auth=['b01d',source,assignment,secret].join('.'),sid=randomUUID(),start={sessionId:sid,permission:true,consent:true};
+ const auth=['b01d',source,assignment,secret].join('.'),sid=randomUUID(),start={sessionId:sid,permission:true,consent:true,controlRevision:1};
  assert.equal((await post('verify',auth,{})).code,200);
  assert.equal((await post('list','outsider',{assignmentId:assignment})).code,403);
  assert.deepEqual((await post('list','owner',{assignmentId:assignment})).body.devices.map(x=>[x.sourceId,x.state]),[[source,'ENROLLED']]);
@@ -77,20 +77,66 @@ try{
  assert.equal(visible.rows[0].n,1,'receipt must follow observable native commit');
  assert.equal((await post('ingest',auth,{...body,latitude:0.6})).code,409);
  const second=fresh();
- const [parallelIngest,stopped]=await Promise.all([post('ingest',auth,second),post('stop',auth,{sessionId:sid})]);
+ const [parallelIngest,stopped]=await Promise.all([post('ingest',auth,second),post('stop',auth,{sessionId:sid,controlRevision:2})]);
  assert.equal(stopped.code,200);assert.ok([200,403].includes(parallelIngest.code));
  const raced=await owner.query('SELECT count(*)::int AS n FROM scc."TelemetryObservation" WHERE "producerEventId"=$1',[second.eventId]);
  assert.equal(raced.rows[0].n,parallelIngest.code===200?1:0);
  assert.equal((await post('permit',auth,{sessionId:sid})).code,403);
  assert.equal((await post('ingest',auth,fresh())).code,403);
- const sid2=randomUUID();assert.equal((await post('start',auth,{...start,sessionId:sid2})).code,200);
- const revoked=await post('revoke','owner',{assignmentId:assignment,sourceId:pair.body.sourceId});assert.equal(revoked.code,200);
- assert.deepEqual((await post('list','owner',{assignmentId:assignment})).body.devices,[]);
+ // Re-send a Stop whose ACK was lost. Delayed Start for the stopped revision cannot resurrect it.
+ const stopRetry=await post('stop',auth,{sessionId:sid,controlRevision:2});
+ assert.equal(stopRetry.body.controlRevision,2);
+ assert.equal((await post('start',auth,start)).code,409);
+ // Stop before an unavailable/lost Start reaches PostgreSQL: cancel even a session the server never saw.
+ const pending=randomUUID();
+ assert.equal((await post('stop',auth,{sessionId:pending,controlRevision:4})).code,200);
+ assert.equal((await post('start',auth,{...start,sessionId:pending,controlRevision:3})).code,409);
+ // Process death / lost Start ACK with no Stop sent; a new explicit Start replaces the earlier session.
+ const sid2=randomUUID(),sid3=randomUUID();
+ const lostStart={...start,sessionId:sid2,controlRevision:5};
+ assert.equal((await post('start',auth,lostStart)).code,200);
+ assert.equal((await post('start',auth,lostStart)).body.sessionId,sid2);
+ assert.equal((await post('start',auth,{...start,sessionId:sid3,controlRevision:6})).code,200);
+ assert.equal((await post('stop',auth,{sessionId:sid2,controlRevision:5})).code,409);
  assert.equal((await post('permit',auth,{sessionId:sid2})).code,403);
- assert.equal((await post('ingest',auth,{...fresh(),sessionId:sid2})).code,403);
+ assert.equal((await post('permit',auth,{sessionId:sid3})).code,200);
+ assert.equal((await owner.query('SELECT count(*)::int AS n FROM scc."MobileTrackingSession" WHERE "revokedAt" IS NULL AND "sourceId"=$1',[source])).rows[0].n,1);
+ // Model an expired key in the grace period: no permit or write. Device owns next key before rotation.
+ await owner.query("UPDATE scc.\"TelemetryCredential\" SET \"validFrom\"=now()-interval '2 days',\"validUntil\"=now()-interval '1 second' WHERE \"sourceId\"=$1 AND \"revokedAt\" IS NULL",[source]);
+ assert.equal((await post('verify',auth,{})).body.status,'expired');
+ assert.equal((await post('ingest',auth,{...fresh(),sessionId:sid3})).body.status,'expired');
+ const next=randomBytes(32).toString('base64url');
+ const nextDigest=createHash('sha256').update(JSON.stringify(['scc-b01-v1','device',source,assignment,next])).digest('hex');
+ const futureAuth=['b01d',source,assignment,next].join('.');
+ assert.equal((await post('verify',futureAuth,{})).code,403);
+ const rotated=await post('rotate',auth,{nextDigest});
+ assert.equal(rotated.code,200);assert.equal(rotated.body.deviceCredential,undefined);
+ // Treat the response as lost: verify the staged candidate and do not provision a further key.
+ assert.equal((await post('verify',futureAuth,{})).code,200);
+ assert.equal((await post('rotate',auth,{nextDigest})).body.status,'revoked');
+ // Driver withdrawal via endpoint, not by the fixture mutating Consent.
+ const withdrawal={sessionId:sid3,controlRevision:7};
+ assert.equal((await post('withdraw',futureAuth,withdrawal)).code,200);
+ assert.equal((await post('withdraw',futureAuth,withdrawal)).body.controlRevision,7);
+ assert.equal((await post('verify',futureAuth,{})).body.status,'consent_required');
+ assert.equal((await post('start',futureAuth,{...start,sessionId:randomUUID(),controlRevision:8})).body.status,'consent_required');
+ assert.equal((await post('ingest',futureAuth,{...fresh(),sessionId:sid3})).code,403);
+ const consent=await owner.query('SELECT count(*)::int AS n FROM scc."Consent" WHERE "userId"=$1 AND purpose=$2 AND "revokedAt" IS NOT NULL',[d,'PHASE2_LOCATION_WORK_TIME']);
+ assert.equal(consent.rows[0].n,1);
+ // Only a new owner ticket, authenticated driver and explicit opt-in can create new consent.
+ const renewed=await post('issue','owner',{assignmentId:assignment});
+ assert.equal(renewed.code,200);
+ const reSource=renewed.body.sourceId,reSecret=randomBytes(32).toString('base64url');
+ const reDigest=createHash('sha256').update(JSON.stringify(['scc-b01-v1','device',reSource,assignment,reSecret])).digest('hex');
+ assert.equal((await post('redeem','driver',{ticket:renewed.body.enrollmentTicket,deviceDigest:reDigest,acceptWorkLocationConsent:false})).code,400);
+ assert.equal((await post('redeem','driver',{ticket:renewed.body.enrollmentTicket,deviceDigest:reDigest,acceptWorkLocationConsent:true})).code,200);
+ assert.equal((await post('verify',futureAuth,{})).body.status,'consent_required','new consent must not reactivate old handset credential');
+ const revoked=await post('revoke','owner',{assignmentId:assignment,sourceId:source});
+ assert.equal(revoked.code,200);
+ assert.equal((await post('verify',futureAuth,{})).body.status,'revoked');
  assert.equal((await owner.query('SELECT count(*)::int AS n FROM scc."TelemetryObservation"')).rows[0].n,1+raced.rows[0].n);
  await assert.rejects(restricted.query('SELECT "latitude" FROM scc."TelemetryObservation"'),{code:'42501'});
- console.log('PASS B01 isolated HTTP → restricted PostgreSQL: owner/driver pairing, concurrency, exact retry and commit, stop/restart, revocation, no direct data access');
+ console.log('PASS B01 PostgreSQL HTTP lifecycle: lost ACK and process-death restart, stale fence, old-session denial, expiry and interrupted rotation, withdrawal and explicit re-consent, no rejected GPS persistence');
 } finally {
  await Promise.all(served.map(s=>new Promise(resolve=>s.close(resolve))));
  await restricted.end();await owner.end();

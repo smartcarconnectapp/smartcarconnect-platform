@@ -3,9 +3,9 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {Identity} from './identity.js';
 
 type RecordBody=Record<string,unknown>;
-type Work='start'|'stop'|'permit'|'ingest'|'rotate'|'verify';
+type Work='start'|'stop'|'permit'|'ingest'|'rotate'|'verify'|'withdraw';
 type Enroll='issue'|'redeem'|'revoke'|'list';
-type Result={status:'ready'|'invalid'|'denied'|'conflict'|'unavailable';[key:string]:unknown};
+type Result={status:'ready'|'invalid'|'denied'|'conflict'|'unavailable'|'revoked'|'expired'|'consent_required';[key:string]:unknown};
 export type B01Store={
  enrollment(subject:string,session:string,action:Enroll,assignment:string,source:string|null,proof:string|null,device:string|null):Promise<Result>;
  work(source:string,assignment:string,digest:string,action:Work,payload:RecordBody):Promise<Result>;
@@ -15,7 +15,7 @@ const call=async(q:Query,sql:string,values:unknown[]):Promise<Result>=>{
  try{
   // With no explicit outer transaction the pg command settles the implicit commit before returning.
   const r=(await q(sql,values)).rows[0]?.result as Result|undefined;
-  return r&&['ready','invalid','denied','conflict'].includes(r.status)?r:{status:'unavailable'};
+  return r&&['ready','invalid','denied','conflict','revoked','expired','consent_required'].includes(r.status)?r:{status:'unavailable'};
  }catch{return {status:'unavailable'};}
 };
 export function createB01Store(q:Query):B01Store{
@@ -42,7 +42,7 @@ function parseToken(x:unknown,kind:string) {
  return {source:id(source)!,assignment:id(assignment)!,secret};
 }
 const prefix='/api/b01/android/';
-const codes={ready:200,invalid:400,denied:403,conflict:409,unavailable:503} as const;
+const codes={ready:200,invalid:400,denied:403,conflict:409,unavailable:503,revoked:403,expired:403,consent_required:403} as const;
 export async function handleB01(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,store:B01Store|undefined,
  readBody:(req:IncomingMessage)=>Promise<RecordBody|null>):Promise<boolean> {
  const path=req.url?.split('?')[0]; if(!path?.startsWith(prefix))return false;
@@ -53,7 +53,7 @@ export async function handleB01(req:IncomingMessage,res:ServerResponse,identity:
  if(!store||req.url!==path)return send(404,{status:'unavailable'});
  if(req.method!=='POST')return send(405,{status:'invalid'});
  const action=path.slice(prefix.length);
- if(!['issue','redeem','revoke','list','start','stop','permit','ingest','rotate','verify'].includes(action))return send(404,{status:'invalid'});
+ if(!['issue','redeem','revoke','list','start','stop','permit','ingest','rotate','verify','withdraw'].includes(action))return send(404,{status:'invalid'});
  // Error replies below never echo an input body, location, ticket or bearer.
  const reply=(r:Result,safe?:RecordBody)=>send(codes[r.status],r.status==='ready'?{status:'ready',...safe}:{status:r.status});
  try{
@@ -93,18 +93,20 @@ export async function handleB01(req:IncomingMessage,res:ServerResponse,identity:
   const {source,assignment,secret}=device,proof=digest('device',source,assignment,secret);
   const body=await readBody(req);
   if(!body)return send(400,{status:'invalid'});
-  if(action==='verify'){if(!exact(body))return send(400,{status:'invalid'});return reply(await store.work(source,assignment,proof,'verify',{}));}
+  if(action==='verify'){if(!exact(body))return send(400,{status:'invalid'});const r=await store.work(source,assignment,proof,'verify',{});return reply(r,{controlRevision:r.controlRevision,validUntil:r.validUntil,serverNow:r.serverNow});}
   if(action==='rotate'){
-   if(!exact(body))return send(400,{status:'invalid'});
-   const next=fresh(),r=await store.work(source,assignment,proof,'rotate',{nextDigest:digest('device',source,assignment,next)});
-   return reply(r,{deviceCredential:['b01d',source,assignment,next].join('.'),validUntil:r.validUntil});
+   if(!exact(body,'nextDigest')||typeof body.nextDigest!=='string'||!/^[a-f0-9]{64}$/.test(body.nextDigest))return send(400,{status:'invalid'});
+   const r=await store.work(source,assignment,proof,'rotate',body);
+   return reply(r,{validUntil:r.validUntil});
   }
-  if(action==='start'&&(!exact(body,'sessionId','permission','consent')||!id(body.sessionId)))return send(400,{status:'invalid'});
-  if((action==='stop'||action==='permit')&&(!exact(body,'sessionId')||!id(body.sessionId)))return send(400,{status:'invalid'});
+  const validRev=(n:unknown)=>typeof n==='number'&&Number.isSafeInteger(n)&&n>0&&n<1e15;
+  if(action==='start'&&(!exact(body,'sessionId','permission','consent','controlRevision')||!id(body.sessionId)||!validRev(body.controlRevision)))return send(400,{status:'invalid'});
+  if((action==='stop'||action==='withdraw')&&(!exact(body,'sessionId','controlRevision')||!id(body.sessionId)||!validRev(body.controlRevision)))return send(400,{status:'invalid'});
+  if(action==='permit'&&(!exact(body,'sessionId')||!id(body.sessionId)))return send(400,{status:'invalid'});
   if(action==='ingest'&&(!exact(body,'sessionId','eventId','occurredAt','latitude','longitude','accuracyMeters')
     ||!id(body.sessionId)||!id(body.eventId)))return send(400,{status:'invalid'});
   const r=await store.work(source,assignment,proof,action as Work,body);
-  return reply(r,{sessionId:r.sessionId,startsAt:r.startsAt,validUntil:r.validUntil,intervalSeconds:r.intervalSeconds,
+  return reply(r,{sessionId:r.sessionId,controlRevision:r.controlRevision,startsAt:r.startsAt,validUntil:r.validUntil,intervalSeconds:r.intervalSeconds,
      maxDelaySeconds:r.maxDelaySeconds,serverNow:r.serverNow,eventId:r.eventId,receiptId:r.receiptId,receivedAt:r.receivedAt,replayed:r.replayed});
  }catch{return send(503,{status:'unavailable'});}
 }

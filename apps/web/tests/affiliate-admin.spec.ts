@@ -159,7 +159,7 @@ test('C01 only saves after a successful test opens the product; edits and failed
  await expect(field).toHaveValue(originalAffiliate);
  await expect(save).toBeDisabled();
  await testLink.click();
- await expect(page.getByRole('status').filter({hasText:'ทดสอบไม่ผ่าน'})).toBeVisible();
+ await expect(card.getByRole('status').filter({hasText:'ทดสอบไม่ผ่าน'})).toBeVisible();
  await expect(save).toBeDisabled();
  expect(lastSave).toBeNull();
  failTest=false;

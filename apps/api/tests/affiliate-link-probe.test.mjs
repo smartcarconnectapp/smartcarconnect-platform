@@ -43,3 +43,19 @@ test('official tracked opaanlp product landing passes but its non-affiliate equi
   assert.equal(await testShopeeAffiliateLink(short,route(new Map([[short,[301,url]],[url,[200]]]))),expected);
  }
 });
+
+test('tracked compact product and matching saved vanity path pass without accepting unrelated landing pages',async()=>{
+ const opts='?utm_medium=affiliates&utm_source=an_123&uls_trackid=verified_track';
+ const compact='https://shopee.co.th/_lxVendor987/47867879706';
+ const saved='https://shopee.co.th/vendor/25061127441';
+ for(const [landing,source,expected] of [
+  [compact,undefined,true],
+  [saved,saved,true],
+  [saved,'https://shopee.co.th/elsewhere/25061127441',false],
+  ['https://shopee.co.th/buyer/25061127441','https://shopee.co.th/buyer/25061127441',false],
+  ['https://shopee.co.th/_lxtest/not-a-product',undefined,false],
+ ]){
+  const final=landing+opts;
+  assert.equal(await testShopeeAffiliateLink(short,route(new Map([[short,[301,final]],[final,[200]]])),source),expected);
+ }
+});

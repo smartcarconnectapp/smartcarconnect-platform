@@ -19,7 +19,7 @@ test('actual HTTP gate only saves with the same successful test, validates befor
   }
   return {status:'invalid'};
  }},'scc138-test',{verify:async()=>({kind:'verified',subject:randomUUID(),sessionId:'fixture-session'})},
- undefined,undefined,undefined,async()=>{probeCalls++;return open;});
+ undefined,undefined,undefined,async(url,source)=>{assert.equal(url,req.affiliateUrl);assert.equal(source,req.sourceUrl);probeCalls++;return open;});
  api.listen(0,'127.0.0.1');await once(api,'listening');
  const {port}=api.address();
  const post=(action,body=req)=>fetch('http://127.0.0.1:'+port+'/api/admin/affiliate',{

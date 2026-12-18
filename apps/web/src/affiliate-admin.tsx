@@ -29,33 +29,35 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  const [c01DraftValues,setC01DraftValues]=useState<Record<string,string>>({}),[c01CopiedUrl,setC01CopiedUrl]=useState('');
 
 
- function setC01DraftValue(sourceUrl:string,value:string){setC01DraftValues(old=>({...old,[sourceUrl]:value}));setPassedTests(old=>{const next={...old};delete next[sourceUrl];return next;});}
+ function setC01DraftValue(sourceUrl:string,value:string){setC01DraftValues(old=>({...old,[sourceUrl]:value}));setTestFeedback(old=>{const next={...old};delete next[sourceUrl];return next;});setPassedTests(old=>{const next={...old};delete next[sourceUrl];return next;});}
  async function copyC01SourceUrl(sourceUrl:string){try{await navigator.clipboard.writeText(sourceUrl);setC01CopiedUrl(sourceUrl);setMessage('คัดลอกลิงก์ต้นฉบับแล้ว');}catch{setC01CopiedUrl('');setMessage('คัดลอกไม่ได้ กรุณาเลือก URL แล้วคัดลอกเอง');}}
  async function pasteC01AffiliateUrl(sourceUrl:string){try{if(!navigator.clipboard?.readText)throw Error();const value=await navigator.clipboard.readText();if(!value.trim()){setMessage('คลิปบอร์ดไม่มีลิงก์ให้วาง');return;}setC01DraftValue(sourceUrl,value.trim());setMessage('วาง Affiliate Link แล้ว');}catch{setMessage('เบราว์เซอร์ไม่อนุญาตให้อ่านคลิปบอร์ด กรุณาวางในช่องด้วยตนเอง');}}
  const [passedTests,setPassedTests]=useState<Record<string,{url:string;id:string;until:number}>>({});
+ const [testFeedback,setTestFeedback]=useState<Record<string,string>>({});
  async function testC01AffiliateUrl(sourceUrl:string,value:string){
   const affiliateUrl=value.trim();
+  const report=(message:string)=>setTestFeedback(old=>({...old,[sourceUrl]:message}));
   setPassedTests(old=>{const next={...old};delete next[sourceUrl];return next;});
-  if(!isShopeeAffiliateDraftUrl(affiliateUrl)){setMessage('กรุณาใส่ลิงก์ Shopee Affiliate ที่ถูกต้อง');return;}
+  if(!isShopeeAffiliateDraftUrl(affiliateUrl)){report('กรุณาใส่ลิงก์ Shopee Affiliate ที่ถูกต้อง');return;}
   if(lock.current)return;
   const target=window.open('about:blank','_blank');
-  if(!target){setMessage('เบราว์เซอร์ปิดกั้นแท็บทดสอบ กรุณาอนุญาตให้เปิดแท็บแล้วลองใหม่');return;}
+  if(!target){report('เบราว์เซอร์ปิดกั้นแท็บทดสอบ กรุณาอนุญาตให้เปิดแท็บแล้วลองใหม่');return;}
   target.opener=null;
-  lock.current=true;setBusy(true);setMessage('กำลังทดสอบปลายทาง Shopee…');
+  lock.current=true;setBusy(true);report('กำลังทดสอบปลายทาง Shopee…');
   const id=crypto.randomUUID(),n=++sequence.current,c=new AbortController();ctrl.current=c;
   const timer=setTimeout(()=>c.abort(),12000);
   let opened=false;
   try{
    const r=await fetch('/api/admin/affiliate',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({action:'c01TestSavedLink',requestId:id,sourceUrl,affiliateUrl}),cache:'no-store',signal:c.signal});
    if(n!==sequence.current)return;
-   if(!r.ok){setMessage(r.status===422?'ทดสอบไม่ผ่าน: ไม่พบหน้าสินค้า Shopee พร้อมข้อมูลติดตาม Affiliate กรุณาคัดลอกลิงก์ใหม่จาก Shopee Affiliate Portal':'ยังยืนยันผลทดสอบไม่ได้ กรุณาลองใหม่');return;}
+   if(!r.ok){report(r.status===422?'ทดสอบไม่ผ่าน: ไม่พบหน้าสินค้า Shopee พร้อมข้อมูลติดตาม Affiliate กรุณาคัดลอกลิงก์ใหม่จาก Shopee Affiliate Portal':'ยังยืนยันผลทดสอบไม่ได้ กรุณาลองใหม่');return;}
    const result=await r.json();
-   if(result?.status!=='ready'||result?.testId!==id||target.closed){setMessage('กรุณาเปิดแท็บทดสอบใหม่ก่อนบันทึก');return;}
+   if(result?.status!=='ready'||result?.testId!==id||target.closed){report('กรุณาเปิดแท็บทดสอบใหม่ก่อนบันทึก');return;}
    target.location.replace(affiliateUrl);
    opened=true;
    setPassedTests(old=>({...old,[sourceUrl]:{url:affiliateUrl,id,until:Date.now()+9*60*1000}}));
-   setMessage('ทดสอบผ่านและเปิดหน้า Shopee แล้ว กลับมากดบันทึกเพื่อผูกลิงก์');
-  }catch{if(n===sequence.current)setMessage('ทดสอบลิงก์ไม่สำเร็จ กรุณาลองใหม่');}
+   report('ทดสอบผ่านและเปิดหน้า Shopee แล้ว กลับมากดบันทึกเพื่อผูกลิงก์');
+  }catch{if(n===sequence.current)report('ทดสอบลิงก์ไม่สำเร็จ กรุณาลองใหม่');}
   finally{clearTimeout(timer);if(!opened&&!target.closed)target.close();if(n===sequence.current){lock.current=false;setBusy(false);}}
  }
  const [groupName,setGroupName]=useState(''),[basis,setBasis]=useState(''),[groupId,setGroupId]=useState(''),[memberOffer,setMemberOffer]=useState(''),[evidenceId,setEvidenceId]=useState(''),[brand,setBrand]=useState(''),[spec,setSpec]=useState(''),[variantId,setVariantId]=useState(''),[editMember,setEditMember]=useState<Member|null>(null);
@@ -128,6 +130,7 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  <label className="block">Affiliate Link<div className="mt-1 flex flex-wrap gap-2"><textarea rows={2} inputMode="url" autoComplete="off" spellCheck={false} className="admin-input min-w-0 flex-1" value={value} disabled={blocked} onChange={e=>setC01DraftValue(t.sourceUrl,e.target.value)} placeholder="วางลิงก์จาก Shopee Affiliate Portal"/><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>void pasteC01AffiliateUrl(t.sourceUrl)}>วาง</Button></div></label>
  <div className="flex flex-wrap gap-2"><Button type="button" className="admin-secondary" disabled={blocked||!value.trim()} onClick={()=>void testC01AffiliateUrl(t.sourceUrl,value)}>ทดสอบลิงก์ใหม่</Button>
  <Button type="button" disabled={blocked||!canSave} onClick={()=>{if(!tested||tested.url!==value.trim()||tested.until<=Date.now()){setMessage('กรุณาทดสอบลิงก์ใหม่ก่อนบันทึก');return;}void call({action:'c01SaveTestedLink',requestId:tested.id,sourceUrl:t.sourceUrl,affiliateUrl:tested.url});}}>บันทึก</Button></div>
+ {testFeedback[t.sourceUrl]&&<p role="status" className="text-sm">{testFeedback[t.sourceUrl]}</p>}
  </article>;
  })}
  {data.bindingQueue&&((data.bindingQueue.offset>0)||(data.bindingQueue.waiting>50))&&<div className="flex gap-2">

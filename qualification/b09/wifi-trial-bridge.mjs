@@ -3,13 +3,14 @@ import http from 'node:http';
 import {readFileSync,existsSync} from 'node:fs';
 import {isIPv4} from 'node:net';
 import {once} from 'node:events';
-const [host,phone,cert,key,stopFile,mode] = process.argv.slice(2);
+const [host,phone,cert,key,stopFile,mode,portArg] = process.argv.slice(2);
 const local = mode==='--local-check';
 const privateIP = ip=>isIPv4(ip)&&/^(10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(ip);
 if (!['--local-check','--connectivity-only','--attended-gps'].includes(mode)) throw Error('Explicit trial mode required');
 if (!(local ? host==='127.0.0.1'&&phone===host : privateIP(host)&&privateIP(phone)&&host!==phone)
     || !cert || !key || !stopFile) throw Error('Invalid isolated trial inputs');
-const port=27842;
+if (portArg!==undefined&&!['27842','55434'].includes(portArg)) throw Error('Test port not allowed');
+const port=Number(portArg??'27842');
 const allowed=new Set(['verify','start','permit','ingest','stop','rotate','withdraw']
  .map(a=>'/api/b01/android/'+a).concat(['/fixture/pair']));
 let probes=0;

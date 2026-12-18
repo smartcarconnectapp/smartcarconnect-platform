@@ -34,3 +34,12 @@ test('redirect targets are allowlisted and relative redirect loops stop',async()
   assert.deepEqual(calls,[short]);
  }
 });
+
+test('official tracked opaanlp product landing passes but its non-affiliate equivalent cannot',async()=>{
+ const bare='https://shopee.co.th/opaanlp/12/34';
+ const tracked=bare+'?utm_medium=affiliates&utm_source=an_123&uls_trackid=provider_track';
+ const malformed='https://shopee.co.th/opaanlp/12/not-an-id?utm_medium=affiliates&utm_source=an_123&uls_trackid=provider_track';
+ for(const [url,expected] of [[tracked,true],[bare,false],[malformed,false]]){
+  assert.equal(await testShopeeAffiliateLink(short,route(new Map([[short,[301,url]],[url,[200]]]))),expected);
+ }
+});

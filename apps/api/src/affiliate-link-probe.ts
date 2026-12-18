@@ -9,7 +9,7 @@ function safeHop(url:URL){
 }
 function productPage(url:URL){
  return ['shopee.co.th','www.shopee.co.th'].includes(url.hostname)&&
-   (/^\/product\/[1-9]\d{0,29}\/[1-9]\d{0,29}\/?$/.test(url.pathname)||/\/[^/]{1,300}-i\.[1-9]\d{0,29}\.[1-9]\d{0,29}\/?$/.test(url.pathname));
+   (/^\/(?:product|opaanlp)\/[1-9]\d{0,29}\/[1-9]\d{0,29}\/?$/.test(url.pathname)||/\/[^/]{1,300}-i\.[1-9]\d{0,29}\.[1-9]\d{0,29}\/?$/.test(url.pathname));
 }
 function affiliateTracking(url:URL){
  return url.searchParams.get('utm_medium')==='affiliates'&&

@@ -41,6 +41,16 @@ function parseToken(x:unknown,kind:string) {
  if(prefix!==kind||!id(source)||!id(assignment)||!tokenPart.test(secret??'')||extra.length)return null;
  return {source:id(source)!,assignment:id(assignment)!,secret};
 }
+/** PostgreSQL jsonb emits numeric offsets; Android 10 Instant.parse needs the Z form. */
+const wireTimeKeys=new Set(['validUntil','serverNow','startsAt','receivedAt']);
+function wireFields(fields:RecordBody|undefined):RecordBody{
+ if(!fields)return {};
+ return Object.fromEntries(Object.entries(fields).map(([key,value])=>{
+  if(!wireTimeKeys.has(key)||value===undefined||value===null)return [key,value];
+  if(typeof value!=='string'||!Number.isFinite(Date.parse(value)))throw new Error('Invalid B01 database timestamp');
+  return [key,new Date(value).toISOString()];
+ }));
+}
 const prefix='/api/b01/android/';
 const codes={ready:200,invalid:400,denied:403,conflict:409,unavailable:503,revoked:403,expired:403,consent_required:403} as const;
 export async function handleB01(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,store:B01Store|undefined,
@@ -55,7 +65,7 @@ export async function handleB01(req:IncomingMessage,res:ServerResponse,identity:
  const action=path.slice(prefix.length);
  if(!['issue','redeem','revoke','list','start','stop','permit','ingest','rotate','verify','withdraw'].includes(action))return send(404,{status:'invalid'});
  // Error replies below never echo an input body, location, ticket or bearer.
- const reply=(r:Result,safe?:RecordBody)=>send(codes[r.status],r.status==='ready'?{status:'ready',...safe}:{status:r.status});
+ const reply=(r:Result,safe?:RecordBody)=>send(codes[r.status],r.status==='ready'?{status:'ready',...wireFields(safe)}:{status:r.status});
  try{
   if(action==='issue'||action==='redeem'||action==='revoke'||action==='list'){
    const actor=await identity?.verify(req.headers.authorization);

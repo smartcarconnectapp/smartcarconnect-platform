@@ -54,3 +54,19 @@ The actual Android installation and consented GPS run remain pending.
 
 The phone fixture expires after at most 55 minutes. This engineering evidence
 does not resolve the road map, retention, or other remaining B09 gates.
+
+## Huawei Android 10 compatibility finding
+
+The handset reached the USB-only endpoint, completed actual ticket redemption
+via exact-text clipboard pickup, and received HTTP 200 for device verification.
+Chromium handoff through simulated key input had altered a ticket, so the
+test fixture uses a same-origin, one-use pickup capability instead.
+
+A temporary Android runtime probe confirmed Instant.parse rejects a PostgreSQL
+numeric-offset timestamp ending in +00:00 on EVR-L29/API29, but accepts the
+same instant with Z. The B01 API candidate now serializes exactly the public
+response timestamp fields in canonical UTC Z form. Disposable PostgreSQL proof
+covers the verify, start and permit timestamp contracts; build passed. No
+migration changed. Previously attempted real phone session was stopped and
+cleaned with zero stored locations. Retest handset verification before starting
+any real GPS collection; still no hosted or product acceptance claim.

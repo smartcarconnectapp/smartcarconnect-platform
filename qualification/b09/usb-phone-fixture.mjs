@@ -124,7 +124,15 @@ const browserLike=await fetch(base+'/fixture/pair',{method:'POST',headers:{Origi
 assert.equal(browserLike.status,200);
   assert.equal((await post('/fixture/pair',null,body))[0],409);
   const key=['b01d',pair.sourceId,assignment,secret].join('.'), sessionId=randomUUID();
-  assert.equal(ok(await post(android('start'),key,{sessionId,permission:true,consent:true,controlRevision:1})).intervalSeconds,300);
+  const canonicalUtc=value=>assert.match(value,/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+  const verify=ok(await post(android('verify'),key,{}));
+  assert.equal(verify.controlRevision,0);
+  canonicalUtc(verify.validUntil);canonicalUtc(verify.serverNow);
+  assert.ok(Date.parse(verify.validUntil)>Date.parse(verify.serverNow));
+  const start=ok(await post(android('start'),key,{sessionId,permission:true,consent:true,controlRevision:1}));
+  assert.equal(start.intervalSeconds,300);canonicalUtc(start.startsAt);canonicalUtc(start.validUntil);
+  const permit=ok(await post(android('permit'),key,{sessionId}));
+  canonicalUtc(permit.validUntil);canonicalUtc(permit.serverNow);
   const fix={sessionId,eventId:randomUUID(),occurredAt:new Date().toISOString(),latitude:0.5,longitude:0.7,accuracyMeters:8};
   assert.equal(ok(await post(android('ingest'),key,fix)).replayed,false);
   assert.equal(ok(await post(android('ingest'),key,fix)).replayed,true);

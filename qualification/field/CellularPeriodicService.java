@@ -1,0 +1,193 @@
+package app.smartcarconnect.b00syntheticpair;
+
+import android.app.Service;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.widget.*;
+import android.text.InputType;
+import org.json.JSONObject;
+import app.smartcarconnect.b00qualification.EphemeralFixQueue;
+import app.smartcarconnect.b00qualification.PeriodicPlan;
+import app.smartcarconnect.b00qualification.ResilientDelivery;
+import android.net.*;
+import java.io.*;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import javax.net.ssl.*;
+
+/** Bounded foreground trial: three slots, explicit consent and Stop. */
+public final class CellularPeriodicService extends Service {
+    private volatile boolean cancelled=true;
+    private volatile Thread worker;
+    private volatile EphemeralFixQueue queue;
+    private volatile LanFixSource source;
+    private final Object lock=new Object();
+    private HttpsURLConnection active;
+    private static final class Response {
+        final int status; final JSONObject body; final String nonce;
+        Response(int status,JSONObject body,String nonce){this.status=status;this.body=body;this.nonce=nonce;}
+    }
+    private static final String CHANNEL="b00_visible_location";
+    private static final int NOTICE=803;
+    static final String START="app.smartcarconnect.b00cellularfield.START", STOP="app.smartcarconnect.b00cellularfield.STOP";
+    static volatile boolean busy;
+    static volatile String status="พร้อมเมื่อ Windows เปิด Fixture";
+    private static String pending,pendingHost;
+    private String host;
+    private android.net.Network trialNetwork;
+    private static long pendingAt;
+    private volatile String stopReason="NONE";
+    static synchronized boolean prepare(String host,String code){
+        if(busy||code==null||!code.matches("[0-9a-f]{64}"))return false;
+        if(host==null||!host.matches("https://[a-z0-9-]{1,63}\\.trycloudflare\\.com"))return false;pendingHost=host;pending=code;pendingAt=SystemClock.elapsedRealtime();busy=true;status="กำลังเริ่ม Session";return true;
+    }
+    static synchronized void abortPending(){pending=null;pendingHost=null;busy=false;status="ไม่สามารถเริ่มบริการได้";}
+    private static synchronized String[] take(){
+        String[] v=SystemClock.elapsedRealtime()-pendingAt<=10000L&&pending!=null&&pendingHost!=null?new String[]{pendingHost,pending}:null;pending=null;pendingHost=null;return v;
+    }
+    static boolean visiblePermission(android.content.Context c){
+        android.app.NotificationManager nm=c.getSystemService(android.app.NotificationManager.class);
+        if(nm==null||!nm.areNotificationsEnabled())return false;
+        if(android.os.Build.VERSION.SDK_INT>=33&&c.checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED)return false;
+        android.app.NotificationChannel ch=nm.getNotificationChannel(CHANNEL);
+        return ch==null||ch.getImportance()!=android.app.NotificationManager.IMPORTANCE_NONE;
+    }
+    private android.app.Notification notification(){
+        android.app.PendingIntent open=android.app.PendingIntent.getActivity(this,0,new android.content.Intent(this,CellularPilotActivity.class),android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+        android.app.PendingIntent stop=android.app.PendingIntent.getService(this,1,new android.content.Intent(this,CellularPeriodicService.class).setAction(STOP),android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+        return new android.app.Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentTitle("SmartCarConnect — ทดสอบตำแหน่ง")
+          .setContentText("ทุก 5 นาที / สูงสุด 4 ชั่วโมง • กด Stop เพื่อหยุด").setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
+          .addAction(new android.app.Notification.Action.Builder(null,"STOP",stop).build()).build();
+    }
+    @Override public int onStartCommand(android.content.Intent intent,int flags,int startId){
+        String action=intent==null?null:intent.getAction();
+        if(STOP.equals(action)){cancel("USER_STOP");if(worker==null){abortPending();stopSelf();}return START_NOT_STICKY;}
+        if(worker!=null)return START_NOT_STICKY;
+        String[] input=START.equals(action)?take():null;
+        if(input!=null){host=input[0];trialNetwork=cellular(this);}
+        if(input==null||!busy||!permitted()){abortPending();stopSelf();return START_NOT_STICKY;}
+        try{
+            android.app.NotificationManager nm=getSystemService(android.app.NotificationManager.class);
+            nm.createNotificationChannel(new android.app.NotificationChannel(CHANNEL,"B00 location trial",android.app.NotificationManager.IMPORTANCE_LOW));
+            if(!visiblePermission(this))throw new SecurityException();
+            startForeground(NOTICE,notification(),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            cancelled=false;worker=new Thread(()->trial(input[1]),"b00-lan-periodic-service");worker.start();
+        }catch(RuntimeException e){abortPending();stopSelf();}
+        return START_NOT_STICKY;
+    }
+    @Override public android.os.IBinder onBind(android.content.Intent intent){return null;}
+    static android.net.Network cellular(android.content.Context c){
+        android.net.ConnectivityManager cm=c.getSystemService(android.net.ConnectivityManager.class);
+        if(cm==null)return null;android.net.Network n=cm.getActiveNetwork();android.net.NetworkCapabilities caps=n==null?null:cm.getNetworkCapabilities(n);
+        return caps!=null&&caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)&&!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)&&!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)&&!caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)?n:null;
+    }
+    static boolean unplugged(android.content.Context c){android.content.Intent b=c.registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));return b!=null&&b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED,-1)==0;}
+    private boolean sameCellular(){return trialNetwork!=null&&trialNetwork.equals(cellular(this));}
+    private String unavailable(){
+        if(cancelled)return "STOPPED";
+        if(!LanFixSource.permitted(this))return "LOCATION_PERMISSION_OR_GPS";
+        if(!visiblePermission(this))return "NOTIFICATION_PERMISSION";
+        
+        return null;
+    }
+    private boolean permitted(){return LanFixSource.permitted(this)&&visiblePermission(this)&&sameCellular();}
+    private void checkWait(long endMono)throws IOException{
+        String reason=unavailable();
+        if(reason!=null)throw new IOException(reason);
+        if(SystemClock.elapsedRealtime()>=endMono)throw new IOException("SESSION_DEADLINE");
+    }
+    private void cancel(String reason){
+        synchronized(lock){if(!cancelled)stopReason=reason;cancelled=true;if(queue!=null)queue.stop();if(source!=null)source.close();if(active!=null)active.disconnect();}
+        Thread t=worker;if(t!=null)t.interrupt();
+        status="หยุดรับข้อมูลใหม่แล้ว — กำลังปิด Session";
+    }
+    @Override public void onTaskRemoved(android.content.Intent root){cancel("TASK_REMOVED");super.onTaskRemoved(root);}
+    @Override public void onDestroy(){if(worker!=null)cancel("SERVICE_DESTROYED");super.onDestroy();}
+    private void display(String s){if(!cancelled)status=s;}
+    private int battery(){
+        android.os.BatteryManager b=getSystemService(android.os.BatteryManager.class);
+        return b==null?-1:b.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+    }
+
+    private volatile long endMono;
+    private boolean allowed(Network n){return !cancelled&&permitted()&&n.equals(trialNetwork)&&SystemClock.elapsedRealtime()<endMono;}
+    private void trial(String input){
+        CellularGpsCrypto keys=null;boolean complete=false,revoked=false;int[] attempts={0};int delivered=0;
+        String stage="PAIR",outcome="ไม่สำเร็จ",history="";
+        android.os.PowerManager.WakeLock wake=null;
+        try{
+            android.os.PowerManager pm=getSystemService(android.os.PowerManager.class);
+            wake=pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,"SCC:B00CellularPeriodic");wake.setReferenceCounted(false);wake.acquire(14400000L);
+            endMono=SystemClock.elapsedRealtime()+14400000;
+            CellularGpsCrypto.selfTest();keys=new CellularGpsCrypto(input);final CellularGpsCrypto cipher=keys;
+            Network n=trialNetwork;
+            R p=exchange(n,host,cipher,"/fixture/pair","{\"intent\":\"owner-field-work\"}",15000);
+            if(p.http!=200||p.json==null||p.json.getLong("periodMs")!=300000)throw new IOException("pair");
+            UUID sid=UUID.fromString(p.json.getString("session"));
+            long duration=Math.min(endMono-SystemClock.elapsedRealtime(),p.json.getLong("expires")-System.currentTimeMillis());
+            if(duration<300000)throw new IOException("short session");
+            long startMono=SystemClock.elapsedRealtime();endMono=startMono+duration;
+            EphemeralFixQueue.Clock clock=new EphemeralFixQueue.Clock(){public long utcMillis(){return System.currentTimeMillis();}public long elapsedMillis(){return SystemClock.elapsedRealtime();}};
+            PeriodicPlan plan=new PeriodicPlan(startMono,duration);
+            while(!plan.finished()&&SystemClock.elapsedRealtime()<endMono){
+                stage="WAIT";
+                while(plan.waitMs(SystemClock.elapsedRealtime())>0){checkWait(endMono);display("กำลังรอรอบ "+(plan.index()+1)+" | ACK="+delivered+"\n"+history);Thread.sleep(Math.min(1000,plan.waitMs(SystemClock.elapsedRealtime())));}
+                checkWait(endMono);long requested=SystemClock.elapsedRealtime();
+                if(plan.missedWindow(requested)){plan.advance();continue;}
+                trialNetwork=cellular(this);final Network slotNetwork=trialNetwork;
+                if(slotNetwork==null){display("รอเครือข่ายมือถือ • ACK="+delivered);plan.advance();continue;}
+                synchronized(lock){if(cancelled)throw new IOException("stopped");if(queue!=null)queue.stop();queue=new EphemeralFixQueue(sid,clock,endMono-requested,true);}
+                stage="GPS";
+                LanFixSource fix=new LanFixSource(this,queue,()->!allowed(slotNetwork));
+                synchronized(lock){if(cancelled)throw new IOException("stopped");source=fix;}
+                display("กำลังรับ GPS รอบ "+(plan.index()+1)+"\n"+history);
+                boolean fixed;try{fixed=fix.acquire(Math.min(plan.requestBudget(requested),endMono-requested));}catch(IOException unavailable){fixed=false;}finally{fix.close();synchronized(lock){source=null;}}
+                if(!fixed||!allowed(slotNetwork)||queue.next()==null){checkWait(endMono);plan.advance();continue;}
+                UUID event=queue.next().id;String[] nonce={null};
+                stage="SEND";
+                ResilientDelivery.Time time=new ResilientDelivery.Time(){public long elapsed(){return SystemClock.elapsedRealtime();}public void sleep(long ms)throws InterruptedException{Thread.sleep(ms);}};
+                ResilientDelivery.Result r=ResilientDelivery.deliver(queue,time,()->allowed(slotNetwork),(body,budget)->{
+                    attempts[0]++;R x=exchange(slotNetwork,host,cipher,"/api/telemetry/observations/batch",body,budget);
+                    if(x.http!=200)return new ResilientDelivery.Receipt(x.http==520?502:x.http,null,null);
+                    if(x.json==null||x.nonce==null||!x.nonce.matches("[0-9a-f]{32}"))return new ResilientDelivery.Receipt(200,null,null);
+                    nonce[0]=x.nonce;try{return new ResilientDelivery.Receipt(200,UUID.fromString(x.json.getString("eventId")),x.json.getString("status"));}catch(Exception invalid){return new ResilientDelivery.Receipt(200,null,null);}
+                });
+                if(r==ResilientDelivery.Result.DENIED||r==ResilientDelivery.Result.INVALID_RECEIPT)throw new IOException("admission denied");
+                if(r!=ResilientDelivery.Result.DELIVERED||queue.size()!=0||!allowed(slotNetwork)){plan.advance();continue;}
+                stage="RECEIPT";
+                JSONObject proof=new JSONObject();proof.put("sessionId",sid.toString());proof.put("eventId",event.toString());proof.put("nonce",nonce[0]);proof.put("queueSize",0);proof.put("cellular",true);proof.put("requestScreenOn",fix.requestScreenOn);proof.put("fixScreenOn",fix.fixScreenOn);
+                R ack;try{ack=exchange(slotNetwork,host,cipher,"/fixture/receipt",proof.toString(),15000);}catch(SSLException security){throw security;}catch(IOException transientFailure){plan.advance();continue;}
+                if(!allowed(slotNetwork)){plan.advance();continue;}
+                if(ack.http>=500){plan.advance();continue;}
+                if(ack.http!=200||ack.json==null||!ack.json.optBoolean("confirmed"))throw new IOException("receipt");
+                delivered++;history+="รอบ "+delivered+": ACK | screen request/fix="+(fix.requestScreenOn?"ON":"OFF")+"/"+(fix.fixScreenOn?"ON":"OFF")+"\n";display(history);plan.advance();
+            }
+            while(SystemClock.elapsedRealtime()<endMono){checkWait(endMono);Thread.sleep(Math.min(1000,Math.max(1,endMono-SystemClock.elapsedRealtime())));}
+            complete=true;outcome="สิ้นสุดเวลาทำงาน — GPS ACK="+delivered;
+        }catch(Exception e){outcome=cancelled?"หยุดแล้ว — ไม่ส่งข้อมูลใหม่":"ไม่สำเร็จ ["+stage+"] "+e.getClass().getSimpleName();}
+        finally{
+            synchronized(lock){if(source!=null)source.close();source=null;if(queue!=null)queue.stop();queue=null;}
+            if(keys!=null){if(sameCellular()){try{Thread.interrupted();R x=exchange(trialNetwork,host,keys,"/fixture/stop","{}",5000);revoked=x.http==200&&x.json!=null&&x.json.optBoolean("stopped");}catch(Exception ignored){}}keys.close();}
+            if(wake!=null&&wake.isHeld())wake.release();
+            outcome+=revoked?" — Server ยืนยัน Stop":" — ตรวจสอบ Session บน Windows";
+            final String result=outcome+"\nAttempts="+attempts[0]+" ACK="+delivered+" Queue=0\n"+history;
+            new android.os.Handler(getMainLooper()).post(()->{status=result;worker=null;busy=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});
+        }
+    }
+ private static final class R{int http;JSONObject json;String nonce;R(int h,JSONObject j,String n){http=h;json=j;nonce=n;}}
+ private R exchange(Network n,String host,CellularGpsCrypto keys,String path,String body,long budget)throws IOException{
+  boolean stopOnly=path.equals("/fixture/stop");
+  if((stopOnly?!sameCellular():!allowed(n))||budget<=0)throw new IOException("not permitted");
+  HttpsURLConnection c=(HttpsURLConnection)n.openConnection(new URL(host+path),java.net.Proxy.NO_PROXY);synchronized(lock){if(!stopOnly&&!allowed(n)){c.disconnect();throw new IOException();}active=c;}
+  try{
+   c.setInstanceFollowRedirects(false);c.setUseCaches(false);int t=(int)Math.max(1,Math.min(12000,budget));c.setConnectTimeout(t);c.setReadTimeout(t);
+   c.setRequestMethod("POST");c.setRequestProperty("Authorization","Bearer "+keys.bearer);c.setRequestProperty("Accept","application/json");
+   {c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");byte[] bytes;try{JSONObject envelope=new JSONObject();envelope.put("sealed",keys.request(path,body));bytes=envelope.toString().getBytes(StandardCharsets.UTF_8);}catch(Exception e){throw new SSLException("encryption");}c.setFixedLengthStreamingMode(bytes.length);if(stopOnly?!sameCellular():!allowed(n))throw new IOException();try(OutputStream out=c.getOutputStream()){out.write(bytes);}}
+   int h=c.getResponseCode();
+   if(h!=200)return new R(h,null,null);
+   ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=c.getInputStream()){byte[] buf=new byte[512];int k;while((k=in.read(buf))!=-1){if((stopOnly?!sameCellular():!allowed(n))||out.size()+k>8192)throw new IOException();out.write(buf,0,k);}}
+   try{JSONObject env=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));if(env.length()!=1)throw new Exception();JSONObject clear=new JSONObject(keys.response(path,env.getString("sealed")));return new R(h,clear,clear.optString("nonce",null));}catch(Exception bad){throw new SSLException("invalid authenticated response");}
+  }finally{synchronized(lock){c.disconnect();if(active==c)active=null;}}
+ }
+}

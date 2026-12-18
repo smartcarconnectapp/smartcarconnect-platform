@@ -1,0 +1,157 @@
+name: B00 Field GPS 0.4 — automatic USB setup and actual route
+on:
+  push:
+    branches: ['awr/b00-phone-native-f7fc038']
+    paths: ['.github/workflows/awr-b00-field-live.yml']
+permissions:
+  contents: read
+concurrency:
+  group: awr-smartcar-b00-native
+  cancel-in-progress: false
+jobs:
+  native-cellular:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 300
+    steps:
+      - name: Verify SmartCar capacity
+        shell: powershell
+        run: |
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: cellular-driver
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: f7fc0383071c3af437d9ea75e10fb089f21d72ce
+          path: m42-candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Build and install field GPS on exact selected handset
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $adb="$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+          $waitUntil=[datetime]::UtcNow.AddSeconds(100)
+          do{
+          $raw=@(& $adb devices)
+          if($LASTEXITCODE -ne 0){throw 'ADB enumeration failed'}
+          $ids=@($raw | Where-Object {$_ -match '^\S+\s+device\s*$'} | ForEach-Object {($_ -split '\s+')[0]})
+          $sha=[Security.Cryptography.SHA256]::Create()
+          try{$selected=@($ids | Where-Object {([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($_))).Replace('-','').ToLowerInvariant()) -eq 'ef30c663395f69445a19e5a6e51fc483eec7c633b18e0c60c8fe499abecb8fbf'})}finally{$sha.Dispose()}
+          if($selected.Count -eq 1){break}
+          Start-Sleep -Seconds 5
+          }while([datetime]::UtcNow -lt $waitUntil)
+          if($selected.Count -ne 1){Write-Host 'B00 DEVICE UNAVAILABLE';throw 'Selected device or route unavailable'}
+          $serial=$selected[0]
+          $driver=(Resolve-Path 'cellular-driver').Path
+          $work=Join-Path 'D:\AWR-Workspace' ('B00-Field-'+$env:GITHUB_RUN_ID+'-'+$env:GITHUB_RUN_ATTEMPT)
+          & (Join-Path $driver 'qualification\field\Build-Field.ps1') -DriverRoot $driver -WorkRoot $work
+          if($LASTEXITCODE -ne 0){throw 'Field build failed'}
+          $apk=Join-Path $work 'apk\SCC-Field-GPS-0.4.apk'
+          $expected=(Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash
+          $badging=@(& "$env:LOCALAPPDATA\Android\Sdk\build-tools\36.0.0\aapt2.exe" dump badging $apk)
+          if($LASTEXITCODE -ne 0 -or ($badging -join ' ') -notmatch "package: name='app.smartcarconnect.b00cellularfield'"){throw 'Unexpected package'}
+          $permissions=@($badging | ForEach-Object {if($_ -match "^uses-permission: name='([^']+)'"){$Matches[1]}} | Sort-Object -Unique)
+          if($permissions.Count -ne 8 -or 'android.permission.INTERNET' -notin $permissions -or 'android.permission.ACCESS_NETWORK_STATE' -notin $permissions -or 'android.permission.ACCESS_FINE_LOCATION' -notin $permissions -or 'android.permission.ACCESS_COARSE_LOCATION' -notin $permissions -or 'android.permission.FOREGROUND_SERVICE' -notin $permissions -or 'android.permission.FOREGROUND_SERVICE_LOCATION' -notin $permissions -or 'android.permission.POST_NOTIFICATIONS' -notin $permissions -or 'android.permission.WAKE_LOCK' -notin $permissions){throw 'Unexpected permissions'}
+          function InstalledHash([string]$package,[bool]$optional=$false){
+            $paths=@(& $adb -s $serial shell pm path $package)
+            $rc=$LASTEXITCODE
+            if($optional -and $paths.Count -eq 0 -and $rc -in @(0,1)){return ''}
+            if($rc -ne 0 -or $paths.Count -ne 1 -or $paths[0] -notmatch '^package:(/data/app/\S+/base\.apk)$'){throw 'Exact installed APK unavailable'}
+            $baseApk=$Matches[1]
+            $tmp=Join-Path ([IO.Path]::GetTempPath()) ('b00-mobile-'+[guid]::NewGuid().ToString('N')+'.apk')
+            try{
+              & $adb -s $serial pull $baseApk $tmp | Out-Host
+              if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $tmp)){throw 'APK pull failed'}
+              return (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash
+            }finally{if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}}
+          }
+          $baselines=@{'app.smartcarconnect.b00periodic'='0DA18D960050825D9114B39BEDDB154D7C8952A31A855D4843CE8582B1750C51';'app.smartcarconnect.b00lantrial'='790AC03E56001B9448DC4542DFFD8A922F35CE8DCFB9AE8499908B09DBF586E4';'app.smartcarconnect.b00mobileprobe'='FA05E869152B8A7D62EC339820860878826D0BE5C95C387B94E86B47870874B1';'app.smartcarconnect.b00cellularsynthetic'='7626715040EFFE9F291F350B76E5FC2476015CA638836BCF8CD5586C6E65B076';'app.smartcarconnect.b00cellulargps'='C1791CCF17E2CE18B421F0462FD58848EF5723484356810EB4064E54239A7E8B';'app.smartcarconnect.b00cellularperiodic'='EAD948D80F388808570EE826819CB2C971EA80F73A80A2D223C5E411AD41B8F4'}
+          $baselines['app.smartcarconnect.b00cellularpilot']='601D5518E607D53DF19F62396ACAFF408AD585324F4C657C3B1215A916B61FB1'
+          foreach($pkg in $baselines.Keys){if((InstalledHash $pkg) -ne $baselines[$pkg]){throw 'Accepted baseline changed'}}
+          $probe='app.smartcarconnect.b00cellularfield'
+          $existing=InstalledHash $probe $true
+          if($existing -eq ''){
+            & $adb -s $serial install $apk
+            if($LASTEXITCODE -ne 0){throw 'Probe install failed'}
+          }elseif($existing -ne $expected){throw 'Unexpected existing probe; no overwrite'}
+          if((InstalledHash $probe) -ne $expected){throw 'Installed probe digest mismatch'}
+          foreach($pkg in $baselines.Keys){if((InstalledHash $pkg) -ne $baselines[$pkg]){throw 'Accepted baseline changed after install'}}
+          Write-Host 'B00 EXACT FIELD APK INSTALLED; PRIOR BASELINES PRESERVED'
+      - name: Verify provider binary and run encrypted field loopback gateway through temporary outbound tunnel
+        working-directory: m42-candidate
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RUNNER_NAME -ne 'SmartCar'){throw 'Unexpected runner'}
+          $driver=(Resolve-Path '..\cellular-driver').Path
+          if((git -C $driver rev-parse HEAD) -ne '${{ github.sha }}'){throw 'Wrong driver'}
+          $fixture=Join-Path $driver 'qualification\field\b00-field.mjs'
+          if((git hash-object --no-filters $fixture) -ne (git -C $driver rev-parse 'HEAD:qualification/field/b00-field.mjs')){throw 'Fixture source mismatch'}
+          if((git hash-object --no-filters '.\scripts\b00-archive-qualification.ps1') -ne 'c5dd252d17845c9cb84f4ef07f2cfd903d94ac42'){throw 'Native driver mismatch'}
+          node --check $fixture
+          if($LASTEXITCODE -ne 0){throw 'Fixture syntax failed'}
+          $root=Join-Path ([IO.Path]::GetTempPath()) ('b00-cellulargps-'+[guid]::NewGuid().ToString('N'))
+          $codeDir=Join-Path $env:USERPROFILE ('Downloads\B00-Field-Session-'+$env:GITHUB_RUN_ID+'-'+$env:GITHUB_RUN_ATTEMPT)
+          if(Test-Path -LiteralPath $codeDir){throw 'Existing session directory; no overwrite'}
+          if(Get-Process -Name cloudflared -ErrorAction SilentlyContinue){throw 'Existing cloudflared process; do not overlap'}
+          if(!(Get-NetFirewallProfile -Name Public -PolicyStore ActiveStore).Enabled){throw 'Existing Public protection required'}
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $ownedCode=$false
+          try{
+            New-Item -ItemType Directory -Path $codeDir | Out-Null
+            $ownedCode=$true
+            $acl=Get-Acl -LiteralPath $codeDir
+            $acl.SetAccessRuleProtection($true,$false)
+            $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+            $rule=[Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
+            $acl.SetAccessRule($rule)
+            Set-Acl -LiteralPath $codeDir -AclObject $acl
+            $check=Get-Acl -LiteralPath $codeDir
+            if(!$check.AreAccessRulesProtected -or @($check.Access).Count -ne 1 -or $check.Access[0].AccessControlType -ne 'Allow' -or $check.Access[0].IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw 'Private local code directory ACL mismatch'}
+            $exe=Join-Path $root 'cloudflared.exe'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-windows-amd64.exe' -OutFile $exe -TimeoutSec 120
+            if((Get-Item -LiteralPath $exe).Length -ne 56006800 -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne '6957105ACAF646BD45A85F651057BDE93738A7124DC41D6324F8ABFE530A7264'){throw 'Official pinned provider artifact mismatch'}
+            Write-Host 'B00 OFFICIAL CLOUDFLARED RELEASE DIGEST VERIFIED; NO SYSTEM INSTALL'
+            if(Test-Path Env:B00_GPS_LOOPBACK_ONLY){throw 'Unexpected loopback-only marker'}
+            $env:B00_INET_SCOPE='OWNER_APPROVED_ENCRYPTED_FIELD_GPS'
+            $env:B00_INET_FIXTURE=$fixture
+            $env:B00_INET_HOME=$root
+            $env:B00_CLOUDFLARED=$exe
+            $source=Get-Content -LiteralPath '.\scripts\b00-archive-qualification.ps1' -Raw
+            $needle="Pg 'scc' @('-f','prisma/tests/b00-archive-retention-rehearsal.sql')"
+            if($source.Split([string[]]@($needle),[StringSplitOptions]::None).Count -ne 2){throw 'Unexpected native driver body'}
+            $replacement=@'
+            npm.cmd --prefix apps/api ci --ignore-scripts;Check-Native
+            node $env:B00_INET_FIXTURE;Check-Native
+            git diff --exit-code -- apps/api/package-lock.json;Check-Native
+          '@
+            & ([scriptblock]::Create($source.Replace($needle,$replacement))) -ExpectedSha 'f7fc0383071c3af437d9ea75e10fb089f21d72ce'
+            if($LASTEXITCODE -ne 0){throw 'Actual cellular qualification incomplete'}
+          }finally{
+            foreach($n in @('B00_INET_SCOPE','B00_INET_FIXTURE','B00_INET_HOME','B00_CLOUDFLARED','B00_INET_CODEFILE','B00_QR_JAVA','B00_QR_CP')){Remove-Item -LiteralPath ('Env:'+$n) -ErrorAction SilentlyContinue}
+            $owned=@(Get-Process -Name cloudflared -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq (Join-Path $root 'cloudflared.exe')})
+            foreach($p in $owned){Stop-Process -Id $p.Id -ErrorAction Stop;Wait-Process -Id $p.Id -Timeout 5 -ErrorAction SilentlyContinue}
+            if(@(Get-Process -Name cloudflared -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq (Join-Path $root 'cloudflared.exe')}).Count){throw 'Owned tunnel cleanup uncertain'}
+            $cleanupIncomplete=$false
+            if($ownedCode -and (Test-Path -LiteralPath $codeDir)){
+              $exactCode=Join-Path $codeDir 'B00-Pilot-QR.png'
+              try{if(Test-Path -LiteralPath $exactCode){Remove-Item -LiteralPath $exactCode -Force -ErrorAction Stop}}catch{$cleanupIncomplete=$true}
+              $until=[datetime]::UtcNow.AddSeconds(90)
+              do{
+                try{
+                  if(@(Get-ChildItem -LiteralPath $codeDir -Force).Count){throw 'Unexpected session contents'}
+                  Remove-Item -LiteralPath $codeDir -Force -ErrorAction Stop
+                }catch{Start-Sleep -Seconds 2}
+              }while((Test-Path -LiteralPath $codeDir) -and [datetime]::UtcNow -lt $until)
+              if(Test-Path -LiteralPath $codeDir){$cleanupIncomplete=$true}
+            }
+            try{if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}}catch{$cleanupIncomplete=$true}
+            if(@(Get-NetTCPConnection -State Listen -LocalPort 55432 -ErrorAction SilentlyContinue).Count){$cleanupIncomplete=$true}
+            if($cleanupIncomplete){throw 'Owned residue cleanup incomplete; reconcile exact effects'}
+            Write-Host 'B00 OWNED TUNNEL / LOCAL CODE / TEMPORARY BINARY / PG LISTENER CLEANUP VERIFIED'
+          }

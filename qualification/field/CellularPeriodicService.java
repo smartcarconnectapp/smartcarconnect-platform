@@ -36,7 +36,7 @@ public final class CellularPeriodicService extends Service {
     static volatile String phase="IDLE";
     static volatile long workSince=0, lastAckAt=0, workElapsed=0;
     static volatile int ackCount=0, missedCount=0;
-    static volatile boolean serverStopConfirmed=false;
+    static volatile boolean serverStopConfirmed=false,enrollmentStarted=false;
     private void state(String p){if(!cancelled)phase=p;}
     private void miss(String reason){missedCount++;state(reason);}
     static long elapsedWork(){return busy&&workSince>0?SystemClock.elapsedRealtime()-workSince:workElapsed;}
@@ -122,6 +122,9 @@ public final class CellularPeriodicService extends Service {
     private void trial(String input){
         CellularGpsCrypto keys=null;boolean complete=false,revoked=false;int[] attempts={0};int delivered=0;
         String stage="PAIR",outcome="ไม่สำเร็จ",history="";
+        final String requestId=UUID.randomUUID().toString();
+        final String pairBody="{\"intent\":\"owner-field-work\",\"requestId\":\""+requestId+"\"}";
+        final String stopBody="{\"requestId\":\""+requestId+"\"}";
         android.os.PowerManager.WakeLock wake=null;
         try{
             android.os.PowerManager pm=getSystemService(android.os.PowerManager.class);
@@ -130,10 +133,10 @@ public final class CellularPeriodicService extends Service {
             endMono=SystemClock.elapsedRealtime()+60000;
             CellularGpsCrypto.selfTest();keys=new CellularGpsCrypto(input);final CellularGpsCrypto cipher=keys;
             Network n=trialNetwork;
-            R p=null;for(int retry=0;retry<3&&!cancelled;retry++){try{p=exchange(n,host,cipher,"/fixture/pair","{\"intent\":\"owner-field-work\"}",15000);if(p.http==200||p.http<500)break;}catch(SSLException security){throw security;}catch(IOException transientFailure){if(retry==2)throw transientFailure;}Thread.sleep(1000L<<retry);}
+            R p=null;for(int retry=0;retry<3&&!cancelled;retry++){try{p=exchange(n,host,cipher,"/fixture/pair",pairBody,15000);if(p.http==200||p.http<500)break;}catch(SSLException security){throw security;}catch(IOException transientFailure){if(retry==2)throw transientFailure;}Thread.sleep(1000L<<retry);}
             if(p==null)throw new IOException("pair unavailable");
             if(p.http!=200||p.json==null||p.json.getLong("periodMs")!=300000)throw new IOException("pair");
-            UUID sid=UUID.fromString(p.json.getString("session"));
+            UUID sid=UUID.fromString(p.json.getString("session"));enrollmentStarted=true;
             long now=SystemClock.elapsedRealtime(),serverTime=p.json.getLong("serverTime"),serverStart=p.json.getLong("startAt");
             long duration=p.json.getLong("expires")-serverTime;
             if(serverStart>serverTime||serverStart<=0)throw new IOException("invalid authorization");
@@ -186,12 +189,12 @@ public final class CellularPeriodicService extends Service {
         }catch(Exception e){complete=!cancelled&&!"PAIR".equals(stage)&&SystemClock.elapsedRealtime()>=endMono;outcome=cancelled?"หยุดเก็บตำแหน่งแล้ว":complete?"สิทธิ์ทำงานสิ้นสุด":"ตรวจสอบการเชื่อมต่อ";}
         finally{
             synchronized(lock){if(source!=null)source.close();source=null;if(queue!=null)queue.stop();queue=null;}
-            if(keys!=null){trialNetwork=cellular(this);if(sameCellular()){try{Thread.interrupted();R x=exchange(trialNetwork,host,keys,"/fixture/stop","{}",5000);revoked=x.http==200&&x.json!=null&&x.json.optBoolean("stopped");}catch(Exception ignored){}}keys.close();}
+            if(keys!=null){trialNetwork=cellular(this);if(sameCellular()){Thread.interrupted();for(int retry=0;retry<3&&!revoked;retry++){try{R x=exchange(trialNetwork,host,keys,"/fixture/stop",stopBody,5000);revoked=x.http==200&&x.json!=null&&x.json.optBoolean("stopped");if(revoked){ackCount=Math.max(ackCount,x.json.optInt("committed",ackCount));if(ackCount>0)lastAckAt=x.json.optLong("lastCommittedAt",lastAckAt);}}catch(Exception ignored){}}}keys.close();}
             if(wake!=null&&wake.isHeld())wake.release();
             outcome+=revoked?" — Server ยืนยัน Stop":" — ตรวจสอบ Session บน Windows";
             final String result=outcome;final boolean stoppedOnServer=revoked;final boolean userStopped=cancelled;final boolean ended=complete;
             workElapsed=workSince>0?Math.max(0,SystemClock.elapsedRealtime()-workSince):0;serverStopConfirmed=stoppedOnServer;
-            new android.os.Handler(getMainLooper()).post(()->{status=result;phase=userStopped?"STOPPED":ended?"AUTH_ENDED":"ERROR";worker=null;busy=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});
+            new android.os.Handler(getMainLooper()).post(()->{status=result;phase=userStopped?"STOPPED":ended?"AUTH_ENDED":"ERROR";worker=null;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();busy=false;});
         }
     }
  private static final class R{int http;JSONObject json;String nonce;R(int h,JSONObject j,String n){http=h;json=j;nonce=n;}}

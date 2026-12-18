@@ -20,7 +20,7 @@ public final class CellularPilotActivity extends Activity {
  private static final int INK=0xff0f172a,MUTED=0xff475569,MINT=0xff19c39a,DEEP=0xff06634f,BG=0xfff6fffc,WHITE=0xffffffff,LINE=0xffc5e5da,AMBER=0xff92400e;
  private final Handler ui=new Handler();
  private static volatile String host,secret;
- private static volatile long expiry;
+ private static volatile long expiry,initialExpiry;
  private static volatile boolean provisioning;
  private Button action;
  private TextView state,elapsed,latest,gps,network,summary,note;
@@ -35,7 +35,7 @@ public final class CellularPilotActivity extends Activity {
  private String phase(String p){switch(p){case "STARTING":return "กำลังเริ่มงาน";case "WORKING":return "กำลังทำงาน";case "GPS_WAIT":return "กำลังค้นหาตำแหน่ง";case "NETWORK_WAIT":return "รอสัญญาณมือถือ";case "SYNCING":return "กำลังส่งข้อมูล";case "STOPPING":return "กำลังสิ้นสุดงาน";case "STOPPED":return "สิ้นสุดงานแล้ว";case "AUTH_ENDED":return "สิทธิ์ทำงานสิ้นสุด";case "ERROR":return "ต้องตรวจสอบการเชื่อมต่อ";default:return "พร้อมเริ่มงาน";}}
  private final Runnable refresh=new Runnable(){public void run(){
   boolean active=CellularPeriodicService.busy;
-  if(secret!=null&&System.currentTimeMillis()>=expiry){host=null;secret=null;}
+  if(secret!=null&&System.currentTimeMillis()>=(CellularPeriodicService.enrollmentStarted?expiry:initialExpiry)){host=null;secret=null;}
   String p=CellularPeriodicService.phase;boolean ready=secret!=null;
   state.setText(active?phase(p):ready?"พร้อมเริ่มงาน":provisioning?"กำลังตั้งค่าอัตโนมัติ":p.equals("IDLE")?"ยังไม่ได้เชื่อมต่อระบบ":phase(p));
   state.setTextColor((active&&("NETWORK_WAIT".equals(p)||"GPS_WAIT".equals(p)))?AMBER:DEEP);
@@ -77,19 +77,19 @@ public final class CellularPilotActivity extends Activity {
    ByteArrayOutputStream b=new ByteArrayOutputStream();int ch;InputStream in=s.getInputStream();
    while((ch=in.read())!=-1&&ch!=10){if(b.size()>=1024)throw new IOException();b.write(ch);}
    JSONObject j=new JSONObject(b.toString("UTF-8"));
-   String h=j.getString("host"),k=j.getString("secret");long e=j.getLong("expiry");
+   String h=j.getString("host"),k=j.getString("secret");long e=j.getLong("expiry"),first=j.getLong("startBy");
    if(!h.matches("https://[a-z0-9-]{1,63}\\.trycloudflare\\.com")||!k.matches("[0-9a-f]{64}")||e<=System.currentTimeMillis())throw new IOException();
-   host=h;expiry=e;secret=k;
+   host=h;initialExpiry=first;expiry=e;CellularPeriodicService.enrollmentStarted=false;secret=k;
    out.write("READY\n".getBytes(StandardCharsets.UTF_8));out.flush();
   }catch(Exception ex){host=null;secret=null;CellularPeriodicService.status="ตั้งค่าไม่สำเร็จ";}finally{provisioning=false;}},"owner-usb-provision").start();
  }
 
  private void begin(){
-  if(CellularPeriodicService.busy||secret==null||System.currentTimeMillis()>=expiry)return;
+  if(CellularPeriodicService.busy||secret==null||System.currentTimeMillis()>=(CellularPeriodicService.enrollmentStarted?expiry:initialExpiry))return;
   if(checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,android.Manifest.permission.ACCESS_COARSE_LOCATION},41);return;}
   if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},42);return;}
   if(!LanFixSource.permitted(this)||!CellularPeriodicService.visiblePermission(this)||CellularPeriodicService.cellular(this)==null){notice="กรุณาเปิด GPS การแจ้งเตือน และอินเทอร์เน็ตมือถือก่อนเริ่มงาน";return;}
-  if(!CellularPeriodicService.prepare(host,secret))return;host=null;secret=null;expiry=0;notice="";
+  if(!CellularPeriodicService.prepare(host,secret))return;notice="";
   try{startForegroundService(new Intent(this,CellularPeriodicService.class).setAction(CellularPeriodicService.START));}catch(RuntimeException e){CellularPeriodicService.abortPending();}
  }
  @Override protected void onResume(){super.onResume();ui.removeCallbacks(refresh);refresh.run();}

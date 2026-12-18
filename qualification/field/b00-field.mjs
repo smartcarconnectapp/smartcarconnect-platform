@@ -71,10 +71,44 @@ async function seed(name){
   await exec('INSERT INTO scc."TelemetryCredential"(id,"sourceId","garageId","sourceKind","keyRef","validFrom","validUntil") VALUES($1,$2,$3,\'PERSONAL_PHONE\',$4,$5::timestamptz-interval \'1 hour\',$5::timestamptz+interval \'6 hours\')',[mc,ms,g,'fixture-'+randomUUID(),t]);
   await exec('INSERT INTO scc."TelemetryBinding"(id,"sourceId","garageId","sourceKind","vehicleId","periodId","ownershipGarageId","boundById","startsAt") VALUES($1,$2,$3,\'PERSONAL_PHONE\',$4,$5,$3,$6,$7::timestamptz-interval \'1 hour\')',[mb,ms,g,v,p,u,t]);
   await exec('INSERT INTO scc."TrackingWorkWindow"(id,"policyId","garageId","driverAssignmentId","vehicleId","periodId","userId","startsAt","endsAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8::timestamptz-interval \'30 minutes\',$8::timestamptz+interval \'6 hours\')',[win,pol,g,fa,v,p,d,t]);
-  await exec('INSERT INTO scc."MobileTrackingSession"(id,"bindingId","sourceId","garageId","sourceKind","vehicleId","periodId","windowId","driverAssignmentId","userId","consentId","permissionGrantedAt","startsAt","endsAt") VALUES($1,$2,$3,$4,\'PERSONAL_PHONE\',$5,$6,$7,$8,$9,$10,$11::timestamptz-interval \'1 hour\',$11::timestamptz-interval \'20 minutes\',$11::timestamptz+interval \'6 hours\')',[sess,mb,ms,g,v,p,win,fa,d,co,t]);
+
   await c.query('COMMIT');
-  const pairSecret=randomBytes(32);const token=derive(pairSecret,'bearer').toString('hex');const principal={sess,mc,ms,g,v,p,co,t,token,pairSecret,c2s:derive(pairSecret,'c2s'),s2c:derive(pairSecret,'s2c')};tokens.set(token,principal);return principal;
+  const pairSecret=randomBytes(32);const token=derive(pairSecret,'bearer').toString('hex');const principal={mc,ms,g,v,p,co,t,mb,win,fa,d,active:null,work:new Map(),token,pairSecret,c2s:derive(pairSecret,'c2s'),s2c:derive(pairSecret,'s2c')};tokens.set(token,principal);return principal;
  }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
+}
+const validRequest=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
+async function openWork(p,requestId){
+ const prior=p.work.get(requestId);
+ if(prior)return prior.closed?null:prior;
+ const c=await pool.connect();try{
+  await c.query('BEGIN');
+  if(p.active)await c.query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=COALESCE("revokedAt",date_trunc(\'milliseconds\',clock_timestamp())) WHERE id=$1',[p.active.sess]);
+  const sess=randomUUID();
+  const {rows:[r]}=await c.query('INSERT INTO scc."MobileTrackingSession"(id,"bindingId","sourceId","garageId","sourceKind","vehicleId","periodId","windowId","driverAssignmentId","userId","consentId","permissionGrantedAt","startsAt","endsAt") VALUES($1,$2,$3,$4,\'PERSONAL_PHONE\',$5,$6,$7,$8,$9,$10,date_trunc(\'milliseconds\',clock_timestamp()),date_trunc(\'milliseconds\',clock_timestamp()),$11) RETURNING "startsAt"',[sess,p.mb,p.ms,p.g,p.v,p.p,p.win,p.fa,p.d,p.co,new Date(fixtureDeadline)]);
+  await c.query('COMMIT');
+  if(p.active){p.active.closed=true;for(const rec of records.values())if(rec.session===p.active.sess&&rec.committed&&!rec.confirmed)rec.interrupted=true;}
+  const work={requestId,sess,startAt:r.startsAt.getTime(),closed:false};p.work.set(requestId,work);p.active=work;paired=true;console.log('B00 WORK START '+[...p.work.values()].filter(w=>w.sess).length);return work;
+ }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}
+async function closeWork(p,requestId){
+ let work=p.work.get(requestId);
+ if(!work){p.work.set(requestId,{requestId,closed:true,sess:null});return {stopped:true,committed:0,lastCommittedAt:0};}
+ if(!work.closed){
+  await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=COALESCE("revokedAt",date_trunc(\'milliseconds\',clock_timestamp())) WHERE id=$1',[work.sess]);work.closed=true;
+  if(p.active===work)p.active=null;
+  for(const rec of records.values())if(rec.session===work.sess&&rec.committed&&!rec.confirmed)rec.interrupted=true;
+  console.log('B00 WORK STOP; enrollment retained for explicit restart');
+ }
+ const rows=[...records.values()].filter(r=>r.session===work.sess&&r.committed);
+ if(work.sess){
+  const {rows:[n]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation" WHERE "mobileSessionId"=$1',[work.sess]);assert.equal(n.n,rows.length);
+  for(const {event:e} of rows){
+   const {rows:[exact]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation" WHERE "mobileSessionId"=$1 AND "producerEventId"=$2 AND "occurredAt"=$3 AND latitude=$4 AND longitude=$5 AND "accuracyMeters"=$6',[work.sess,e.producerEventId,e.occurredAt,e.latitude,e.longitude,e.accuracyMeters]);assert.equal(exact.n,1);
+   assert.equal(await admit({...p,sess:work.sess},e),'rejected');
+  }
+  console.log('B00 WORK STOP NATIVE VERIFIED rows='+rows.length+' handsetProofs='+rows.filter(r=>r.confirmed).length+' interrupted='+rows.filter(r=>r.interrupted).length);
+ }
+ return {stopped:true,committed:rows.length,lastCommittedAt:rows.reduce((m,r)=>Math.max(m,Date.parse(r.event.occurredAt)),0),proofs:rows.filter(r=>r.confirmed).length};
 }
 function authenticate(h){
  if(typeof h!=='string'||!/^Bearer [0-9a-f]{64}$/.test(h))return null;
@@ -129,32 +163,35 @@ async function handler(req,res){
   if(!b||typeof b!=='object'||Array.isArray(b))return reply(res,403,{error:'encrypted_contract'});
   if(stopped||done||Date.now()>=fixtureDeadline)return reply(res,403,{error:'closed'});
   if(req.url==='/fixture/pair'){
-   if(Object.keys(b).length!==1||b.intent!=='owner-field-work')return reply(res,403,{error:'pair'});
-   if(!paired){paired=true;pairAt=Date.now();fixtureDeadline=Math.min(fixtureDeadline,pairAt+RUNNER_SHIFT_BUDGET);}
-   return replyProtected(res,p,req.url,{session:p.sess,expires:fixtureDeadline,startAt:pairAt,serverTime:Date.now(),periodMs:period});
+   if(Object.keys(b).length!==2||b.intent!=='owner-field-work'||!validRequest(b.requestId))return reply(res,403,{error:'pair'});
+   const work=await openWork(p,b.requestId);if(!work)return reply(res,403,{error:'retired_work'});
+   return replyProtected(res,p,req.url,{session:work.sess,expires:fixtureDeadline,startAt:work.startAt,serverTime:Date.now(),periodMs:period});
   }
-  if(!paired)return reply(res,403,{error:'not_paired'});
-  if(req.url==='/fixture/stop'&&Object.keys(b).length===0){stopped=true;await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=clock_timestamp() WHERE id=$1',[p.sess]);return replyProtected(res,p,req.url,{stopped:true});}
-  if(b.sessionId!==p.sess)return reply(res,403,{error:'scope'});
+  if(req.url==='/fixture/stop'){
+   if(Object.keys(b).length!==1||!validRequest(b.requestId))return reply(res,403,{error:'stop'});
+   return replyProtected(res,p,req.url,await closeWork(p,b.requestId));
+  }
+  const work=p.active;
+  if(!work||work.closed||b.sessionId!==work.sess)return reply(res,403,{error:'scope'});
   if(req.url==='/fixture/receipt'){
    const rec=records.get(b.eventId);
-   if(!rec||Object.keys(b).length!==7||b.nonce!==rec.nonce||b.queueSize!==0||b.cellular!==true||typeof b.requestScreenOn!=='boolean'||typeof b.fixScreenOn!=='boolean')return reply(res,403,{error:'receipt'});
+   if(!rec||rec.session!==work.sess||!rec.committed||Object.keys(b).length!==7||b.nonce!==rec.nonce||b.queueSize!==0||b.cellular!==true||typeof b.requestScreenOn!=='boolean'||typeof b.fixScreenOn!=='boolean')return reply(res,403,{error:'receipt'});
    if(!rec.confirmed){rec.confirmed=true;completed.push({event:rec.event,requestScreenOn:b.requestScreenOn,fixScreenOn:b.fixScreenOn,attempts:rec.attempts});console.log('B00 FIELD RECEIPT '+completed.length+' screen request/fix='+b.requestScreenOn+'/'+b.fixScreenOn);}
    return replyProtected(res,p,req.url,{confirmed:true,count:completed.length});
   }
   if(req.url!=='/api/telemetry/observations/batch')return reply(res,404,{error:'route'});
   if(b.schemaVersion!==1||Object.keys(b).length!==3||!Array.isArray(b.events)||b.events.length!==1||!fresh(b.events[0]))return reply(res,400,{error:'fresh_contract'});
-  const e=b.events[0], id=e.producerEventId, delta=Date.parse(e.occurredAt)-pairAt,slot=loopbackOnly?records.size:Math.floor((delta+5000)/period);
+  const e=b.events[0], id=e.producerEventId, delta=Date.parse(e.occurredAt)-work.startAt,slot=loopbackOnly?records.size:Math.floor((delta+5000)/period);
   if(!loopbackOnly&&(slot<0||Date.parse(e.occurredAt)>=fixtureDeadline||delta-slot*period>=slotWindow+5000))return reply(res,403,{error:'slot_time'});
   let rec=records.get(id);
   if(rec){
-   if(rec.raw!==parsed.raw)return reply(res,403,{error:'conflict'});
+   if(rec.session!==work.sess||rec.raw!==parsed.raw)return reply(res,403,{error:'conflict'});
   }else{
-   if(!loopbackOnly&&[...records.values()].some(r=>r.slot===slot))return reply(res,403,{error:'slot_replay'});
-   rec={raw:parsed.raw,event:e,nonce:randomBytes(16).toString('hex'),slot,attempts:0,confirmed:false,committed:false};records.set(id,rec);
+   if(!loopbackOnly&&[...records.values()].some(r=>r.session===work.sess&&r.slot===slot))return reply(res,403,{error:'slot_replay'});
+   rec={session:work.sess,raw:parsed.raw,event:e,nonce:randomBytes(16).toString('hex'),slot,attempts:0,confirmed:false,committed:false};records.set(id,rec);
   }
   attempts++;rec.attempts++;
-  const status=await admit(p,e);
+  const status=await admit({...p,sess:work.sess},e);
   if(status==='rejected')return reply(res,403,{error:'admission'});
   if(status==='accepted'){rec.committed=true;commits++;console.log('B00 FIELD NATIVE COMMIT '+commits);}
   if(status==='accepted'||status==='duplicate')return replyProtected(res,p,req.url,{eventId:id,status,nonce:rec.nonce});
@@ -193,20 +230,32 @@ try{
    const r=await fetch(origin+path,{method:'POST',headers:{Authorization:'Bearer '+a.token,'Content-Type':'application/json'},body:JSON.stringify({sealed:sealed(a.c2s,'c2s',path,JSON.stringify(b))}),redirect:'error',signal:AbortSignal.timeout(5000)});
    const j=await r.json();return {status:r.status,data:r.status===200?JSON.parse(opened(a.s2c,'s2c',path,j.sealed)):j};
   };
-  const p=await exchange('/fixture/pair',{intent:'owner-field-work'});assert.equal(p.status,200);assert.equal(p.data.session,a.sess);
   const route='/api/telemetry/observations/batch';
-  for(let i=0;i<4;i++){
-   const e=event(new Date(),{latitude:Number((12.345679+i/1000).toFixed(6)),longitude:45.123457,accuracyMeters:3.15});
-   const body={schemaVersion:1,sessionId:a.sess,events:[e]};
+  let prior=null,priorRequest=null,oldBody=null;
+  for(let cycle=0;cycle<2;cycle++){
+   const requestId=randomUUID();
+   const p=await exchange('/fixture/pair',{intent:'owner-field-work',requestId});assert.equal(p.status,200);
+   const sid=p.data.session;assert.ok(sid&&sid!==prior);
+   const retry=await exchange('/fixture/pair',{intent:'owner-field-work',requestId});assert.equal(retry.data.session,sid);
+   if(prior){assert.equal((await exchange('/fixture/pair',{intent:'owner-field-work',requestId:priorRequest})).status,403);assert.equal((await exchange(route,oldBody)).status,403);}
+   const e=event(new Date(),{occurredAt:new Date().toISOString(),latitude:12.345679,longitude:45.123457,accuracyMeters:3.15});
+   const body={schemaVersion:1,sessionId:sid,events:[e]};
    const ack=await exchange(route,body);assert.equal(ack.status,200);assert.equal(ack.data.status,'accepted');
    const dup=await exchange(route,body);assert.equal(dup.status,200);assert.equal(dup.data.status,'duplicate');
    assert.equal((await exchange(route,{...body,events:[{...e,latitude:11}]})).status,403);
-   const proof={sessionId:a.sess,eventId:e.producerEventId,nonce:ack.data.nonce,queueSize:0,cellular:true,requestScreenOn:i===0,fixScreenOn:i===0};
-   assert.equal((await exchange('/fixture/receipt',{...proof,nonce:'0'.repeat(32)})).status,403);
-   const confirmed=await exchange('/fixture/receipt',proof);assert.equal(confirmed.status,200);assert.equal(confirmed.data.count,i+1);
+   if(cycle===0){
+    const proof={sessionId:sid,eventId:e.producerEventId,nonce:ack.data.nonce,queueSize:0,cellular:true,requestScreenOn:true,fixScreenOn:true};
+    assert.equal((await exchange('/fixture/receipt',{...proof,nonce:'0'.repeat(32)})).status,403);
+    assert.equal((await exchange('/fixture/receipt',proof)).status,200);
+   }
+   // Second stop intentionally races the optional handset proof; native commit remains exact.
+   const stop=await exchange('/fixture/stop',{requestId});assert.equal(stop.status,200);assert.equal(stop.data.committed,1);assert.equal(stop.data.proofs,cycle===0?1:0);
+   assert.equal((await exchange('/fixture/stop',{requestId})).data.committed,1);
+   assert.equal((await exchange(route,body)).status,403);
+   prior=sid;priorRequest=requestId;oldBody=body;
   }
-  assert.equal((await exchange('/fixture/stop',{})).status,200);
-  assert.equal((await exchange(route,{schemaVersion:1,sessionId:a.sess,events:[event(new Date())]})).status,403);
+  const tombstone=randomUUID();assert.equal((await exchange('/fixture/stop',{requestId:tombstone})).status,200);assert.equal((await exchange('/fixture/pair',{intent:'owner-field-work',requestId:tombstone})).status,403);
+  console.log('B00 REPEATED START STOP / NEW NATIVE SESSION / REPLAY DENIAL / STOP-RACE RECONCILIATION PASS');
 
  }else{
  // No public exposure until encrypted-only local gateway and PG checks pass.
@@ -321,7 +370,7 @@ try{
    buffer+=chunk.toString('utf8');if(buffer.length>256){sock.destroy();return;}
    if(!sent&&buffer.includes('\n')){
     if(buffer!==secretNonce+'\n'||claimed){sock.destroy();return;}
-    claimed=true;sent=true;buffer='';sock.write(JSON.stringify({host:url,secret:a.pairSecret.toString('hex'),expiry:fixtureDeadline-RUNNER_SHIFT_BUDGET})+'\n');
+    claimed=true;sent=true;buffer='';sock.write(JSON.stringify({host:url,secret:a.pairSecret.toString('hex'),expiry:fixtureDeadline,startBy:fixtureDeadline-RUNNER_SHIFT_BUDGET})+'\n');
    }else if(sent&&buffer==='READY\n'){provisioned=true; sock.end();}
   });sock.on('error',()=>{});
  });
@@ -335,18 +384,18 @@ try{
  while(!done&&!stopped&&!exited&&Date.now()<(paired?fixtureDeadline:fixtureDeadline-RUNNER_SHIFT_BUDGET))await new Promise(r=>setTimeout(r,500));
  assert.ok(!exited,'Tunnel exited');
  }
- if(!stopped){stopped=true;await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=clock_timestamp() WHERE id=$1',[a.sess]);}
+ if(!stopped){if(a.active)await closeWork(a,a.active.requestId);stopped=true;}
 
  stage='FINAL_RECEIPT';
  assert.ok(paired,'No work session started');assert.ok(commits>0,'No native rows');
  console.log('B00 FIELD SUMMARY committed='+commits+' confirmed='+completed.length+' attempts='+attempts);
  stage='FINAL_ROW_COUNT';
  const {rows:[total]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation"');assert.equal(total.n,commits);
- for(const {event:ev,attempts:n} of [...records.values()].filter(r=>r.committed)){
+ for(const {event:ev,attempts:n,session} of [...records.values()].filter(r=>r.committed)){
   stage='FINAL_ROW_EXACT_'+([...records.values()].findIndex(x=>x.event===ev)+1);
   assert.ok(n>=1);
-  const {rows:[row]}=await query('SELECT count(*)::int AS exact FROM scc."TelemetryObservation" WHERE "garageId"=$1 AND "vehicleId"=$2 AND "mobileSessionId"=$3 AND "producerEventId"=$4 AND "occurredAt"=$5 AND latitude=$6 AND longitude=$7 AND "accuracyMeters"=$8',[a.g,a.v,a.sess,ev.producerEventId,ev.occurredAt,ev.latitude,ev.longitude,ev.accuracyMeters]);
-  assert.equal(row.exact,1);stage='FINAL_REVOKED_ADMISSION';assert.equal(await admit(a,ev),'rejected');
+  const {rows:[row]}=await query('SELECT count(*)::int AS exact FROM scc."TelemetryObservation" WHERE "garageId"=$1 AND "vehicleId"=$2 AND "mobileSessionId"=$3 AND "producerEventId"=$4 AND "occurredAt"=$5 AND latitude=$6 AND longitude=$7 AND "accuracyMeters"=$8',[a.g,a.v,session,ev.producerEventId,ev.occurredAt,ev.latitude,ev.longitude,ev.accuracyMeters]);
+  assert.equal(row.exact,1);stage='FINAL_REVOKED_ADMISSION';assert.equal(await admit({...a,sess:session},ev),'rejected');
  }
  if(!loopbackOnly){
   // Privacy-minimal route indication: only threshold boolean, no coordinates or distances in logs.
@@ -358,13 +407,15 @@ try{
  }
  // Keep the already revoked origin and owned tunnel alive briefly to drain final receipt.
  await new Promise(r=>setTimeout(r,2000));
- assert.equal(completed.length,commits,'Client receipt coverage incomplete');
- console.log(loopbackOnly?'B00 FIELD SYNTHETIC EXACT NATIVE ROWS / DEDUPE / REVOKE PASS; NO HANDSET OR ACTUAL GPS':'B00 FIELD ACTUAL EXACT NATIVE ROWS / RECEIPTS / REVOKE VERIFIED');
+ const interrupted=[...records.values()].filter(r=>r.committed&&!r.confirmed&&r.interrupted).length;
+ assert.equal(completed.length+interrupted,commits,'Unreconciled native commits');
+ console.log('B00 STOP RECONCILIATION confirmed='+completed.length+' interrupted='+interrupted+' native='+commits);
+ console.log(loopbackOnly?'B00 FIELD SYNTHETIC EXACT NATIVE ROWS / DEDUPE / REVOKE PASS; NO HANDSET OR ACTUAL GPS':'B00 FIELD ACTUAL EXACT NATIVE ROWS / STOP RECONCILIATION / REVOKE VERIFIED');
  }catch(e){console.error('B00 CELLULAR FIXTURE FAILURE stage='+stage+' code='+(e.code||e.name));process.exitCode=1;}
  finally{
   let cleanupFailed=false;
   stopped=true;
-  try{if(principal)await query('UPDATE scc."MobileTrackingSession" SET "revokedAt"=COALESCE("revokedAt",clock_timestamp()) WHERE id=$1',[principal.sess]);}catch{cleanupFailed=true;}
+  try{if(principal?.active)await closeWork(principal,principal.active.requestId);}catch{cleanupFailed=true;}
   try{if(child&&child.exitCode===null&&child.signalCode===null){child.kill();await new Promise(r=>{if(child.exitCode!==null||child.signalCode!==null)return r();child.once('exit',r);setTimeout(r,3000);});if(child.exitCode===null&&child.signalCode===null)throw Error('child alive');}}catch{cleanupFailed=true;}
   try{if(server)await new Promise(ok=>{server.close(ok);server.closeAllConnections()});}catch{cleanupFailed=true;}
   try{if(reverseOwned){const r=spawnSync(adb,['-s',serial,'reverse','--remove','tcp:51996'],{timeout:10000,stdio:'ignore'});if(r.status!==0)cleanupFailed=true;}if(provisionServer)provisionServer.close();}catch{cleanupFailed=true;}

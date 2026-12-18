@@ -1,4 +1,4 @@
-name: B00 SmartCarConnect Driver — actual field acceptance
+name: B00 SmartCarConnect Driver — repeated work lifecycle
 on:
   push:
     branches: ['awr/b00-phone-native-f7fc038']
@@ -79,8 +79,7 @@ jobs:
             & $adb -s $serial install $apk
             if($LASTEXITCODE -ne 0){throw 'Driver install failed'}
           }elseif($existing -ne $expected){
-            $previous='D:\AWR-Workspace\B00-Field-50244264388-1\apk\SCC-Field-GPS-0.4.apk'
-            if(!(Test-Path -LiteralPath $previous) -or (Get-FileHash -LiteralPath $previous -Algorithm SHA256).Hash -ne $existing){throw 'Unrecognized previous package; no overwrite'}
+            if($existing -notin @('E47BF7C1C837BE90668DF7DC24B7AB1831AA435D81DAE163DDA1A7CB6348D083','01DDBA93988ABA0AE49BE7CA5F873F6D4554D4D651807DF4F1D8EA9DA43C178F')){throw 'Unrecognized previous package; no overwrite'}
             & $adb -s $serial install -r $apk
             if($LASTEXITCODE -ne 0){throw 'Same-package driver update failed'}
           }
@@ -135,10 +134,17 @@ jobs:
             node $env:B00_INET_FIXTURE;Check-Native
             git diff --exit-code -- apps/api/package-lock.json;Check-Native
           '@
+            # Verify the changed repeat-session and stop-race contract before exposing real GPS.
+            $env:B00_GPS_LOOPBACK_ONLY='1'
+            $env:B00_INET_SCOPE='TEST_ENCRYPTED_LOOPBACK_ONLY'
+            & ([scriptblock]::Create($source.Replace($needle,$replacement))) -ExpectedSha 'f7fc0383071c3af437d9ea75e10fb089f21d72ce'
+            if($LASTEXITCODE -ne 0){throw 'Repeated lifecycle regression failed'}
+            Remove-Item Env:B00_GPS_LOOPBACK_ONLY
+            $env:B00_INET_SCOPE='OWNER_APPROVED_ENCRYPTED_FIELD_GPS'
             & ([scriptblock]::Create($source.Replace($needle,$replacement))) -ExpectedSha 'f7fc0383071c3af437d9ea75e10fb089f21d72ce'
             if($LASTEXITCODE -ne 0){throw 'Actual cellular qualification incomplete'}
           }finally{
-            foreach($n in @('B00_INET_SCOPE','B00_INET_FIXTURE','B00_INET_HOME','B00_CLOUDFLARED','B00_INET_CODEFILE','B00_QR_JAVA','B00_QR_CP')){Remove-Item -LiteralPath ('Env:'+$n) -ErrorAction SilentlyContinue}
+            foreach($n in @('B00_GPS_LOOPBACK_ONLY','B00_INET_SCOPE','B00_INET_FIXTURE','B00_INET_HOME','B00_CLOUDFLARED','B00_INET_CODEFILE','B00_QR_JAVA','B00_QR_CP')){Remove-Item -LiteralPath ('Env:'+$n) -ErrorAction SilentlyContinue}
             $owned=@(Get-Process -Name cloudflared -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq (Join-Path $root 'cloudflared.exe')})
             foreach($p in $owned){Stop-Process -Id $p.Id -ErrorAction Stop;Wait-Process -Id $p.Id -Timeout 5 -ErrorAction SilentlyContinue}
             if(@(Get-Process -Name cloudflared -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq (Join-Path $root 'cloudflared.exe')}).Count){throw 'Owned tunnel cleanup uncertain'}

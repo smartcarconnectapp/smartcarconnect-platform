@@ -51,10 +51,10 @@ function wireFields(fields:RecordBody|undefined):RecordBody{
   return [key,new Date(value).toISOString()];
  }));
 }
-const prefix='/api/b01/android/';
+const defaultPrefix='/api/b01/android/';
 const codes={ready:200,invalid:400,denied:403,conflict:409,unavailable:503,revoked:403,expired:403,consent_required:403} as const;
 export async function handleB01(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,store:B01Store|undefined,
- readBody:(req:IncomingMessage)=>Promise<RecordBody|null>,accountOnly=false):Promise<boolean> {
+ readBody:(req:IncomingMessage)=>Promise<RecordBody|null>,accountOnly=false,prefix=defaultPrefix):Promise<boolean> {
  const path=req.url?.split('?')[0]; if(!path?.startsWith(prefix))return false;
  res.setHeader('Content-Type','application/json; charset=utf-8');
  res.setHeader('Cache-Control','no-store');
@@ -63,7 +63,7 @@ export async function handleB01(req:IncomingMessage,res:ServerResponse,identity:
  if(!store||req.url!==path)return send(404,{status:'unavailable'});
  if(req.method!=='POST')return send(405,{status:'invalid'});
  const action=path.slice(prefix.length);
- if(accountOnly&&(action==='issue'||action==='redeem'))return send(404,{status:'unavailable'});
+ if(accountOnly&&(action==='issue'||action==='redeem'||(prefix!==defaultPrefix&&(action==='list'||action==='revoke'))))return send(404,{status:'unavailable'});
  if(!['issue','redeem','revoke','list','start','stop','permit','ingest','rotate','verify','withdraw'].includes(action))return send(404,{status:'invalid'});
  // Error replies below never echo an input body, location, ticket or bearer.
  const reply=(r:Result,safe?:RecordBody)=>send(codes[r.status],r.status==='ready'?{status:'ready',...wireFields(safe)}:{status:r.status});

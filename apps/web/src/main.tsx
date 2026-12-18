@@ -165,7 +165,7 @@ function App(){
   </nav></footer>
  </div></NavigationContext.Provider>;
 }
-const b09Phone=import.meta.env.VITE_SCC_B09_ACCOUNT_ENROLL_ENABLED==='true'&&!adminPath?loadB09PhoneRequest():null;
+const b09Phone=(import.meta.env.VITE_SCC_B09_ACCOUNT_ENROLL_ENABLED==='true'||(import.meta.env.VITE_SCC_B09_OWNER_TRIAL_ENABLED==='true'&&window.location.origin==='https://smartcarconnect-platform.vercel.app'))&&!adminPath?loadB09PhoneRequest():null;
 const b01Pair=import.meta.env.VITE_SCC_B01_ANDROID_ENABLED==='true'&&import.meta.env.VITE_SCC_B09_ACCOUNT_ENROLL_ENABLED!=='true'?readB01PairSetup(window.location.hash):null;
 if(b01Pair)history.replaceState(history.state,'',window.location.pathname+window.location.search);
 createRoot(document.getElementById('root')!).render(<React.StrictMode>{b09Phone?<B09PhoneApproval request={b09Phone}/>:b01Pair?<B01Pairing setup={b01Pair}/>:<App/>}</React.StrictMode>);

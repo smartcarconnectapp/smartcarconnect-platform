@@ -9,6 +9,7 @@ import {careSearch,matchesCare,type CareContext} from './care-context';
 import {CuratedOffers} from './curated-offers';
 import {NavigationContext,useNavigationGuard} from './navigation';
 type Scope='VEHICLE'|'PERSONAL'|'UNCLASSIFIED';
+const purchaseNoticeDate=new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Bangkok'});
 const categoryIcons={package:Package,car:Car,bike:Bike,monitor:Monitor,smartphone:Smartphone,headphones:Headphones,plug:Plug,house:House,sprout:Sprout,wrench:Wrench,shirt:Shirt,shopping:ShoppingBag,food:Utensils,heart:HeartPulse,pet:PawPrint,dumbbell:Dumbbell,notebook:NotebookPen,baby:Baby,generic:Package};
 type IconKey=keyof typeof categoryIcons;
 const iconLabels:Record<IconKey,string>={package:'อัตโนมัติ (ตามหมวดหมู่)',car:'รถยนต์',bike:'รถสองล้อ',monitor:'คอมพิวเตอร์',smartphone:'โทรศัพท์มือถือ',headphones:'เครื่องเสียง',plug:'เครื่องใช้ไฟฟ้า',house:'บ้าน',sprout:'การเกษตร',wrench:'เครื่องมือ',shirt:'เสื้อผ้า',shopping:'ช้อปปิ้ง',food:'อาหาร',heart:'สุขภาพ',pet:'สัตว์เลี้ยง',dumbbell:'กีฬา',notebook:'สำนักงาน',baby:'แม่และเด็ก',generic:'ทั่วไป (กล่อง)'};
@@ -135,7 +136,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     if(pending.action==='categoryEdit')confirmed=!!serverCategories?.some(c=>c.id===pending.id&&c.name===pending.name&&c.iconKey===pending.iconKey&&c.revision===Number(pending.expectedRevision)+1);
     if(pending.action==='categoryRemove')confirmed=serverCategories!==null&&!serverCategories.some(c=>c.id===pending.id);
     if(!confirmed){setMessage('ยังยืนยันคำขอก่อนหน้าไม่ได้ กรุณาลองคำขอเดิม');return false;}
-    if(pending.action==='confirmPurchase'&&confirmed){setPurchasePrice('');setEdit(null);setMessage('ตรวจสอบการบันทึกการซื้อแล้ว');}
+    if(pending.action==='confirmPurchase'&&confirmed){setPurchasePrice('');setEdit(null);setMessage('บันทึกว่าซื้อแล้ว · รอตรวจสอบ');}
     if(String(pending.action).startsWith('category')){setCategoryDraft(null);setSelectedCategory(null);setMessage('จัดการหมวดหมู่แล้ว');}
    }
    clearPending();
@@ -145,7 +146,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
    if(payload.action==='autoIntakeGrant'||payload.action==='autoIntakeRevoke'){setMessage('บันทึกการตั้งค่าความเป็นส่วนตัวแล้ว');}
    if(payload.action==='withdrawPublicListing')setMessage('ถอนคำขอแล้ว');
-   if(payload.action==='confirmPurchase'){setPurchasePrice('');setEdit(null);setMessage('บันทึกการยืนยันซื้อแล้ว');}
+   if(payload.action==='confirmPurchase'){setPurchasePrice('');setEdit(null);setMessage('บันทึกว่าซื้อแล้ว · รอตรวจสอบ');}
    if(payload.action==='reportLink'){setReportConsentId(null);setMessage(d.reportAlreadyOpen===true?'รายการนี้มีรายงานปัญหาที่กำลังตรวจสอบอยู่แล้ว':'ส่งรายงานปัญหาลิงก์แล้ว ทีมงานจะตรวจสอบ');}
    if(careContext){setCareReady(true);const admitted=careContext.accountId===access.accountId&&Array.isArray(d.ownedVehicles)&&d.ownedVehicles.some((v:OwnedVehicle)=>v?.periodId===careContext.periodId);if(!admitted)setShowVerified(false);if(payload.action==='click'&&(!admitted||!d.items.some((i:Item)=>i.id===payload.id&&matchesCare(careContext,i)))){setMessage('ไม่สามารถยืนยันสิทธิ์รถหรือสินค้ารายการนี้ กรุณาตรวจสอบรายการล่าสุด');return false;}}
    if(payload.action==='click')onResolved?.(d.reorder);
@@ -335,6 +336,10 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
      {i.compareAvailable===true&&<button type="button" aria-label={'เปรียบเทียบ '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!edit||!!naming||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>viewComparison(i)}><ArrowLeftRight size={18} aria-hidden="true"/></button>}
      <button type="button" aria-label={'แก้ไข '+(i.title||'สินค้าที่ยังไม่มีชื่อ')} disabled={blocked||!!naming||!!edit||!!categoryDraft} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-deep disabled:opacity-50" onClick={()=>{setPurchasePrice('');setEdit(i);}}><Pencil size={18} aria-hidden="true"/></button>
     </div>
+    {!i.linkIncomplete&&(i.clickCount>0||i.purchaseCount>0)&&<div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 border-t border-border px-3">
+      {i.lastPurchase&&timestamp(i.lastPurchase)>0?<div className="min-w-0 py-1 text-xs text-muted-foreground"><p className="font-semibold text-action-ink">แจ้งว่าซื้อแล้ว · รอตรวจสอบ</p><p>แจ้งล่าสุด <time dateTime={i.lastPurchase}>{purchaseNoticeDate.format(new Date(i.lastPurchase))}</time></p></div>:<span className="py-1 text-xs text-muted-foreground">เปิดดูสินค้าแล้ว ยังไม่ได้แจ้งว่าซื้อ</span>}
+      <button type="button" className="min-h-11 text-xs font-semibold text-action-ink underline underline-offset-2 disabled:opacity-50" disabled={blocked||reading||!!edit||!!naming||!!categoryDraft} onClick={()=>{if(window.confirm('ยืนยันว่าคุณสั่งซื้อสินค้านี้แล้ว? รายการจะรอตรวจสอบและยังไม่มียอดเงินคืน'))void call({action:'confirmPurchase',id:i.id,requestId:crypto.randomUUID()});}}>บันทึกว่าซื้อแล้ว</button>
+    </div>}
     {i.linkIncomplete&&<div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2 text-sm"><p className="flex-1"><strong>ลิงก์ไม่สมบูรณ์</strong><br/>กรุณาคัดลอกลิงก์หน้าสินค้าแล้วบันทึกใหม่</p><Button type="button" disabled={blocked||!!naming||!!edit||!!categoryDraft} onClick={()=>{setPurchasePrice('');setEdit(i);}}>แก้ลิงก์</Button></div>}
     {i.affiliateAvailable===true&&attemptedAffiliateIds.has(i.id)&&<details className="border-t border-border px-3 py-1 text-xs">
      <summary className="min-h-9 cursor-pointer py-2 text-action-ink">รายงานปัญหาลิงก์</summary>

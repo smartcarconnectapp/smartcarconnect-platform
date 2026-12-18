@@ -441,3 +441,50 @@ test('DEV purchase and cashback preview shows synthetic totals and filters order
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  expect(actions).toEqual(['list']);
 });
+
+test('buyer logs a product visit separately from a self-reported purchase',async({page,context})=>{
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true}}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'saved-fixture',providers:['google']}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000101',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+
+
+ const item={id:'a1100000-0000-4000-8000-000000000115',url:'https://shopee.co.th/product/12345/987654321',title:'สินค้ายืนยันเอง',scope:'UNCLASSIFIED',revision:1,createdAt:'2026-12-12T00:00:00Z',clickCount:0,purchaseCount:0,lastPurchase:null as string|null};
+ const actions:string[]=[];
+ await context.route(item.url,r=>r.fulfill({body:'Synthetic product destination'}));
+ await page.route('**/api/saved-products',r=>{
+  const p=r.request().postDataJSON();
+  actions.push(p.action);
+  if(p.action==='click'){expect(p.id).toBe(item.id);item.clickCount++;return r.fulfill({json:{status:'ready',items:[item],reorder:{originalUrl:item.url,effectiveUrl:item.url,source:'ORIGINAL'}}});}
+  if(p.action==='confirmPurchase'){expect(p).toEqual({action:'confirmPurchase',id:item.id,requestId:expect.stringMatching(/^[0-9a-f-]{36}$/)});item.purchaseCount++;item.lastPurchase='2026-12-18T10:00:00.000Z';}
+  return r.fulfill({json:{status:'ready',items:[item]}});
+ });
+ await page.goto('/');
+ await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ const row=page.getByRole('article').filter({hasText:item.title});
+ const report=row.getByRole('button',{name:'บันทึกว่าซื้อแล้ว',exact:true});
+ await expect(report).toHaveCount(0);
+ const popup=context.waitForEvent('page');
+ await row.getByRole('link',{name:'ซื้อซ้ำ '+item.title,exact:true}).click();
+ const opened=await popup;await opened.waitForURL(item.url);await opened.close();
+ await expect(report).toBeVisible();
+ expect(actions.filter(a=>a!=='list')).toEqual(['click']);
+ await expect(row.getByText(/รอตรวจสอบ/)).toHaveCount(0);
+ page.once('dialog',d=>d.dismiss());
+ await report.click();
+ expect(actions.filter(a=>a!=='list')).toEqual(['click']);
+ page.once('dialog',d=>d.accept());
+ await report.click();
+ await expect(row.getByText('แจ้งว่าซื้อแล้ว · รอตรวจสอบ',{exact:true})).toBeVisible();
+ await expect(row.locator('time')).toHaveAttribute('datetime',item.lastPurchase!);
+ expect(actions.filter(a=>a!=='list')).toEqual(['click','confirmPurchase']);
+ await page.reload();
+ await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
+ await expect(row.getByText('แจ้งว่าซื้อแล้ว · รอตรวจสอบ',{exact:true})).toBeVisible();
+});

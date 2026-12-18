@@ -167,7 +167,7 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
      r=listed.rows[0]?.result;
     }
     if(r?.status!=='ready'||!Array.isArray(r.accounts)||!Array.isArray(r.offers)||!Array.isArray(r.links)||!Array.isArray(r.observations)||r.activationEnabled!==false||r.payoutEnabled!==false)return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':r?.status==='conflict'?'conflict':'unavailable'};
-    if(action==='list'||action==='c01SavedUrlDraft'||action==='c01ConfirmSavedAlias'||action==='publicListing'){
+    if(action==='list'||action==='c01SavedUrlDraft'||action==='c01ConfirmSavedAlias'||action==='c01SavedListingDraft'){
      const draftRead=await pool.query('SELECT scc.c01_saved_url_affiliate_drafts($1::uuid,$2::uuid) AS result',[subject,session]);
      const draftResult=draftRead.rows[0]?.result;
      if(draftResult?.status!=='ready'||!Array.isArray(draftResult.drafts))return {status:draftResult?.status==='denied'?'denied':'unavailable'};

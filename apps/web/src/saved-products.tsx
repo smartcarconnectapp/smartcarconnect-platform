@@ -75,7 +75,7 @@ function CategoryPicker({value,onChange,options,label,customLabel,required=false
 export function SavedProducts({access,initialUrl='',shareError=false,onShareConsumed,compact=false,careContext,onCloseCare}:{access:GarageAccess;initialUrl?:string;shareError?:boolean;onShareConsumed?:()=>void;compact?:boolean;careContext?:CareContext;onCloseCare?:()=>void}){
  const [items,setItems]=useState<Item[]>([]),[url,setUrl]=useState(initialUrl||(retained?.accountId===access.accountId&&retained.payload.action==='save'?String(retained.payload.url):'')),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(()=>retained?.accountId===access.accountId?retained.payload:null);
  const [publicSubmissions,setPublicSubmissions]=useState<PublicSubmission[]|null>(null);
- const [autoIntake,setAutoIntake]=useState<{enabled:boolean;history:boolean}|null>(null),[autoConfirmed,setAutoConfirmed]=useState(false),[includeExisting,setIncludeExisting]=useState(false);
+ const [autoIntake,setAutoIntake]=useState<{enabled:boolean;history:boolean}|null>(null);
  const [reading,setReading]=useState(false),[manual,setManual]=useState(false);
  const [purchasePrice,setPurchasePrice]=useState('');
  const [careReady,setCareReady]=useState(false),[showVerified,setShowVerified]=useState(false);
@@ -101,11 +101,11 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    if(r.status===409&&payload.action==='save'&&d.error==='saved_product_conflict'){
     const check=await fetch('/api/saved-products',{method:'POST',headers:{Authorization:'Bearer '+latest.current.token,'Content-Type':'application/json'},body:JSON.stringify({action:'list'}),cache:'no-store',signal:ctrl.signal});
     const found=await check.json();if(n!==generation.current)return false;
-    if(check.ok&&found.status==='ready'&&Array.isArray(found.items)&&found.items.some((i:Item)=>i.url===payload.url)){setItems(found.items);setLoaded(true);setPublicSubmissions(readPublicSubmissions(found.publicSubmissions));setAutoIntake(typeof found.autoIntakeEnabled==='boolean'?{enabled:found.autoIntakeEnabled,history:found.autoIntakeHistoryEnabled===true}:null);setPersistentCategories(readCategories(found.categories));setOwnedVehicles(Array.isArray(found.ownedVehicles)?found.ownedVehicles:[]);clearPending();return finishSave(found.items,payload);}
+    if(check.ok&&found.status==='ready'&&Array.isArray(found.items)&&found.items.some((i:Item)=>i.url===payload.url)){setItems(found.items);setLoaded(true);setPublicSubmissions(readPublicSubmissions(found.publicSubmissions));setAutoIntake(found.legacyAutoIntakeConsent===true||found.autoIntakeEnabled===true?{enabled:true,history:found.autoIntakeHistoryEnabled===true}:null);setPersistentCategories(readCategories(found.categories));setOwnedVehicles(Array.isArray(found.ownedVehicles)?found.ownedVehicles:[]);clearPending();return finishSave(found.items,payload);}
    }
    if(n!==generation.current)return false;
    if(!r.ok){
-    if(r.status===401||r.status===403){setCareReady(false);setShowVerified(false);setItems([]);setLoaded(false);setPublicSubmissions(null);setAutoIntake(null);setAutoConfirmed(false);setIncludeExisting(false);setComparison(null);setOwnedVehicles([]);setPersistentCategories(null);setCategoryDraft(null);setManageCategories(false);clearPending();setMessage('ไม่สามารถเข้าถึงข้อมูล กรุณาตรวจสอบบัญชี');}
+    if(r.status===401||r.status===403){setCareReady(false);setShowVerified(false);setItems([]);setLoaded(false);setPublicSubmissions(null);setAutoIntake(null);setComparison(null);setOwnedVehicles([]);setPersistentCategories(null);setCategoryDraft(null);setManageCategories(false);clearPending();setMessage('ไม่สามารถเข้าถึงข้อมูล กรุณาตรวจสอบบัญชี');}
     else if(r.status===400||r.status===409){clearPending();setMessage(d.error==='saved_product_limit'?'รายการเต็ม (200 รายการ) กรุณาลบรายการที่ไม่ใช้':r.status===400?'ตรวจสอบลิงก์ Shopee หรือ Lazada และข้อมูลที่กรอก':'อาจมีรายการเดิมในอีกพื้นที่ หรือข้อมูลเปลี่ยนแปลง กรุณาตรวจรายการล่าสุด');}
     else throw Error('unavailable');
     return false;
@@ -115,7 +115,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
     const blob=new Blob([JSON.stringify({exportedAt:d.exportedAt,items:d.items,...(Array.isArray(d.categories)?{categories:d.categories}:{}),...(Array.isArray(d.publicSubmissions)?{publicSubmissions:d.publicSubmissions}:{}),...(Array.isArray(d.autoPublicSubmissions)?{autoPublicSubmissions:d.autoPublicSubmissions,autoIntakeEnabled:d.autoIntakeEnabled,autoIntakeHistoryEnabled:d.autoIntakeHistoryEnabled}:{})},null,2)],{type:'application/json'});
     const href=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=href;anchor.download='smartcarconnect-saved-products.json';anchor.click();setTimeout(()=>URL.revokeObjectURL(href),1000);setMessage('ส่งออกข้อมูลสินค้าส่วนตัวแล้ว');return true;
    }
-   const serverCategories=readCategories(d.categories);const serverSubmissions=readPublicSubmissions(d.publicSubmissions);setPublicSubmissions(serverSubmissions);setAutoIntake(typeof d.autoIntakeEnabled==='boolean'?{enabled:d.autoIntakeEnabled,history:d.autoIntakeHistoryEnabled===true}:null);setItems(d.items);setLoaded(true);setPersistentCategories(serverCategories);setOwnedVehicles(Array.isArray(d.ownedVehicles)?d.ownedVehicles:[]);
+   const serverCategories=readCategories(d.categories);const serverSubmissions=readPublicSubmissions(d.publicSubmissions);setPublicSubmissions(serverSubmissions);setAutoIntake(d.legacyAutoIntakeConsent===true||d.autoIntakeEnabled===true?{enabled:true,history:d.autoIntakeHistoryEnabled===true}:null);setItems(d.items);setLoaded(true);setPersistentCategories(serverCategories);setOwnedVehicles(Array.isArray(d.ownedVehicles)?d.ownedVehicles:[]);
    if(payload.action==='save'&&!finishSave(d.items,payload))throw Error('saved item missing');
    if(payload.action==='list'&&pending){
     let confirmed=false;
@@ -142,7 +142,7 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    if(payload.action==='edit'||payload.action==='vehicleAssociation'){setComparison(null);setSelectedCategory(null);setEdit(null);setNaming(null);setMessage('แก้ไขแล้ว');}
    if(payload.action==='remove'){setEdit(null);setNaming(null);}
    if(payload.action==='remove')setMessage('นำรายการออกแล้ว');
-   if(payload.action==='autoIntakeGrant'||payload.action==='autoIntakeRevoke'){setAutoConfirmed(false);setIncludeExisting(false);setMessage('บันทึกการตั้งค่าความเป็นส่วนตัวแล้ว');}
+   if(payload.action==='autoIntakeGrant'||payload.action==='autoIntakeRevoke'){setMessage('บันทึกการตั้งค่าความเป็นส่วนตัวแล้ว');}
    if(payload.action==='withdrawPublicListing')setMessage('ถอนคำขอแล้ว');
    if(payload.action==='confirmPurchase'){setPurchasePrice('');setEdit(null);setMessage('บันทึกการยืนยันซื้อแล้ว');}
    if(payload.action==='reportLink'){setReportConsentId(null);setMessage(d.reportAlreadyOpen===true?'รายการนี้มีรายงานปัญหาที่กำลังตรวจสอบอยู่แล้ว':'ส่งรายงานปัญหาลิงก์แล้ว ทีมงานจะตรวจสอบ');}
@@ -362,17 +362,11 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
    <button type="button" disabled={blocked||!!edit} className="min-h-11 text-sm text-action-ink underline" onClick={()=>setShowTools(!showTools)}>จัดการข้อมูล</button>
    {showTools&&<div className="space-y-2">
     <div className="flex flex-wrap gap-2"><Button disabled={blocked} onClick={()=>void call({action:'list'})}>โหลดใหม่</Button><Button disabled={blocked} onClick={()=>void call({action:'export'})}>ส่งออกข้อมูลสินค้าของฉัน</Button></div>
-    {autoIntake!==null&&<details className="rounded-xl border border-border bg-surface p-3">
-     <summary className="cursor-pointer font-medium">ความเป็นส่วนตัวเกี่ยวกับลิงก์สินค้า</summary>
+    {autoIntake?.enabled&&<details className="rounded-xl border border-border bg-surface p-3">
+     <summary className="cursor-pointer font-medium">สิทธิ์เกี่ยวกับลิงก์สินค้าที่เคยให้ไว้</summary>
      <div className="space-y-2 pt-2 text-sm">
-      <p>อนุญาตให้ระบบใช้เฉพาะรหัสร้านและสินค้าสาธารณะของ Shopee เพื่อจัดหาลิงก์ของแพลตฟอร์มอัตโนมัติ แพลตฟอร์มอาจได้รับค่าคอมมิชชัน ไม่ส่งชื่อ หมวดหมู่ ข้อมูลรถ ประวัติซื้อ หรือ URL ส่วนตัวให้เจ้าของแพลตฟอร์ม รายการคิวมีอายุไม่เกิน 30 วัน การบันทึกและซื้อซ้ำยังใช้ได้แม้ไม่อนุญาต</p>
-      <p>สถานะ: {autoIntake.enabled?'อนุญาตแล้ว':'ยังไม่ได้อนุญาต'}{autoIntake.history?' (รวมสินค้าที่บันทึกไว้เดิม)':''}</p>
-      {(!autoIntake.enabled||!autoIntake.history)&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();if(autoConfirmed&&!blocked&&(!autoIntake.enabled||includeExisting))void call({action:'autoIntakeGrant',requestId:crypto.randomUUID(),policyVersion:'PA02_AUTO_INTAKE_V1',confirmed:true,includeExisting});}}>
-       <label className="flex items-start gap-2"><input type="checkbox" checked={autoConfirmed} disabled={blocked} onChange={e=>setAutoConfirmed(e.target.checked)}/>อนุญาตให้ระบบช่วยจัดการลิงก์สินค้าโดยอัตโนมัติตามรายละเอียดข้างต้น</label>
-       <label className="flex items-start gap-2"><input type="checkbox" checked={includeExisting} disabled={blocked} onChange={e=>setIncludeExisting(e.target.checked)}/>รวมสินค้าที่บันทึกไว้ก่อนหน้านี้</label>
-       <Button type="submit" disabled={blocked||!autoConfirmed||(autoIntake.enabled&&!includeExisting)}>บันทึกการอนุญาต</Button>
-      </form>}
-      {autoIntake.enabled&&<Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>void call({action:'autoIntakeRevoke',policyVersion:'PA02_AUTO_INTAKE_V1'})}>ถอนการอนุญาต</Button>}
+      <p>ระบบไม่ส่งรายการไปคิวสาธารณะอีกแล้ว คุณยังถอนสิทธิ์เดิมได้ โดยไม่กระทบลิงก์ที่บันทึกหรือการซื้อซ้ำ</p>
+      <Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>void call({action:'autoIntakeRevoke',policyVersion:'PA02_AUTO_INTAKE_V1'})}>ถอนการอนุญาต</Button>
      </div>
     </details>}
     {publicSubmissions!==null&&publicSubmissions.length>0&&<details><summary className="cursor-pointer text-sm">คำขอสาธารณะเดิม ({publicSubmissions.length})</summary>{publicSubmissions.map(x=><div key={x.id} className="space-y-1 border-t border-border py-2 text-sm"><p className="break-all">{x.listingUrl}</p><p className="text-xs">หมดอายุ {new Date(x.expiresAt).toLocaleDateString('th-TH')}</p><Button type="button" disabled={blocked} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(window.confirm('ถอนคำขอสาธารณะเดิมนี้หรือไม่? ลิงก์ที่บันทึกส่วนตัวยังอยู่'))void call({action:'withdrawPublicListing',id:x.id});}}>ถอนคำขอเดิม</Button></div>)}</details>}

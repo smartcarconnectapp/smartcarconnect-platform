@@ -180,8 +180,9 @@ export function createApi(db:{accountRights?:AccountRightsService;pa03?:Pa03Serv
       if(action==='pushRetry'&&push)await deliverCommerceNotices(push,r,(claimId,result)=>db.affiliateAdmin!(verified.subject,verified.sessionId,{action:'pushOwnerFinish',claimId,result}));
       return send(200,{status:'ready',available:!!push,publicKey:push?.publicKey??null,registered:(r as {registered?:unknown}).registered===true});
     }
-    // Reject stale clients before any database write.
-    if(!['list','draftAccount','draftLink','retireLink','taskDraft','publicListing','c01SavedUrlDraft','c01ConfirmSavedAlias','centralCategoryCreate','centralGroupCategory','comparisonGroupCreate','comparisonMemberDraft','comparisonMemberEdit','comparisonMemberReview','comparisonMemberDisable','comparisonGroupDisable'].includes(typeof body.action==='string'?body.action:''))return send(400,{error:'invalid_affiliate'});
+    // Bookmark-only commerce: reject old clients before invoking a native write.
+    if(['publicListing','taskDraft'].includes(String(body.action)))return send(410,{error:'public_listing_retired'});
+    if(!['list','draftAccount','draftLink','retireLink','c01SavedListingDraft','c01SavedUrlDraft','c01ConfirmSavedAlias','centralCategoryCreate','centralGroupCategory','comparisonGroupCreate','comparisonMemberDraft','comparisonMemberEdit','comparisonMemberReview','comparisonMemberDisable','comparisonGroupDisable'].includes(typeof body.action==='string'?body.action:''))return send(400,{error:'invalid_affiliate'});
     const result=await db.affiliateAdmin?.(verified.subject,verified.sessionId,body);
     if(!result||result.status==='unavailable')return send(503,{error:'affiliate_unavailable'});
     if(result.status==='denied')return send(403,{error:'affiliate_denied'});
@@ -194,6 +195,7 @@ export function createApi(db:{accountRights?:AccountRightsService;pa03?:Pa03Serv
     if(!verified||verified.kind==='unavailable')return send(503,{error:'identity_unavailable'});
     if(verified.kind!=='verified')return send(401,{error:'identity_required'});
     const body=await readCuratedBody(req);if(!body)return send(400,{error:'invalid_offer'});
+    if(body.action==='review')return send(410,{error:'public_listing_retired'});
     const result=await db.catalogOffers?.(verified.subject,verified.sessionId,body);
     if(!result||result.status==='unavailable')return send(503,{error:'offers_unavailable'});
     if(result.status==='denied')return send(403,{error:'offer_denied'});
@@ -206,6 +208,7 @@ export function createApi(db:{accountRights?:AccountRightsService;pa03?:Pa03Serv
     if(!verified||verified.kind==='unavailable')return send(503,{error:'identity_unavailable'});
     if(verified.kind!=='verified')return send(401,{error:'identity_required'});
     const body=await readCuratedBody(req);if(!body)return send(400,{error:'invalid_saved_product'});
+    if(['submitPublicListing','autoIntakeGrant'].includes(String(body.action)))return send(410,{error:'public_listing_retired'});
     if(['pushClaim','pushFinish','pushOwnerFinish'].includes(String(body.action)))return send(400,{error:'invalid_saved_product'});
     const result=await db.savedProducts?.(verified.subject,verified.sessionId,body);
     if(!result||result.status==='unavailable')return send(503,{error:'saved_products_unavailable'});
@@ -213,16 +216,7 @@ export function createApi(db:{accountRights?:AccountRightsService;pa03?:Pa03Serv
     if(result.status==='invalid')return send(400,{error:'invalid_saved_product'});
     if(result.status==='conflict'||result.status==='limit')return send(409,{error:result.status==='limit'?'saved_product_limit':'saved_product_conflict'});
     if(result.status!=='ready')return send(503,{error:'saved_products_unavailable'});
-    // The bookmark result is independent of commerce and provider availability.
-    const noticeIds=body.action==='submitPublicListing'&&typeof body.requestId==='string'?[body.requestId]:
-      ['save','list','autoIntakeGrant'].includes(String(body.action))&&Array.isArray(result.autoListingNoticeIds)?result.autoListingNoticeIds.filter(id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)):[];
-    if(result.autoIntakeDeferred===true)console.warn('PA02 automatic intake deferred; canonical bookmark retained');
     send(200,result);
-    if(push)for(const submissionId of [...new Set(noticeIds)].slice(0,5)){
-      const claims=await db.savedProducts?.(verified.subject,verified.sessionId,{action:'pushClaim',submissionId,vapidKey:push.publicKey}).catch(()=>undefined);
-      await deliverCommerceNotices(push,claims,(claimId,outcome)=>db.savedProducts!(verified.subject,verified.sessionId,{action:'pushFinish',submissionId,claimId,result:outcome}));
-    }
-    // Larger batches remain in the durable owner queue and existing pushRetry recovery.
     return;
   }
   if(curatedAction){

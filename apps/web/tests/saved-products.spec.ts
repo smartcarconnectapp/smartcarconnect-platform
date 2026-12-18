@@ -133,12 +133,14 @@ test('A11 deliberate reorder resolves latest central destination with visible or
  });
  await page.goto('/');
  await page.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
- const reorder=page.getByRole('link',{name:'ซื้อซ้ำ Synthetic recurring product',exact:true});
+ const reorder=page.getByRole('link',{name:/^ซื้อซ้ำ(?:ผ่าน Affiliate)? Synthetic recurring product$/});
  await expect(reorder).toHaveAttribute('href',item.url);
  const row=page.locator('article').filter({has:reorder});
  await expect(row).toHaveAttribute('data-affiliate-ready','true');
  await expect(row).toHaveClass(/border-l-primary/);
- await expect(row.getByText('ผ่าน Affiliate',{exact:true})).toBeVisible();
+ await expect(row).toHaveClass(/bg-accent/);
+ await expect(row.getByText('ซื้อซ้ำผ่าน Affiliate',{exact:true})).toBeVisible();
+ await expect(reorder).toHaveAccessibleName('ซื้อซ้ำผ่าน Affiliate Synthetic recurring product');
  await page.getByRole('button',{name:'อ่านเพิ่มเติม'}).click();
  await expect(page.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
  const open=async(link:any,expected:string)=>{
@@ -159,7 +161,9 @@ test('A11 deliberate reorder resolves latest central destination with visible or
  expect(requests.filter(p=>p.action==='click').at(-1).preferOriginal).toBe(true);
  eligible=false;await open(reorder,item.url);
  await expect(row).not.toHaveAttribute('data-affiliate-ready','true');
- await expect(row.getByText('ผ่าน Affiliate',{exact:true})).toHaveCount(0);
+ await expect(row.getByText('ซื้อซ้ำผ่าน Affiliate',{exact:true})).toHaveCount(0);
+ await expect(row).not.toHaveClass(/bg-accent/);
+ await expect(reorder).toHaveAccessibleName('ซื้อซ้ำ Synthetic recurring product');
  await expect(page.getByRole('button',{name:'เปรียบเทียบ Synthetic recurring product'})).toHaveCount(0);
  // A blocked popup is a transport condition, not a change of Affiliate eligibility.
  eligible=true;

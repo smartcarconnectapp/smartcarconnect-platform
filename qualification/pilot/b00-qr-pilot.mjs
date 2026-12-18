@@ -330,6 +330,14 @@ try{
   const {rows:[row]}=await query('SELECT count(*)::int AS exact FROM scc."TelemetryObservation" WHERE "garageId"=$1 AND "vehicleId"=$2 AND "mobileSessionId"=$3 AND "producerEventId"=$4 AND "occurredAt"=$5 AND latitude=$6 AND longitude=$7 AND "accuracyMeters"=$8',[a.g,a.v,a.sess,ev.producerEventId,ev.occurredAt,ev.latitude,ev.longitude,ev.accuracyMeters]);
   assert.equal(row.exact,1);stage='FINAL_REVOKED_ADMISSION';assert.equal(await admit(a,ev),'rejected');
  }
+ if(!loopbackOnly){
+  // Privacy-minimal route indication: only threshold boolean, no coordinates or distances in logs.
+  const rad=x=>x*Math.PI/180;
+  const separation=(a,b)=>{const x=Math.sin(rad(b.latitude-a.latitude)/2)**2+Math.cos(rad(a.latitude))*Math.cos(rad(b.latitude))*Math.sin(rad(b.longitude-a.longitude)/2)**2;return 6371000*2*Math.asin(Math.sqrt(Math.min(1,x)));};
+  let moved=false;
+  for(let i=0;i<completed.length;i++)for(let j=i+1;j<completed.length;j++){const a=completed[i].event,b=completed[j].event;if(separation(a,b)>=Math.max(100,3*(a.accuracyMeters+b.accuracyMeters)))moved=true;}
+  console.log('B00 ROUTE MOVEMENT THRESHOLD MET='+moved+' (coarse boolean only, not navigation or accuracy certification)');
+ }
  // Keep the already revoked origin and owned tunnel alive briefly to drain final receipt.
  await new Promise(r=>setTimeout(r,2000));
  console.log(loopbackOnly?'B00 ENCRYPTED LOOPBACK SYNTHETIC RECEIPT / EXACT THREE NATIVE ROWS / DEDUPE / REVOKE PASS; NO HANDSET OR ACTUAL GPS':'B00 ACTUAL ENCRYPTED CELLULAR GPS RECEIPT / EXACT THREE NATIVE ROWS / DEDUPE / REVOKE PASS');

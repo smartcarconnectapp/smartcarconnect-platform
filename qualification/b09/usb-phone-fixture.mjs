@@ -152,7 +152,8 @@ assert.equal(browserLike.status,200);
     try{
      const [history,visibility,stored]=await Promise.all([post('/api/b03/android/history',ownerToken,range()),post('/api/b02/android/visibility',ownerToken,{assignmentId:assignment}),count()]);
      const times=history[0]===200?history[1].points.map(x=>x.occurredAtMs):[];
-     console.log('B09_USB_COUNTS '+JSON.stringify({at:new Date().toISOString(),paired,stored,visible:times.length,state:visibility[1].state??'unknown',sampleSpacingSeconds:times.slice(1).map((t,i)=>Math.round((t-times[i])/1000))}));
+     const dbTimes=(await sql('SELECT "occurredAt" FROM scc."TelemetryObservation" ORDER BY "occurredAt"')).rows.map(r=>new Date(r.occurredAt).getTime());
+     console.log('B09_USB_COUNTS '+JSON.stringify({at:new Date().toISOString(),paired,stored,visible:times.length,state:visibility[1].state??'unknown',sampleSpacingSeconds:dbTimes.slice(1).map((t,i)=>Math.round((t-dbTimes[i])/1000))}));
     }catch{console.log('B09_USB_STATUS_UNAVAILABLE');}finally{busy=false;}
   },15000);
   const stopPath=process.env.SCC_B09_USB_STOP_FILE;

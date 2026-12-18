@@ -116,13 +116,13 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  <h3 className="text-lg font-bold">ผูก Affiliate Link กับสินค้าที่บันทึก</h3>
  <p aria-live="polite" className="font-semibold">รอทดสอบและผูก: {data.bindingQueue?.waiting??'ยังไม่พร้อม'} · ผูกแล้ว: {data.bindingQueue?.passed??'ยังไม่พร้อม'}</p>
  <p className="text-xs">วางลิงก์แล้วกดทดสอบ เมื่อเปิดหน้าสินค้าได้จึงกดบันทึก ไม่เปิดค่าคอมมิชชันและไม่สร้างคำสั่งซื้อ</p>
- {(data.bindingQueue?.rows??[]).map((t,i)=>{
+ {data.bindingQueue?.waiting===0&&<p role="status">ไม่มีรายการที่รอผูก Affiliate Link</p>}
+ {(data.bindingQueue?.rows??[]).filter(t=>!t.testedAt).map((t,i)=>{
  const value=c01DraftValues[t.sourceUrl]??t.affiliateUrl??'';
- const linked=!!t.testedAt&&value.trim()===t.affiliateUrl;
  const tested=passedTests[t.sourceUrl];
  const canSave=!!tested&&tested.url===value.trim()&&tested.until>Date.now();
  return <article key={t.sourceUrl} className="space-y-2 rounded-lg border border-border bg-surface p-3 text-sm">
- <p className="font-semibold">รายการที่ {(data.bindingQueue?.offset??0)+i+1} {linked&&<span>· ผูก Affiliate Link แล้ว</span>}</p>
+ <p className="font-semibold">รายการที่ {(data.bindingQueue?.offset??0)+i+1}</p>
  <div className="flex flex-wrap items-end gap-2"><p className="min-w-0 flex-1 break-all">URL ต้นฉบับ: <code>{t.sourceUrl}</code></p><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>void copyC01SourceUrl(t.sourceUrl)}>{c01CopiedUrl===t.sourceUrl?'คัดลอกแล้ว ✓':'คัดลอกลิงก์ต้นฉบับ'}</Button></div>
  {safeSavedUrl(t.sourceUrl)&&<a href={safeSavedUrl(t.sourceUrl)!} target="_blank" rel="noopener noreferrer nofollow" className="underline text-action-ink">เปิดลิงก์ต้นฉบับ</a>}
  <label className="block">Affiliate Link<div className="mt-1 flex flex-wrap gap-2"><textarea rows={2} inputMode="url" autoComplete="off" spellCheck={false} className="admin-input min-w-0 flex-1" value={value} disabled={blocked} onChange={e=>setC01DraftValue(t.sourceUrl,e.target.value)} placeholder="วางลิงก์จาก Shopee Affiliate Portal"/><Button type="button" className="admin-secondary" disabled={blocked} onClick={()=>void pasteC01AffiliateUrl(t.sourceUrl)}>วาง</Button></div></label>
@@ -130,9 +130,9 @@ export function AffiliateAdmin({access,initialOfferId=''}:{access:GarageAccess;i
  <Button type="button" disabled={blocked||!canSave} onClick={()=>{if(!tested||tested.url!==value.trim()||tested.until<=Date.now()){setMessage('กรุณาทดสอบลิงก์ใหม่ก่อนบันทึก');return;}void call({action:'c01SaveTestedLink',requestId:tested.id,sourceUrl:t.sourceUrl,affiliateUrl:tested.url});}}>บันทึก</Button></div>
  </article>;
  })}
- {data.bindingQueue&&((data.bindingQueue.offset>0)||(data.bindingQueue.waiting+data.bindingQueue.passed>50))&&<div className="flex gap-2">
+ {data.bindingQueue&&((data.bindingQueue.offset>0)||(data.bindingQueue.waiting>50))&&<div className="flex gap-2">
  <Button type="button" className="admin-secondary" disabled={blocked||data.bindingQueue.offset===0} onClick={()=>void call({action:'list',c01Offset:Math.max(0,(data.bindingQueue?.offset??0)-50)})}>หน้าก่อนหน้า</Button>
- <Button type="button" className="admin-secondary" disabled={blocked||data.bindingQueue.offset+50>=data.bindingQueue.waiting+data.bindingQueue.passed} onClick={()=>void call({action:'list',c01Offset:(data.bindingQueue?.offset??0)+50})}>หน้าถัดไป</Button>
+ <Button type="button" className="admin-secondary" disabled={blocked||data.bindingQueue.offset+50>=data.bindingQueue.waiting} onClick={()=>void call({action:'list',c01Offset:(data.bindingQueue?.offset??0)+50})}>หน้าถัดไป</Button>
  </div>}
  </section>
  <nav aria-label="งาน Commerce" className="flex flex-wrap gap-2">{([['links','ลิงก์ส่วนกลาง'],['tasks','ความต้องการสินค้า'],['compare','สินค้าเปรียบเทียบ']] as const).map(([key,label])=><Button key={key} type="button" className={section===key?'admin-nav-active':'admin-secondary'} aria-pressed={section===key} disabled={busy||!!pending} onClick={()=>{if(section!==key&&canLeave())setSection(key);}}>{label}</Button>)}</nav>

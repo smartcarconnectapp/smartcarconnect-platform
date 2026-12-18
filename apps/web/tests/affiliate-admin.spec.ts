@@ -87,7 +87,7 @@ test('#138 hides old public tasks even when older responses still contain them',
  await page.route('**/api/admin/affiliate',r=>{
   const p=r.request().postDataJSON();
   actions.push(String(p.action));
-  return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'ACTIVE',channelAuthorizationStatus:'VERIFIED'}],offers:[],links:[],observations:[],activationEnabled:false,payoutEnabled:false,queueEnabled:true,bindingQueue:{waiting:2,passed:0,offset:0,rows:[{sourceUrl:'https://s.shopee.co.th/fixture_private?utm_source=scc',affiliateUrl:null,testedAt:null},{sourceUrl:'https://evil.example/fixture_unsafe',affiliateUrl:null,testedAt:null}]},c01UnlinkedCount:2,c01Offset:0,c01UnlinkedRows:[{status:'NEEDS_REVIEW',originalUrl:'https://s.shopee.co.th/fixture_private?utm_source=scc'},{status:'NEEDS_REVIEW',originalUrl:'https://evil.example/fixture_unsafe'}],publicQueueAvailable:true,missingCount:tasks.filter(t=>t.status==='MISSING').length,tasks}});
+  return r.fulfill({json:{status:'ready',accounts:[{id:'account-1',externalAccountRef:'fixture',status:'ACTIVE',channelAuthorizationStatus:'VERIFIED'}],offers:[],links:[],observations:[],activationEnabled:false,payoutEnabled:false,queueEnabled:true,bindingQueue:{waiting:2,passed:55,offset:0,rows:[{sourceUrl:'https://s.shopee.co.th/fixture_private?utm_source=scc',affiliateUrl:null,testedAt:null},{sourceUrl:'https://evil.example/fixture_unsafe',affiliateUrl:null,testedAt:null},{sourceUrl:'https://s.shopee.co.th/already_linked_fixture',affiliateUrl:'https://s.shopee.co.th/affiliate_existing',testedAt:'2026-12-18T07:00:00Z'}]},c01UnlinkedCount:2,c01Offset:0,c01UnlinkedRows:[{status:'NEEDS_REVIEW',originalUrl:'https://s.shopee.co.th/fixture_private?utm_source=scc'},{status:'NEEDS_REVIEW',originalUrl:'https://evil.example/fixture_unsafe'}],publicQueueAvailable:true,missingCount:tasks.filter(t=>t.status==='MISSING').length,tasks}});
  });
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
@@ -103,6 +103,9 @@ test('#138 hides old public tasks even when older responses still contain them',
  await expect(urgent.getByText(sourceUrl,{exact:false})).toBeVisible();
  await expect(urgent.getByText('https://evil.example/fixture_unsafe',{exact:false})).toBeVisible();
  await expect(urgent.locator('a[href="https://evil.example/fixture_unsafe"]')).toHaveCount(0);
+ await expect(urgent.locator('article')).toHaveCount(2);
+ await expect(urgent.getByText('https://s.shopee.co.th/already_linked_fixture',{exact:false})).toHaveCount(0);
+ await expect(urgent.getByRole('button',{name:'หน้าถัดไป'})).toHaveCount(0);
  await expect(sourceLink).toHaveAttribute('href',sourceUrl);
  await expect(sourceLink).toHaveAttribute('target','_blank');
  await expect(sourceLink).toHaveAttribute('rel','noopener noreferrer nofollow');
@@ -176,12 +179,14 @@ test('C01 only saves after a successful test opens the product; edits and failed
  await second.close();
  await expect(save).toBeEnabled();
  await save.click();
- await expect(card.getByText(/ผูก Affiliate Link แล้ว/)).toBeVisible();
+ await expect(card).toHaveCount(0);
+ await expect(page.getByText('ไม่มีรายการที่รอผูก Affiliate Link',{exact:true})).toBeVisible();
+ await expect(page.getByText('บันทึกและผูก Affiliate Link เรียบร้อยแล้ว',{exact:true})).toBeVisible();
  expect(lastSave).toEqual({action:'c01SaveTestedLink',requestId:tested.requestId,sourceUrl,affiliateUrl:replacement});
  await page.reload();
  await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
  if(await nav.isVisible())await nav.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();
  else{await menu.click();await nav.getByRole('button',{name:'จัดการ Affiliate Link',exact:true}).click();}
- await expect(card.getByText(/ผูก Affiliate Link แล้ว/)).toBeVisible();
- await expect(save).toBeDisabled();
+ await expect(card).toHaveCount(0);
+ await expect(page.getByText('ไม่มีรายการที่รอผูก Affiliate Link',{exact:true})).toBeVisible();
 });

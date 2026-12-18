@@ -7,8 +7,10 @@ import {Button} from './components/ui/button';
 import {AccountRequestStatus} from './account-request-status';
 import {PrivacyNotice} from './privacy-notice';
 import {clearOwnerDraft,admitOwnerDraftAccount} from './owner-draft-recovery';
-type Provider='google'|'custom:line'|'facebook';
-const choices:{id:Provider;name:string}[]=[{id:'google',name:'Google'},{id:'custom:line',name:'LINE'},{id:'facebook',name:'Facebook'}];
+type SocialProvider='google'|'custom:line'|'facebook';
+type Provider=SocialProvider|'email';
+const b09Staging=import.meta.env.VITE_SCC_B09_ISOLATED_AUTH==='true'&&window.location.origin==='https://scc-b09-integrated-web-staging.vercel.app';
+const choices:{id:SocialProvider;name:string}[]=[{id:'google',name:'Google'},{id:'custom:line',name:'LINE'},{id:'facebook',name:'Facebook'}];
 type Config={url:string;publishableKey:string;providers:Provider[];manualLinking:boolean};
 export type Phase='loading'|'guest'|'verifying'|'verified'|'offline'|'unavailable';
 type Connected={client:SupabaseClient;config:Config};
@@ -29,7 +31,7 @@ function connect(){
   const r=await fetch('/api/identity/config',{cache:'no-store'});
   if(!r.ok)throw new Error('unconfigured');
   const c=await r.json() as Config;
-  if(c.url!=='https://dlgqnjsyseshrsetdvte.supabase.co'||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(c.publishableKey)||!Array.isArray(c.providers)||!c.providers.every(p=>choices.some(x=>x.id===p)))throw new Error('invalid config');
+  if(c.url!==(b09Staging?'https://mnoevtwjngysachswivj.supabase.co':'https://dlgqnjsyseshrsetdvte.supabase.co')||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(c.publishableKey)||!Array.isArray(c.providers)||!c.providers.every(p=>b09Staging?p==='email':choices.some(x=>x.id===p)))throw new Error('invalid config');
   return {config:c,client:createClient(c.url,c.publishableKey,{auth:{flowType:'pkce',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}})};
  })().catch(e=>{authPromise=undefined;throw e;});
  return authPromise;
@@ -102,7 +104,7 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
   }).catch(()=>{if(active)setPhase(navigator.onLine?'unavailable':'offline');});}else offline();
   return()=>{active=false;++version.current;controller?.abort();unsubscribe?.();window.removeEventListener('offline',offline);window.removeEventListener('online',online);};
  },[retry,onGarageAccess,onPhaseChange]);
- async function login(p:Provider,link=false){
+ async function login(p:SocialProvider,link=false){
   if(!client.current||!navigator.onLine||!config?.providers.includes(p)||busy||(link&&(phase!=='verified'||!config.manualLinking||!profileOpen)))return;
   setBusy(true);setNotice('');
   try{
@@ -145,6 +147,18 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
    if(version.current===expected){setRightsRevision(n=>n+1);setNotice(kind==='delete'?'บันทึกคำขอลบบัญชีแล้ว ยังไม่ได้ลบข้อมูล':'บันทึกคำขอรับข้อมูลแล้ว ยังไม่ได้สร้างไฟล์ส่งออก');}
   }catch{if(version.current===expected){setRightsRevision(n=>n+1);setNotice('ยังยืนยันผลคำขอไม่ได้ กรุณาตรวจสอบสถานะก่อนส่งซ้ำ');}}finally{setBusy(false);}
  }
+ async function loginStage(event:React.FormEvent<HTMLFormElement>){
+  event.preventDefault();
+  if(!b09Staging||phase!=='guest'||busy||!client.current||!config?.providers.includes('email'))return;
+  const f=event.currentTarget,d=new FormData(f),email=d.get('email'),password=d.get('password');
+  if(typeof email!=='string'||typeof password!=='string'||!/^b09-(owner|driver|other)@smartcarconnect.example$/.test(email)||password.length<20)return;
+  setBusy(true);setNotice('');
+  try{
+   const r=await client.current.auth.signInWithPassword({email,password});
+   if(r.error)throw Error();
+  }catch{setNotice('เข้าสู่ระบบทดสอบไม่สำเร็จ');}
+  finally{f.reset();setBusy(false);}
+ }
  const ready=phase==='guest';
  if(adminMode&&phase==='verified')return <details className="rounded-xl border border-border bg-surface px-3 py-2 text-sm"><summary className="cursor-pointer select-none text-action-ink"><span className="font-medium">บัญชีของฉัน</span><span className="ml-2 text-xs text-muted-foreground">เข้าสู่ระบบแล้ว · {choices.filter(x=>linked.includes(x.id)).map(x=>x.name).join(', ')}</span></summary><div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-3"><Button className="border border-border bg-surface text-error hover:bg-accent" disabled={busy} onClick={()=>void logout()}>ออกจากระบบทุกอุปกรณ์</Button>{notice&&<p role="status">{notice}</p>}</div></details>;
  // Keep the session controller mounted while switching views. Account controls are profile-only.
@@ -169,7 +183,13 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
    <div className="flex flex-wrap gap-4 pt-2 text-sm"><button type="button" disabled={busy} className="text-action-ink underline" onClick={()=>void requestAccount('export')}>ขอรับข้อมูลบัญชี</button><button type="button" disabled={busy} className="text-error underline" onClick={()=>void requestAccount('delete')}>ส่งคำขอลบบัญชี</button></div>
    {profileOpen&&rightsAccess&&<AccountRequestStatus access={rightsAccess} refreshRevision={rightsRevision}/>}
   </>:<>
-   {choices.map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={!ready||busy||!config?.providers.includes(x.id)} onClick={()=>void login(x.id)}>เข้าสู่ระบบด้วย {x.name}</Button>)}
+   {b09Staging&&<form onSubmit={loginStage} className="space-y-2">
+    <p>ระบบทดสอบ B09 เท่านั้น ห้ามใช้บัญชีหรือรหัสผ่านจริง</p>
+    <label className="block">อีเมลทดสอบ<input className="block" type="email" name="email" autoComplete="username" required disabled={!ready||busy}/></label>
+    <label className="block">รหัสผ่านทดสอบ<input className="block" type="password" name="password" autoComplete="current-password" required disabled={!ready||busy}/></label>
+    <Button type="submit" disabled={!ready||busy}>เข้าสู่ระบบทดสอบ</Button>
+   </form>}
+   {!b09Staging&&choices.map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={!ready||busy||!config?.providers.includes(x.id)} onClick={()=>void login(x.id)}>เข้าสู่ระบบด้วย {x.name}</Button>)}
    <p className="text-xs text-muted-foreground">สำรวจแอปแบบผู้เยี่ยมชมได้โดยไม่ต้องสมัคร ยังไม่บันทึกข้อมูลส่วนตัว</p><p className="text-xs text-muted-foreground">หากเข้าใช้ไม่ได้ ให้กู้คืนบัญชีที่ผู้ให้บริการเดิม หรือใช้บัญชีที่เคยเชื่อมไว้</p>
   </>}
   <PrivacyNotice/>

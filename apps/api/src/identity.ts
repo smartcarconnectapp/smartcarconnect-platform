@@ -1,5 +1,6 @@
 /** Identity-provider verification only. This result is not domain authorization. */
-const allowedProviders=['google','facebook','custom:line'] as const;
+const allowedProviders=['google','facebook','custom:line','email'] as const;
+const stagingAuth='https://mnoevtwjngysachswivj.supabase.co';
 type Provider=typeof allowedProviders[number];
 type Config={url:string;key:string;providers:Provider[];manualLinking:boolean};
 export type IdentityResult={kind:'verified';subject:string;providers:Provider[];sessionId:string}|{kind:'unauthorized'|'unavailable'};
@@ -10,12 +11,13 @@ function claims(token:string):{sub?:unknown;session_id?:unknown;exp?:unknown;iss
 }
 export function createIdentity(env:NodeJS.ProcessEnv,transport:typeof fetch=fetch){
  const url=env.SCC_AUTH_URL,key=env.SCC_AUTH_PUBLISHABLE_KEY;
+ const staging=env.SCC_ENV==='staging'&&env.SCC_B09_ISOLATED_AUTH==='true';
  let config:Config|null=null;
  if(url||key||env.SCC_AUTH_PROVIDERS){
-  if(url!=='https://dlgqnjsyseshrsetdvte.supabase.co'||!key||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))throw new Error('Invalid DEV auth boundary');
+  if(url!==(staging?stagingAuth:'https://dlgqnjsyseshrsetdvte.supabase.co')||!key||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))throw new Error('Invalid DEV auth boundary');
   const providers=(env.SCC_AUTH_PROVIDERS??'').split(',').map(x=>x.trim()).filter(Boolean);
-  if(!providers.every(provider)||new Set(providers).size!==providers.length)throw new Error('Invalid auth provider allowlist');
-  config={url,key,providers,manualLinking:env.SCC_AUTH_MANUAL_LINKING==='true'};
+  if(!providers.every(provider)||new Set(providers).size!==providers.length||(staging?(providers.length!==1||providers[0]!=='email'):providers.includes('email')))throw new Error('Invalid auth provider allowlist');
+  config={url,key,providers,manualLinking:!staging&&env.SCC_AUTH_MANUAL_LINKING==='true'};
  }
  return {
   config:()=>config?{url:config.url,publishableKey:config.key,providers:config.providers,manualLinking:config.manualLinking}:null,

@@ -34,6 +34,8 @@ function json(res,status,data){
 }
 const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartCarConnect B09 USB TEST</title><h1>SmartCarConnect B09 USB TEST</h1><p>ระบบทดสอบแยก ไม่ใช่ DEV เลือกยืนยันเฉพาะเมื่อพร้อมอนุญาตตำแหน่งระหว่างรอบทดสอบนี้</p><button id="confirm" disabled>ยืนยันจับคู่โทรศัพท์ทดสอบ</button><p id="status" role="status"></p><script src="/pair.js" defer></script>';
 const browserJS="const p=new URLSearchParams(location.hash.replace(/^#b01-pair\\?/,''));history.replaceState(null,'','/');const ticket=p.get('ticket'),deviceDigest=p.get('deviceDigest'),button=document.getElementById('confirm'),status=document.getElementById('status');button.disabled=!ticket||!deviceDigest;if(button.disabled)status.textContent='กรุณาเปิดหน้านี้จากปุ่มลงทะเบียนในแอปทดสอบ';button.onclick=async()=>{button.disabled=true;try{const r=await fetch('/fixture/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket,deviceDigest,acceptWorkLocationConsent:true})});if(!r.ok)throw Error();status.textContent='จับคู่แล้ว กลับไปที่แอปทดสอบ';}catch{status.textContent='จับคู่ไม่สำเร็จ กรุณาตรวจตั๋วทดสอบ';}};";
+const pickupHtml='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>B09 USB copy</title><h1>SmartCarConnect B09 USB TEST</h1><button id="copy" disabled>รับและคัดลอกรหัสทดสอบ</button><p id="copy-status" role="status"></p><textarea id="ticket" readonly hidden aria-label="รหัสทดสอบ"></textarea><script src="/copy.js" defer></script>';
+const pickupJs="const cap=location.hash.slice(1);history.replaceState(null,'','/copy');const b=document.getElementById('copy'),s=document.getElementById('copy-status'),t=document.getElementById('ticket');b.disabled=!/^[0-9a-f]{48}$/.test(cap);b.onclick=async()=>{b.disabled=true;try{const r=await fetch('/fixture/copy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cap})});if(!r.ok)throw Error();t.value=(await r.json()).ticket;t.hidden=false;t.focus();t.select();t.setSelectionRange(0,t.value.length);let copied=false;try{if(navigator.clipboard){await navigator.clipboard.writeText(t.value);copied=true;}}catch{}if(!copied){try{copied=document.execCommand('copy');}catch{}}s.textContent=copied?'คัดลอกแล้ว กลับไปวางรหัสในแอปทดสอบ':'กดค้างที่รหัส เลือกทั้งหมด แล้วกดคัดลอก';if(copied){t.value='';t.hidden=true;}}catch{s.textContent='รับรหัสไม่ได้ กรุณารอรหัสใหม่';}};";
 const android=a=>'/api/b01/android/'+a;
 async function post(path,token,body){
  const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body),signal:AbortSignal.timeout(7500)});
@@ -57,18 +59,29 @@ try {
  server=createApi({health:async()=>({status:'ready'}),b01:createB01Store(appSql),b02:createB02Store(appSql),b03:createB03Store(appSql)},'usb-fixture',{verify:async h=>identities.get(h?.replace(/^Bearer /,''))??{kind:'unauthorized'}});
  const [api]=server.listeners('request');assert.ok(api);
  server.removeAllListeners('request');
- let ticket, paired=false, pairing=false;
+ let ticket, pickup=randomBytes(24).toString("hex"), paired=false, pairing=false;
 const trace=(event,code)=>{if(mode==='--usb-session')console.log('B09_USB_STEP '+JSON.stringify({event,code}));};
 admin.on('error',()=>trace('database_unavailable',503));
 app.on('error',()=>trace('database_unavailable',503));
  async function route(req,res){
   if(req.headers.host!=='127.0.0.1:27841'||(req.headers.origin&&req.headers.origin!==base))return json(res,403,{status:'denied'});
-  if(req.method==='GET'&&(req.url==='/'||req.url==='/pair.js')){
-   const page=req.url==='/';if(page)trace('pair_page_opened',200);
+  if(req.method==='GET'&&['/','/pair.js','/copy','/copy.js'].includes(req.url)){
+   const page=['/','/copy'].includes(req.url);if(req.url==='/')trace('pair_page_opened',200);
    res.writeHead(200,{'Content-Type':page?'text/html; charset=utf-8':'text/javascript; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"});
-   return res.end(page?html:browserJS);
+   return res.end(req.url==='/copy'?pickupHtml:req.url==='/copy.js'?pickupJs:page?html:browserJS);
   }
-  if(req.method==='POST'&&req.url==='/fixture/pair'){res.once('finish',()=>trace('pair_confirmation',res.statusCode));
+  if(req.method==='POST'&&req.url==='/fixture/copy'){
+ if(req.headers.origin!==base||!ticket||!pickup||paired)return json(res,403,{status:'denied'});
+ try {
+  const chunks=[];let size=0;
+  for await(const b of req){if((size+=b.length)>256)return json(res,400,{status:'invalid'});chunks.push(b);}
+  const x=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if(!pickup||x.cap!==pickup||Object.keys(x).length!==1)return json(res,403,{status:'denied'});
+  pickup=undefined;trace('ticket_copied_to_browser',200);
+  return json(res,200,{ticket});
+ }catch{return json(res,400,{status:'invalid'});}
+}
+if(req.method==='POST'&&req.url==='/fixture/pair'){res.once('finish',()=>trace('pair_confirmation',res.statusCode));
    if(!ticket||paired||pairing){trace('pair_ticket_not_available',409);return json(res,409,{status:'ticket_unavailable'});}
 const contentType=(req.headers['content-type']??'').split(';')[0].trim().toLowerCase();
 if(contentType!=='application/json'){trace('pair_media_type_mismatch',415);return json(res,415,{status:'media_type'});}
@@ -95,6 +108,12 @@ return api(req,res);
  const count=async()=>Number((await sql('SELECT count(*) FROM scc."TelemetryObservation"')).rows[0].count);
  if(mode==='--self-test'){
   const page=await fetch(base);assert.equal(page.status,200);assert.match(await page.text(),/B09 USB TEST/);
+const pick=async(cap,origin=base)=>fetch(base+'/fixture/copy',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({cap})});
+const code=pickup;
+assert.equal((await pick(code,'https://example.invalid')).status,403);
+assert.equal((await pick('invalid')).status,403);
+const received=await pick(code);assert.equal(received.status,200);assert.equal((await received.json()).ticket,ticket);
+assert.equal((await pick(code)).status,403);
   assert.equal((await fetch(base+'/pair.js',{headers:{Origin:'https://example.invalid'}})).status,403);
   const secret=randomBytes(32).toString('base64url');
   const digest=createHash('sha256').update(JSON.stringify(['scc-b01-v1','device',pair.sourceId,assignment,secret])).digest('hex');
@@ -118,7 +137,7 @@ assert.equal(browserLike.status,200);
   console.log('B09_USB_FIXTURE_SELF_TEST_OK private_binding one_time_pair 300s precise_ingress replay stop withdraw');
  } else {
   // Print private pairing ticket only to the dedicated local operator console.
-  console.log('B09_USB_PRIVATE_PAIR_TICKET='+ticket);
+  console.log('B09_USB_PRIVATE_PICKUP='+pickup);
   let busy=false;
   interval=setInterval(async()=>{
     if(busy)return;busy=true;

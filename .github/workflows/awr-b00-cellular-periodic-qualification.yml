@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.23.5'
-      - name: Encrypted synthetic loopback using actual GPS gateway and native disposable DB
+      - name: Encrypted three-slot synthetic loopback and exact native disposable DB readback
         working-directory: m42-candidate
         shell: powershell
         run: |

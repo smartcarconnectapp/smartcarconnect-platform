@@ -193,7 +193,7 @@ try{
   const route='/api/telemetry/observations/batch';
   const prior=[];
   for(let i=0;i<3;i++){
-   const e=event(new Date(),{latitude:12.345679+i/1000,longitude:45.123457,accuracyMeters:3.15});
+   const e=event(new Date(),{latitude:Number((12.345679+i/1000).toFixed(6)),longitude:45.123457,accuracyMeters:3.15});
    const b={schemaVersion:1,sessionId:a.sess,events:[e]};
    if(i>0)assert.equal((await exchange(route,prior[i-1])).status,403);
    assert.equal((await exchange(route,b)).status,503);
@@ -311,13 +311,16 @@ try{
  console.log('B00 ENCRYPTED CELLULAR GPS FIXTURE READY — local code file only');
  while(!done&&!stopped&&!exited&&Date.now()<fixtureDeadline)await new Promise(r=>setTimeout(r,200));
  }
+ stage='FINAL_RECEIPT';
  assert.ok(done&&!stopped,'No completed authenticated receipt');
  assert.equal(completed.length,3);assert.equal(commits,3);assert.ok(attempts>=9);
+ stage='FINAL_ROW_COUNT';
  const {rows:[total]}=await query('SELECT count(*)::int AS n FROM scc."TelemetryObservation"');assert.equal(total.n,3);
  for(const {event:ev,attempts:n} of completed){
+  stage='FINAL_ROW_EXACT_'+(completed.findIndex(x=>x.event===ev)+1);
   assert.ok(n>=3);
   const {rows:[row]}=await query('SELECT count(*)::int AS exact FROM scc."TelemetryObservation" WHERE "garageId"=$1 AND "vehicleId"=$2 AND "mobileSessionId"=$3 AND "producerEventId"=$4 AND "occurredAt"=$5 AND latitude=$6 AND longitude=$7 AND "accuracyMeters"=$8',[a.g,a.v,a.sess,ev.producerEventId,ev.occurredAt,ev.latitude,ev.longitude,ev.accuracyMeters]);
-  assert.equal(row.exact,1);assert.equal(await admit(a,ev),'rejected');
+  assert.equal(row.exact,1);stage='FINAL_REVOKED_ADMISSION';assert.equal(await admit(a,ev),'rejected');
  }
  // Keep the already revoked origin and owned tunnel alive briefly to drain final receipt.
  await new Promise(r=>setTimeout(r,2000));

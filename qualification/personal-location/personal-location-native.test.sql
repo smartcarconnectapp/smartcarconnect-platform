@@ -56,6 +56,19 @@ BEGIN
  OR has_function_privilege('scc_app_login','scc.b09_personal_phone_location(uuid,text,text,uuid,uuid,uuid,uuid,jsonb)','EXECUTE')
  OR has_function_privilege('authenticated','scc.b09_owner_location_with_personal(uuid,uuid,uuid,uuid,uuid)','EXECUTE')
  THEN RAISE EXCEPTION 'unexpected live grants'; END IF;
+ INSERT INTO scc."PersonalLocationPoint" ("shareId","eventId","occurredAt","receivedAt","expiresAt",latitude,longitude,"accuracyMeters")
+ VALUES(s,gen_random_uuid(),t-interval '2 days',t-interval '2 days',t-interval '1 day',1,1,8);
+ IF has_function_privilege('scc_app_login','scc.b09_expire_personal_location_points()','EXECUTE')
+ OR has_function_privilege('authenticated','scc.b09_expire_personal_location_points()','EXECUTE')
+ OR has_function_privilege('anon','scc.b09_expire_personal_location_points()','EXECUTE')
+ OR has_function_privilege('service_role','scc.b09_expire_personal_location_points()','EXECUTE')
+ THEN RAISE EXCEPTION 'unexpected retention grants'; END IF;
+ IF scc.b09_expire_personal_location_points()<>1 THEN RAISE EXCEPTION 'retention did not remove the expired point'; END IF;
+ IF (SELECT count(*) FROM scc."PersonalLocationPoint" WHERE "shareId"=s)<>1
+ OR NOT EXISTS(SELECT 1 FROM scc."PersonalLocationShare" WHERE id=s)
+ THEN RAISE EXCEPTION 'retention removed fresh points or session'; END IF;
+ IF scc.b09_expire_personal_location_points()<>0 THEN RAISE EXCEPTION 'retention not idempotent'; END IF;
+ RAISE NOTICE 'PERSONAL expiry removes only expired points; private ACL and idempotency PASS';
  RAISE NOTICE 'PERSONAL owner/consent/ingest/replay/cadence/no post-Stop/revocation/ACL PASS';
 END $test$;
 ROLLBACK;

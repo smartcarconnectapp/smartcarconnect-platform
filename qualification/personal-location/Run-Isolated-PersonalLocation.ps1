@@ -1,6 +1,3 @@
-param([switch]$RestrictedUpgrade)
-
-
 $ErrorActionPreference='Stop'
 $root=(Get-Location).Path
 if($env:SCC_B01_PG_HOME){$pg=(Resolve-Path -LiteralPath $env:SCC_B01_PG_HOME).Path}else{$pg=Join-Path $env:LOCALAPPDATA 'SCC138-PG17-649bf233\pgsql'}
@@ -36,20 +33,19 @@ try {
    if($LASTEXITCODE -ne 0){throw "fixture failed: $file"}
  }
  $env:MIGRATION_DATABASE_URL="postgresql://scc:${secret}@127.0.0.1:$port/scc?schema=scc_migration"
- $candidateName='20261218_zzzzzzzz_m43_b01_protected_android_writer'
  $m42=Join-Path $root 'prisma/migrations/20261218_zzzzzzz_m42_b00_telemetry_foundation/migration.sql'
  if((Get-FileHash -LiteralPath $m42 -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'a5566ce98988eb04de5f71aa394e72fac447b63fdbcda8773ace0a90fea48160'){throw 'M42 checksum changed'}
- if($RestrictedUpgrade){
+ & {
    $baseline=Join-Path $base 'baseline'
    New-Item -ItemType Directory $baseline | Out-Null
-   Get-ChildItem -LiteralPath 'prisma/migrations' | Where-Object Name -ne $candidateName | Copy-Item -Destination $baseline -Recurse
+   Get-ChildItem -LiteralPath 'prisma/migrations' | Where-Object { $_.Name -ne '20261219_m44_canonical_owner_android_location' } | Copy-Item -Destination $baseline -Recurse
    $baselineJson=$baseline | ConvertTo-Json -Compress
    $schemaJson=(Join-Path $root 'prisma/schema.prisma') | ConvertTo-Json -Compress
    $cfg=Join-Path $base 'prisma.config.mjs'
    [IO.File]::WriteAllText($cfg,"export default {schema:$schemaJson,migrations:{path:$baselineJson},datasource:{url:process.env.MIGRATION_DATABASE_URL}};")
    & npx.cmd --no-install prisma migrate deploy --config $cfg | Select-Object -Last 5
- }else{
-   & npx.cmd --no-install prisma migrate deploy | Select-Object -Last 8
+
+   if($LASTEXITCODE -ne 0){throw 'M43 baseline deployment failed'}
  }
  if($LASTEXITCODE -ne 0){throw 'migration replay failed'}
  $parity=@'
@@ -73,18 +69,6 @@ END $parity$;
 '@
  & "$pg\bin\psql.exe" @conn -d scc -c $parity
  if($LASTEXITCODE -ne 0){throw 'DEV-like restricted owner setup failed'}
- if($RestrictedUpgrade){
-   $count=& "$pg\bin\psql.exe" @conn -At -d scc -c 'SELECT COUNT(*) FROM scc_migration._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL'
-   if($LASTEXITCODE -ne 0 -or $count -ne '49'){throw 'B00 baseline ledger is not 49'}
-   $restricted=[Guid]::NewGuid().ToString('N')
-   & "$pg\bin\psql.exe" @conn -d scc -c "ALTER SCHEMA scc_migration OWNER TO scc_migration_login; ALTER TABLE scc_migration._prisma_migrations OWNER TO scc_migration_login; ALTER ROLE scc_migration_login WITH LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS PASSWORD '$restricted';"
-   if($LASTEXITCODE -ne 0){throw 'isolated restricted setup failed'}
-   $env:MIGRATION_DATABASE_URL="postgresql://scc_migration_login:${restricted}@127.0.0.1:$port/scc?schema=scc_migration"
-   & npx.cmd --no-install prisma migrate deploy | Select-Object -Last 8
-   if($LASTEXITCODE -ne 0){throw 'restricted migration upgrade failed'}
-   & "$pg\bin\psql.exe" @conn -d scc -c 'ALTER ROLE scc_migration_login NOLOGIN PASSWORD NULL;'
-   if($LASTEXITCODE -ne 0){throw 'isolated login closure failed'}
- }
  $audit=@"
 SELECT (SELECT count(*) FROM scc_migration._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL),
 (SELECT count(*) FROM scc_migration._prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL),
@@ -95,17 +79,28 @@ SELECT (SELECT count(*) FROM scc_migration._prisma_migrations WHERE finished_at 
 "@
  $proof=& "$pg\bin\psql.exe" @conn -At -d scc -c $audit
  if($LASTEXITCODE -ne 0 -or $proof -notmatch '^50\|0\|1\|2\|9\|t$'){throw "B01 migration/ACL readback mismatch: $proof"}
- Write-Output "PASS B01 ledger/ownership/ACL (restrictedUpgrade=$RestrictedUpgrade): $proof"
- & "$pg\bin\psql.exe" @conn -d scc -c 'SET ROLE scc_migration_login' -f qualification/b02/visibility-candidate.sql
- if($LASTEXITCODE -ne 0){throw 'B02 read function install failed'}
- & "$pg\bin\psql.exe" @conn -d scc -c 'SET ROLE scc_migration_login' -f qualification/b02/owner-vehicle-location-candidate.sql
- if($LASTEXITCODE -ne 0){throw 'Owner snapshot install failed'}
+ Write-Output "PASS B01 ledger/ownership/ACL: $proof"
+ $ledger=@"
+SELECT md5(string_agg(row_to_json(m)::text,E'\n' ORDER BY migration_name))
+ FROM scc_migration._prisma_migrations m WHERE migration_name<>'20261219_m44_canonical_owner_android_location';
+"@
+ $oldLedger=& "$pg\bin\psql.exe" @conn -At -d scc -c $ledger
+ if($LASTEXITCODE -ne 0 -or $oldLedger -notmatch '^[a-f0-9]{32}$'){throw 'M44 baseline ledger capture failed'}
+ $restricted=[Guid]::NewGuid().ToString('N')
+ & "$pg\bin\psql.exe" @conn -d scc -c "ALTER SCHEMA scc_migration OWNER TO scc_migration_login; ALTER TABLE scc_migration._prisma_migrations OWNER TO scc_migration_login; ALTER ROLE scc_migration_login WITH LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS PASSWORD '$restricted';"
+ if($LASTEXITCODE -ne 0){throw 'M44 isolated restricted setup failed'}
+ $env:MIGRATION_DATABASE_URL="postgresql://scc_migration_login:${restricted}@127.0.0.1:$port/scc?schema=scc_migration"
+ & npx.cmd --no-install prisma migrate deploy | Select-Object -Last 9
+ if($LASTEXITCODE -ne 0){throw 'M44 restricted migration upgrade failed'}
+ & "$pg\bin\psql.exe" @conn -d scc -c 'ALTER ROLE scc_migration_login NOLOGIN PASSWORD NULL;'
+ if($LASTEXITCODE -ne 0){throw 'M44 restricted login closure failed'}
+ $newLedger=& "$pg\bin\psql.exe" @conn -At -d scc -c $ledger
+ if($LASTEXITCODE -ne 0 -or $oldLedger -cne $newLedger){throw 'M44 modified historical ledger entries'}
+ $count=& "$pg\bin\psql.exe" @conn -At -d scc -c 'SELECT count(*) FROM scc_migration._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL'
+ if($LASTEXITCODE -ne 0 -or $count -ne '51'){throw 'M44 expected 51 applied migrations'}
+ Write-Output 'PASS M44 restricted upgrade: 50 -> 51; historical ledger unchanged; restricted login closed'
  & "$pg\bin\psql.exe" @conn -d scc -f qualification/b02/owner-vehicle-location-native.test.sql
  if($LASTEXITCODE -ne 0){throw 'B02 native assertions failed'}
- foreach($file in 'vehicle-drive-admission-candidate.sql','durable-gps-admission-candidate.sql','durable-android-enrollment-candidate.sql','durable-android-renewal-candidate.sql','durable-android-enrollment-routes-candidate.sql','durable-android-revoke-candidate.sql','durable-android-list-candidate.sql','personal-location-candidate.sql') {
-   & "$pg\bin\psql.exe" @conn -d scc -c 'SET ROLE scc_migration_login' -f "qualification/personal-location/$file"
-   if($LASTEXITCODE -ne 0){throw "Personal candidate install failed: $file"}
- }
  & "$pg\bin\psql.exe" @conn -d scc -f qualification/personal-location/personal-location-native.test.sql
  if($LASTEXITCODE -ne 0){throw 'personal native fixture failed'}
  & "$pg\bin\psql.exe" @conn -d scc -f qualification/personal-location/durable-device-main-schema.test.sql

@@ -1,5 +1,5 @@
 /** Identity-provider verification only. This result is not domain authorization. */
-const allowedProviders=['google','facebook','custom:line'] as const;
+const allowedProviders=['google','facebook','custom:line','github'] as const;
 type Provider=typeof allowedProviders[number];
 type Config={url:string;key:string;providers:Provider[];manualLinking:boolean};
 export type IdentityResult={kind:'verified';subject:string;providers:Provider[];sessionId:string}|{kind:'unauthorized'|'unavailable'};
@@ -15,7 +15,7 @@ export function createIdentity(env:NodeJS.ProcessEnv,transport:typeof fetch=fetc
   const expected=env.SCC_ENV==='b09-staging'?'https://mnoevtwjngysachswivj.supabase.co':'https://dlgqnjsyseshrsetdvte.supabase.co';
   if(url!==expected||!key||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))throw new Error('Invalid account auth boundary');
   const providers=(env.SCC_AUTH_PROVIDERS??'').split(',').map(x=>x.trim()).filter(Boolean);
-  if(!providers.every(provider)||new Set(providers).size!==providers.length)throw new Error('Invalid auth provider allowlist');
+  if(!providers.every(provider)||(providers.includes('github')&&env.SCC_ENV!=='b09-staging')||new Set(providers).size!==providers.length)throw new Error('Invalid auth provider allowlist');
   config={url,key,providers,manualLinking:env.SCC_AUTH_MANUAL_LINKING==='true'};
  }
  return {

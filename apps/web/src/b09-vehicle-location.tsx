@@ -58,7 +58,9 @@ function VehicleGpsMenu({heading,contextHeading,trialEnabled,installEnabled,...p
   }
   if(trialEnabled)return <LocationScopeCard {...props} audience="OWNER" panelId={panelId} panelVisible={visible}
     installEnabled={installEnabled} renderMenu={renderMenu}/>;
-  return <div className="space-y-2">{renderMenu(null)}
+  const closedOnAndroid=/Android/i.test(navigator.userAgent)?
+    <span className="inline-flex min-h-11 shrink-0 items-center rounded-xl border border-border bg-surface px-2 text-xs font-medium text-muted-foreground">ยังไม่เปิดให้เชื่อม</span>:null;
+  return <div className="space-y-2">{renderMenu(closedOnAndroid)}
     <div id={panelId} hidden={!visible}>{visible&&installEnabled&&<OwnerVehicleInstallCard token={props.token} scope={props.scope}/>}</div>
   </div>;
 }

@@ -127,9 +127,23 @@ try{
    assert.deepEqual(externals,[],'No external requests without explicit navigation');
   }catch(error){console.error('Synthetic fixture state:',screen,setup,role,errors,await page.locator('body').innerText());throw error;}finally{await context.close();}
  }
+ async function openGps(page,ctl){
+  const icon=page.getByRole('button',{name:'เมนู GPS',exact:true});
+  await expect(icon).toBeVisible();
+  await expect(icon).toHaveAttribute('aria-expanded','false');
+  await expect(page.getByRole('button',{name:'ดาวน์โหลดแอปสำหรับ Android'})).toHaveCount(0);
+  assert.equal(ctl.calls.length,0,'No tracking query until opening GPS');
+  assert.equal(ctl.installCalls.length,0,'No install query until opening GPS');
+  const target=await icon.boundingBox();
+  assert.ok(target&&target.width>=42&&target.height>=42&&target.width<=48,'Small icon with a usable mobile target');
+  await icon.click();
+  await expect(icon).toHaveAttribute('aria-expanded','true');
+  return icon;
+ }
  if(mode==='install'||mode==='both'){
   for(const screen of ['personal','fleet']){
    await flow({screen},async(page,ctl)=>{
+    const gpsIcon=await openGps(page,ctl);
     const install=page.getByRole('region',{name:'ติดตั้ง SmartCarConnect บน Android'});
     const gps=page.getByRole('region',{name:'ตำแหน่งจากมือถือ'});
     await expect(install).toBeVisible();
@@ -147,25 +161,33 @@ try{
     if(screen==='personal')await page.getByRole('button',{name:'เลขไมล์ล่าสุดและประวัติเลขไมล์'}).click();
     else await page.getByRole('button',{name:'บันทึกการใช้งานรถ',exact:true}).click();
     await expect(install).toBeVisible();
+    await expect(gpsIcon).toHaveAttribute('aria-expanded','true');
     const receipt=page.waitForEvent('download');
     await install.getByRole('button',{name:'ดาวน์โหลดแอปสำหรับ Android'}).click();
     assert.equal((await receipt).suggestedFilename(),'SmartCarConnect-Android.apk');
     expect(ctl.installCalls.map(c=>c.action)).toEqual(['status','apk']);
     if(mode==='install')expect(ctl.calls).toEqual([]);
+    await gpsIcon.click();
+    await expect(gpsIcon).toHaveAttribute('aria-expanded','false');
+    await expect(install).toHaveCount(0);
    });
   }
   await flow({installAuthorized:false},async(page,ctl)=>{
+   await openGps(page,ctl);
+   await expect(page.getByText('ยังไม่มีตัวเลือกติดตั้ง GPS สำหรับรถคันนี้')).toBeVisible();
    await expect.poll(()=>ctl.installCalls.length).toBe(1);
    await expect(page.getByRole('region',{name:'ติดตั้ง SmartCarConnect บน Android'})).toHaveCount(0);
    await expect(page.getByRole('button',{name:'ดาวน์โหลดแอปสำหรับ Android'})).toHaveCount(0);
   });
   await flow({installAvailable:false},async(page,ctl)=>{
+   await openGps(page,ctl);
    await expect(page.getByText('ยังไม่มีไฟล์ติดตั้งพร้อมดาวน์โหลดจากหน้ารถนี้')).toBeVisible();
    await expect(page.getByRole('button',{name:'ดาวน์โหลดแอปสำหรับ Android'})).toHaveCount(0);
    expect(ctl.installCalls.map(c=>c.action)).toEqual(['status']);
   });
   for(const input of [{screen:'fleet',role:'DRIVER'},{site:wrong}]){
    await flow(input,async(page,ctl)=>{
+    await expect(page.getByRole('button',{name:'เมนู GPS',exact:true})).toHaveCount(0);
     await expect(page.getByRole('region',{name:'ติดตั้ง SmartCarConnect บน Android'})).toHaveCount(0);
     assert.equal(ctl.installCalls.length,0);
     assert.equal(ctl.calls.length,0);
@@ -174,6 +196,7 @@ try{
   console.log('B09_OWNER_APK_AUTHORIZED_SMOKE_OK '+mode);
  }else if(mode==='closed'){
   await flow({},async(page,ctl)=>{
+   await expect(page.getByRole('button',{name:'เมนู GPS',exact:true})).toHaveCount(0);
    await expect(page.getByRole('region',{name:'ติดตั้ง SmartCarConnect บน Android'})).toHaveCount(0);
    await expect(page.getByRole('region',{name:'ตำแหน่งจากมือถือ'})).toHaveCount(0);
    assert.equal(ctl.installCalls.length,0);
@@ -183,6 +206,7 @@ try{
  }else{
  for(const screen of ['personal','fleet']){
   await flow({screen},async(page,ctl)=>{
+   await openGps(page,ctl);
    const card=page.getByRole('region',{name:'ตำแหน่งจากมือถือ'});
    await expect(card.getByText('ยังไม่ได้รับตำแหน่งจากมือถือ')).toBeVisible();
    await expect(card.getByRole('link',{name:'เชื่อมโทรศัพท์'})).toHaveAttribute('href',launch+'#action=setup&trial='+trial);

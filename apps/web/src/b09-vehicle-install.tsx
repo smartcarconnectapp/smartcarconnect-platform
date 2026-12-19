@@ -21,7 +21,7 @@ export async function saveAuthorizedApk(url:string,token:string,payload:object,s
 }
 
 export function OwnerVehicleInstallCard({token,scope}:{token:string;scope:LocationScope}){
- const [admission,setAdmission]=useState<{token:string;apkAvailable:boolean}|null>(null);
+ const [admission,setAdmission]=useState<{token:string;status:'checking'|'ready'|'unavailable';apkAvailable:boolean}|null>(null);
  const [download,setDownload]=useState<'idle'|'busy'|'error'>('idle');
  const pending=useRef<AbortController|null>(null);
  const scopeId=scope.kind==='PERSONAL'?scope.scopeId:scope.organizationId;
@@ -30,18 +30,20 @@ export function OwnerVehicleInstallCard({token,scope}:{token:string;scope:Locati
    ?{kind:'PERSONAL',scopeId,vehicleId:scope.vehicleId,periodId:scope.periodId}
    :{kind:'COMPANY',organizationId:scopeId,vehicleId:scope.vehicleId,periodId:scope.periodId,...(fleetUseId?{fleetUseId}:{})};
  useEffect(()=>{
-  setAdmission(null);setDownload('idle');
+  setAdmission({token,status:'checking',apkAvailable:false});setDownload('idle');
   const current=new AbortController();
-  const timeout=setTimeout(()=>current.abort(),10_000);
+  const timeout=setTimeout(()=>{current.abort();setAdmission({token,status:'unavailable',apkAvailable:false});},10_000);
   void post(base+'status',token,{scope:scopeBody()},current.signal).then(async r=>{
-   if(!r.ok)return;
+   if(!r.ok)throw Error('Installer not available');
    const x=await r.json();
-   if(!current.signal.aborted&&x?.status==='ready'&&typeof x.apkAvailable==='boolean')setAdmission({token,apkAvailable:x.apkAvailable});
-  }).catch(()=>{}).finally(()=>clearTimeout(timeout));
+   if(x?.status!=='ready'||typeof x.apkAvailable!=='boolean')throw Error('Installer not available');
+   if(!current.signal.aborted)setAdmission({token,status:'ready',apkAvailable:x.apkAvailable});
+  }).catch(()=>{if(!current.signal.aborted)setAdmission({token,status:'unavailable',apkAvailable:false});}).finally(()=>clearTimeout(timeout));
   return()=>{current.abort();clearTimeout(timeout);pending.current?.abort();pending.current=null;};
  },[token,scope.kind,scopeId,fleetUseId,scope.vehicleId,scope.periodId]);
  const authorized=admission?.token===token?admission:null;
- if(!authorized)return null;
+ if(!authorized||authorized.status==='checking')return <p role="status" className="px-2 py-1 text-sm text-muted-foreground">กำลังตรวจสอบตัวเลือก GPS…</p>;
+ if(authorized.status==='unavailable')return <p role="status" className="px-2 py-1 text-sm text-muted-foreground">ยังไม่มีตัวเลือกติดตั้ง GPS สำหรับรถคันนี้</p>;
  async function getPackage(){
   if(!authorized?.apkAvailable||pending.current)return;
   const c=new AbortController();
@@ -53,10 +55,10 @@ export function OwnerVehicleInstallCard({token,scope}:{token:string;scope:Locati
   }catch{if(pending.current===c)setDownload('error');}
   finally{clearTimeout(timeout);if(pending.current===c)pending.current=null;}
  }
- return <section aria-label="ติดตั้ง SmartCarConnect บน Android" className="space-y-2 rounded-2xl border border-border bg-surface p-4">
+ return <section aria-label="ติดตั้ง SmartCarConnect บน Android" className="space-y-2 rounded-xl border border-border bg-surface p-3">
   <h3 className="font-semibold">ติดตั้ง SmartCarConnect บน Android</h3>
   <p className="text-sm">ติดตั้งครั้งแรก แล้วกลับมาที่หน้ารถนี้ การดาวน์โหลดหรือติดตั้งยังไม่เปิดการแชร์ตำแหน่ง</p>
-  {authorized.apkAvailable?<Button type="button" disabled={download==='busy'} onClick={()=>void getPackage()}>{download==='busy'?'กำลังดาวน์โหลด…':'ดาวน์โหลดแอปสำหรับ Android'}</Button>:
+  {authorized.apkAvailable?<Button type="button" className="min-h-11 w-auto px-3 py-2 text-sm" disabled={download==='busy'} onClick={()=>void getPackage()}>{download==='busy'?'กำลังดาวน์โหลด…':'ดาวน์โหลดแอปสำหรับ Android'}</Button>:
    <p role="status" className="text-sm text-muted-foreground">ยังไม่มีไฟล์ติดตั้งพร้อมดาวน์โหลดจากหน้ารถนี้</p>}
   {download==='error'&&<p role="status" className="text-sm">ดาวน์โหลดไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อหรือสิทธิ์เข้าถึงรถคันนี้</p>}
  </section>;

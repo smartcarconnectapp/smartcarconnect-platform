@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { MapPin, RefreshCw } from 'lucide-react';
 import { Button } from './components/ui/button';
 import {OwnerVehicleInstallCard,saveAuthorizedApk} from './b09-vehicle-install';
@@ -9,7 +9,7 @@ const devOrigin = 'https://smartcarconnect-platform.vercel.app';
 const appOpen = 'https://smartcarconnect-platform.onrender.com/b09/owner-open';
 const endpoint = '/api/b09/owner-trial/';
 const dateFormat = new Intl.DateTimeFormat('th-TH', { dateStyle:'medium', timeStyle:'short', timeZone:'Asia/Bangkok' });
-type Props = { token: string; scope: LocationScope; ownerSetup?:OwnerSetup|null; onCancelOwnerSetup?:()=>void };
+type Props = { token: string; scope: LocationScope; heading?:ReactNode; contextHeading?:ReactNode; ownerSetup?:OwnerSetup|null; onCancelOwnerSetup?:()=>void };
 type State = { status:'loading'|'offline'|'unavailable'|'disabled'|'no-trial' } |
   ({ status:'ready'; time:number; trialId:string } & ReturnType<typeof readLocation>);
 function mapURL(lat:number,lng:number) {
@@ -17,15 +17,37 @@ function mapURL(lat:number,lng:number) {
 }
 
 export function B09VehicleLocationCard(props:Props) {
-  if(window.location.origin!==devOrigin||!isValidScope(props.scope))return null;
   const trialEnabled=import.meta.env.VITE_SCC_B09_OWNER_TRIAL_ENABLED==='true';
   const installEnabled=import.meta.env.VITE_SCC_B09_OWNER_INSTALL_ENABLED==='true';
-  if(!trialEnabled&&!installEnabled)return null;
-  const key=JSON.stringify(props.scope);
-  return <>
-    {installEnabled&&<OwnerVehicleInstallCard key={'apk:'+key} token={props.token} scope={props.scope}/>}
-    {trialEnabled&&<LocationScopeCard key={'gps:'+key} {...props} showTrialInstall={!installEnabled}/>}
-  </>;
+  if(window.location.origin!==devOrigin||!isValidScope(props.scope)||(!trialEnabled&&!installEnabled))return <>{props.heading}</>;
+  return <VehicleGpsMenu key={JSON.stringify(props.scope)} {...props} trialEnabled={trialEnabled} installEnabled={installEnabled}/>;
+}
+
+function VehicleGpsMenu({heading,contextHeading,trialEnabled,installEnabled,...props}:Props&{trialEnabled:boolean;installEnabled:boolean}){
+  const setup=trialEnabled&&props.ownerSetup&&sameScope(props.ownerSetup.scope,props.scope)?props.ownerSetup.request.state:null;
+  const [open,setOpen]=useState(false);
+  const [dismissedSetup,setDismissedSetup]=useState<string|null>(null);
+  const visible=open||(!!setup&&dismissedSetup!==setup);
+  const panelId=useId();
+  function toggle(){
+    if(visible){setOpen(false);if(setup)setDismissedSetup(setup);}
+    else setOpen(true);
+  }
+  return <div className="space-y-2">
+    <div className="flex min-w-0 items-center gap-2">
+      {(heading??contextHeading)&&<div className="min-w-0 flex-1">{heading??contextHeading}</div>}
+      <button type="button" className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-action-ink hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2"
+        title="GPS" aria-label="เมนู GPS" aria-expanded={visible} aria-controls={panelId} onClick={toggle}>
+        <MapPin size={18} aria-hidden="true"/>
+      </button>
+    </div>
+    <div id={panelId} hidden={!visible}>
+      {visible&&<section aria-label="เมนู GPS ของรถ" className="space-y-2">
+        {installEnabled&&<OwnerVehicleInstallCard token={props.token} scope={props.scope}/>}
+        {trialEnabled&&<LocationScopeCard {...props} showTrialInstall={!installEnabled}/>}
+      </section>}
+    </div>
+  </div>;
 }
 
 function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialInstall}:Props&{showTrialInstall:boolean}) {

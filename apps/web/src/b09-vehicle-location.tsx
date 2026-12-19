@@ -12,7 +12,7 @@ const endpoint = '/api/b09/owner-trial/';
 const dateFormat = new Intl.DateTimeFormat('th-TH', { dateStyle:'medium', timeStyle:'short', timeZone:'Asia/Bangkok' });
 type Props = { token: string; scope: LocationScope; heading?:ReactNode; contextHeading?:ReactNode; ownerSetup?:OwnerSetup|null; onCancelOwnerSetup?:()=>void };
 type State = { status:'loading'|'offline'|'unavailable'|'disabled'|'no-trial' } |
-  ({ status:'ready'; time:number; trialId:string; health:DeliveryHealth|null; stopPending:boolean } & ReturnType<typeof readLocation>);
+  ({ status:'ready'; time:number; trialId:string; health:DeliveryHealth|null; stopPending:boolean; pairingOnly:boolean } & ReturnType<typeof readLocation>);
 function mapURL(lat:number,lng:number) {
   return 'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(lat.toFixed(5)+','+lng.toFixed(5));
 }
@@ -90,7 +90,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
         const trialId=matchingTrial(list.vehicles,selected,Date.now());
         if(!trialId){setResult({status:'no-trial'});return;}
         const data=await post('latest',{trialId},current.signal);
-        if(alive){const time=Date.now();setResult({status:'ready',time,trialId,health:readDeliveryHealth(data.deliveryHealth),stopPending:data.switchOffPending===true,...readLocation(data,time)});}
+        if(alive){const time=Date.now();setResult({status:'ready',time,trialId,health:readDeliveryHealth(data.deliveryHealth),stopPending:data.switchOffPending===true,pairingOnly:data.pairingOnly===true,...readLocation(data,time)});}
       } catch {
         if(alive)setResult({status:navigator.onLine?'unavailable':'offline'});
       } finally {if(timer)clearTimeout(timer);running=false;}
@@ -214,7 +214,10 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
     {setup&&onCancelOwnerSetup&&<OwnerPhoneSetupInVehicle key={setup.request.state} setup={setup} token={token} onCancel={onCancelOwnerSetup}/> }
     {current&&!setup&&<div className="space-y-2 rounded-xl border border-border p-3 text-sm">
       {isAndroid&&current.phoneLinked===true&&<p>เชื่อมโทรศัพท์แล้ว</p>}
-      {isAndroid&&current.phoneLinked===true?<a role="switch" aria-checked={switchValue} aria-disabled={!!toggle}
+      {isAndroid&&current.phoneLinked===true&&current.pairingOnly?<div className="space-y-1">
+        <button type="button" role="switch" aria-checked={false} disabled>แชร์ตำแหน่ง</button>
+        <p>รอบนี้ทดสอบเฉพาะการเชื่อมโทรศัพท์</p>
+      </div>:isAndroid&&current.phoneLinked===true?<a role="switch" aria-checked={switchValue} aria-disabled={!!toggle}
         className="flex min-h-11 items-center justify-between gap-4 font-medium text-action-ink focus-visible:outline-2"
         href={appOpen+'#action='+(stop?'stop':'start')+'&trial='+current.trialId+'&request='+requestId}
         target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" onClick={sendToggle}

@@ -15,6 +15,7 @@ if($OwnerTrial){
  }
 }
 if($OwnerTrialDev){
+ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'owner-android\ProtectedTrackingService.java') -Destination (Join-Path $dest 'android\ProtectedTrackingService.java') -Force
  foreach($f in 'AndroidManifest.xml','AccountPhoneHandoff.java','ProtectedTransport.java'){
   $path=Join-Path $dest ('android\'+$f)
   $s=[IO.File]::ReadAllText($path).Replace('scc-b09-online-field-staging.onrender.com','smartcarconnect-platform.onrender.com').Replace('scc-b09-integrated-web-staging.vercel.app','smartcarconnect-platform.vercel.app').Replace('/b09/phone-return','/b09/owner-return').Replace('app.smartcarconnect.b09accountcandidate','app.smartcarconnect.b09ownertrial').Replace('SmartCarConnect B09 Integrated TEST','SmartCarConnect')
@@ -27,6 +28,8 @@ if($OwnerTrialDev){
  $androidNamespace='http://schemas.android.com/apk/res/android'
  $manager=[Xml.XmlNamespaceManager]::new($manifest.NameTable)
  $manager.AddNamespace('android',$androidNamespace)
+ [void]$manifest.DocumentElement.SetAttribute('versionCode',$androidNamespace,'4')
+ [void]$manifest.DocumentElement.SetAttribute('versionName',$androidNamespace,'0.4-auto-return-dev')
  $activity=$manifest.SelectSingleNode('/manifest/application/activity[@android:name="app.smartcarconnect.b00syntheticpair.ProtectedTrackingActivity"]',$manager)
  if($null -eq $activity){throw 'Owner DEV bridge activity missing'}
  $launcher=$activity.SelectNodes('intent-filter[action[@android:name="android.intent.action.MAIN"] and category[@android:name="android.intent.category.LAUNCHER"]]',$manager)

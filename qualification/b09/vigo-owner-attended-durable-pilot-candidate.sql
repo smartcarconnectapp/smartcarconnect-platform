@@ -34,8 +34,14 @@ BEGIN
    RETURN '{"status":"invalid"}';
  END IF;
  SELECT * INTO run FROM scc_b09_vigo_gps.pilot WHERE id=p_id AND device_id=p_device FOR UPDATE;
+ IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
+ -- Serialize writes with revocation/rotation of this same durable handset.
+ PERFORM 1 FROM scc."DurableAndroidDevice" WHERE id=p_device FOR SHARE;
+ IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
  t:=clock_timestamp();
- IF NOT FOUND OR run.opens_at>t OR t>=run.ends_at OR NOT coalesce(scc.b09_durable_android_can_use(
+ IF run.opens_at>t OR t>=run.ends_at OR NOT EXISTS(SELECT 1 FROM scc.b09_durable_gps_admission(
+   run.subject_id,run.browser_session_id,'56e64323-fd12-4e67-b199-11825618b18c','48932c9c-9bce-448c-ad1a-5839ab0f8017','41226043-0ea4-4b0c-b740-9f8209b70a07'
+ ) WHERE may_read_precise AND scope_kind='PERSONAL' AND access_basis='VEHICLE_OWNER') OR NOT coalesce(scc.b09_durable_android_can_use(
    p_device,p_digest,run.subject_id,run.browser_session_id,'56e64323-fd12-4e67-b199-11825618b18c',
    '48932c9c-9bce-448c-ad1a-5839ab0f8017','41226043-0ea4-4b0c-b740-9f8209b70a07'
  ),false) THEN RETURN '{"status":"denied"}'; END IF;

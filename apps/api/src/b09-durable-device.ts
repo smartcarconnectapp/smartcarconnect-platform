@@ -83,31 +83,31 @@ export async function handleDurableDevice(req:IncomingMessage,res:ServerResponse
  }catch{return send(503,{status:'unavailable'});}
 }
 
-// Release adapter: no single test account, VIN, organization, host or attended time window.
-// Mount only behind a deployment-owned gate, with a role granted only these five routines.
+// Staging pilot adapter: the database wrappers enforce the single approved account, car and time window.
+// Mount behind the Staging-only gate, with a role granted only these six scoped routines.
 // This milestone cannot run alongside either previous location writer.
 type DeviceQuery=(statement:string,bind:Array<string|null>)=>Promise<{rows:Array<{result:unknown}>}>;
 export function createClosedGpsDurableDeviceStore(env:NodeJS.ProcessEnv,query:DeviceQuery):DurableDeviceStore|undefined{
- if(env.SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED!=='true'||env.SCC_B01_ANDROID_ENABLED==='true'||
+ if(env.SCC_ENV!=='b09-staging'||env.SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED!=='true'||env.SCC_B01_ANDROID_ENABLED==='true'||
     env.SCC_B09_OWNER_TRIAL_ENABLED==='true'||env.SCC_B09_ACCOUNT_ENROLL_ENABLED==='true')return;
  const first=async(statement:string,args:Array<string|null>)=>(await query(statement,args)).rows[0]?.result;
  return {
-   list:async(subject,session)=>{const items=await first('select scc.b09_durable_android_list($1::uuid,$2::uuid) as result',[subject,session]);return Array.isArray(items)?items:null;},
-   revoke:async(subject,session,device)=>await first('select scc.b09_durable_android_revoke($1::uuid,$2::uuid,$3::uuid) as result',[subject,session,device])===true,
+   list:async(subject,session)=>{const items=await first('select scc.b09_vigo_pilot_list($1::uuid,$2::uuid) as result',[subject,session]);return Array.isArray(items)?items:null;},
+   revoke:async(subject,session,device)=>await first('select scc.b09_vigo_pilot_revoke($1::uuid,$2::uuid,$3::uuid) as result',[subject,session,device])===true,
    async credential(device,digest,action,next){
-    const expiry=await first('select scc.b09_durable_android_credential_route($1::uuid,$2::text,$3::text,$4::text) as result',[device,digest,action,next]);
+    const expiry=await first('select scc.b09_vigo_pilot_credential_route($1::uuid,$2::text,$3::text,$4::text) as result',[device,digest,action,next]);
     return expiry instanceof Date&&Number.isFinite(expiry.getTime())?expiry:null;
    },
    enrollment:{
     issue:async(subject,session,scope,attempt,proof)=>
-      await first('select scc.b09_durable_android_issue_scope($1::uuid,$2::uuid,$3::uuid,$4::text,$5::uuid,$6::uuid,$7::uuid,$8::uuid,$9::text) as result',
+      await first('select scc.b09_vigo_pilot_issue_scope($1::uuid,$2::uuid,$3::uuid,$4::text,$5::uuid,$6::uuid,$7::uuid,$8::uuid,$9::text) as result',
         [subject,session,scope.vehicle,scope.kind,scope.scope,scope.period,scope.fleetUse,attempt,proof])===true,
     status:async(subject,session,attempt)=>{
-      const state=await first('select scc.b09_durable_android_enrollment_status($1::uuid,$2::uuid,$3::uuid) as result',[subject,session,attempt]);
+      const state=await first('select scc.b09_vigo_pilot_enrollment_status($1::uuid,$2::uuid,$3::uuid) as result',[subject,session,attempt]);
       return typeof state==='string'?state:null;
     },
     claim:async(attempt,proof,device,digest)=>
-      await first('select scc.b09_durable_android_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result',[attempt,proof,device,digest])===device
+      await first('select scc.b09_vigo_pilot_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result',[attempt,proof,device,digest])===device
    }
  };
 }

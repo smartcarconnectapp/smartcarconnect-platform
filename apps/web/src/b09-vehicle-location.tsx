@@ -206,6 +206,8 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
           if(!beginOwnerPhoneAttempt(current.trialId,phoneAttempt)){e.preventDefault();setPhoneSetupError(true);return;}
           setPhoneSetupError(false);window.setTimeout(()=>setPhoneAttempt(globalThis.crypto?.randomUUID?.()??''),400);
         }}>{driverMode?"เชื่อมโทรศัพท์เครื่องนี้":"เชื่อมโทรศัพท์"}</a>:null;
+  const closedControl=!driverMode&&isAndroid&&(result.status==='disabled'||result.status==='no-trial')?
+    <span className="inline-flex min-h-11 shrink-0 items-center rounded-xl border border-border bg-surface px-2 text-xs font-medium text-muted-foreground">ยังไม่เปิดให้เชื่อม</span>:null;
   const control=setup?null:!driverMode&&pairControl?pairControl:current?.phoneLinked===true&&current.state!=='unknown'?
     isAndroid&&current.canControl?(current.pairingOnly?
       <button type="button" role="switch" aria-label="แชร์ตำแหน่ง" aria-checked={false} disabled
@@ -221,7 +223,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
         </span>
       </a>):<span className="text-xs">แชร์ตำแหน่ง: {pending??confirmed}</span>:
     establishedLink.current&&(result.status==='offline'||result.status==='unavailable'||current?.state==='unknown')?
-      <span className="text-xs text-muted-foreground">ยังตรวจสถานะการแชร์ไม่ได้</span>:null;
+      <span className="text-xs text-muted-foreground">ยังตรวจสถานะการแชร์ไม่ได้</span>:closedControl;
   const enrollment=<>
     {setup&&onCancelOwnerSetup&&<OwnerPhoneSetupInVehicle key={setup.request.state} setup={setup} token={token} onCancel={onCancelOwnerSetup}/> }
     {current&&!setup&&<div className="space-y-2 rounded-xl border border-border p-3 text-sm">

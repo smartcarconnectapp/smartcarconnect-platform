@@ -200,7 +200,13 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
   const confirmed=stop?'เปิด':'ปิด';
   const labels=<span className="text-left text-xs leading-tight"><span className="block">แชร์ตำแหน่ง</span>
     <span className="block font-semibold">{pending??confirmed}</span></span>;
-  const control=setup?null:current?.phoneLinked===true&&current.state!=='unknown'?
+  const pairControl=!setup&&isAndroid&&current?.canControl&&current.phoneLinked===false?
+    <a className={driverMode?"inline-flex min-h-11 items-center font-medium text-action-ink underline":"inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-action-ink hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2"}
+        href={appOpen+'#action=setup&trial='+current.trialId+'&attempt='+phoneAttempt} referrerPolicy="no-referrer" onClick={e=>{
+          if(!beginOwnerPhoneAttempt(current.trialId,phoneAttempt)){e.preventDefault();setPhoneSetupError(true);return;}
+          setPhoneSetupError(false);window.setTimeout(()=>setPhoneAttempt(globalThis.crypto?.randomUUID?.()??''),400);
+        }}>{driverMode?"เชื่อมโทรศัพท์เครื่องนี้":"เชื่อมโทรศัพท์"}</a>:null;
+  const control=setup?null:!driverMode&&pairControl?pairControl:current?.phoneLinked===true&&current.state!=='unknown'?
     isAndroid&&current.canControl?(current.pairingOnly?
       <button type="button" role="switch" aria-label="แชร์ตำแหน่ง" aria-checked={false} disabled
         className="flex min-h-11 shrink-0 items-center rounded-xl border border-border bg-surface px-2 text-muted-foreground">{labels}</button>:
@@ -221,13 +227,9 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
     {current&&!setup&&<div className="space-y-2 rounded-xl border border-border p-3 text-sm">
       {isAndroid&&current.phoneLinked===true&&<p>เชื่อมโทรศัพท์แล้ว</p>}
       {current.pairingOnly&&current.phoneLinked===true&&<p>รอบนี้ทดสอบเฉพาะการเชื่อมโทรศัพท์</p>}
-      {isAndroid&&current.canControl&&current.phoneLinked===false?<a className="inline-flex min-h-11 items-center font-medium text-action-ink underline"
-        href={appOpen+'#action=setup&trial='+current.trialId+'&attempt='+phoneAttempt} referrerPolicy="no-referrer" onClick={e=>{
-          if(!beginOwnerPhoneAttempt(current.trialId,phoneAttempt)){e.preventDefault();setPhoneSetupError(true);return;}
-          setPhoneSetupError(false);window.setTimeout(()=>setPhoneAttempt(globalThis.crypto?.randomUUID?.()??''),400);
-        }}>เชื่อมโทรศัพท์เครื่องนี้</a>:
-        !isAndroid?<p>เปิดหน้ารถนี้บนโทรศัพท์ Android ที่จะส่งตำแหน่ง</p>:null}
-      {phoneSetupError&&<p role="status">เปิดการเชื่อมไม่ได้ กรุณาอนุญาตให้เบราว์เซอร์บันทึกข้อมูลเว็บไซต์แล้วลองใหม่</p>}
+      {driverMode&&pairControl}
+      {!isAndroid&&<p>เปิดหน้ารถนี้บนโทรศัพท์ Android ที่จะส่งตำแหน่ง</p>}
+      {driverMode&&phoneSetupError&&<p role="status">เปิดการเชื่อมไม่ได้ กรุณาอนุญาตให้เบราว์เซอร์บันทึกข้อมูลเว็บไซต์แล้วลองใหม่</p>}
       {isAndroid&&!installEnabled&&(!driverMode||current.apkAvailable)&&<details className="space-y-2"><summary className="cursor-pointer py-1 font-medium">ติดตั้งแอปครั้งแรก</summary>
         {current.apkAvailable?<Button type="button" disabled={download==='busy'} onClick={()=>void downloadApk()}>{download==='busy'?'กำลังดาวน์โหลด…':'ดาวน์โหลดแอป SmartCarConnect สำหรับ Android'}</Button>:<p>ยังไม่มีไฟล์ติดตั้งพร้อมดาวน์โหลดจากหน้ารถนี้</p>}
         {current.apkAvailable&&<p className="text-muted-foreground">ติดตั้งจากไฟล์นี้ครั้งแรก แล้วกลับมาที่หน้ารถเพื่อเริ่มงาน</p>}
@@ -253,6 +255,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
   </section>;
   return <div className="space-y-2">
    {renderMenu(control)}
+   {phoneSetupError&&<p role="status" className="text-sm text-muted-foreground">เปิดการเชื่อมไม่ได้ กรุณาอนุญาตให้เบราว์เซอร์บันทึกข้อมูลเว็บไซต์แล้วลองใหม่</p>}
    {pending&&<p role="status" className="sr-only">{pending}</p>}
    {toggleError&&<p role="status" className="text-sm text-muted-foreground">{toggleError}</p>}
    {!panelVisible&&current?.state==='sharing'&&!current.stopPending&&toggle?.enabled!==false&&current.health?.state==='stale'&&

@@ -1,4 +1,5 @@
 import {createB01Store} from './b01-android.js';
+import {createOwnerVehicleLocationStore} from './owner-vehicle-location.js';
 import {createPa03Service} from './platform-support.js';
 import {createAccountRightsService} from './account-rights-route.js';
 import type {CaptureResult} from './pending-capture.js';
@@ -42,13 +43,14 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
   if (!url) return {memberOverview:async():Promise<MemberOverviewResult>=>({status:'unavailable'}),fleet:async():Promise<TransferResult>=>({status:'unavailable'}),partnerIntake:async():Promise<TransferResult>=>({status:'unavailable'}),partnerWrite:async():Promise<TransferResult>=>({status:'unavailable'}),partnerWorkspace:async():Promise<TransferResult>=>({status:'unavailable'}),providerLink:async():Promise<TransferResult>=>({status:'unavailable'}),vehicleTransfer:async():Promise<TransferResult>=>({status:'unavailable'}),personalHistory:async():Promise<LifecycleResult>=>({status:'unavailable'}),pendingCapture:async():Promise<CaptureResult>=>({status:'unavailable'}),temporaryEvidence:async():Promise<EvidenceResult>=>({status:'unavailable'}),health:async():Promise<DatabaseHealth>=>({status:'unconfigured'}),establishIdentity:async():Promise<AccountIdentity>=>({status:'unavailable'}),requestAccountControl:async():Promise<AccountRequest>=>({status:'unavailable'}),familyGarage:async():Promise<FamilyResult>=>({status:'unavailable'}),personalGarage:async():Promise<GarageResult>=>({status:'unavailable'}),vehicleIdentifiers:async():Promise<IdentifierResult>=>({status:'unavailable'}),personalUsage:async():Promise<UsageResult>=>({status:'unavailable'}),personalAnalytics:async():Promise<AnalyticsResult>=>({status:'unavailable'}),personalExpenses:async():Promise<ExpenseResult>=>({status:'unavailable'}),personalServices:async():Promise<ServiceResult>=>({status:'unavailable'}),personalMaintenance:async():Promise<MaintenanceResult>=>({status:'unavailable'}),productMatches:async():Promise<ProductMatchResult>=>({status:'unavailable'}),backoffice:async():Promise<BackofficeResult>=>({status:'unavailable'}),affiliateAdmin:async():Promise<AffiliateResult>=>({status:'unavailable'}),catalogOffers:async():Promise<SavedResult>=>({status:'unavailable'}),savedProducts:async():Promise<SavedResult>=>({status:'unavailable'}),curatedProducts:async():Promise<CuratedResult>=>({status:'unavailable'}),close:async()=>{}};
   const parsed=new URL(url);
   if (!['postgres:','postgresql:'].includes(parsed.protocol)) throw new Error('Invalid database protocol');
-  if (env.SCC_ENV==='dev') {
+  const trustedHost=env.SCC_ENV==='dev'||env.SCC_ENV==='production';
+  if (trustedHost) {
     if (!/^aws-\d+-ap-southeast-2\.pooler\.supabase\.com$/.test(parsed.hostname)||parsed.port!=='5432'||parsed.pathname!=='/postgres'||decodeURIComponent(parsed.username)!=='scc_app_login.dlgqnjsyseshrsetdvte'||!env.DATABASE_CA_PEM) throw new Error('Invalid DEV database boundary');
     if (parsed.search||parsed.hash) throw new Error('Database URL must not override TLS settings');
   }
-  const pool=new Pool({connectionString:url,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000,query_timeout:5000,statement_timeout:5000,ssl:env.SCC_ENV==='dev'?{ca:env.DATABASE_CA_PEM,rejectUnauthorized:true}:undefined});
+  const pool=new Pool({connectionString:url,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000,query_timeout:5000,statement_timeout:5000,ssl:trustedHost?{ca:env.DATABASE_CA_PEM,rejectUnauthorized:true}:undefined});
   pool.on('error',()=>console.error('Idle database connection failed'));
-  return {b01:env.SCC_ENV==='dev'&&env.SCC_B01_ANDROID_ENABLED==='true'?createB01Store((text,values)=>pool.query(text,values)):undefined,accountRights:createAccountRightsService(pool),pa03:createPa03Service((text,values)=>pool.query(text,values)),health:async():Promise<DatabaseHealth>=>{
+  return {ownerVehicleLocation:trustedHost&&env.SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true'?createOwnerVehicleLocationStore((text,values)=>pool.query(text,values)):undefined,b01:env.SCC_ENV==='dev'&&env.SCC_B01_ANDROID_ENABLED==='true'?createB01Store((text,values)=>pool.query(text,values)):undefined,accountRights:createAccountRightsService(pool),pa03:createPa03Service((text,values)=>pool.query(text,values)),health:async():Promise<DatabaseHealth>=>{
     try {const r=await pool.query('SELECT 1 AS ok');return {status:r.rows[0]?.ok===1?'ready':'unavailable'};}
     catch {return {status:'unavailable'};}
   },

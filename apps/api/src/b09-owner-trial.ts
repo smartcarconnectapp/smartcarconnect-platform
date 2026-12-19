@@ -1,5 +1,7 @@
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import type {IncomingMessage,ServerResponse} from 'node:http';
+import {open} from 'node:fs/promises';
+import {isAbsolute} from 'node:path';
 import type {Identity} from './identity.js';
 import type {B01Store} from './b01-android.js';
 type Body=Record<string,unknown>;
@@ -11,7 +13,36 @@ const run=async(q:Query,sql:string,args:unknown[]):Promise<Result>=>{
   return r&&states.includes(r.status)?r:{status:'unavailable'};
  }catch{return {status:'unavailable'};}
 };
-export const createB09OwnerTrial=(q:Query)=>({
+// A test artifact is served only after the exact current viewer scope is verified.
+export const loadTrialApk=async(env:NodeJS.ProcessEnv=process.env):Promise<Buffer|null>=>{
+ const path=env.SCC_B09_OWNER_TRIAL_APK_PATH;
+ const digest=env.SCC_B09_OWNER_TRIAL_APK_SHA256;
+ const maxBytes=25*1024*1024;
+ if(!path||!isAbsolute(path)||!digest||!/^[a-f0-9]{64}$/.test(digest))return null;
+ try {
+  const file=await open(path,'r');
+  try {
+   const info=await file.stat();
+   if(!info.isFile()||info.size<4||info.size>maxBytes)return null;
+   // A bounded read avoids unbounded allocation if the file changes while being read.
+   const buffer=Buffer.alloc(info.size);
+   let offset=0;
+   while(offset<buffer.length){
+    const step=await file.read(buffer,offset,buffer.length-offset,offset);
+    if(!step.bytesRead)return null;
+    offset+=step.bytesRead;
+   }
+   if((await file.stat()).size!==buffer.length
+    ||buffer.readUInt32BE(0)!==0x504b0304
+    ||createHash('sha256').update(buffer).digest('hex')!==digest)return null;
+   return buffer;
+  }finally{await file.close();}
+ }catch{return null;}
+};
+export const createB09OwnerTrial=(q:Query)=>{
+ let artifact:Promise<Buffer|null>|undefined;
+ return {
+ apk:()=>artifact??=loadTrialApk(),
  account:(...args:(string|null)[])=>run(q,
  'SELECT scc.b09_trial_account($1::text,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::text,$8::text) AS result',args),
  work:{
@@ -20,7 +51,8 @@ export const createB09OwnerTrial=(q:Query)=>({
     'SELECT scc.b09_trial_work($1::uuid,$2::uuid,$3::text,$4::text,$5::jsonb) AS result',
      [phone,trial,proof,action,JSON.stringify(body)])
  } satisfies B01Store,
-});
+ };
+};
 export type B09OwnerTrial=ReturnType<typeof createB09OwnerTrial>;
 const prefix='/api/b09/owner-trial/';
 const hash=(x:string)=>createHash('sha256').update(x).digest('hex');
@@ -30,16 +62,21 @@ const hex=/^[a-f0-9]{64}$/;
 const is=(x:unknown,r:RegExp):x is string=>typeof x==='string'&&r.test(x);
 const exact=(x:Body,...keys:string[])=>Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const status={ready:200,invalid:400,denied:403,conflict:409,unavailable:503,expired:403,revoked:403,consent_required:403};
-export async function handleB09OwnerTrial(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,service:B09OwnerTrial|undefined,read:(r:IncomingMessage)=>Promise<Body|null>){
+export async function handleB09OwnerTrial(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,service:B09OwnerTrial|undefined,read:(r:IncomingMessage)=>Promise<Body|null>,installOnlyAppLinks=false){
  const path=req.url??'';
- if(path==='/.well-known/assetlinks.json'||path==='/b09/owner-return'){
-  if(!service||req.method!=='GET')return false;
+ if(path==='/.well-known/assetlinks.json'||path==='/b09/owner-return'||path==='/b09/owner-open'){
+  if((!service&&!(installOnlyAppLinks&&path==='/.well-known/assetlinks.json'))||req.method!=='GET')return false;
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','no-referrer');
   if(path==='/b09/owner-return'){
    res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Content-Security-Policy':"default-src 'none'"});
    res.end('Open this link on the Android test phone with SmartCarConnect Owner Trial installed.');
+  }else if(path==='/b09/owner-open'){
+   // If Android has not assigned the verified link to the companion, the
+   // browser remains the entry point. Never start work or issue tokens here.
+   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'"});
+   res.end('<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartCarConnect</title><main><h1>ยังเปิดตัวส่งตำแหน่งไม่ได้</h1><p>กลับไปที่ SmartCarConnect เพื่อติดตั้งตัวส่งตำแหน่ง หรือตรวจการเปิดลิงก์ที่รองรับใน Android</p><p><a href="https://smartcarconnect-platform.vercel.app/">กลับไป SmartCarConnect DEV</a></p></main></html>');
   }else{
    res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});
    res.end(JSON.stringify([{relation:['delegate_permission/common.handle_all_urls'],target:{
@@ -53,7 +90,7 @@ export async function handleB09OwnerTrial(req:IncomingMessage,res:ServerResponse
  if(!service)return send(404,{status:'unavailable'});
  if(req.method!=='POST')return send(405,{status:'invalid'});
  const action=path.slice(prefix.length);
- if(!['vehicles','authorize','redeem','latest'].includes(action))return send(404,{status:'unavailable'});
+ if(!['vehicles','authorize','redeem','latest','apk'].includes(action))return send(404,{status:'unavailable'});
  try{
  const b=await read(req);if(!b)return send(400,{status:'invalid'});
  const reply=(r:Result,values:Body={})=>send(status[r.status],{status:r.status,...(r.status==='ready'?values:{})});
@@ -73,10 +110,17 @@ export async function handleB09OwnerTrial(req:IncomingMessage,res:ServerResponse
    return reply(r,{vehicles:r.vehicles});
  }
  if(!is(b.trialId,uuid))return send(400,{status:'invalid'});
- if(action==='latest'){
+ if(action==='latest'||action==='apk'){
    if(!exact(b,'trialId'))return send(400,{status:'invalid'});
    const r=await service.account('latest',user.subject,user.sessionId,b.trialId,null,null,null,null);
-   return reply(r,{latest:r.latest});
+   if(r.status!=='ready')return reply(r);
+   const apk=await service.apk?.();
+   if(action==='latest')return reply(r,{latest:r.latest,sharingState:r.sharingState,phoneLinked:r.phoneLinked,apkAvailable:!!apk});
+   if(!apk)return send(404,{status:'unavailable'});
+   res.writeHead(200,{'Content-Type':'application/vnd.android.package-archive','Content-Disposition':'attachment; filename="SmartCarConnect-GPS-DEV.apk"',
+    'Content-Length':apk.length,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});
+   res.end(apk);
+   return true;
  }
  if(!exact(b,'trialId','deviceChallenge','confirmPhone')||!is(b.deviceChallenge,hex)||b.confirmPhone!==true)return send(400,{status:'invalid'});
  const phone=randomUUID(),secret=randomBytes(32).toString('base64url');

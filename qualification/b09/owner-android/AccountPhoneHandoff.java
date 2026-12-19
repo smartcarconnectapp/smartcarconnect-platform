@@ -14,20 +14,21 @@ final class AccountPhoneHandoff {
     static final String CALLBACK_ORIGIN="https://scc-b09-online-field-staging.onrender.com";
     static final String CALLBACK_PATH="/b09/phone-return";
     private static final SecureRandom RNG=new SecureRandom();
-    final String verifier,state;
+    final String verifier,state,trial;
     final long expiresAt;
-    AccountPhoneHandoff(String verifier,String state,long expiresAt){
-        if(!isPart(verifier)||!isPart(state))throw new IllegalArgumentException("Invalid handoff");
-        this.verifier=verifier;this.state=state;this.expiresAt=expiresAt;
+    AccountPhoneHandoff(String verifier,String state,long expiresAt,String trial){
+        if(!isPart(verifier)||!isPart(state)||(trial!=null&&!isTrial(trial)))throw new IllegalArgumentException("Invalid handoff");
+        this.verifier=verifier;this.state=state;this.expiresAt=expiresAt;this.trial=trial;
     }
     static String secret(){byte[] bytes=new byte[32];RNG.nextBytes(bytes);return Base64.encodeToString(bytes,Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING);}
-    static AccountPhoneHandoff create(){return new AccountPhoneHandoff(secret(),secret(),System.currentTimeMillis()+600000);}
+    static AccountPhoneHandoff create(String trial){return new AccountPhoneHandoff(secret(),secret(),System.currentTimeMillis()+600000,trial);}
+    static boolean isTrial(String s){return s!=null&&s.matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");}
     static boolean isPart(String s){return s!=null&&s.matches("[A-Za-z0-9_-]{43}");}
     boolean current(){long now=System.currentTimeMillis();return expiresAt>now&&expiresAt<=now+600000;}
-    JSONObject encoded() throws Exception{return new JSONObject().put("verifier",verifier).put("state",state).put("expiresAt",expiresAt);}
+    JSONObject encoded() throws Exception{return new JSONObject().put("verifier",verifier).put("state",state).put("expiresAt",expiresAt).put("trial",trial);}
     static AccountPhoneHandoff parse(String raw)throws Exception{
         JSONObject json=new JSONObject(raw);
-        return new AccountPhoneHandoff(json.getString("verifier"),json.getString("state"),json.getLong("expiresAt"));
+        return new AccountPhoneHandoff(json.getString("verifier"),json.getString("state"),json.getLong("expiresAt"),json.isNull("trial")?null:json.getString("trial"));
     }
     String deviceSecret(String grant)throws Exception {
         byte[] derived=MessageDigest.getInstance("SHA-256").digest(("scc-b09-device-key-v1:"+verifier+":"+grant).getBytes(StandardCharsets.UTF_8));
@@ -37,7 +38,7 @@ final class AccountPhoneHandoff {
         byte[] bytes=MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.UTF_8));
         StringBuilder hex=new StringBuilder(64);
         for(byte b:bytes){hex.append(Character.forDigit((b>>4)&15,16));hex.append(Character.forDigit(b&15,16));}
-        return Uri.parse(WEB_ORIGIN+"/#b09-owner?challenge="+hex+"&state="+state);
+        return Uri.parse(WEB_ORIGIN+"/#b09-owner?challenge="+hex+"&state="+state+(trial==null?"":"&trial="+trial));
     }
     String grant(Uri callback){
         if(callback==null||!current()||callback.getUserInfo()!=null||callback.getPort()!=-1||callback.getEncodedQuery()!=null||
@@ -49,6 +50,7 @@ final class AccountPhoneHandoff {
         String value=params.getQueryParameter("grant");
         if(!state.equals(params.getQueryParameter("state"))||value==null||
           !value.matches("b09g\\.[0-9a-f-]{36}\\.[0-9a-f-]{36}\\.[A-Za-z0-9_-]{43}"))return null;
+        if(trial!=null&&!trial.equals(value.split("\\.",-1)[2]))return null;
         return value;
     }
 }

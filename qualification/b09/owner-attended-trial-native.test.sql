@@ -14,13 +14,17 @@ BEGIN
  INSERT INTO scc."Garage"(id,kind,name,"createdById","updatedAt") VALUES(g,'PERSONAL','fixture personal',o,t);
  INSERT INTO scc."GarageMembership"(id,"garageId","userId",role,"updatedAt")
   VALUES(gen_random_uuid(),g,o,'OWNER',t),(gen_random_uuid(),g,x,'VIEWER',t);
- INSERT INTO scc."Vehicle"(id,"garageId","updatedAt") VALUES(v,g,t);
+ INSERT INTO scc."Vehicle"(id,"garageId","updatedAt",nickname) VALUES(v,g,t,'fixture authorized vehicle');
  INSERT INTO scc."VehicleOwnershipPeriod"(id,"vehicleId","garageId","startedAt","updatedAt") VALUES(p,v,g,t-interval '1 day',t);
  IF jsonb_array_length(scc.b09_trial_account('vehicles',os,ob,NULL,NULL,NULL,NULL,NULL)->'vehicles') IS DISTINCT FROM 0
   THEN RAISE EXCEPTION 'default trial open'; END IF;
  INSERT INTO scc.b09_owner_trial(id,user_id,vehicle_id,period_id,ownership_id,scope_id,opens_at,closes_at)
   VALUES(tr,o,v,p,g,g,t-interval '1 min',t+interval '40 min');
- IF jsonb_array_length(scc.b09_trial_account('vehicles',os,ob,NULL,NULL,NULL,NULL,NULL)->'vehicles') IS DISTINCT FROM 1
+ r:=scc.b09_trial_account('vehicles',os,ob,NULL,NULL,NULL,NULL,NULL);
+ IF jsonb_array_length(r->'vehicles') IS DISTINCT FROM 1
+  OR r#>>'{vehicles,0,vehicleId}' IS DISTINCT FROM v::text
+  OR r#>>'{vehicles,0,scopeId}' IS DISTINCT FROM g::text
+  OR r#>>'{vehicles,0,periodId}' IS DISTINCT FROM p::text
   OR jsonb_array_length(scc.b09_trial_account('vehicles',xs,xb,NULL,NULL,NULL,NULL,NULL)->'vehicles') IS DISTINCT FROM 0
   OR scc.b09_trial_account('issue',os,xb,tr,device,h,proof,NULL)->>'status' IS DISTINCT FROM 'denied'
   THEN RAISE EXCEPTION 'trial owner scope failed'; END IF;
@@ -30,6 +34,13 @@ BEGIN
   OR scc.b09_trial_account('redeem',NULL,NULL,tr,device,h,proof,d)->>'status' IS DISTINCT FROM 'ready'
   OR scc.b09_trial_account('redeem',NULL,NULL,tr,device,h,proof,h)->>'status' IS DISTINCT FROM 'denied'
   THEN RAISE EXCEPTION 'device binding failed'; END IF;
+ r:=scc.b09_trial_account('latest',os,ob,tr,NULL,NULL,NULL,NULL);
+ IF r->>'sharingState' IS DISTINCT FROM 'not_started' OR r->'latest' IS DISTINCT FROM 'null'::jsonb
+ THEN RAISE EXCEPTION 'before Start must not expose a position or a sharing state'; END IF;
+ r:=scc.b09_trial_work(device,tr,d,'verify','{}');
+ IF r->>'vehicleLabel' IS DISTINCT FROM 'fixture authorized vehicle'
+  OR scc.b09_trial_work(device,tr,h,'verify','{}') ? 'vehicleLabel'
+ THEN RAISE EXCEPTION 'bound vehicle label exposed on wrong credential'; END IF;
  start_body:=jsonb_build_object('sessionId',w,'permission',true,'consent',true,'controlRevision',1);
  IF scc.b09_trial_work(device,tr,d,'permit',start_body)->>'status' IS DISTINCT FROM 'denied'
   OR scc.b09_trial_work(device,tr,d,'start',start_body||'{"consent":false}')->>'status' IS DISTINCT FROM 'consent_required'
@@ -41,11 +52,15 @@ BEGIN
   OR scc.b09_trial_work(device,tr,d,'ingest',b)->>'replayed' IS DISTINCT FROM 'true'
   OR scc.b09_trial_work(device,tr,d,'ingest',b||'{"latitude":9}')->>'status' IS DISTINCT FROM 'conflict'
   THEN RAISE EXCEPTION 'ingest or replay failed'; END IF;
- IF scc.b09_trial_account('latest',os,ob,tr,NULL,NULL,NULL,NULL)#>>'{latest,latitude}' IS DISTINCT FROM '1'
+ r:=scc.b09_trial_account('latest',os,ob,tr,NULL,NULL,NULL,NULL);
+ IF r#>>'{latest,latitude}' IS DISTINCT FROM '1' OR r->>'sharingState' IS DISTINCT FROM 'sharing'
   OR scc.b09_trial_account('latest',xs,xb,tr,NULL,NULL,NULL,NULL)->>'status' IS DISTINCT FROM 'denied'
   THEN RAISE EXCEPTION 'readback scope failed'; END IF;
  IF scc.b09_trial_work(device,tr,d,'stop',jsonb_build_object('sessionId',w,'controlRevision',2))->>'status' IS DISTINCT FROM 'ready'
   THEN RAISE EXCEPTION 'stop failed'; END IF;
+ r:=scc.b09_trial_account('latest',os,ob,tr,NULL,NULL,NULL,NULL);
+ IF r->>'sharingState' IS DISTINCT FROM 'stopped' OR r#>>'{latest,latitude}' IS DISTINCT FROM '1'
+ THEN RAISE EXCEPTION 'stopped state and last accepted point must be distinguishable'; END IF;
  IF scc.b09_trial_work(device,tr,d,'ingest',b)->>'status' IS DISTINCT FROM 'denied'
   OR scc.b09_trial_work(device,tr,d,'start',start_body)->>'status' IS DISTINCT FROM 'denied'
   THEN RAISE EXCEPTION 'stop fence failed'; END IF;
@@ -55,7 +70,10 @@ BEGIN
  IF r->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'withdraw failed: %',r; END IF;
  r:=scc.b09_trial_work(device,tr,d,'verify','{}');
  IF r->>'status' IS DISTINCT FROM 'revoked' THEN RAISE EXCEPTION 'revocation not effective: %',r; END IF;
- IF EXISTS (SELECT 1 FROM scc.b09_owner_sample) THEN RAISE EXCEPTION 'withdraw did not erase trial points'; END IF;
+ r:=scc.b09_trial_account('latest',os,ob,tr,NULL,NULL,NULL,NULL);
+ IF EXISTS (SELECT 1 FROM scc.b09_owner_sample) OR r->'latest' IS DISTINCT FROM 'null'::jsonb
+  OR r->>'sharingState' IS DISTINCT FROM 'not_started'
+ THEN RAISE EXCEPTION 'withdraw did not erase trial points and sharing state'; END IF;
  PERFORM scc.b09_trial_purge(tr);
  IF EXISTS (SELECT 1 FROM scc.b09_owner_phone) OR EXISTS(SELECT 1 FROM scc.b09_owner_trial)
  OR EXISTS (SELECT 1 FROM scc."TelemetryObservation") OR EXISTS (SELECT 1 FROM scc."FleetOrganization")

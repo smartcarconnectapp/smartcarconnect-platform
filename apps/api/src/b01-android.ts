@@ -104,7 +104,14 @@ export async function handleB01(req:IncomingMessage,res:ServerResponse,identity:
   const {source,assignment,secret}=device,proof=digest('device',source,assignment,secret);
   const body=await readBody(req);
   if(!body)return send(400,{status:'invalid'});
-  if(action==='verify'){if(!exact(body))return send(400,{status:'invalid'});const r=await store.work(source,assignment,proof,'verify',{});return reply(r,{controlRevision:r.controlRevision,validUntil:r.validUntil,serverNow:r.serverNow});}
+  if(action==='verify'){
+   if(!exact(body))return send(400,{status:'invalid'});
+   const r=await store.work(source,assignment,proof,'verify',{});
+   // The owner bridge labels only the vehicle bound to the authenticated trial.
+   // Ordinary B01 and other bridge variants do not expose this field.
+   const vehicleLabel=prefix==='/api/b09/owner-work/'&&typeof r.vehicleLabel==='string'&&r.vehicleLabel.length<=120&&!/[\u0000-\u001f\u007f]/.test(r.vehicleLabel)?r.vehicleLabel:undefined;
+   return reply(r,{controlRevision:r.controlRevision,validUntil:r.validUntil,serverNow:r.serverNow,vehicleLabel});
+  }
   if(action==='rotate'){
    if(!exact(body,'nextDigest')||typeof body.nextDigest!=='string'||!/^[a-f0-9]{64}$/.test(body.nextDigest))return send(400,{status:'invalid'});
    const r=await store.work(source,assignment,proof,'rotate',body);

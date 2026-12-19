@@ -23,6 +23,8 @@ import {VehicleSummary} from './vehicle-summary';
 import {VehicleTimeline} from './vehicle-timeline';
 import {SmartVehicleDashboard} from './smart-vehicle-dashboard';
 import {CuratedOffers} from './curated-offers';
+import type {OwnerSetup} from './b09-owner-handoff';
+import {B09VehicleLocationCard} from './b09-vehicle-location';
 import type {GarageAccess} from './identity';
 type Details={nickname:string;make:string;model:string;variant:string;engine:string;transmission:string;drivetrain:string;makeId:string;modelId:string;variantId:string;vehicleType:string;modelYear:string};
 type Vehicle={id:string;periodId:string;status:'ACTIVE'|'ARCHIVED';nickname:string|null;make:string|null;model:string|null;variant:string|null;engine:string|null;transmission?:string|null;drivetrain?:string|null;makeId?:string|null;modelId?:string|null;variantId?:string|null;catalogMake?:string|null;catalogModel?:string|null;catalogVariant?:string|null;vehicleType:string|null;modelYear:number|null};
@@ -36,12 +38,12 @@ type MorePage='menu'|'history'|'transfer'|'fleet'|'partner'|'intake'|'archive';
 const knownFuel=(v:Vehicle)=>{const engine=v.engine??'';return /(?:ดีเซล|\bdiesel\b)/i.test(engine)?'ดีเซล':/(?:เบนซิน|\bgasoline\b|\bpetrol\b)/i.test(engine)?'เบนซิน':null;};
 const carTitle=(v:Vehicle)=>[v.catalogMake??v.make,v.catalogModel??v.model].filter(Boolean).join(' ')||v.nickname||'รถของฉัน';
 export type GarageWorkRequest={id:number;work:Work};
-export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOpenCare,guideWork,onGuideWorkHandled}:{access:GarageAccess;moreMode?:boolean;onExitMore?:()=>void;onOpenProfile?:()=>void;onOpenCare?:(context:CareContext)=>void;guideWork?:GarageWorkRequest|null;onGuideWorkHandled?:()=>void}){
+export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOpenCare,guideWork,onGuideWorkHandled,ownerSetup,onCancelOwnerSetup}:{access:GarageAccess;ownerSetup?:OwnerSetup|null;onCancelOwnerSetup?:()=>void;moreMode?:boolean;onExitMore?:()=>void;onOpenProfile?:()=>void;onOpenCare?:(context:CareContext)=>void;guideWork?:GarageWorkRequest|null;onGuideWorkHandled?:()=>void}){
  const [captureReview,setCaptureReview]=useState(false),[morePage,setMorePage]=useState<MorePage|null>(moreMode?'menu':null);
  const [expenseRevision,setExpenseRevision]=useState(0),[serviceRevision,setServiceRevision]=useState(0),[usageRevision,setUsageRevision]=useState(0);
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[blocking,setBlocking]=useState(false),[form,setForm]=useState<{id:string;editing:boolean;details:Details}|null>(null),[retry,setRetry]=useState(0),[privateForm,setPrivateForm]=useState<{id:string;registration:string;vin:string}|null>(null);
  const [chosen,setChosen]=useState<string|null>(null),[work,setWork]=useState<Work|null>(null),[pendingGuideWork,setPendingGuideWork]=useState<Work|null>(null);
- const handledGuideRequest=useRef(0);
+ const handledGuideRequest=useRef(0),handledOwnerSetup=useRef<string|null>(null);
  // One optional next action after a confirmed first creation; never persisted.
  const [firstCreated,setFirstCreated]=useState<{id:string;periodId:string}|null>(null);
  const {canLeave}=useContext(NavigationContext);
@@ -95,6 +97,16 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
  }
  const selected=snapshot?.vehicles.find(v=>v.id===chosen&&v.id===snapshot.selectedVehicleId&&v.status==='ACTIVE');
  useEffect(()=>{
+  if(!ownerSetup||!snapshot||busy||moreMode||morePage!==null||handledOwnerSetup.current===ownerSetup.request.state)return;
+  const scope=ownerSetup.scope;
+  if(scope.kind!=='PERSONAL'||snapshot.garageId!==scope.scopeId||snapshot.selectedVehicleId!==scope.vehicleId)return;
+  const v=snapshot.vehicles.find(v=>v.id===scope.vehicleId&&v.periodId===scope.periodId&&v.status==='ACTIVE');
+  if(!v||selected?.id!==v.id&&!canLeave())return;
+  handledOwnerSetup.current=ownerSetup.request.state;
+  // Browsers may open a new tab; only restore the already-selected Phase 1 vehicle, with no server write.
+  if(!selected){remember(v,null);setChosen(v.id);setWork(null);}
+ },[ownerSetup,snapshot,busy,moreMode,morePage,selected?.id]);
+ useEffect(()=>{
   if(!guideWork||handledGuideRequest.current===guideWork.id||!snapshot||busy||pending.current||moreMode||morePage!==null)return;
   handledGuideRequest.current=guideWork.id;
   const active=snapshot.vehicles.find(v=>v.id===snapshot.selectedVehicleId&&v.status==='ACTIVE');
@@ -110,6 +122,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
  function renderOwnedCard(id:string){const v=snapshot?.vehicles.find(x=>x.id===id&&x.status==='ACTIVE');if(!v)return null;return <article key={v.id+':'+v.periodId}><button type="button" disabled={busy} aria-label={'เลือกรถ '+carTitle(v)} onClick={()=>void choose(v)} className="w-full rounded-2xl border border-border bg-surface px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2"><span className="flex min-w-0 items-center gap-2"><span role="heading" aria-level={2} className="min-w-0 flex-1 break-words text-base font-semibold sm:text-lg">{carTitle(v)}</span>{(v.modelYear||knownFuel(v))&&<span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{[v.modelYear,knownFuel(v)].filter(Boolean).join(' · ')}</span>}<ChevronRight className="shrink-0 text-action-ink" size={17}/></span><VehicleSummary access={access} vehicleId={v.id} periodId={v.periodId}/></button></article>;}
  return <section aria-label="โรงรถส่วนตัว" className="space-y-4">
   {selected&&!form&&!privateForm&&<ScreenHeader title={carTitle(selected)} backLabel={captureReview?'ใช้ปุ่มกลับรายการรอบันทึกด้านล่าง':work?'กลับเมนูรถ':'กลับรายการรถ'} disabled={captureReview} onBack={back}/>}
+  {selected&&snapshot?.garageId&&(!form||form.editing&&form.id===selected.id)&&(!privateForm||privateForm.id===selected.id)&&<B09VehicleLocationCard key={access.accountId+':b09:'+selected.id+':'+selected.periodId} token={access.token} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}} ownerSetup={ownerSetup} onCancelOwnerSetup={onCancelOwnerSetup}/>}
   {message&&<ScreenStatus>{message}</ScreenStatus>}
   {!snapshot&&<><ScreenStatus tone={busy?'loading':'error'}>{busy?'กำลังตรวจสอบโรงรถ':'ยังไม่สามารถโหลดโรงรถ'}</ScreenStatus><Button disabled={busy} onClick={()=>setRetry(v=>v+1)}>ตรวจสอบอีกครั้ง</Button></>}
   {snapshot&&privateForm&&<form onSubmit={e=>{e.preventDefault();void privateCall('write',privateForm.id,{registration:privateForm.registration,vin:privateForm.vin});}} className="space-y-3"><h3 className="font-semibold">ข้อมูลส่วนตัวของรถ</h3><p className="text-xs text-muted-foreground">ไม่บังคับ ข้อมูลทะเบียนและเลขตัวถังจัดเก็บแบบเข้ารหัส ไม่แสดงในรายการรถ</p>

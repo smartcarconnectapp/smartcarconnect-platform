@@ -23,7 +23,8 @@ const ownerChoice=(x:unknown):x is OwnerChoice=>{
 function forget(){try{sessionStorage.removeItem(storage);}catch{}}
 export function loadB09PhoneRequest():Request|null{
  const hash=window.location.hash;
- const ownerTrial=hash.startsWith('#b09-owner?');
+ const ownerTrial=hash.startsWith('#b09-owner?')&&window.location.origin==='https://scc-b09-integrated-web-staging.vercel.app';
+ if(hash.startsWith('#b09-owner?')&&!ownerTrial)return null;
  if(ownerTrial||hash.startsWith('#b09-phone?')){
   const p=new URLSearchParams(hash.slice('#b09-phone?'.length));
   history.replaceState(history.state,'',window.location.pathname+window.location.search);
@@ -33,7 +34,7 @@ export function loadB09PhoneRequest():Request|null{
   return value;
  }
  // The same tab can return here from the existing SmartCarConnect sign-in.
- try{const raw=sessionStorage.getItem(storage);if(raw){const x=JSON.parse(raw);if(valid(x))return x;}}catch{}
+ try{const raw=sessionStorage.getItem(storage);if(raw){const x=JSON.parse(raw);if(valid(x)&&(!x.ownerTrial||window.location.origin==='https://scc-b09-integrated-web-staging.vercel.app'))return x;}}catch{}
  forget();return null;
 }
 const isAssignment=(x:unknown):x is Assignment=>{
@@ -45,7 +46,6 @@ export function B09PhoneApproval({request}:{request:Request}){
  const [access,setAccess]=useState<GarageAccess|null>(null);
  const [assignments,setAssignments]=useState<Assignment[]|null>(null),[selected,setSelected]=useState(''),[accepted,setAccepted]=useState(false);
  const [note,setNote]=useState(''),[busy,setBusy]=useState(false),[failed,setFailed]=useState(false);
- const [location,setLocation]=useState<{occurredAt:string;latitude:number;longitude:number}|null>(null);
  const [link,setLink]=useState<string|null>(null);
  const token=access?.token;
  const ownerTrial=request.ownerTrial===true;
@@ -55,7 +55,7 @@ export function B09PhoneApproval({request}:{request:Request}){
      : window.location.origin==='https://scc-b09-integrated-web-staging.vercel.app'&&import.meta.env.VITE_SCC_B09_ISOLATED_AUTH==='true')
   : import.meta.env.VITE_SCC_B09_ACCOUNT_ENROLL_ENABLED==='true';
  useEffect(()=>{
-  setAssignments(null);setSelected('');setAccepted(false);setNote('');setFailed(false);setLink(null);setLocation(null);
+  setAssignments(null);setSelected('');setAccepted(false);setNote('');setFailed(false);setLink(null);
   if(!token||!allowedMode)return;
   const abort=new AbortController();
   const timeout=setTimeout(()=>abort.abort(),10000);
@@ -92,19 +92,6 @@ export function B09PhoneApproval({request}:{request:Request}){
    forget();setLink(callback.toString());
   }catch{setNote('ยืนยันโทรศัพท์ไม่สำเร็จ กรุณาเปิดจากแอปแล้วลองใหม่');}finally{setBusy(false);}
  }
- async function refreshLatest(){
-  if(!ownerTrial||!link||!token||!selected||busy)return;
-  setBusy(true);setLocation(null);setNote('');
-  try{
-   const r=await fetch('/api/b09/owner-trial/latest',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-    body:JSON.stringify({trialId:selected}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
-   const x=await r.json();if(!r.ok||x.status!=='ready')throw Error();
-   const p=x.latest;
-   if(!p){setNote('ยังไม่มีตำแหน่งที่ได้รับจากมือถือ');return;}
-   if(typeof p.occurredAt!=='string'||!Number.isFinite(Date.parse(p.occurredAt))||!Number.isFinite(p.latitude)||!Number.isFinite(p.longitude))throw Error();
-   setLocation({occurredAt:p.occurredAt,latitude:p.latitude,longitude:p.longitude});
-  }catch{setNote('ดูตำแหน่งไม่ได้ ตรวจสอบว่าช่วงทดสอบยังเปิดอยู่');}finally{setBusy(false);}
- }
  if(!allowedMode)return <main className="p-4">โหมดลงทะเบียนนี้ยังไม่เปิดใช้งาน</main>;
  return <main className="mx-auto max-w-lg space-y-4 p-4">
   <h1 className="text-xl font-bold">{ownerTrial?'เลือกรถสำหรับทดสอบ GPS':'เปิดใช้งาน GPS สำหรับรถที่ได้รับมอบหมาย'}</h1>
@@ -123,13 +110,7 @@ export function B09PhoneApproval({request}:{request:Request}){
    <Button disabled={busy||!selected||!accepted} onClick={()=>void approve()}>ยืนยันโทรศัพท์เครื่องนี้</Button>
   </>}
   {link&&<a href={link} className="underline" referrerPolicy="no-referrer">เปิดแอป SmartCarConnect</a>}
-  {ownerTrial&&link&&<section className="space-y-2">
-   <Button disabled={busy} onClick={()=>void refreshLatest()}>ตรวจตำแหน่งล่าสุด</Button>
-   {location&&<div><p>ตำแหน่งล่าสุดจากมือถือ ไม่ใช่ตำแหน่งปัจจุบันของรถ</p>
-    <p>{new Date(location.occurredAt).toLocaleString('th-TH',{timeZone:'Asia/Bangkok'})} น.</p>
-    <p>{location.latitude.toFixed(5)}, {location.longitude.toFixed(5)}</p>
-    {Date.now()-Date.parse(location.occurredAt)>600000&&<p>ข้อมูลนี้เก่ากว่า 10 นาที</p>}</div>}
-  </section>}
+  {ownerTrial&&link&&<p className="text-sm text-muted-foreground">กลับมาที่หน้ารถใน SmartCarConnect เพื่อดูตำแหน่งล่าสุด</p>}
   {note&&<p role="status">{note}</p>}
  </main>;
 }

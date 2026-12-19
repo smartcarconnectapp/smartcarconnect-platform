@@ -31,8 +31,11 @@ final class ProtectedLifecycle {
     }
     private static String outcome(ProtectedTransport.Reply r){return r.data.optString("status","unavailable");}
     static final class Access {
-        final String token;final long revision;final String status;
-        Access(String token,long revision,String status){this.token=token;this.revision=revision;this.status=status;}
+        final String token;final long revision;final String status,vehicleLabel;
+        Access(String token,long revision,String status){this(token,revision,status,"");}
+        Access(String token,long revision,String status,String vehicleLabel){
+            this.token=token;this.revision=revision;this.status=status;this.vehicleLabel=vehicleLabel;
+        }
     }
     Access access(ProtectedTransport wire,boolean renew)throws Exception{
         synchronized(LOCK){
@@ -45,7 +48,9 @@ final class ProtectedLifecycle {
     }
     private static Access info(String token,ProtectedTransport.Reply r){
         long rev=r.data.optLong("controlRevision",-1);
-        return rev<0?new Access(null,0,"unavailable"):new Access(token,rev,"ready");
+        String label=r.data.optString("vehicleLabel","").replaceAll("[\\p{Cc}\\p{Cf}]", "").trim();
+        if(label.length()>120)label="";
+        return rev<0?new Access(null,0,"unavailable"):new Access(token,rev,"ready",label);
     }
     ProtectedControlState begin(long serverRevision)throws Exception{
         synchronized(LOCK){

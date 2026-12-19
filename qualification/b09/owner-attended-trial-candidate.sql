@@ -73,7 +73,10 @@ BEGIN
   RETURN jsonb_build_object('status','ready','vehicles',coalesce((
    SELECT jsonb_agg(jsonb_build_object('trialId',j.id,'vehicleId',v.id,
       'vehicle',coalesce(nullif(btrim(v.nickname),''),nullif(btrim(concat_ws(' ',v."enteredMake",v."enteredModel")),''),'รถ'),
-      'scope',g.name,'scopeKind',d.scope_kind,'endsAt',j.closes_at) ORDER BY g.name,v.id,j.id)
+      'scope',g.name,'scopeKind',d.scope_kind,'scopeId',j.scope_id,'periodId',j.period_id,
+      'organizationId',CASE WHEN d.scope_kind='COMPANY' THEN (
+       SELECT f.id FROM scc."FleetOrganization" f WHERE f."garageId"=j.scope_id AND f.status='ACTIVE'
+      ) ELSE NULL END,'fleetUseId',d.fleet_use_id,'endsAt',j.closes_at) ORDER BY g.name,v.id,j.id)
    FROM scc.b09_owner_trial j JOIN scc."Vehicle" v ON v.id=j.vehicle_id JOIN scc."Garage" g ON g.id=j.scope_id
    CROSS JOIN LATERAL scc.b09_vehicle_drive_admission(u,j.vehicle_id,j.scope_id) d
    WHERE j.user_id=u AND j.closes_at>t AND j.opens_at<=t AND j.cancelled_at IS NULL
@@ -85,7 +88,14 @@ BEGIN
   SELECT 1 FROM scc.b09_vehicle_drive_admission(u,tr.vehicle_id,tr.scope_id) d
   WHERE d.period_id=tr.period_id AND d.access_basis IN ('VEHICLE_OWNER','COMPANY_OWNER')) THEN RETURN '{"status":"denied"}'; END IF;
  IF a='latest' THEN
-  RETURN jsonb_build_object('status','ready','latest',(
+  -- This is the last server-confirmed state of the approved handset, not proof
+  -- that future points will arrive. A withdrawn handset is not exposed.
+  SELECT * INTO h FROM scc.b09_owner_phone p
+   WHERE p.trial_id=tr.id AND p.device_hash IS NOT NULL AND p.withdrawn_at IS NULL;
+  RETURN jsonb_build_object('status','ready','phoneLinked',h.id IS NOT NULL,'sharingState',CASE
+   WHEN h.started_at IS NULL THEN 'not_started'
+   WHEN h.stopped_at IS NOT NULL THEN 'stopped'
+   ELSE 'sharing' END,'latest',(
    SELECT jsonb_build_object('occurredAt',s.occurred_at,'latitude',s.latitude,'longitude',s.longitude,'accuracyMeters',s.accuracy)
    FROM scc.b09_owner_sample s JOIN scc.b09_owner_phone p ON p.id=s.phone_id
    WHERE p.trial_id=tr.id AND p.withdrawn_at IS NULL AND s.work_id=p.work_id ORDER BY s.occurred_at DESC LIMIT 1));
@@ -140,7 +150,12 @@ BEGIN
     JOIN scc."AppUser" u ON u.id=tr.user_id AND u."authSubject"=h.subject_id
     WHERE d.period_id=tr.period_id AND d.access_basis IN ('VEHICLE_OWNER','COMPANY_OWNER'))
   THEN RETURN '{"status":"denied"}'; END IF;
- IF a='verify' THEN RETURN jsonb_build_object('status','ready','controlRevision',h.control_rev,'serverNow',t,'validUntil',tr.closes_at); END IF;
+ IF a='verify' THEN
+  RETURN jsonb_build_object('status','ready','controlRevision',h.control_rev,'serverNow',t,'validUntil',tr.closes_at,
+   'vehicleLabel',(SELECT nullif(left(regexp_replace(coalesce(nullif(btrim(v.nickname),''),
+    nullif(btrim(concat_ws(' ',v."enteredMake",v."enteredModel")),''),''),'[[:cntrl:]]','','g'),120),'')
+    FROM scc."Vehicle" v WHERE v.id=tr.vehicle_id));
+ END IF;
  IF a='rotate' THEN RETURN '{"status":"denied"}'; END IF;
  wid:=(body->>'sessionId')::uuid;
  IF wid IS NULL THEN RETURN '{"status":"invalid"}'; END IF;

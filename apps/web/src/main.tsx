@@ -18,6 +18,7 @@ import {hasOwnerDraft} from './owner-draft-recovery';
 import {InstallApp} from './install-app';
 import {B01Pairing,readB01PairSetup} from './b01-pairing';
 import {B09PhoneApproval,loadB09PhoneRequest} from './b09-phone-approval';
+import {ownerSetupEnabled,takeOwnerPhoneRequest,useOwnerPhoneSetup,type OwnerPhoneRequest} from './b09-owner-handoff';
 import './style.css';
 const FleetWorkspace=React.lazy(()=>import('./fleet-workspace').then(m=>({default:m.FleetWorkspace})));
 const PartnerWorkspace=React.lazy(()=>import('./partner-ecosystem').then(m=>({default:m.PartnerWorkspace})));
@@ -32,7 +33,7 @@ let initialShare='';let shareError=false;
 if(!adminPath&&shareFragment){try{if(window.location.hash.startsWith('#scc-share='))initialShare=decodeURIComponent(window.location.hash.slice(11));else shareError=true;}catch{shareError=true;}history.replaceState(history.state,'',window.location.pathname+window.location.search);}
 
 type Entry={session:string;state:'checking'|'personal'|'choice'|'error';role?:Role};
-function App(){
+function App({initialOwnerRequest=null}:{initialOwnerRequest?:OwnerPhoneRequest|null}){
  const [status,setStatus]=useState<Status>('checking'),[revision,setRevision]=useState(''),[waiting,setWaiting]=useState<ServiceWorker|null>(null),[attempt,setAttempt]=useState(0),[profileOpen,setProfileOpen]=useState(false),[savedOpen,setSavedOpen]=useState(shareFragment&&!adminPath),[moreOpen,setMoreOpen]=useState(false),[sharedUrl,setSharedUrl]=useState(initialShare),[sharedError,setSharedError]=useState(shareError);
  const [careContext,setCareContext]=useState<CareContext|null>(null);
  const [guideOpen,setGuideOpen]=useState(false),[installGuideSignal,setInstallGuideSignal]=useState(0),[guideWork,setGuideWork]=useState<GarageWorkRequest|null>(null);
@@ -41,6 +42,16 @@ function App(){
  const [updateActive,setUpdateActive]=useState(false),[updateNotice,setUpdateNotice]=useState('');
  const updateRequested=useRef(false);
  const [garageAccess,setGarageAccess]=useState<GarageAccess|null>(null);
+ const [ownerPhoneRequest,setOwnerPhoneRequest]=useState(initialOwnerRequest);
+ const ownerPhoneRoute=useRef<string|null>(null);
+ const {setup:ownerSetup,failed:ownerSetupFailed}=useOwnerPhoneSetup(ownerPhoneRequest,garageAccess);
+ const cancelOwnerSetup=useCallback(()=>setOwnerPhoneRequest(null),[]);
+ useEffect(()=>{
+  if(!ownerSetupEnabled())return;
+  function receive(){const next=takeOwnerPhoneRequest();if(next)setOwnerPhoneRequest(next);}
+  receive();window.addEventListener('hashchange',receive);
+  return()=>window.removeEventListener('hashchange',receive);
+ },[]);
  const [homeRevision,setHomeRevision]=useState(0),[navNotice,setNavNotice]=useState('');
  const screenKey=profileOpen?'profile':savedOpen?'saved':moreOpen?'more':'home';
  const lastScreen=useRef(screenKey);
@@ -89,6 +100,20 @@ function App(){
  function enterAdmin(){if(!garageAccess||!activeEntry?.role||!canLeave())return;clearWorkspaceChoice();window.location.assign('/admin');}
  const selectWorkspace=!!garageAccess&&(!activeEntry||activeEntry.state==='checking'||activeEntry.state==='choice'||activeEntry.state==='error');
  const front=useFrontOffice(garageAccess,!adminPath&&!selectWorkspace,canLeave);
+ useEffect(()=>{
+  if(!ownerSetup||!garageAccess||!activeEntry||ownerPhoneRoute.current===ownerSetup.request.state)return;
+  if(activeEntry.state==='choice'){setEntry({...activeEntry,state:'personal'});return;}
+  if(selectWorkspace)return;
+  const scope=ownerSetup.scope;
+  const destination:FrontContext|undefined=scope.kind==='PERSONAL'?{kind:'personal'}:
+   front.current?.contexts.find(c=>c.kind==='fleet'&&c.id===scope.organizationId&&c.role==='OWNER');
+  if(!destination)return;
+  if(contextKey(destination)!==contextKey(front.context)||profileOpen||savedOpen||moreOpen){
+   if(!canLeave())return;
+   setProfileOpen(false);setSavedOpen(false);setMoreOpen(false);setCareContext(null);front.choose(destination);
+  }
+  ownerPhoneRoute.current=ownerSetup.request.state;
+ },[ownerSetup,garageAccess?.accountId,activeEntry,selectWorkspace,front.current,contextKey(front.context),profileOpen,savedOpen,moreOpen]);
  function switchFront(c:FrontContext){if(!canLeave())return;clearWorkLocation();setCareContext(null);setGuideWork(null);setHomeRevision(n=>n+1);front.choose(c);window.scrollTo(0,0);}
 
  const priorAccount=useRef<string|null>(null);
@@ -144,6 +169,10 @@ function App(){
    {profileOpen?<ScreenHeader title="โปรไฟล์ของฉัน" backLabel="กลับหน้าหลัก" onBack={()=>navigate(false)}/>:null}
    <InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen))} openSignal={installGuideSignal}/>
    <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
+   {ownerPhoneRequest&&(ownerSetupFailed||!resolving&&!garageAccess)&&<section className="rounded-xl border border-border bg-accent p-3 text-sm" role="status">
+    <p>{garageAccess?'ไม่พบสิทธิ์เชื่อมโทรศัพท์กับรถคันนี้ หรือคำขอหมดเวลา':'ใช้แท็บ SmartCarConnect ที่เข้าสู่ระบบไว้เพื่อเชื่อมโทรศัพท์'}</p>
+    <button type="button" className="min-h-11 underline" onClick={cancelOwnerSetup}>ปิดข้อความ</button>
+   </section>}
    {profileOpen&&garageAccess&&!selectWorkspace&&<><AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/><RouteLoading key={garageAccess.accountId}><SupportCases key={garageAccess.accountId} access={garageAccess}/></RouteLoading></>}
    {selectWorkspace&&<section aria-label="เลือกพื้นที่ใช้งาน" className="space-y-4 rounded-2xl border border-border bg-surface p-5">
     {!activeEntry||activeEntry.state==='checking'?<ScreenStatus tone="loading">กำลังตรวจสอบพื้นที่ใช้งาน…</ScreenStatus>:activeEntry.state==='choice'?<>
@@ -155,7 +184,7 @@ function App(){
    {!garageAccess&&savedOpen&&(sharedUrl||sharedError)&&<p role="status" className="rounded-xl border border-border bg-surface p-3 text-sm">เข้าสู่ระบบเพื่อบันทึกสินค้าที่แชร์ หรือคัดลอกลิงก์มาวางใหม่ภายหลัง</p>}
    {!profileOpen&&resolving&&<ScreenStatus tone="loading" className="text-center">กำลังเปิดแอป…</ScreenStatus>}
    {!profileOpen&&!resolving&&!selectWorkspace&&<>{!garageAccess&&<section><p className="text-sm text-muted-foreground">โรงรถของคุณ</p><h1 className="mt-1 text-2xl font-bold tracking-tight">ดูแลรถในที่เดียว</h1><p className="mt-2 text-sm leading-relaxed text-muted-foreground">บันทึกเลขไมล์ เติมเชื้อเพลิง และค่าใช้จ่ายของรถที่เลือก</p></section>}
-   {garageAccess?(<>{!moreOpen&&!savedOpen&&<FrontContextBar current={front.current} context={front.context} onChoose={switchFront} onRefresh={()=>{if(canLeave())front.refresh();}}/>}{!moreOpen&&(savedOpen||front.context.kind==='personal')&&<SavedProducts key={garageAccess.accountId+(activeCare?':care:'+activeCare.periodId+':'+activeCare.taskCode:'')} careContext={activeCare??undefined} onCloseCare={()=>navigate(false)} compact={!savedOpen} access={garageAccess} initialUrl={priorAccount.current&&priorAccount.current!==garageAccess.accountId?'':sharedUrl} shareError={sharedError&&(!priorAccount.current||priorAccount.current===garageAccess.accountId)} onShareConsumed={()=>{setSharedUrl('');setSharedError(false);}}/>}{!savedOpen&&(moreOpen||front.context.kind==='personal'?<RouteLoading key={garageAccess.accountId+':'+homeRevision+':'+moreOpen}><GaragePanel access={garageAccess} moreMode={moreOpen} onExitMore={()=>{navigate(false,true);front.refresh();}} onOpenProfile={()=>navigate(true)} onOpenCare={openCare} guideWork={guideWork} onGuideWorkHandled={()=>setGuideWork(null)}/></RouteLoading>:<RouteLoading key={garageAccess.accountId+':'+contextKey(front.context)+':'+homeRevision}>{front.context.kind==='partner'?<PartnerWorkspace access={garageAccess} initialProviderId={front.context.id} frontOffice/>:<FleetWorkspace access={garageAccess} initialOrganizationId={front.context.kind==='fleet'?front.context.id:undefined} frontOffice onScopesChanged={front.refresh}/>}</RouteLoading>)}</>):<section className="rounded-3xl border border-border bg-accent p-6"><CarFront className="text-action-ink" size={42} strokeWidth={1.5}/><h2 className="mt-4 text-xl font-semibold">โรงรถของคุณ</h2><p className="mt-2 text-sm text-muted-foreground">เข้าสู่ระบบและเชื่อมต่ออินเทอร์เน็ตเพื่อเพิ่มหรือจัดการรถของคุณ</p></section>}
+   {garageAccess?(<>{!moreOpen&&!savedOpen&&<FrontContextBar current={front.current} context={front.context} onChoose={switchFront} onRefresh={()=>{if(canLeave())front.refresh();}}/>}{!moreOpen&&(savedOpen||front.context.kind==='personal')&&<SavedProducts key={garageAccess.accountId+(activeCare?':care:'+activeCare.periodId+':'+activeCare.taskCode:'')} careContext={activeCare??undefined} onCloseCare={()=>navigate(false)} compact={!savedOpen} access={garageAccess} initialUrl={priorAccount.current&&priorAccount.current!==garageAccess.accountId?'':sharedUrl} shareError={sharedError&&(!priorAccount.current||priorAccount.current===garageAccess.accountId)} onShareConsumed={()=>{setSharedUrl('');setSharedError(false);}}/>}{!savedOpen&&(moreOpen||front.context.kind==='personal'?<RouteLoading key={garageAccess.accountId+':'+homeRevision+':'+moreOpen}><GaragePanel access={garageAccess} ownerSetup={ownerSetup} onCancelOwnerSetup={cancelOwnerSetup} moreMode={moreOpen} onExitMore={()=>{navigate(false,true);front.refresh();}} onOpenProfile={()=>navigate(true)} onOpenCare={openCare} guideWork={guideWork} onGuideWorkHandled={()=>setGuideWork(null)}/></RouteLoading>:<RouteLoading key={garageAccess.accountId+':'+contextKey(front.context)+':'+homeRevision}>{front.context.kind==='partner'?<PartnerWorkspace access={garageAccess} initialProviderId={front.context.id} frontOffice/>:<FleetWorkspace access={garageAccess} ownerSetup={ownerSetup} onCancelOwnerSetup={cancelOwnerSetup} initialOrganizationId={front.context.kind==='fleet'?front.context.id:undefined} frontOffice onScopesChanged={front.refresh}/>}</RouteLoading>)}</>):<section className="rounded-3xl border border-border bg-accent p-6"><CarFront className="text-action-ink" size={42} strokeWidth={1.5}/><h2 className="mt-4 text-xl font-semibold">โรงรถของคุณ</h2><p className="mt-2 text-sm text-muted-foreground">เข้าสู่ระบบและเชื่อมต่ออินเทอร์เน็ตเพื่อเพิ่มหรือจัดการรถของคุณ</p></section>}
    </>}
    {(profileOpen||(!garageAccess&&!resolving))&&<section aria-label="สถานะการเชื่อมต่อ" className="rounded-2xl border border-border bg-surface p-4"><div className="flex items-start gap-3"><div className="rounded-xl bg-accent p-3 text-action-ink">{status==='offline'?<WifiOff/>:<ShieldCheck/>}</div><div className="min-w-0 flex-1"><h2 className="font-semibold">สถานะระบบ</h2><p role="status" className="mt-1 text-sm text-muted-foreground">{copy[status]}</p>{revision&&<p className="mt-1 text-xs text-muted-foreground">API {revision}</p>}</div></div><Button className="mt-4 w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={status==='checking'} onClick={()=>setAttempt(a=>a+1)}><RefreshCw size={16}/> ตรวจสอบอีกครั้ง</Button></section>}
   </main><footer className="scc-bottom-nav border-t border-border bg-surface px-2 py-2"><nav aria-label="การนำทางหลัก" className="flex min-w-0">
@@ -165,7 +194,8 @@ function App(){
   </nav></footer>
  </div></NavigationContext.Provider>;
 }
-const b09Phone=(import.meta.env.VITE_SCC_B09_ACCOUNT_ENROLL_ENABLED==='true'||(import.meta.env.VITE_SCC_B09_OWNER_TRIAL_ENABLED==='true'&&window.location.origin==='https://smartcarconnect-platform.vercel.app'))&&!adminPath?loadB09PhoneRequest():null;
+const ownerPhoneRequest=ownerSetupEnabled()?takeOwnerPhoneRequest():null;
+const b09Phone=import.meta.env.VITE_SCC_B09_ACCOUNT_ENROLL_ENABLED==='true'&&!adminPath?loadB09PhoneRequest():null;
 const b01Pair=import.meta.env.VITE_SCC_B01_ANDROID_ENABLED==='true'&&import.meta.env.VITE_SCC_B09_ACCOUNT_ENROLL_ENABLED!=='true'?readB01PairSetup(window.location.hash):null;
 if(b01Pair)history.replaceState(history.state,'',window.location.pathname+window.location.search);
-createRoot(document.getElementById('root')!).render(<React.StrictMode>{b09Phone?<B09PhoneApproval request={b09Phone}/>:b01Pair?<B01Pairing setup={b01Pair}/>:<App/>}</React.StrictMode>);
+createRoot(document.getElementById('root')!).render(<React.StrictMode>{b09Phone?<B09PhoneApproval request={b09Phone}/>:b01Pair?<B01Pairing setup={b01Pair}/>:<App initialOwnerRequest={ownerPhoneRequest}/>}</React.StrictMode>);

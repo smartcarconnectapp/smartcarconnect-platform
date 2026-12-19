@@ -46,6 +46,7 @@ public final class ProtectedTrackingService extends Service {
     }
     static volatile String status="หยุดงาน",lastConfirmed="";
     static volatile boolean working;
+    static volatile String acknowledgedOwnerStart="";
     static final ProtectedControlPresentation controlUi=new ProtectedControlPresentation();
     private final Handler main=new Handler(Looper.getMainLooper());
     private volatile boolean cancelled;
@@ -84,6 +85,7 @@ public final class ProtectedTrackingService extends Service {
             new NotificationChannel(CHANNEL,"ตำแหน่งเฉพาะเวลางาน",NotificationManager.IMPORTANCE_LOW));
         if(!permitted(this)){status="ไม่ได้เริ่มงาน: ตรวจสิทธิ์ตำแหน่งและการแจ้งเตือน";stopSelf();return START_NOT_STICKY;}
         controlUi.beginWork();
+        acknowledgedOwnerStart="";
         cancelled=false;working=true;status="กำลังขออนุญาตเริ่มงาน";
         try{startForeground(891,notice(),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);}
         catch(RuntimeException e){working=false;status="ไม่ได้เริ่มงาน: เปิดบริการ GPS ไม่สำเร็จ";stopSelf();return START_NOT_STICKY;}
@@ -164,6 +166,7 @@ public final class ProtectedTrackingService extends Service {
             ProtectedWorkAuthority lease=authority(startedReply,started);
             main.post(()->{
                 if(!working||cancelled)return;
+                if(AccountPhoneHandoff.isTrial(request))acknowledgedOwnerStart=request;
                 deliveryAnchor=started;main.removeCallbacks(healthCheck);healthCheck.run();
             });
             PeriodicPlan plan=new PeriodicPlan(now());

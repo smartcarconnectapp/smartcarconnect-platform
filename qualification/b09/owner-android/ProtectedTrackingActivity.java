@@ -36,6 +36,7 @@ public final class ProtectedTrackingActivity extends Activity {
     private String switchRequest="";
     private boolean switchBusy,ownerVisible;
     private long switchDeadline=0L;
+    private String returnAfterStartAck="";
     private static final String OWNER_OPEN="/b09/owner-open";
     private static final String OWNER_PACKAGE="app.smartcarconnect.b09ownertrial";
     private long startRequestedAt=-1L, workObservedAt=-1L;
@@ -48,7 +49,15 @@ public final class ProtectedTrackingActivity extends Activity {
         if(!isFinishing()){
             if((queuedControl||ProtectedTrackingService.controlUi.pending())&&!checking&&!ProtectedTrackingService.working&&SystemClock.elapsedRealtime()>=nextReconcile)
                 checkEnrollment(false);
-            update();tryWebSwitch();main.postDelayed(this,600);
+            update();tryWebSwitch();
+            if(!returnAfterStartAck.isEmpty()&&ownerVisible&&hasWindowFocus()&&matchesCar()
+                &&ProtectedTrackingService.working
+                &&returnAfterStartAck.equals(ProtectedTrackingService.acknowledgedOwnerStart)) {
+                returnAfterStartAck="";
+                finish(); // Reveal the initiating browser task without opening a new URL.
+                return;
+            }
+            main.postDelayed(this,600);
         }
     }};
     private boolean webEntryOnly(){return OWNER_PACKAGE.equals(getPackageName());}
@@ -171,7 +180,7 @@ public final class ProtectedTrackingActivity extends Activity {
         },"scc-b09-switch-check").start();
     }
     @Override protected void onResume(){super.onResume();ownerVisible=true;tryWebSwitch();}
-    @Override protected void onPause(){ownerVisible=false;switchRequest="";switchBusy=false;super.onPause();}
+    @Override protected void onPause(){ownerVisible=false;switchRequest="";switchBusy=false;returnAfterStartAck="";super.onPause();}
 
     private static boolean staleReceipt(String receivedAt,long elapsedSinceStart,long nowMs){
         if(receivedAt.isEmpty())return elapsedSinceStart>=RECEIPT_STALE_MS;
@@ -405,7 +414,7 @@ public final class ProtectedTrackingActivity extends Activity {
             ProtectedTransport previous=setupWire;
             setupWire=null;previous.close();checking=false;
         }
-        super.onNewIntent(intent);setIntent(intent);bridgeAction="";bridgeTrial="";deviceTrial="";deviceTrialCheck++;matchingPhone=false;shuttleRequested=false;setupAttempt="";switchRequest="";switchBusy=false;handleEntry();}
+        super.onNewIntent(intent);setIntent(intent);bridgeAction="";bridgeTrial="";deviceTrial="";deviceTrialCheck++;matchingPhone=false;shuttleRequested=false;setupAttempt="";switchRequest="";switchBusy=false;returnAfterStartAck="";handleEntry();}
     private void redeemAccountIntent(){
         if(checking||ProtectedTrackingService.working||getIntent()==null||getIntent().getData()==null)return;
         Uri callback=getIntent().getData();
@@ -529,6 +538,7 @@ public final class ProtectedTrackingActivity extends Activity {
             Intent service=new Intent(this,ProtectedTrackingService.class).setAction(ProtectedTrackingService.START);
             if(webEntryOnly())service.putExtra("ownerSwitchRequest",ownerRequest);
             startForegroundService(service);
+            if(webEntryOnly())returnAfterStartAck=ownerRequest;
         }catch(RuntimeException e){startRequestedAt=-1L;ProtectedTrackingService.status="ไม่ได้เริ่มงาน: เปิดบริการ GPS ไม่สำเร็จ";}
         update();
     }

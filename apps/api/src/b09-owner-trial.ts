@@ -39,17 +39,21 @@ export const loadTrialApk=async(env:NodeJS.ProcessEnv=process.env):Promise<Buffe
   }finally{await file.close();}
  }catch{return null;}
 };
-export const createB09OwnerTrial=(q:Query)=>{
+export const createB09OwnerTrial=(q:Query,env:NodeJS.ProcessEnv=process.env)=>{
+ const configured=env.SCC_B09_OWNER_COORD_TRIAL_ID;
+ const canShare=(trial:string)=>typeof configured==='string'&&uuid.test(configured)&&trial===configured;
  let artifact:Promise<Buffer|null>|undefined;
  return {
+ canShare,
  apk:()=>artifact??=loadTrialApk(),
  account:(...args:(string|null)[])=>run(q,
  'SELECT scc.b09_trial_account($1::text,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::text,$8::text) AS result',args),
  work:{
   enrollment:async()=>({status:'denied'} as const),
-  work:(phone,trial,proof,action,body)=>action!=='verify'?Promise.resolve({status:'denied'} as const):run(q,
+  work:(phone,trial,proof,action,body)=>action==='verify'||canShare(trial)
+   ?run(q,
     'SELECT scc.b09_trial_work($1::uuid,$2::uuid,$3::text,$4::text,$5::jsonb) AS result',
-     [phone,trial,proof,action,JSON.stringify(body)])
+     [phone,trial,proof,action,JSON.stringify(body)]) : Promise.resolve({status:'denied'} as const)
  } satisfies B01Store,
  };
 };
@@ -116,13 +120,18 @@ export async function handleB09OwnerTrial(req:IncomingMessage,res:ServerResponse
    return reply(r,{vehicles:r.vehicles});
  }
  if(!is(b.trialId,uuid))return send(400,{status:'invalid'});
- if(action==='switch')return send(403,{status:'denied'}); // This DEV release qualifies pairing only.
+ if(action==='switch'){
+   if(!service.canShare(b.trialId))return send(403,{status:'denied'});
+   if(!exact(b,'trialId','requestId','enabled')||!is(b.requestId,uuid)||typeof b.enabled!=='boolean')return send(400,{status:'invalid'});
+   const r=await service.account(b.enabled?'switch_on':'switch_off',user.subject,user.sessionId,b.trialId,b.requestId,null,null,null);
+   return reply(r);
+ }
  if(action==='latest'||action==='apk'){
    if(!exact(b,'trialId'))return send(400,{status:'invalid'});
    const r=await service.account('latest',user.subject,user.sessionId,b.trialId,null,null,null,null);
    if(r.status!=='ready')return reply(r);
    const apk=await service.apk?.();
-   if(action==='latest')return reply(r,{latest:r.latest,sharingState:r.sharingState,deliveryHealth:r.deliveryHealth,switchOffPending:r.switchOffPending,phoneLinked:r.phoneLinked,pairingOnly:true,apkAvailable:!!apk});
+   if(action==='latest')return reply(r,{latest:r.latest,sharingState:r.sharingState,deliveryHealth:r.deliveryHealth,switchOffPending:r.switchOffPending,phoneLinked:r.phoneLinked,pairingOnly:!service.canShare(b.trialId),apkAvailable:!!apk});
    if(!apk)return send(404,{status:'unavailable'});
    res.writeHead(200,{'Content-Type':'application/vnd.android.package-archive','Content-Disposition':'attachment; filename="SmartCarConnect-GPS-DEV.apk"',
     'Content-Length':apk.length,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});

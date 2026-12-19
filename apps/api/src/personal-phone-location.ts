@@ -3,12 +3,13 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 
 type Body=Record<string,unknown>;
 type Selection={shareId:string;vehicleId:string;periodId:string;scopeId:string};
-type Action='start'|'stop'|'ingest';
+type Action='start'|'stop'|'permit'|'ingest';
 export type PersonalPhoneLocationStore=(device:string,digest:string,action:Action,selection:Selection,payload:Body)=>Promise<unknown>;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const handset=/^Bearer (sccad1\.([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.[A-Za-z0-9_-]{43})$/;
 const keys=['shareId','vehicleId','periodId','scopeId'] as const;
-const fields={start:['consent','permission'],stop:[],ingest:['eventId','occurredAt','latitude','longitude','accuracyMeters']} as const;
+const iso=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v));
+const fields={start:['consent','permission'],stop:[],permit:[],ingest:['eventId','occurredAt','latitude','longitude','accuracyMeters']} as const;
 const codes={ready:200,denied:403,invalid:400,conflict:409,rate_limited:429} as const;
 export function createPersonalPhoneLocationStore(query:(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>):PersonalPhoneLocationStore {
  return async(device,digest,action,s,payload)=>(await query('SELECT scc.b09_personal_phone_location($1::uuid,$2::text,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result',
@@ -27,7 +28,7 @@ export async function handlePersonalPhoneLocation(req:IncomingMessage,res:Server
  if(!match)return send(401,{status:'denied'});
  try {
   const p=await readBody(req), action=p?.action;
-  if(!p||(action!=='start'&&action!=='stop'&&action!=='ingest')||
+  if(!p||(action!=='start'&&action!=='stop'&&action!=='permit'&&action!=='ingest')||
     keys.some(k=>typeof p[k]!=='string'||!uuid.test(p[k] as string)))return send(400,{status:'invalid'});
   const all:string[]=['action',...keys,...fields[action]];
   if(Object.keys(p).length!==all.length||!all.every(k=>Object.hasOwn(p,k)))return send(400,{status:'invalid'});
@@ -40,7 +41,8 @@ export async function handlePersonalPhoneLocation(req:IncomingMessage,res:Server
   if(data.status!=='ready')return send(codes[data.status as keyof typeof codes],{status:data.status});
   if(action==='stop')return send(200,{status:'ready',sharingState:'stopped'});
   if(action==='ingest'&&typeof data.replayed==='boolean')return send(200,{status:'ready',replayed:data.replayed});
-  if(action==='start'&&typeof data.endsAt==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(data.endsAt)&&Number.isFinite(Date.parse(data.endsAt)))return send(200,{status:'ready',sharingState:'sharing',endsAt:data.endsAt});
+  if((action==='start'||action==='permit')&&iso(data.endsAt)&&iso(data.serverNow)&&Date.parse(data.endsAt)>Date.parse(data.serverNow))
+   return send(200,{status:'ready',sharingState:'sharing',endsAt:data.endsAt,serverNow:data.serverNow});
   return send(503,{status:'unavailable'});
  }catch{return send(503,{status:'unavailable'});}
 }

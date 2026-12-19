@@ -27,11 +27,13 @@ test('requires device proof and exact consent without identity overrides',async(
 test('uses same qualified handset digest and safe receipt only; no location or token return',async()=>fixture(async (id,hash,action,x,payload)=>{
  assert.equal(id,u(1));assert.equal(hash,createHash('sha256').update(credential).digest('hex'));assert.deepEqual(x,scope);
  assert.notEqual(hash,credential);
- if(action==='start'){assert.deepEqual(payload,{consent:true,permission:true});return {status:'ready',endsAt:'2026-12-19T15:00:00.000Z',credential};}
+ if(action==='start'){assert.deepEqual(payload,{consent:true,permission:true});return {status:'ready',endsAt:'2026-12-19T15:00:00.000Z',serverNow:'2026-12-19T14:00:00.000Z',credential};}
+ if(action==='permit'){assert.deepEqual(payload,{});return {status:'ready',endsAt:'2026-12-19T15:00:00.000Z',serverNow:'2026-12-19T14:00:00.000Z'};}
  if(action==='stop')return {status:'ready',latitude:15};
  return {status:'ready',replayed:true,latitude:15};
 },async call=>{
- const r=await call();assert.equal(r.headers.get('cache-control'),'private, no-store');assert.deepEqual(await r.json(),{status:'ready',sharingState:'sharing',endsAt:'2026-12-19T15:00:00.000Z'});
+ const r=await call();assert.equal(r.headers.get('cache-control'),'private, no-store');assert.deepEqual(await r.json(),{status:'ready',sharingState:'sharing',endsAt:'2026-12-19T15:00:00.000Z',serverNow:'2026-12-19T14:00:00.000Z'});
+ assert.equal((await call({...scope,action:'permit'})).status,200);
  const fix={...scope,action:'ingest',eventId:u(6),occurredAt:'2026-12-19T14:00:00.000Z',latitude:15,longitude:100,accuracyMeters:15};
  assert.deepEqual(await (await call(fix)).json(),{status:'ready',replayed:true});
  assert.deepEqual(await (await call({...scope,action:'stop'})).json(),{status:'ready',sharingState:'stopped'});

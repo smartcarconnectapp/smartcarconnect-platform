@@ -24,6 +24,7 @@ BEGIN
  IF scc.b09_personal_phone_location(d,proof,'start',s,v,p,g,'{"consent":true,"permission":true}')->>'status' IS DISTINCT FROM 'ready'
  OR scc.b09_personal_phone_location(d,proof,'start',s2,v,p,g,'{"consent":true,"permission":true}')->>'status' IS DISTINCT FROM 'conflict'
  THEN RAISE EXCEPTION 'owner Start or overlapping session failure'; END IF;
+ IF scc.b09_personal_phone_location(d,proof,'permit',s,v,p,g,'{}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'permit failed'; END IF;
  PERFORM pg_sleep(0.008);
  payload:=jsonb_build_object('eventId',gen_random_uuid(),'occurredAt',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'latitude',15.25,'longitude',100.2,'accuracyMeters',8);
  IF scc.b09_personal_phone_location(d,proof,'ingest',s,v,p,g,payload||'{"occurredAt":"2001-01-01T00:00:00.000Z"}')->>'status' IS DISTINCT FROM 'denied'
@@ -39,6 +40,7 @@ BEGIN
  OR scc.b09_owner_location_with_personal(subj,guest_sid,v,p,g) IS DISTINCT FROM '{"status":"denied"}'::jsonb
  THEN RAISE EXCEPTION 'owner read or isolation failure'; END IF;
  IF scc.b09_personal_phone_location(d,proof,'stop',s,v,p,g,'{}')->>'status' IS DISTINCT FROM 'ready'
+ OR scc.b09_personal_phone_location(d,proof,'permit',s,v,p,g,'{}')->>'status' IS DISTINCT FROM 'denied'
  OR scc.b09_personal_phone_location(d,proof,'ingest',s,v,p,g,payload)->>'status' IS DISTINCT FROM 'denied'
  OR scc.b09_personal_phone_location(d,proof,'start',s,v,p,g,'{"consent":true,"permission":true}')->>'status' IS DISTINCT FROM 'denied'
  OR scc.b09_owner_location_with_personal(subj,sid,v,p,g)->'latest' IS DISTINCT FROM 'null'::jsonb

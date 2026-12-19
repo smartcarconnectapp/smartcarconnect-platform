@@ -41,7 +41,7 @@ DECLARE
  t timestamptz(3); d scc."DurableAndroidDevice"%ROWTYPE; s scc."PersonalLocationShare"%ROWTYPE; old scc."PersonalLocationPoint"%ROWTYPE;
  evt uuid; occurred timestamptz; lat numeric(9,6); lng numeric(9,6); acc numeric(10,2); expiry timestamptz;
 BEGIN
- IF p_action IS NULL OR p_action NOT IN ('start','stop','ingest') OR p_device IS NULL OR p_share IS NULL OR p_vehicle IS NULL OR p_period IS NULL OR p_garage IS NULL
+ IF p_action IS NULL OR p_action NOT IN ('start','stop','permit','ingest') OR p_device IS NULL OR p_share IS NULL OR p_vehicle IS NULL OR p_period IS NULL OR p_garage IS NULL
  OR p_digest IS NULL OR p_digest !~ '^[a-f0-9]{64}$' OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object'
  THEN RETURN '{"status":"invalid"}'; END IF;
  -- Write/Stop order is serialized on the same handset. Registry revocation takes this row lock too.
@@ -84,9 +84,15 @@ BEGIN
       VALUES(p_share,p_vehicle,p_period,p_garage,d."userId",p_device,t,expiry) ON CONFLICT DO NOTHING;
       IF NOT FOUND THEN RETURN '{"status":"conflict"}'; END IF;
    END IF;
-   RETURN jsonb_build_object('status','ready','sharingState','sharing','endsAt',to_char(expiry AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
+   RETURN jsonb_build_object('status','ready','sharingState','sharing','endsAt',to_char(expiry AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'serverNow',to_char(t AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
  END IF;
  IF s.id IS NULL OR s."stoppedAt" IS NOT NULL OR t>=s."endsAt" THEN RETURN '{"status":"denied"}'; END IF;
+ IF p_action='permit' THEN
+   IF p_payload<>'{}'::jsonb THEN RETURN '{"status":"invalid"}'; END IF;
+   RETURN jsonb_build_object('status','ready','sharingState','sharing',
+     'endsAt',to_char(least(s."endsAt",d."expiresAt") AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+     'serverNow',to_char(t AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
+ END IF;
  IF (SELECT count(*) FROM jsonb_object_keys(p_payload))<>5
  OR NOT p_payload ?& ARRAY['eventId','occurredAt','latitude','longitude','accuracyMeters']
  OR jsonb_typeof(p_payload->'eventId') IS DISTINCT FROM 'string' OR (p_payload->>'eventId') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'

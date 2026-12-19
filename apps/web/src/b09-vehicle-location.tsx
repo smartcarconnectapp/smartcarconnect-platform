@@ -1,3 +1,4 @@
+import {DurableEnrollmentControl,durableEnrollmentEnabled} from './b09-durable-enrollment';
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import {missingDeliveryCopy,readDeliveryHealth,type DeliveryHealth} from './b09-delivery-alert';
 import { MapPin, RefreshCw } from 'lucide-react';
@@ -60,7 +61,7 @@ function VehicleGpsMenu({heading,contextHeading,trialEnabled,installEnabled,...p
     installEnabled={installEnabled} renderMenu={renderMenu}/>;
   const closedOnAndroid=/Android/i.test(navigator.userAgent)?
     <span className="inline-flex min-h-11 shrink-0 items-center rounded-xl border border-border bg-surface px-2 text-xs font-medium text-muted-foreground">ยังไม่เปิดให้เชื่อม</span>:null;
-  return <div className="space-y-2">{renderMenu(closedOnAndroid)}
+  return <div className="space-y-2">{renderMenu(durableEnrollmentEnabled()&&/Android/i.test(navigator.userAgent)?<DurableEnrollmentControl scope={props.scope}/>:closedOnAndroid)}
     <div id={panelId} hidden={!visible}>{visible&&installEnabled&&<OwnerVehicleInstallCard token={props.token} scope={props.scope}/>}</div>
   </div>;
 }

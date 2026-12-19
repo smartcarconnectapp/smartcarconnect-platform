@@ -44,7 +44,7 @@ public final class ProtectedTrackingActivity extends Activity {
     private boolean provisioned,checking,hasDevice,queuedControl;
     private long nextReconcile;
     private String setupAttempt="";
-    private volatile ProtectedTransport setupWire;
+    private volatile ProtectedTransport setupWire,durableWire;
     private final Runnable refresh=new Runnable(){public void run(){
         if(!isFinishing()){
             if((queuedControl||ProtectedTrackingService.controlUi.pending())&&!checking&&!ProtectedTrackingService.working&&SystemClock.elapsedRealtime()>=nextReconcile)
@@ -121,6 +121,71 @@ public final class ProtectedTrackingActivity extends Activity {
         // Only a live, explicit click marker in the signed-in website can authorize one-tap setup.
         if(!provisioned&&!ProtectedTrackingService.working&&!queuedControl&&!ProtectedTrackingService.controlUi.pending())openPairing();
     }
+    private static String durableAttempt(Intent intent){
+        if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return null;
+        Uri u=intent.getData();
+        if(u==null||!u.isHierarchical()||!"https".equals(u.getScheme())||
+            !"smartcarconnect-platform.onrender.com".equals(u.getEncodedAuthority())||
+            !OWNER_OPEN.equals(u.getEncodedPath())||u.getEncodedQuery()!=null)return null;
+        String f=u.getEncodedFragment(),p="action=enroll&attempt=";
+        if(f==null||!f.startsWith(p))return null;
+        String a=f.substring(p.length());return AccountPhoneHandoff.isTrial(a)?a:null;
+    }
+    private static String durableRandom(){
+        byte[] b=new byte[32];new java.security.SecureRandom().nextBytes(b);
+        return android.util.Base64.encodeToString(b,android.util.Base64.URL_SAFE|android.util.Base64.NO_WRAP|android.util.Base64.NO_PADDING);
+    }
+    private static String durableHash(String value)throws Exception{
+        byte[] h=java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        StringBuilder s=new StringBuilder(64);
+        for(byte x:h){s.append(Character.forDigit((x>>4)&15,16));s.append(Character.forDigit(x&15,16));}
+        return s.toString();
+    }
+    private void connectDurable(String attempt){
+        if(setupWire!=null||durableWire!=null||checking||ProtectedTrackingService.working)return;
+        final ProtectedTransport wire=new ProtectedTransport();
+        durableWire=wire;
+        final String proof=durableRandom();
+        final long deadline=SystemClock.elapsedRealtime()+45_000L;
+        new Thread(()->{
+            boolean linked=false;
+            try{
+                ProtectedDeviceVault v=new ProtectedDeviceVault(this);
+                String value=v.durableEnrollmentCandidate(attempt);
+                if(value==null){
+                    value=v.readDurable();
+                    if(DurableDeviceRenewal.prefix(value)==null||wire.durableDeviceWire().verify(value)<=System.currentTimeMillis())
+                        value="sccad1."+java.util.UUID.randomUUID()+"."+durableRandom();
+                    v.durableEnrollmentCandidate(attempt,value);
+                }
+                final String token=value;
+                String device=token.substring("sccad1.".length(),"sccad1.".length()+36);
+                final String cb=AccountPhoneHandoff.WEB_ORIGIN+"/#b09-durable?attempt="+attempt+"&challenge="+durableHash(proof);
+                main.post(()->{if(durableWire==wire&&!isFinishing())try{
+                    startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(cb)));
+                }catch(RuntimeException e){wire.close();}});
+                String body=new JSONObject().put("attempt",attempt).put("verifier",proof).put("device",device)
+                    .put("deviceDigest",durableHash(token)).toString();
+                while(durableWire==wire&&SystemClock.elapsedRealtime()<deadline){
+                    try{
+                        ProtectedTransport.Reply reply=wire.claimDurableEnrollment(body);
+                        if(reply.ok()||((reply.code==403)&&wire.durableDeviceWire().verify(token)>System.currentTimeMillis()&&v.readDurable()==null)){
+                            if(durableWire==wire){v.writeDurable(token);linked=true;}
+                            break;
+                        }
+                        if(reply.code!=403&&!reply.retry())break;
+                    }catch(java.io.IOException ignored){}
+                    Thread.sleep(900L);
+                }
+            }catch(Exception ignored){}finally{wire.close();}
+            final boolean ok=linked;
+            main.post(()->{if(durableWire==wire){
+                durableWire=null;
+                if(!ok&&ownerVisible){ProtectedTrackingService.status="ยังเชื่อมโทรศัพท์ไม่สำเร็จ กรุณาลองจากหน้ารถ";update();}
+                if(ok&&!isFinishing()&&!hasWindowFocus())finish();
+            }});
+        },"scc-durable-device-enrollment").start();
+    }
     private void handleEntry(){
         if(!webEntryOnly()){
             if(getIntent()!=null&&getIntent().getData()!=null)redeemAccountIntent();
@@ -128,6 +193,8 @@ public final class ProtectedTrackingActivity extends Activity {
             return;
         }
         Intent intent=getIntent();
+        String attempt=durableAttempt(intent);
+        if(attempt!=null){intent.setData(null);connectDurable(attempt);return;}
         OwnerOpen requested=ownerOpenRequest(intent);
         if(requested!=null){
             bridgeAction=requested.action;bridgeTrial=requested.trial;
@@ -406,6 +473,7 @@ public final class ProtectedTrackingActivity extends Activity {
         ProtectedTransport wire=setupWire;
         setupWire=null;
         if(wire!=null)wire.close();
+        ProtectedTransport durable=durableWire;durableWire=null;if(durable!=null)durable.close();
         super.onDestroy();
     }
     @Override protected void onNewIntent(Intent intent){

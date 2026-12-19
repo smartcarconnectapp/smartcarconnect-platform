@@ -81,9 +81,25 @@ final class ProtectedDeviceVault {
             return prefix+Base64.encodeToString(secret,Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING);
         },now);
     }
+    synchronized String readDurable()throws Exception{return decrypt(prefs.getString("durableCredential",null));}
+    synchronized String durableEnrollmentCandidate(String attempt)throws Exception{
+        String raw=decrypt(prefs.getString("durableEnrollmentCandidate",null));
+        if(raw==null)return null;
+        org.json.JSONObject p=new org.json.JSONObject(raw);
+        long ends=p.optLong("ends",0L),now=System.currentTimeMillis();
+        return attempt.equals(p.optString("attempt"))&&ends>now&&ends<=now+120_000L?p.optString("credential",null):null;
+    }
+    synchronized void durableEnrollmentCandidate(String attempt,String credential)throws Exception{
+        if(!AccountPhoneHandoff.isTrial(attempt)||DurableDeviceRenewal.prefix(credential)==null)
+            throw new IllegalArgumentException("Invalid durable enrollment");
+        String value=new org.json.JSONObject().put("attempt",attempt).put("credential",credential)
+            .put("ends",System.currentTimeMillis()+120_000L).toString();
+        if(!prefs.edit().putString("durableEnrollmentCandidate",encrypt(value)).commit())
+            throw new IllegalStateException("Durable enrollment staging failed");
+    }
     synchronized void writeDurable(String value)throws Exception{
         if(DurableDeviceRenewal.prefix(value)==null)throw new IllegalArgumentException("Invalid durable device");
-        if(!prefs.edit().putString("durableCredential",encrypt(value)).remove("durableRotation").commit())
+        if(!prefs.edit().putString("durableCredential",encrypt(value)).remove("durableRotation").remove("durableEnrollmentCandidate").commit())
             throw new IllegalStateException("Durable device save failed");
     }
     synchronized void stage(String value)throws Exception{

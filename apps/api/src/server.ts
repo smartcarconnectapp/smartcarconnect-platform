@@ -51,7 +51,7 @@ export function createApi(db:{b09DurableDevice?:DurableDeviceStore;b07fleet?:B07
   if(await handleB09PersonalDrive(req,res,identity,db.b09PersonalDrive,readCuratedBody,db.b09InvitationPilot))return;
   if(await handleB09OwnerTrial(req,res,identity,db.b09OwnerTrial,readCuratedBody,db.b09OwnerInstall?.active()===true))return;
   if(await handleB01(req,res,undefined,db.b09OwnerTrial?.work,readCuratedBody,true,'/api/b09/owner-work/'))return;
-  if(await handleDurableDevice(req,res,db.b09DurableDevice,readCuratedBody))return;
+  if(await handleDurableDevice(req,res,db.b09DurableDevice,readCuratedBody,identity))return;
   if(await handleB09AccountPhone(req,res,identity,db.b09AccountPhone,readCuratedBody))return;
   if(await handleB01(req,res,identity,db.b01,readCuratedBody,Boolean(db.b09AccountPhone)))return;
   if(await handleAccountRightsRoute(req,res,identity,db.accountRights,readCuratedBody))return;

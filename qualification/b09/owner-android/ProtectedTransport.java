@@ -24,6 +24,9 @@ final class ProtectedTransport {
     }
     Reply redeemAccount(String json)throws Exception{return request("/api/b09/owner-trial/redeem",null,json);}
     Reply claimAccount(String json)throws Exception{return request("/api/b09/owner-trial/claim",null,json);}
+    Reply claimDurableEnrollment(String body)throws Exception{
+        return request("/api/b09/durable-device/claim",null,body);
+    }
     DurableDeviceRenewal.Wire durableDeviceWire(){
         return new DurableDeviceRenewal.Wire(){
             public long verify(String credential)throws Exception{return expiry(request("/api/b09/durable-device/verify",credential,"{}"));}

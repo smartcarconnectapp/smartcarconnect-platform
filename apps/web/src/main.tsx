@@ -1,3 +1,4 @@
+import {useDurableEnrollmentReturn} from './b09-durable-enrollment';
 import React,{useEffect,useState,useRef,useCallback} from 'react';
 import {createRoot} from 'react-dom/client';
 import {CarFront,ShieldCheck,WifiOff,RefreshCw,Home,ArrowLeft,Bookmark,Ellipsis,CircleHelp} from 'lucide-react';
@@ -44,6 +45,7 @@ function App({initialOwnerRequest=null}:{initialOwnerRequest?:OwnerPhoneRequest|
  const [garageAccess,setGarageAccess]=useState<GarageAccess|null>(null);
  const [ownerPhoneRequest,setOwnerPhoneRequest]=useState(initialOwnerRequest);
  const ownerPhoneRoute=useRef<string|null>(null);
+ const durablePhoneNotice=useDurableEnrollmentReturn(garageAccess?.token??null);
  const {setup:ownerSetup,failed:ownerSetupFailed}=useOwnerPhoneSetup(ownerPhoneRequest,garageAccess);
  const cancelOwnerSetup=useCallback(()=>setOwnerPhoneRequest(null),[]);
  useEffect(()=>{
@@ -164,6 +166,7 @@ function App({initialOwnerRequest=null}:{initialOwnerRequest?:OwnerPhoneRequest|
   <header className="scc-home-header flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-4"><div className="flex min-w-0 items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><CarFront size={23}/></div><div className="scc-home-brand-copy"><p className="scc-home-brand-title text-lg font-bold tracking-tight">SmartCarConnect</p><p className="scc-home-brand-subtitle text-xs text-muted-foreground">พื้นที่ทดสอบส่วนตัว · DEV</p></div></div><div className="flex shrink-0 items-center gap-2"><button type="button" aria-label="ⓘ วิธีใช้งาน" aria-haspopup="dialog" onClick={()=>setGuideOpen(true)} className="quick-guide-trigger inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-accent px-3 text-sm font-semibold text-action-ink ring-1 ring-border focus-visible:outline-2 focus-visible:outline-offset-2"><CircleHelp size={18}/><span className="quick-guide-trigger-label">วิธีใช้งาน</span></button><button type="button" aria-label="เพิ่มเติม" disabled={resolving||!!garageAccess&&(!activeEntry||activeEntry.state==='checking')} aria-pressed={moreOpen||profileOpen} onClick={()=>{if(!garageAccess||selectWorkspace){navigate(!profileOpen);return;}if(moreOpen){if(canLeave()){navigate(false,true);front.refresh();}return;}if(canLeave()){clearWorkLocation();setHomeRevision(n=>n+1);setCareContext(null);setProfileOpen(false);setSavedOpen(false);setMoreOpen(true);window.scrollTo(0,0);}}} className="grid size-11 place-items-center rounded-full bg-accent text-action-ink ring-1 ring-border focus-visible:outline-2 focus-visible:outline-offset-2"><Ellipsis size={24}/></button></div></header>
   <QuickGuide open={guideOpen} hasGarageAccess={!!garageAccess&&!selectWorkspace} onClose={()=>setGuideOpen(false)} onAction={runGuideAction}/>
   <main id="main-content" tabIndex={-1} className="space-y-4 px-4 pt-5">
+   {durablePhoneNotice&&<p role="status" className="rounded-lg border border-border bg-surface p-2 text-sm">{durablePhoneNotice}</p>}
    <OwnerPhoneReturnNotice request={ownerPhoneRequest} failed={ownerSetupFailed||(!resolving&&!garageAccess)}/>
    {navNotice&&<ScreenStatus tone="error" className="sticky top-2 z-20">{navNotice}</ScreenStatus>}
    {updateBanner()}

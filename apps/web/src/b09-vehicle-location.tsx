@@ -1,5 +1,6 @@
 import {DurableEnrollmentControl,durableEnrollmentEnabled} from './b09-durable-enrollment';
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { B09OwnerLiveMap } from './b09-owner-live-map';
 import {missingDeliveryCopy,readDeliveryHealth,type DeliveryHealth} from './b09-delivery-alert';
 import { MapPin, RefreshCw } from 'lucide-react';
 import { Button } from './components/ui/button';
@@ -13,7 +14,7 @@ const endpoint = '/api/b09/owner-trial/';
 const dateFormat = new Intl.DateTimeFormat('th-TH', { dateStyle:'medium', timeStyle:'short', timeZone:'Asia/Bangkok' });
 type Props = { token: string; scope: LocationScope; heading?:ReactNode; contextHeading?:ReactNode; ownerSetup?:OwnerSetup|null; onCancelOwnerSetup?:()=>void };
 type State = { status:'loading'|'offline'|'unavailable'|'disabled'|'no-trial' } |
-  ({ status:'ready'; time:number; trialId:string; health:DeliveryHealth|null; stopPending:boolean; pairingOnly:boolean; canControl:boolean; locationRestricted:boolean; viewerRole:'OWNER'|'DRIVER' } & ReturnType<typeof readLocation>);
+  ({ status:'ready'; time:number; accessToken:string; trialId:string; health:DeliveryHealth|null; stopPending:boolean; pairingOnly:boolean; canControl:boolean; locationRestricted:boolean; viewerRole:'OWNER'|'DRIVER' } & ReturnType<typeof readLocation>);
 function mapURL(lat:number,lng:number) {
   return 'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(lat.toFixed(5)+','+lng.toFixed(5));
 }
@@ -109,7 +110,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
           const time=Date.now();
           if(data.viewerRole!==audience){establishedLink.current=false;setResult({status:'no-trial'});return;}
           establishedLink.current=data.phoneLinked===true;
-          setResult({status:'ready',time,trialId,health:readDeliveryHealth(data.deliveryHealth),stopPending:data.switchOffPending===true,
+          setResult({status:'ready',time,accessToken:token,trialId,health:readDeliveryHealth(data.deliveryHealth),stopPending:data.switchOffPending===true,
             pairingOnly:data.pairingOnly===true,canControl:data.canControl===true,locationRestricted:data.locationRestricted===true,viewerRole:data.viewerRole,
             ...readLocation(details?data:{...data,latest:null},time)});
 
@@ -132,7 +133,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
     };
   },[token,scope.kind,scope.vehicleId,scope.periodId,scopeId,fleetUseId,revision,toggle,panelVisible,driverMode,audience]);
 
-  const current=result.status==='ready'?result:null;
+  const current=result.status==='ready'&&result.accessToken===token?result:null;
   useEffect(()=>{
     if(!toggle)return;
     if(current?.trialId===toggle.trialId&&
@@ -145,8 +146,11 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
     },Math.max(0,toggle.until-Date.now()));
     return ()=>clearTimeout(wait);
   },[current?.trialId,current?.state,toggle]);
-  const point=panelVisible&&!driverMode?current?.point:undefined;
+  const point=panelVisible&&!driverMode&&current?.viewerRole==='OWNER'&&!current.locationRestricted&&!current.pairingOnly
+    ?current.point:undefined;
   const stale=!!point&&isStale(point,Date.now());
+  const mapActive=!!point&&current?.state==='sharing'&&!current.stopPending&&toggle?.enabled!==false;
+  const mapFresh=mapActive&&!stale&&current?.health?.state==='receiving';
   const isAndroid=/Android/i.test(navigator.userAgent);
   const stop=current?.state==='sharing';
   const [phoneAttempt,setPhoneAttempt]=useState(()=>globalThis.crypto?.randomUUID?.()??'');
@@ -298,6 +302,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
         <p className="text-muted-foreground">เป็นพิกัดที่มือถือส่งล่าสุด ไม่ยืนยันตำแหน่งปัจจุบันของรถ</p>
       </>}
     </div>
+    {point&&mapActive&&<B09OwnerLiveMap point={point} fresh={mapFresh}/>}
     {point&&<div className="space-y-2 rounded-xl bg-accent p-3 text-sm">
       <p className="tabular-nums" aria-label="ละติจูดและลองจิจูด">{point.latitude.toFixed(5)}, {point.longitude.toFixed(5)}</p>
       <div className="flex flex-wrap gap-2">

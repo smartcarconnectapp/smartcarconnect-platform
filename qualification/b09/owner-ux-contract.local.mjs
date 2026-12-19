@@ -35,7 +35,8 @@ INSERT INTO scc."Garage" VALUES (${u(garage)},'personal'),(${u(company)},'test c
 INSERT INTO scc."Vehicle" VALUES (${u(vehicle)},'test vehicle',NULL,NULL);
 INSERT INTO scc."VehicleOwnershipPeriod" VALUES (${u(period)},${u(vehicle)},${u(garage)});
 INSERT INTO scc."FleetOrganization" VALUES (${u(org)},${u(company)},'ACTIVE');
-INSERT INTO scc.admission VALUES (${u(user)},${u(vehicle)},${u(company)},${u(period)},'COMPANY','COMPANY_OWNER',${u(use)});
+INSERT INTO scc.admission VALUES (${u(user)},${u(vehicle)},${u(company)},${u(period)},'COMPANY','COMPANY_OWNER',${u(use)}),
+ (${u(user)},${u(vehicle)},${u(garage)},${u(period)},'PERSONAL','VEHICLE_OWNER',NULL);
 INSERT INTO scc.b09_owner_trial VALUES (${u(trial)},${u(user)},${u(vehicle)},${u(period)},${u(garage)},${u(company)},clock_timestamp()-interval '1 minute',clock_timestamp()+interval '30 minutes',NULL);
 `);
 const account=async (action,sid=session)=>(await db.query("SELECT scc.b09_trial_account($1,$2,$3,$4,NULL,NULL,NULL,NULL) AS result",[action,subject,sid,trial])).rows[0].result;
@@ -114,6 +115,14 @@ assert.equal((await dAccount('latest')).status,'denied');
 const readOwner=await dAccount('latest',subject,session);
 assert.equal(readOwner.canControl,false);
 assert.equal(readOwner.latest.latitude,3);
+await db.exec(`DELETE FROM scc.admission WHERE "user"=${u(user)} AND scope=${u(garage)}`);
+const restrictedCompany=await dAccount('latest',subject,session);
+assert.equal(restrictedCompany.status,'ready');
+assert.equal(restrictedCompany.locationRestricted,true);
+assert.equal(restrictedCompany.latest,null);
+assert.equal(restrictedCompany.canControl,false);
+await db.exec(`INSERT INTO scc.admission VALUES (${u(user)},${u(vehicle)},${u(garage)},${u(period)},'PERSONAL','VEHICLE_OWNER',NULL)`);
+console.log('B09_PRIVATE_CAR_COMPANY_GPS_RESTRICTION_PASS');
 assert.equal((await dAccount('status',subject,session)).latest,null);
 await db.exec(`DELETE FROM scc.admission WHERE "user"=${u(driverUser)}`);
 assert.equal((await dAccount('status')).status,'denied');
@@ -136,8 +145,8 @@ const bytes=Buffer.from([0x50,0x4b,0x03,0x04,0x00,0x01,0x02,0x03]);
 await fs.writeFile(path,bytes);
 process.env.SCC_B09_OWNER_TRIAL_APK_PATH=path;
 process.env.SCC_B09_OWNER_TRIAL_APK_SHA256=createHash('sha256').update(bytes).digest('hex');
-let hasAuthority=true,flag=true;
-const svc=createB09OwnerTrial(async()=>({rows:[{result:hasAuthority?{status:'ready',latest:null,sharingState:'not_started',phoneLinked:false,viewerRole:'OWNER',canControl:true}:{status:'denied'}}]}));
+let hasAuthority=true,flag=true,restrictLocation=false;
+const svc=createB09OwnerTrial(async()=>({rows:[{result:hasAuthority?{status:'ready',latest:restrictLocation?{latitude:3,longitude:4}:null,locationRestricted:restrictLocation,sharingState:'not_started',phoneLinked:false,viewerRole:'OWNER',canControl:true}:{status:'denied'}}]}));
 const identity={verify:async h=>h==='Bearer fixture'?{kind:'verified',subject,sessionId:session}:{kind:'unauthorized'}};
 const server=createServer(async(req,res)=>{
  const handled=await handleB09OwnerTrial(req,res,identity,flag?svc:undefined,async(req)=>{let body='';for await (const chunk of req)body+=chunk;return JSON.parse(body);});
@@ -150,6 +159,11 @@ try{
  assert.equal((await post('apk',false)).status,401);
  hasAuthority=false;assert.equal((await post('apk')).status,403);hasAuthority=true;
  const ready=await post('latest');assert.equal((await ready.json()).apkAvailable,true);
+ restrictLocation=true;
+ const masked=await (await post('latest')).json();
+ assert.equal(masked.locationRestricted,true);
+ assert.equal(masked.latest,null,'HTTP must suppress precise coordinates on a restricted result');
+ restrictLocation=false;
  const apk=await post('apk');assert.equal(apk.status,200);assert.equal(apk.headers.get('cache-control'),'no-store');assert.deepEqual(Buffer.from(await apk.arrayBuffer()),bytes);
  assert.equal((await fetch(origin+'/api/b09/owner-trial/apk')).status,405);
  assert.equal((await fetch(origin+'/b09/owner-open')).status,200);

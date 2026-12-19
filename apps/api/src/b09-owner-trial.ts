@@ -138,7 +138,7 @@ export async function handleB09OwnerTrial(req:IncomingMessage,res:ServerResponse
     ...(r.viewerRole==='DRIVER'&&r.canControl===true&&service.driverInstall?{apkAvailable:!!(await service.apk?.())}:{})});
    if(action==='apk'&&(r.canControl!==true||r.viewerRole==='DRIVER'&&!service.driverInstall))return send(403,{status:'denied'});
    const apk=r.canControl===true?await service.apk?.():null;
-   if(action==='latest')return reply(r,{latest:r.latest,sharingState:r.sharingState,deliveryHealth:r.deliveryHealth,switchOffPending:r.switchOffPending,phoneLinked:r.phoneLinked,viewerRole:r.viewerRole,canControl:r.canControl===true,pairingOnly:!service.canShare(b.trialId),apkAvailable:!!apk});
+   if(action==='latest')return reply(r,{latest:r.locationRestricted===true?null:r.latest,...(r.locationRestricted===true?{locationRestricted:true}:{}),sharingState:r.sharingState,deliveryHealth:r.deliveryHealth,switchOffPending:r.switchOffPending,phoneLinked:r.phoneLinked,viewerRole:r.viewerRole,canControl:r.canControl===true,pairingOnly:!service.canShare(b.trialId),apkAvailable:!!apk});
    if(!apk)return send(404,{status:'unavailable'});
    res.writeHead(200,{'Content-Type':'application/vnd.android.package-archive','Content-Disposition':'attachment; filename="SmartCarConnect-GPS-DEV.apk"',
     'Content-Length':apk.length,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});

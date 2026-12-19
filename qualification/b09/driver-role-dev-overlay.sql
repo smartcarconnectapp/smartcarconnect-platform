@@ -2,7 +2,7 @@
 -- Keep the approved runtime scope exact; deploy account API and web together after review.
 CREATE OR REPLACE FUNCTION scc.b09_trial_account(a text, sub uuid,sid uuid,trial uuid,phone uuid,grant_digest text,proof text,dev text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
-DECLARE tr scc.b09_owner_trial%ROWTYPE; h scc.b09_owner_phone%ROWTYPE; u uuid; t timestamptz; fresh_capture_at timestamptz; viewer_basis text; cmd scc.b09_owner_switch_command%ROWTYPE;
+DECLARE tr scc.b09_owner_trial%ROWTYPE; h scc.b09_owner_phone%ROWTYPE; u uuid; t timestamptz; fresh_capture_at timestamptz; viewer_basis text; location_restricted boolean; cmd scc.b09_owner_switch_command%ROWTYPE;
 BEGIN
  IF a IS NULL OR a NOT IN ('vehicles','issue','issue_one_tap','redeem','claim','status','latest','switch_on','switch_off') THEN RETURN '{"status":"invalid"}'; END IF;
  IF a IN ('redeem','claim') THEN
@@ -46,6 +46,12 @@ BEGIN
   SELECT FROM scc.b09_vehicle_drive_admission(tr.user_id,tr.vehicle_id,tr.scope_id) reporter
   WHERE reporter.period_id=tr.period_id AND reporter.access_basis='ASSIGNED_DRIVER')) THEN RETURN '{"status":"denied"}'; END IF;
  IF a='latest' AND viewer_basis='ASSIGNED_DRIVER' THEN RETURN '{"status":"denied"}'; END IF;
+ -- Sharing a private car with a company is not a grant to read precise GPS.
+ -- Allow the actual personal owner only, without admitting new cross-scope viewers.
+ location_restricted:=a='latest' AND tr.scope_id IS DISTINCT FROM tr.ownership_id AND NOT EXISTS (
+  SELECT FROM scc.b09_vehicle_drive_admission(u,tr.vehicle_id,tr.ownership_id) vehicle_owner
+  WHERE vehicle_owner.period_id=tr.period_id AND vehicle_owner.scope_kind='PERSONAL'
+    AND vehicle_owner.access_basis='VEHICLE_OWNER');
  IF a IN ('switch_on','switch_off') THEN
   -- phone is the web-generated correlation UUID only for these two actions.
   IF phone IS NULL THEN RETURN '{"status":"invalid"}'; END IF;
@@ -92,10 +98,11 @@ BEGIN
    'sharingState',CASE
    WHEN h.started_at IS NULL THEN 'not_started'
    WHEN h.stopped_at IS NOT NULL THEN 'stopped'
-   ELSE 'sharing' END,'latest',CASE WHEN a='latest' THEN (
+   ELSE 'sharing' END,'latest',CASE WHEN a='latest' AND NOT location_restricted THEN (
    SELECT jsonb_build_object('occurredAt',s.occurred_at,'latitude',s.latitude,'longitude',s.longitude,'accuracyMeters',s.accuracy)
    FROM scc.b09_owner_sample s JOIN scc.b09_owner_phone p ON p.id=s.phone_id
-   WHERE p.trial_id=tr.id AND p.withdrawn_at IS NULL AND s.work_id=p.work_id ORDER BY s.occurred_at DESC LIMIT 1) ELSE NULL END);
+   WHERE p.trial_id=tr.id AND p.withdrawn_at IS NULL AND s.work_id=p.work_id ORDER BY s.occurred_at DESC LIMIT 1) ELSE NULL END)
+   ||CASE WHEN location_restricted THEN '{"locationRestricted":true}'::jsonb ELSE '{}'::jsonb END;
  END IF;
  IF a IN ('issue','issue_one_tap') THEN
   IF phone IS NULL OR grant_digest IS NULL OR grant_digest !~ '^[a-f0-9]{64}$' OR proof IS NULL OR proof !~ '^[a-f0-9]{64}$'

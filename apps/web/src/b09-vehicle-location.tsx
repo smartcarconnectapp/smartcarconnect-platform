@@ -12,7 +12,7 @@ const endpoint = '/api/b09/owner-trial/';
 const dateFormat = new Intl.DateTimeFormat('th-TH', { dateStyle:'medium', timeStyle:'short', timeZone:'Asia/Bangkok' });
 type Props = { token: string; scope: LocationScope; heading?:ReactNode; contextHeading?:ReactNode; ownerSetup?:OwnerSetup|null; onCancelOwnerSetup?:()=>void };
 type State = { status:'loading'|'offline'|'unavailable'|'disabled'|'no-trial' } |
-  ({ status:'ready'; time:number; trialId:string; health:DeliveryHealth|null; stopPending:boolean; pairingOnly:boolean; canControl:boolean; viewerRole:'OWNER'|'DRIVER' } & ReturnType<typeof readLocation>);
+  ({ status:'ready'; time:number; trialId:string; health:DeliveryHealth|null; stopPending:boolean; pairingOnly:boolean; canControl:boolean; locationRestricted:boolean; viewerRole:'OWNER'|'DRIVER' } & ReturnType<typeof readLocation>);
 function mapURL(lat:number,lng:number) {
   return 'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(lat.toFixed(5)+','+lng.toFixed(5));
 }
@@ -107,7 +107,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
           if(data.viewerRole!==audience){establishedLink.current=false;setResult({status:'no-trial'});return;}
           establishedLink.current=data.phoneLinked===true;
           setResult({status:'ready',time,trialId,health:readDeliveryHealth(data.deliveryHealth),stopPending:data.switchOffPending===true,
-            pairingOnly:data.pairingOnly===true,canControl:data.canControl===true,viewerRole:data.viewerRole,
+            pairingOnly:data.pairingOnly===true,canControl:data.canControl===true,locationRestricted:data.locationRestricted===true,viewerRole:data.viewerRole,
             ...readLocation(details?data:{...data,latest:null},time)});
 
         }
@@ -282,7 +282,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
       {current?.state==='not_started'&&<p className="font-medium">ยังไม่ได้เริ่มแชร์ตำแหน่ง</p>}
       {current?.state==='sharing'&&!current.stopPending&&toggle?.enabled!==false&&current.health?.state!=='stale'&&<p className="font-medium">{current.health?.state==='receiving'?'กำลังได้รับตำแหน่ง':'เปิดแชร์แล้ว รอตำแหน่งจากโทรศัพท์'}</p>}
       {current?.state==='stopped'&&<p className="font-medium">หยุดแชร์ตำแหน่งแล้ว</p>}
-      {current&&!point&&<p>ยังไม่ได้รับตำแหน่งจากมือถือ</p>}
+      {current&&!point&&<p>{current.locationRestricted?'การใช้รถร่วมกับบริษัทไม่รวมสิทธิ์ดูพิกัดละเอียด':'ยังไม่ได้รับตำแหน่งจากมือถือ'}</p>}
       {point&&<>
         {stale&&current?.health?.state!=='stale'&&<p className="font-medium">พิกัดที่แสดงเป็นข้อมูลย้อนหลัง</p>}
         <p>เวลาของพิกัด: <time dateTime={point.occurredAt}>{dateFormat.format(new Date(point.occurredAt))} น.</time> (เวลาไทย)</p>

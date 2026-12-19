@@ -1,19 +1,19 @@
 -- Candidate-only wrappers. Install as the restricted owner of the enrollment tables.
 -- The web role receives ONLY these scoped entrypoints at approved DEV qualification.
 CREATE FUNCTION scc.b09_durable_android_issue_scope(
- subj uuid,sid uuid,vehicle uuid,scope_kind text,scope_ref uuid,period uuid,fleet_use uuid,attempt uuid,proof text
+ subj uuid,sid uuid,vehicle uuid,p_scope_kind text,scope_ref uuid,period uuid,fleet_use uuid,attempt uuid,proof text
 ) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $body$
 DECLARE garage uuid;
 BEGIN
- IF scope_kind='PERSONAL' AND fleet_use IS NULL THEN garage:=scope_ref;
- ELSIF scope_kind='COMPANY' THEN
+ IF p_scope_kind='PERSONAL' AND fleet_use IS NULL THEN garage:=scope_ref;
+ ELSIF p_scope_kind='COMPANY' THEN
    SELECT o."garageId" INTO garage FROM scc."FleetOrganization" o WHERE o.id=scope_ref AND o.status='ACTIVE';
  ELSE RETURN false; END IF;
  IF garage IS NULL OR NOT EXISTS(
    SELECT 1 FROM scc."AppUser" u
    CROSS JOIN LATERAL scc.b09_vehicle_drive_admission(u.id,vehicle,garage) a
-   WHERE u."authSubject"=subj AND u.status='ACTIVE' AND a.scope_kind=scope_kind
+   WHERE u."authSubject"=subj AND u.status='ACTIVE' AND a.scope_kind=p_scope_kind
      AND a.period_id=period AND a.fleet_use_id IS NOT DISTINCT FROM fleet_use
  ) THEN RETURN false; END IF;
  RETURN coalesce(scc.b09_durable_android_issue(subj,sid,vehicle,garage,period,attempt,proof),false);

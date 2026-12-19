@@ -16,7 +16,7 @@ export type DurableDeviceStore={
  enrollment?:{
    issue(subject:string,session:string,scope:EnrollmentScope,attempt:string,proof:string):Promise<boolean>;
    status(subject:string,session:string,attempt:string):Promise<string|null>;
-   claim(attempt:string,proof:string,device:string,digest:string):Promise<boolean>;
+   claim(attempt:string,proof:string,device:string,digest:string,previousDigest?:string):Promise<boolean>;
  };
 };
 const token=/^sccad1\.([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/;
@@ -49,9 +49,11 @@ export async function handleDurableDevice(req:IncomingMessage,res:ServerResponse
   try{
    const p=await body(req);if(!p||!is(p.attempt,uuid))return send(400,{status:'invalid'});
    if(action==='claim'){
-    if(!exact(p,'attempt','verifier','device','deviceDigest')||!is(p.verifier,secret)||!is(p.device,uuid)||!is(p.deviceDigest,hex))return send(400,{status:'invalid'});
+    const recovery=exact(p,'attempt','verifier','device','deviceDigest','previousDeviceDigest');
+    if((!recovery&&!exact(p,'attempt','verifier','device','deviceDigest'))||!is(p.verifier,secret)||!is(p.device,uuid)||!is(p.deviceDigest,hex)||
+       (recovery&&(!is(p.previousDeviceDigest,hex)||p.previousDeviceDigest===p.deviceDigest)))return send(400,{status:'invalid'});
     const digest=createHash('sha256').update(p.verifier,'utf8').digest('hex');
-    return await enrollment.claim(p.attempt,digest,p.device,p.deviceDigest)?send(200,{status:'ready'}):send(403,{status:'denied'});
+    return await enrollment.claim(p.attempt,digest,p.device,p.deviceDigest,recovery?p.previousDeviceDigest as string:undefined)?send(200,{status:'ready'}):send(403,{status:'denied'});
    }
    const who=await identity?.verify(req.headers.authorization);
    if(!who||who.kind==='unavailable')return send(503,{status:'unavailable'});
@@ -106,8 +108,10 @@ export function createClosedGpsDurableDeviceStore(env:NodeJS.ProcessEnv,query:De
       const state=await first('select scc.b09_durable_android_enrollment_status($1::uuid,$2::uuid,$3::uuid) as result',[subject,session,attempt]);
       return typeof state==='string'?state:null;
     },
-    claim:async(attempt,proof,device,digest)=>
-      await first('select scc.b09_durable_android_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result',[attempt,proof,device,digest])===device
+    claim:async(attempt,proof,device,digest,previousDigest)=>
+      (previousDigest
+        ? await first('select scc.b09_durable_android_recover_route($1::uuid,$2::text,$3::uuid,$4::text,$5::text) as result',[attempt,proof,device,previousDigest,digest])
+        : await first('select scc.b09_durable_android_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result',[attempt,proof,device,digest]))===device
    }
  };
 }

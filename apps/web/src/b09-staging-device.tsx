@@ -6,6 +6,10 @@ function isValidScope(s:LocationScope){return uuid.test(s.vehicleId)&&uuid.test(
 const web='https://scc-b09-integrated-web-staging.vercel.app';
 const native='https://scc-b09-online-field-staging.onrender.com/b09/durable-android';
 const key='scc:durable-phone-attempt';
+const connectionKey=(account:string)=>'scc:durable-phone-known:'+account;
+const connectionEvent='scc:durable-phone-known';
+function wasConnected(account:string){try{return localStorage.getItem(connectionKey(account))==='1';}catch{return false;}}
+function rememberConnection(account:string,value:boolean){try{if(value)localStorage.setItem(connectionKey(account),'1');else localStorage.removeItem(connectionKey(account));}catch{} window.dispatchEvent(new Event(connectionEvent));}
 const returnPath='/b09/android-return';
 const prefix='#b09-durable?';
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -26,9 +30,10 @@ export function parseDurableReturn(hash:string,raw:string|null,now:number):{mark
   return {marker:m,challenge};
  }catch{return null;}
 }
-export function DurableEnrollmentControl({scope}:{scope:LocationScope}){
+export function DurableEnrollmentControl({scope,accountId}:{scope:LocationScope;accountId:string}){
  const [attempt,next]=useState(()=>crypto.randomUUID());
- const [failed,setFailed]=useState(false);
+ const [failed,setFailed]=useState(false),[known,setKnown]=useState(()=>wasConnected(accountId));
+ useEffect(()=>{const update=()=>setKnown(wasConnected(accountId));update();window.addEventListener(connectionEvent,update);return()=>window.removeEventListener(connectionEvent,update);},[accountId]);
  if(!enabled()||!/Android/i.test(navigator.userAgent)||!isValidScope(scope))return null;
  function connect(e:MouseEvent<HTMLAnchorElement>){
   if(e.button!==0||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey){e.preventDefault();return;}
@@ -40,15 +45,15 @@ export function DurableEnrollmentControl({scope}:{scope:LocationScope}){
  }
  return <span className="inline-flex flex-col items-end">
   <a href={native+'#action=enroll&attempt='+attempt} onClick={connect} referrerPolicy="no-referrer"
-   className="inline-flex min-h-11 shrink-0 items-center rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-action-ink hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2">เชื่อมโทรศัพท์</a>
+   className="inline-flex min-h-11 shrink-0 items-center rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-action-ink hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2">{known?'ใช้โทรศัพท์เครื่องนี้':'เชื่อมโทรศัพท์ครั้งแรก'}</a>
   {failed&&<span role="status" className="text-xs">ยังเปิดการเชื่อมไม่ได้</span>}
  </span>;
 }
 export function durableEnrollmentEnabled(){return enabled();}
-export function useDurableEnrollmentReturn(token:string|null){
+export function useDurableEnrollmentReturn(token:string|null,accountId:string|null){
  const [notice,setNotice]=useState('');
  useEffect(()=>{
-  if(!token||import.meta.env.VITE_SCC_B09_STAGING_DEVICE_ENABLED!=='true'||window.location.origin!==web||!(window.location.pathname==='/'||window.location.pathname===returnPath))return;
+  if(!token||!accountId||import.meta.env.VITE_SCC_B09_STAGING_DEVICE_ENABLED!=='true'||window.location.origin!==web||!(window.location.pathname==='/'||window.location.pathname===returnPath))return;
   let ctrl:AbortController|null=null;
   const stop=()=>ctrl?.abort();
   const resume=()=>{
@@ -71,7 +76,7 @@ export function useDurableEnrollmentReturn(token:string|null){
      if(!r.ok||r.status!=='pending')throw Error();
      while(!a.signal.aborted&&Date.now()<m.expires){
       const s=await post('enrollment-status',{attempt:m.attempt});
-      if(s.ok&&s.status==='linked'){setNotice('เชื่อมโทรศัพท์แล้ว ยังไม่ได้แชร์ตำแหน่ง');break;}
+      if(s.ok&&s.status==='linked'){rememberConnection(accountId,true);setNotice('โทรศัพท์พร้อมใช้งาน ยังไม่ได้แชร์ตำแหน่ง');break;}
       if(!s.ok||s.status!=='pending')throw Error();
       await new Promise(resolve=>setTimeout(resolve,800));
      }
@@ -82,12 +87,12 @@ export function useDurableEnrollmentReturn(token:string|null){
   };
   resume();window.addEventListener('hashchange',resume);
   return()=>{window.removeEventListener('hashchange',resume);stop();};
- },[token]);
+ },[token,accountId]);
  return notice;
 }
 
 type Device={id:string;enrolledAt:string;expiresAt:string};
-export function StagingDeviceSettings({token,refreshKey}:{token:string;refreshKey:string}){
+export function StagingDeviceSettings({token,accountId,refreshKey}:{token:string;accountId:string;refreshKey:string}){
  const [rows,setRows]=useState<Device[]>([]),[message,setMessage]=useState(''),[opened,setOpened]=useState(false),[busy,setBusy]=useState(false);
  async function invoke(action:string,body:Record<string,unknown>,signal?:AbortSignal){
   const r=await fetch('/api/b09/durable-device/'+action,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',redirect:'error',signal});
@@ -111,14 +116,14 @@ export function StagingDeviceSettings({token,refreshKey}:{token:string;refreshKe
   try{
    const r=await invoke('revoke',{device:id});
    if(r.status!=='revoked')throw Error();
-   setRows(v=>v.filter(x=>x.id!==id));setMessage('ยกเลิกสิทธิ์โทรศัพท์แล้ว');
+   rememberConnection(accountId,false);setRows(v=>v.filter(x=>x.id!==id));setMessage('ยกเลิกสิทธิ์โทรศัพท์แล้ว');
   }catch{setMessage('ยังยกเลิกสิทธิ์ไม่ได้');}finally{setBusy(false);}
  }
  return <details className="rounded-lg p-2" onToggle={e=>setOpened(e.currentTarget.open)}>
   <summary>โทรศัพท์ที่เชื่อม</summary>
-  {/Android/i.test(navigator.userAgent)&&<div className="space-x-3"><a href="/smartcarconnect-staging-device.apk" download>ดาวน์โหลดแอปสำหรับ Android (Staging)</a><a href={native+'#action=renew'} referrerPolicy="no-referrer">ตรวจสิทธิ์เครื่องนี้</a></div>}
+  {/Android/i.test(navigator.userAgent)&&<div className="space-x-3"><a href="/smartcarconnect-staging-device.apk" download>ดาวน์โหลดแอปสำหรับ Android (Staging)</a></div>}
   {rows.length===0&&!message&&<p>ไม่มีโทรศัพท์ที่เชื่อมไว้ หรือกำลังโหลด</p>}
-  {rows.map(d=><div key={d.id}><span>เครื่อง {d.id.slice(-6)} · ถึง {new Date(d.expiresAt).toLocaleDateString('th-TH')}</span>{' '}
+  {rows.map(d=><div key={d.id}><span>เครื่อง {d.id.slice(-6)} · เชื่อมอยู่</span>{' '}
    <button type="button" disabled={busy} onClick={()=>void revoke(d.id)}>ยกเลิกสิทธิ์</button></div>)}
   {message&&<p role="status">{message}</p>}
  </details>;

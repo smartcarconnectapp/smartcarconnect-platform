@@ -2,7 +2,13 @@ import {createServer} from 'node:http';import {once} from 'node:events';import a
 import {createB09OwnerTrial,handleB09OwnerTrial} from '../../apps/api/src/b09-owner-trial.ts';
 const allowed='10000000-0000-4000-8000-000000000001',other='10000000-0000-4000-8000-000000000002',requestId='10000000-0000-4000-8000-000000000003';let calls=[];
 const point={latitude:1,longitude:2};
-const query=async (sql,values)=>{calls.push(values);return {rows:[{result:sql.includes("b09_trial_account")&&values[1]===other?{status:'denied'}:{status:'ready',phoneLinked:true,sharingState:'sharing',latest:point}}]};};
+const query=async(sql,values)=>{
+ calls.push(values);
+ const driver=sql.includes('b09_trial_account')&&values[1]===other;
+ return {rows:[{result:driver?(values[0]==='status'?
+  {status:'ready',viewerRole:'DRIVER',canControl:true,phoneLinked:true,sharingState:'sharing',latest:null}:{status:'denied'}):
+  {status:'ready',viewerRole:'OWNER',canControl:true,phoneLinked:true,sharingState:'sharing',latest:point}}]};
+};
 const missing=createB09OwnerTrial(query,{});
 const candidate=createB09OwnerTrial(query,{SCC_B09_OWNER_COORD_TRIAL_ID:allowed});
 assert.equal(missing.canShare(allowed),false);
@@ -29,7 +35,14 @@ try{
  assert.equal(Object.hasOwn(status,'latest'),false);
  assert.equal(Object.hasOwn(status,'apkAvailable'),false);
  assert.deepEqual((await (await post('latest',{trialId:allowed})).json()).latest,point);
- assert.equal((await post('status',{trialId:allowed},'Bearer driver')).status,403);
+ const driverStatus=await post('status',{trialId:allowed},'Bearer driver');
+ assert.equal(driverStatus.status,200);
+ const hidden=await driverStatus.json();
+ assert.equal(hidden.viewerRole,'DRIVER');
+ assert.equal(hidden.canControl,true);
+ assert.equal(Object.hasOwn(hidden,'latest'),false);
+ assert.equal(Object.hasOwn(hidden,'apkAvailable'),false);
+ assert.equal((await post('apk',{trialId:allowed},'Bearer driver')).status,403);
  assert.equal((await post('latest',{trialId:allowed},'Bearer driver')).status,403);
  console.log('B09_EXACT_GPS_SCOPE_AND_STATUS_PASS');
 }finally{server.closeAllConnections();server.close();}

@@ -42,7 +42,7 @@ const account=async (action,sid=session)=>(await db.query("SELECT scc.b09_trial_
 const cars=await account('vehicles');
 assert.equal(cars.vehicles.length,1);
 assert.deepEqual(Object.fromEntries(['vehicleId','scopeId','periodId','organizationId','fleetUseId'].map(k=>[k,cars.vehicles[0][k]])),{vehicleId:vehicle,scopeId:company,periodId:period,organizationId:org,fleetUseId:use});
-assert.deepEqual(await account('latest'),{status:'ready',phoneLinked:false,sharingState:'not_started',deliveryHealth:{state:'off',lastFreshAt:null},switchOffPending:false,latest:null});
+assert.deepEqual(await account('latest'),{status:'ready',phoneLinked:false,viewerRole:'OWNER',canControl:true,sharingState:'not_started',deliveryHealth:{state:'off',lastFreshAt:null},switchOffPending:false,latest:null});
 assert.deepEqual(await account('latest',other),{status:'denied'});
 const existing=uuid(21),first=uuid(22),second=uuid(23),third=uuid(24);
 const oneTap=(action,attempt,verifier,digest=null,withSession=true)=>
@@ -63,7 +63,7 @@ assert.equal(await oneTap('claim',second,p2,device,false),'ready');
 assert.equal(await oneTap('claim',second,p2,device,false),'ready','lost claim reply can retry with same phone key');
 assert.equal(await oneTap('claim',second,p2,'e'.repeat(64),false),'denied','linked proof cannot rotate phone key');
 assert.equal(await oneTap('issue_one_tap',third,p1),'conflict','new attempt must not unlink an already linked phone');
-assert.deepEqual(await account('latest'),{status:'ready',phoneLinked:true,sharingState:'not_started',deliveryHealth:{state:'off',lastFreshAt:null},switchOffPending:false,latest:null});
+assert.deepEqual(await account('latest'),{status:'ready',phoneLinked:true,viewerRole:'OWNER',canControl:true,sharingState:'not_started',deliveryHealth:{state:'off',lastFreshAt:null},switchOffPending:false,latest:null});
 assert.equal((await db.query('SELECT count(*)::int n FROM scc.b09_owner_sample')).rows[0].n,0);
 await db.exec('DELETE FROM scc.b09_owner_phone');
 console.log('B09_ONE_TAP_DB_PASS 15 checks');
@@ -78,6 +78,49 @@ await db.exec('UPDATE scc.b09_owner_phone SET stopped_at=clock_timestamp()');
 latest=await account('latest');assert.equal(latest.sharingState,'stopped');assert.equal(latest.latest.latitude,1);
 await db.exec('UPDATE scc.b09_owner_phone SET withdrawn_at=clock_timestamp()');
 assert.equal((await account('latest')).latest,null);
+// The existing assigned-driver role can operate only its own GPS session; owners
+// can view the same scoped vehicle but cannot control the driver's phone.
+const [driverSubject,driverSession,driverUser,strangerSubject,strangerSession,strangerUser,dPhone,dWork,dEvent,onRequest]=
+ [31,32,33,41,42,43,44,45,46,47].map(uuid);
+await db.exec(`
+ INSERT INTO scc."AppUser" VALUES (${u(driverUser)},${u(driverSubject)},'ACTIVE'),(${u(strangerUser)},${u(strangerSubject)},'ACTIVE');
+ INSERT INTO scc.admission VALUES
+  (${u(driverUser)},${u(vehicle)},${u(company)},${u(period)},'COMPANY','ASSIGNED_DRIVER',${u(use)}),
+  (${u(strangerUser)},${u(vehicle)},${u(company)},${u(period)},'COMPANY','ASSIGNED_DRIVER',${u(use)});
+ UPDATE scc.b09_owner_trial SET user_id=${u(driverUser)} WHERE id=${u(trial)};
+`);
+const dAccount=(action,s=driverSubject,sessionId=driverSession,id=null,grant=null,proof=null,digest=null)=>db.query(
+ 'SELECT scc.b09_trial_account($1,$2,$3,$4,$5,$6,$7,$8) AS result',[action,s,sessionId,trial,id,grant,proof,digest]).then(r=>r.rows[0].result);
+const dWorkCall=(a,body)=>db.query('SELECT scc.b09_trial_work($1,$2,$3,$4,$5::jsonb) AS result',
+ [dPhone,trial,device,a,JSON.stringify(body)]).then(r=>r.rows[0].result);
+assert.equal((await dAccount('vehicles')).vehicles[0].viewerRole,'DRIVER');
+assert.deepEqual((await dAccount('vehicles',strangerSubject,strangerSession)).vehicles,[]);
+assert.equal((await dAccount('status',strangerSubject,strangerSession)).status,'denied');
+assert.equal((await dAccount('latest')).status,'denied');
+assert.equal((await dAccount('issue_one_tap',subject,session,dPhone,p1,p2)).status,'denied');
+assert.equal((await dAccount('issue_one_tap',driverSubject,driverSession,dPhone,p1,p2)).status,'ready');
+assert.equal((await dAccount('claim',null,null,dPhone,null,p2,device)).status,'ready');
+assert.equal((await dAccount('status')).canControl,true);
+assert.equal((await dAccount('switch_on',subject,session,onRequest)).status,'denied');
+const startBody={sessionId:dWork,requestId:onRequest,controlRevision:1,permission:true,consent:true};
+assert.equal((await dWorkCall('start',startBody)).status,'denied');
+assert.equal((await dAccount('switch_on',driverSubject,driverSession,onRequest)).status,'ready');
+assert.equal((await dWorkCall('start',{...startBody,consent:false})).status,'consent_required');
+assert.equal((await dWorkCall('start',startBody)).status,'ready');
+const t0=(await db.query('SELECT clock_timestamp() t')).rows[0].t;
+assert.equal((await dWorkCall('ingest',{sessionId:dWork,controlRevision:1,eventId:dEvent,occurredAt:t0.toISOString(),latitude:3,longitude:4,accuracyMeters:6})).status,'ready');
+assert.equal((await dAccount('status')).latest,null);
+assert.equal((await dAccount('latest')).status,'denied');
+const readOwner=await dAccount('latest',subject,session);
+assert.equal(readOwner.canControl,false);
+assert.equal(readOwner.latest.latitude,3);
+assert.equal((await dAccount('status',subject,session)).latest,null);
+await db.exec(`DELETE FROM scc.admission WHERE "user"=${u(driverUser)}`);
+assert.equal((await dAccount('status')).status,'denied');
+assert.equal((await dAccount('latest',subject,session)).status,'denied');
+assert.equal((await dWorkCall('permit',{sessionId:dWork})).status,'denied');
+assert.equal((await dWorkCall('stop',{sessionId:dWork,controlRevision:2})).status,'ready');
+console.log('B09_DRIVER_SCOPE_DB_PASS (only current assigned driver controls phone, only owner sees coordinates, revoked driver can still stop)');
 await db.exec('DELETE FROM scc.admission');
 assert.deepEqual(await account('latest'),{status:'denied'});
 assert.deepEqual(await account('vehicles'),{status:'ready',vehicles:[]});
@@ -94,7 +137,7 @@ await fs.writeFile(path,bytes);
 process.env.SCC_B09_OWNER_TRIAL_APK_PATH=path;
 process.env.SCC_B09_OWNER_TRIAL_APK_SHA256=createHash('sha256').update(bytes).digest('hex');
 let hasAuthority=true,flag=true;
-const svc=createB09OwnerTrial(async()=>({rows:[{result:hasAuthority?{status:'ready',latest:null,sharingState:'not_started',phoneLinked:false}:{status:'denied'}}]}));
+const svc=createB09OwnerTrial(async()=>({rows:[{result:hasAuthority?{status:'ready',latest:null,sharingState:'not_started',phoneLinked:false,viewerRole:'OWNER',canControl:true}:{status:'denied'}}]}));
 const identity={verify:async h=>h==='Bearer fixture'?{kind:'verified',subject,sessionId:session}:{kind:'unauthorized'}};
 const server=createServer(async(req,res)=>{
  const handled=await handleB09OwnerTrial(req,res,identity,flag?svc:undefined,async(req)=>{let body='';for await (const chunk of req)body+=chunk;return JSON.parse(body);});

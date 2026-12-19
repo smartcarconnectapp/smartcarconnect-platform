@@ -71,9 +71,9 @@ END $acl$;
 
 CREATE FUNCTION scc.b09_trial_account(a text, sub uuid,sid uuid,trial uuid,phone uuid,grant_digest text,proof text,dev text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
-DECLARE tr scc.b09_owner_trial%ROWTYPE; h scc.b09_owner_phone%ROWTYPE; u uuid; t timestamptz; fresh_capture_at timestamptz; cmd scc.b09_owner_switch_command%ROWTYPE;
+DECLARE tr scc.b09_owner_trial%ROWTYPE; h scc.b09_owner_phone%ROWTYPE; u uuid; t timestamptz; fresh_capture_at timestamptz; viewer_basis text; cmd scc.b09_owner_switch_command%ROWTYPE;
 BEGIN
- IF a IS NULL OR a NOT IN ('vehicles','issue','issue_one_tap','redeem','claim','latest','switch_on','switch_off') THEN RETURN '{"status":"invalid"}'; END IF;
+ IF a IS NULL OR a NOT IN ('vehicles','issue','issue_one_tap','redeem','claim','status','latest','switch_on','switch_off') THEN RETURN '{"status":"invalid"}'; END IF;
  IF a IN ('redeem','claim') THEN
   SELECT * INTO h FROM scc.b09_owner_phone q WHERE q.id=phone AND q.trial_id=trial;
   IF NOT FOUND OR proof IS NULL OR h.verifier_hash<>proof
@@ -91,19 +91,30 @@ BEGIN
    SELECT jsonb_agg(jsonb_build_object('trialId',j.id,'vehicleId',v.id,
       'vehicle',coalesce(nullif(btrim(v.nickname),''),nullif(btrim(concat_ws(' ',v."enteredMake",v."enteredModel")),''),'รถ'),
       'scope',g.name,'scopeKind',d.scope_kind,'scopeId',j.scope_id,'periodId',j.period_id,
-      'organizationId',CASE WHEN d.scope_kind='COMPANY' THEN (
+      'viewerRole',CASE WHEN d.access_basis='ASSIGNED_DRIVER' THEN 'DRIVER' ELSE 'OWNER' END,
+      'canControl',j.user_id=u,'organizationId',CASE WHEN d.scope_kind='COMPANY' THEN (
        SELECT f.id FROM scc."FleetOrganization" f WHERE f."garageId"=j.scope_id AND f.status='ACTIVE'
       ) ELSE NULL END,'fleetUseId',d.fleet_use_id,'endsAt',j.closes_at) ORDER BY g.name,v.id,j.id)
    FROM scc.b09_owner_trial j JOIN scc."Vehicle" v ON v.id=j.vehicle_id JOIN scc."Garage" g ON g.id=j.scope_id
    CROSS JOIN LATERAL scc.b09_vehicle_drive_admission(u,j.vehicle_id,j.scope_id) d
-   WHERE j.user_id=u AND j.closes_at>t AND j.opens_at<=t AND j.cancelled_at IS NULL
-    AND d.period_id=j.period_id AND d.access_basis IN ('VEHICLE_OWNER','COMPANY_OWNER')), '[]'::jsonb));
+   WHERE j.closes_at>t AND j.opens_at<=t AND j.cancelled_at IS NULL AND d.period_id=j.period_id
+    AND ((j.user_id=u AND d.access_basis IN ('VEHICLE_OWNER','COMPANY_OWNER','ASSIGNED_DRIVER')) OR
+      (d.access_basis IN ('VEHICLE_OWNER','COMPANY_OWNER') AND EXISTS(
+       SELECT FROM scc.b09_vehicle_drive_admission(j.user_id,j.vehicle_id,j.scope_id) reporter
+       WHERE reporter.period_id=j.period_id AND reporter.access_basis='ASSIGNED_DRIVER')))), '[]'::jsonb));
  END IF;
- SELECT * INTO tr FROM scc.b09_owner_trial j WHERE j.id=trial AND j.user_id=u FOR UPDATE;
+ SELECT * INTO tr FROM scc.b09_owner_trial j WHERE j.id=trial FOR UPDATE;
  t:=clock_timestamp();
- IF NOT FOUND OR tr.cancelled_at IS NOT NULL OR t>=tr.closes_at OR t<tr.opens_at OR NOT EXISTS (
-  SELECT 1 FROM scc.b09_vehicle_drive_admission(u,tr.vehicle_id,tr.scope_id) d
-  WHERE d.period_id=tr.period_id AND d.access_basis IN ('VEHICLE_OWNER','COMPANY_OWNER')) THEN RETURN '{"status":"denied"}'; END IF;
+ IF NOT FOUND OR tr.cancelled_at IS NOT NULL OR t>=tr.closes_at OR t<tr.opens_at THEN RETURN '{"status":"denied"}'; END IF;
+ SELECT d.access_basis INTO viewer_basis FROM scc.b09_vehicle_drive_admission(u,tr.vehicle_id,tr.scope_id) d
+  WHERE d.period_id=tr.period_id AND d.access_basis IN ('VEHICLE_OWNER','COMPANY_OWNER','ASSIGNED_DRIVER');
+ IF viewer_basis IS NULL THEN RETURN '{"status":"denied"}'; END IF;
+ -- Read-only owner view: a vehicle owner in the same current scope can see the reporting
+ -- driver's location; that owner cannot enroll, start, or stop the driver's phone.
+ IF u IS DISTINCT FROM tr.user_id AND (a NOT IN ('status','latest') OR viewer_basis='ASSIGNED_DRIVER' OR NOT EXISTS(
+  SELECT FROM scc.b09_vehicle_drive_admission(tr.user_id,tr.vehicle_id,tr.scope_id) reporter
+  WHERE reporter.period_id=tr.period_id AND reporter.access_basis='ASSIGNED_DRIVER')) THEN RETURN '{"status":"denied"}'; END IF;
+ IF a='latest' AND viewer_basis='ASSIGNED_DRIVER' THEN RETURN '{"status":"denied"}'; END IF;
  IF a IN ('switch_on','switch_off') THEN
   -- phone is the web-generated correlation UUID only for these two actions.
   IF phone IS NULL THEN RETURN '{"status":"invalid"}'; END IF;
@@ -124,7 +135,7 @@ BEGIN
   VALUES(phone,h.id,sid,a='switch_on',h.control_rev,t,least(t+interval '20 seconds',tr.closes_at));
   RETURN '{"status":"ready"}';
  END IF;
- IF a='latest' THEN
+ IF a IN ('status','latest') THEN
   -- This is the last server-confirmed state of the approved handset, not proof
   -- that future points will arrive. A withdrawn handset is not exposed.
   SELECT * INTO h FROM scc.b09_owner_phone p
@@ -138,6 +149,7 @@ BEGIN
       AND s.received_at-s.occurred_at<=interval '30 seconds';
   END IF;
   RETURN jsonb_build_object('status','ready','phoneLinked',h.id IS NOT NULL,
+   'viewerRole',CASE WHEN viewer_basis='ASSIGNED_DRIVER' THEN 'DRIVER' ELSE 'OWNER' END,'canControl',u=tr.user_id,
    'deliveryHealth',jsonb_build_object('state',CASE
      WHEN h.started_at IS NULL OR h.stopped_at IS NOT NULL THEN 'off'
      WHEN t>=coalesce(fresh_capture_at,h.started_at)+interval '5 minutes' THEN 'stale'
@@ -149,10 +161,10 @@ BEGIN
    'sharingState',CASE
    WHEN h.started_at IS NULL THEN 'not_started'
    WHEN h.stopped_at IS NOT NULL THEN 'stopped'
-   ELSE 'sharing' END,'latest',(
+   ELSE 'sharing' END,'latest',CASE WHEN a='latest' THEN (
    SELECT jsonb_build_object('occurredAt',s.occurred_at,'latitude',s.latitude,'longitude',s.longitude,'accuracyMeters',s.accuracy)
    FROM scc.b09_owner_sample s JOIN scc.b09_owner_phone p ON p.id=s.phone_id
-   WHERE p.trial_id=tr.id AND p.withdrawn_at IS NULL AND s.work_id=p.work_id ORDER BY s.occurred_at DESC LIMIT 1));
+   WHERE p.trial_id=tr.id AND p.withdrawn_at IS NULL AND s.work_id=p.work_id ORDER BY s.occurred_at DESC LIMIT 1) ELSE NULL END);
  END IF;
  IF a IN ('issue','issue_one_tap') THEN
   IF phone IS NULL OR grant_digest IS NULL OR grant_digest !~ '^[a-f0-9]{64}$' OR proof IS NULL OR proof !~ '^[a-f0-9]{64}$'
@@ -218,7 +230,7 @@ BEGIN
  IF NOT coalesce(scc_auth_private.is_live_session(h.subject_id,h.browser_session),false)
   OR NOT EXISTS (SELECT 1 FROM scc.b09_vehicle_drive_admission(tr.user_id,tr.vehicle_id,tr.scope_id) d
     JOIN scc."AppUser" u ON u.id=tr.user_id AND u."authSubject"=h.subject_id
-    WHERE d.period_id=tr.period_id AND d.access_basis IN ('VEHICLE_OWNER','COMPANY_OWNER'))
+    WHERE d.period_id=tr.period_id AND d.access_basis IN ('VEHICLE_OWNER','COMPANY_OWNER','ASSIGNED_DRIVER'))
   THEN RETURN '{"status":"denied"}'; END IF;
  IF a='verify' THEN
   RETURN jsonb_build_object('status','ready','controlRevision',h.control_rev,'serverNow',t,'validUntil',tr.closes_at,

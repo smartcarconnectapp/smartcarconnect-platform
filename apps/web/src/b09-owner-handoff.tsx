@@ -24,7 +24,7 @@ function acceptsOwnerPhoneAttempt(request:OwnerPhoneRequest,now=Date.now()):bool
  }catch{return false;}
 }
 export type OwnerPhoneRequest={trialId:string;challenge:string;state:string;expires:number;attemptId?:string};
-export type OwnerSetup={request:OwnerPhoneRequest;scope:LocationScope;vehicleLabel:string};
+export type OwnerSetup={request:OwnerPhoneRequest;scope:LocationScope;vehicleLabel:string;viewerRole:"OWNER"|"DRIVER"};
 export const ownerSetupEnabled=()=>import.meta.env.VITE_SCC_B09_OWNER_TRIAL_ENABLED==='true'&&window.location.origin===dev&&window.location.pathname==='/';
 export function parseOwnerPhoneHash(hash:string,now=Date.now()):OwnerPhoneRequest|null{
  if(!hash.startsWith(prefix))return null;
@@ -81,7 +81,8 @@ export function resolveOwnerSetup(vehicles:unknown,request:OwnerPhoneRequest,now
   scope={...base,kind:'COMPANY',organizationId:c.organizationId,fleetUseId:c.fleetUseId??undefined};
  else return null;
  if(!isValidScope(scope)||matchingTrial(vehicles,scope,now)!==request.trialId)return null;
- return {scope,request,vehicleLabel:c.vehicle.trim()};
+ if(c.canControl===false)return null;
+ return {scope,request,vehicleLabel:c.vehicle.trim(),viewerRole:c.viewerRole==='DRIVER'?'DRIVER':'OWNER'};
 }
 
 export function useOwnerPhoneSetup(request:OwnerPhoneRequest|null,access:GarageAccess|null){

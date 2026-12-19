@@ -16,7 +16,7 @@ try {
  browser=await chromium.launch({executablePath:process.env.SCC_B09_BROWSER??'/usr/bin/chromium',args:['--no-sandbox','--disable-background-networking']});
  const context=await browser.newContext({...devices['Pixel 7'], serviceWorkers:'block'});
  const page=await context.newPage();page.setDefaultTimeout(8000);
- let sharingState='not_started',health='waiting',stopPending=false,queued=[],fail=false,requests=0,popups=[],linking=[],phoneLinked=false,pairingOnly=false,slowReturn=false,ownerVisible=true,viewCalls=0,statusCalls=0;
+ let sharingState='not_started',health='waiting',stopPending=false,queued=[],fail=false,requests=0,popups=[],linking=[],phoneLinked=false,pairingOnly=false,slowReturn=false,ownerVisible=true,viewCalls=0,statusCalls=0,driverDetailCalls=0,driverGranted=true;
  const visible=(x)=>x.waitFor({state:'visible',timeout:8500});
  page.on('popup',p=>popups.push(p));
  await context.route('**/*',async route=>{
@@ -28,16 +28,18 @@ try {
    try{return route.fulfill({body:await readFile(join(out,asset)),contentType:asset.endsWith('.js')?'application/javascript':'text/html'});}
    catch{return route.fulfill({status:404});}
   }
-  assert.equal(route.request().headers().authorization,'Bearer fixture-only');
+  const driver=route.request().headers().authorization==='Bearer fixture-driver';
+  assert.ok(driver||route.request().headers().authorization==='Bearer fixture-only');
   requests++;
   const body=route.request().postDataJSON();
   const send=(x,status=200)=>route.fulfill({status,json:{status:status===200?'ready':'denied',...x}});
-  if(u.pathname.endsWith('/vehicles')){if(slowReturn)await new Promise(r=>setTimeout(r,1500));return send({vehicles:ownerVisible?[{scopeKind:'PERSONAL',scopeId:id(1),periodId:id(2),vehicleId:id(3),trialId:id(4),vehicle:'Tritron ทดสอบ',endsAt:new Date(Date.now()+600000).toISOString()}]:[]});}
+  if(u.pathname.endsWith('/vehicles')){if(slowReturn)await new Promise(r=>setTimeout(r,1500));return send({vehicles:(driver?driverGranted:ownerVisible)?[{scopeKind:driver?'COMPANY':'PERSONAL',scopeId:id(1),...(driver?{organizationId:id(1),fleetUseId:null}:{}),viewerRole:driver?'DRIVER':'OWNER',canControl:true,periodId:id(2),vehicleId:id(3),trialId:id(4),vehicle:'Tritron ทดสอบ',endsAt:new Date(Date.now()+600000).toISOString()}]:[]});}
   if(u.pathname.endsWith('/authorize')){linking.push(body);return send({});}
   if(u.pathname.endsWith('/latest')||u.pathname.endsWith('/status')){
    const details=u.pathname.endsWith('/latest');
+   if(details&&driver){driverDetailCalls++;return send({},403);}
    if(details)viewCalls++;else statusCalls++;
-   return send({phoneLinked,pairingOnly,sharingState,switchOffPending:stopPending,deliveryHealth:{state:health,lastFreshAt:health==='stale'?null:new Date().toISOString()},
+   return send({phoneLinked,pairingOnly,canControl:true,viewerRole:driver?'DRIVER':'OWNER',sharingState,switchOffPending:stopPending,deliveryHealth:{state:health,lastFreshAt:health==='stale'?null:new Date().toISOString()},
     ...(details?{latest:null}:{})});
   }
   if(u.pathname.endsWith('/switch')){
@@ -138,4 +140,31 @@ try {
  await visible(page.getByText('รถคันนี้ยังไม่มีรอบแชร์ตำแหน่งที่เปิดให้บัญชีนี้'));
  assert.equal(await page.getByRole('switch',{name:'แชร์ตำแหน่ง'}).count(),0,'account without owner scope gets no control');
  console.log('B09_INLINE_SWITCH_WEB_PASS (one switch beside pin, closed-details ON/OFF, stale warning, owner scope)');
+ fail=false;sharingState='not_started';health='off';
+ const driverPage=await context.newPage();
+ await driverPage.goto(origin+'/?driver=1');
+ const driverSwitch=driverPage.getByRole('switch',{name:'แชร์ตำแหน่ง'});
+ await visible(driverSwitch);
+ assert.equal(await driverSwitch.getAttribute('aria-checked'),'false');
+ assert.equal(await driverPage.getByRole('button',{name:'เมนู GPS'}).count(),0);
+ assert.equal(await driverPage.getByText('ตำแหน่งล่าสุดจากมือถือ').count(),0);
+ assert.equal(await driverPage.getByRole('button',{name:'คัดลอกพิกัด'}).count(),0);
+ await driverSwitch.click();
+ await visible(driverSwitch.getByText('กำลังเปิด…',{exact:true}));
+ assert.equal(queued.at(-1).enabled,true);
+ sharingState='sharing';health='stale';
+ await visible(driverPage.getByText('ยังส่งตำแหน่งไม่ได้ ตรวจอินเทอร์เน็ตและให้แอปทำงานพื้นหลัง'));
+ assert.equal(await driverSwitch.getAttribute('aria-checked'),'true');
+ await driverSwitch.click();
+ await visible(driverSwitch.getByText('กำลังปิด…',{exact:true}));
+ assert.equal(queued.at(-1).enabled,false);
+ sharingState='stopped';health='off';
+ await visible(driverSwitch.getByText('ปิด',{exact:true}));
+ assert.equal(driverDetailCalls,0,'driver never requests owner coordinates');
+ driverGranted=false;
+ await driverPage.reload();
+ await visible(driverPage.getByText('การแชร์ตำแหน่งยังไม่เปิดสำหรับงานรถคันนี้'));
+ assert.equal(await driverSwitch.count(),0);
+ await driverPage.close();
+ console.log('B09_DRIVER_WEB_PASS (only assigned car, explicit ON/OFF, warning and no map/position requests)');
 }finally{if(browser)await browser.close();await rm(out,{recursive:true,force:true});}

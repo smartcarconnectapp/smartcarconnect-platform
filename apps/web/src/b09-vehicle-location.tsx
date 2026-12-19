@@ -12,7 +12,7 @@ const endpoint = '/api/b09/owner-trial/';
 const dateFormat = new Intl.DateTimeFormat('th-TH', { dateStyle:'medium', timeStyle:'short', timeZone:'Asia/Bangkok' });
 type Props = { token: string; scope: LocationScope; heading?:ReactNode; contextHeading?:ReactNode; ownerSetup?:OwnerSetup|null; onCancelOwnerSetup?:()=>void };
 type State = { status:'loading'|'offline'|'unavailable'|'disabled'|'no-trial' } |
-  ({ status:'ready'; time:number; trialId:string; health:DeliveryHealth|null; stopPending:boolean; pairingOnly:boolean } & ReturnType<typeof readLocation>);
+  ({ status:'ready'; time:number; trialId:string; health:DeliveryHealth|null; stopPending:boolean; pairingOnly:boolean; canControl:boolean; viewerRole:'OWNER'|'DRIVER' } & ReturnType<typeof readLocation>);
 function mapURL(lat:number,lng:number) {
   return 'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(lat.toFixed(5)+','+lng.toFixed(5));
 }
@@ -22,6 +22,16 @@ export function B09VehicleLocationCard(props:Props) {
   const installEnabled=import.meta.env.VITE_SCC_B09_OWNER_INSTALL_ENABLED==='true';
   if(window.location.origin!==devOrigin||!isValidScope(props.scope)||(!trialEnabled&&!installEnabled))return <>{props.heading}</>;
   return <VehicleGpsMenu key={JSON.stringify(props.scope)} {...props} trialEnabled={trialEnabled} installEnabled={installEnabled}/>;
+}
+
+export function B09DriverLocationCard(props:Props){
+  const enabled=import.meta.env.VITE_SCC_B09_OWNER_TRIAL_ENABLED==='true';
+  if(!enabled||window.location.origin!==devOrigin||props.scope.kind!=='COMPANY'||!isValidScope(props.scope))return <>{props.heading}</>;
+  return <LocationScopeCard key={JSON.stringify(props.scope)} {...props}
+    audience="DRIVER" panelId="driver-sharing-panel" panelVisible installEnabled={false}
+    renderMenu={control=><div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="min-w-0 flex-1">{props.heading}</div>{control}
+    </div>}/>;
 }
 
 function VehicleGpsMenu({heading,contextHeading,trialEnabled,installEnabled,...props}:Props&{trialEnabled:boolean;installEnabled:boolean}){
@@ -46,15 +56,16 @@ function VehicleGpsMenu({heading,contextHeading,trialEnabled,installEnabled,...p
       </div>
     </div>;
   }
-  if(trialEnabled)return <LocationScopeCard {...props} panelId={panelId} panelVisible={visible}
+  if(trialEnabled)return <LocationScopeCard {...props} audience="OWNER" panelId={panelId} panelVisible={visible}
     installEnabled={installEnabled} renderMenu={renderMenu}/>;
   return <div className="space-y-2">{renderMenu(null)}
     <div id={panelId} hidden={!visible}>{visible&&installEnabled&&<OwnerVehicleInstallCard token={props.token} scope={props.scope}/>}</div>
   </div>;
 }
 
-function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,panelVisible,installEnabled,renderMenu}:Props&
- {panelId:string;panelVisible:boolean;installEnabled:boolean;renderMenu:(control:ReactNode)=>ReactNode}) {
+function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,panelVisible,installEnabled,renderMenu,audience}:Props&
+ {audience:"OWNER"|"DRIVER";panelId:string;panelVisible:boolean;installEnabled:boolean;renderMenu:(control:ReactNode)=>ReactNode}) {
+  const driverMode=audience==='DRIVER';
   const [result,setResult]=useState<State>({status:'loading'});
   const [copy,setCopy]=useState('');
   const establishedLink=useRef(false);
@@ -89,11 +100,16 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
         if(!list){establishedLink.current=false;setResult({status:'disabled'});return;}
         const trialId=matchingTrial(list.vehicles,selected,Date.now());
         if(!trialId){establishedLink.current=false;setResult({status:'no-trial'});return;}
-        const data=await post(panelVisible?'latest':'status',{trialId},current.signal);
+        const details=panelVisible&&!driverMode;
+        const data=await post(details?'latest':'status',{trialId},current.signal);
         if(alive&&data){
           const time=Date.now();
+          if(data.viewerRole!==audience){establishedLink.current=false;setResult({status:'no-trial'});return;}
           establishedLink.current=data.phoneLinked===true;
-          setResult({status:'ready',time,trialId,health:readDeliveryHealth(data.deliveryHealth),stopPending:data.switchOffPending===true,pairingOnly:data.pairingOnly===true,...readLocation(panelVisible?data:{...data,latest:null,apkAvailable:false},time)});
+          setResult({status:'ready',time,trialId,health:readDeliveryHealth(data.deliveryHealth),stopPending:data.switchOffPending===true,
+            pairingOnly:data.pairingOnly===true,canControl:data.canControl===true,viewerRole:data.viewerRole,
+            ...readLocation(details?data:{...data,latest:null},time)});
+
         }
       } catch {
         if(alive)setResult({status:navigator.onLine?'unavailable':'offline'});
@@ -111,7 +127,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
       document.removeEventListener('visibilitychange',visible);
       window.removeEventListener('online',refresh);window.removeEventListener('offline',offline);
     };
-  },[token,scope.kind,scope.vehicleId,scope.periodId,scopeId,fleetUseId,revision,toggle,panelVisible]);
+  },[token,scope.kind,scope.vehicleId,scope.periodId,scopeId,fleetUseId,revision,toggle,panelVisible,driverMode,audience]);
 
   const current=result.status==='ready'?result:null;
   useEffect(()=>{
@@ -126,13 +142,13 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
     },Math.max(0,toggle.until-Date.now()));
     return ()=>clearTimeout(wait);
   },[current?.trialId,current?.state,toggle]);
-  const point=panelVisible?current?.point:undefined;
+  const point=panelVisible&&!driverMode?current?.point:undefined;
   const stale=!!point&&isStale(point,Date.now());
   const isAndroid=/Android/i.test(navigator.userAgent);
   const stop=current?.state==='sharing';
   const [phoneAttempt,setPhoneAttempt]=useState(()=>globalThis.crypto?.randomUUID?.()??'');
   const [phoneSetupError,setPhoneSetupError]=useState(false);
-  const returnSetup=ownerSetup&&current&&ownerSetup.request.trialId===current.trialId&&sameScope(ownerSetup.scope,scope)?ownerSetup:null;
+  const returnSetup=ownerSetup?.viewerRole===audience&&ownerSetup&&current?.canControl&&ownerSetup.request.trialId===current.trialId&&sameScope(ownerSetup.scope,scope)?ownerSetup:null;
   const setup=current?.phoneLinked===true?null:returnSetup;
   const returnAttempt=panelVisible?returnSetup?.request.attemptId:undefined;
   const card=useRef<HTMLElement|null>(null);
@@ -151,7 +167,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
     return()=>window.cancelAnimationFrame(frame);
   },[returnAttempt]);
   function sendToggle(e:MouseEvent<HTMLAnchorElement>){
-    if(!current||current.pairingOnly||current.stopPending||toggle||e.button!==0||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey){
+    if(!current?.canControl||current.pairingOnly||current.stopPending||toggle||e.button!==0||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey){
       e.preventDefault();return;
     }
     const trialId=current.trialId, enabled=!stop, id=requestId;
@@ -185,7 +201,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
   const labels=<span className="text-left text-xs leading-tight"><span className="block">แชร์ตำแหน่ง</span>
     <span className="block font-semibold">{pending??confirmed}</span></span>;
   const control=setup?null:current?.phoneLinked===true&&current.state!=='unknown'?
-    isAndroid?(current.pairingOnly?
+    isAndroid&&current.canControl?(current.pairingOnly?
       <button type="button" role="switch" aria-label="แชร์ตำแหน่ง" aria-checked={false} disabled
         className="flex min-h-11 shrink-0 items-center rounded-xl border border-border bg-surface px-2 text-muted-foreground">{labels}</button>:
       <a role="switch" aria-label="แชร์ตำแหน่ง" aria-checked={stop} aria-disabled={!!pending}
@@ -200,6 +216,41 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
       </a>):<span className="text-xs">แชร์ตำแหน่ง: {pending??confirmed}</span>:
     establishedLink.current&&(result.status==='offline'||result.status==='unavailable'||current?.state==='unknown')?
       <span className="text-xs text-muted-foreground">ยังตรวจสถานะการแชร์ไม่ได้</span>:null;
+  const enrollment=<>
+    {setup&&onCancelOwnerSetup&&<OwnerPhoneSetupInVehicle key={setup.request.state} setup={setup} token={token} onCancel={onCancelOwnerSetup}/> }
+    {current&&!setup&&<div className="space-y-2 rounded-xl border border-border p-3 text-sm">
+      {isAndroid&&current.phoneLinked===true&&<p>เชื่อมโทรศัพท์แล้ว</p>}
+      {current.pairingOnly&&current.phoneLinked===true&&<p>รอบนี้ทดสอบเฉพาะการเชื่อมโทรศัพท์</p>}
+      {isAndroid&&current.canControl&&current.phoneLinked===false?<a className="inline-flex min-h-11 items-center font-medium text-action-ink underline"
+        href={appOpen+'#action=setup&trial='+current.trialId+'&attempt='+phoneAttempt} referrerPolicy="no-referrer" onClick={e=>{
+          if(!beginOwnerPhoneAttempt(current.trialId,phoneAttempt)){e.preventDefault();setPhoneSetupError(true);return;}
+          setPhoneSetupError(false);window.setTimeout(()=>setPhoneAttempt(globalThis.crypto?.randomUUID?.()??''),400);
+        }}>เชื่อมโทรศัพท์เครื่องนี้</a>:
+        !isAndroid?<p>เปิดหน้ารถนี้บนโทรศัพท์ Android ที่จะส่งตำแหน่ง</p>:null}
+      {phoneSetupError&&<p role="status">เปิดการเชื่อมไม่ได้ กรุณาอนุญาตให้เบราว์เซอร์บันทึกข้อมูลเว็บไซต์แล้วลองใหม่</p>}
+      {isAndroid&&!installEnabled&&(!driverMode||current.apkAvailable)&&<details className="space-y-2"><summary className="cursor-pointer py-1 font-medium">ติดตั้งแอปครั้งแรก</summary>
+        {current.apkAvailable?<Button type="button" disabled={download==='busy'} onClick={()=>void downloadApk()}>{download==='busy'?'กำลังดาวน์โหลด…':'ดาวน์โหลดแอป SmartCarConnect สำหรับ Android'}</Button>:<p>ยังไม่มีไฟล์ติดตั้งพร้อมดาวน์โหลดจากหน้ารถนี้</p>}
+        {current.apkAvailable&&<p className="text-muted-foreground">ติดตั้งจากไฟล์นี้ครั้งแรก แล้วกลับมาที่หน้ารถเพื่อเริ่มงาน</p>}
+        {download==='error'&&<p role="status">ดาวน์โหลดไม่สำเร็จ กรุณาตรวจสิทธิ์และลองใหม่</p>}
+      </details>}
+    </div>}
+  </>;
+  if(driverMode)return <section ref={card} tabIndex={-1} aria-label="แชร์ตำแหน่งสำหรับคนขับ" className="scroll-mt-4 space-y-3 rounded-xl border border-border bg-surface p-3">
+    {renderMenu(control)}
+    <p className="text-sm text-muted-foreground">โทรศัพท์จะส่งตำแหน่งเมื่อคุณเปิดแชร์ เจ้าของรถที่มีสิทธิ์ดูตำแหน่งได้</p>
+    {result.status==='loading'&&<p role="status">กำลังตรวจสอบสิทธิ์ของรถ…</p>}
+    {(result.status==='no-trial'||result.status==='disabled')&&<p>การแชร์ตำแหน่งยังไม่เปิดสำหรับงานรถคันนี้</p>}
+    {(result.status==='offline'||result.status==='unavailable')&&<p role="status">ยังยืนยันสถานะไม่ได้ หากกำลังแชร์อยู่ คุณหยุดได้จากการแจ้งเตือน SmartCarConnect</p>}
+    {pending&&<p role="status" className="sr-only">{pending}</p>}
+    {toggleError&&<p role="status">{toggleError}</p>}
+    {current?.state==='sharing'&&!current.stopPending&&toggle?.enabled!==false&&current.health?.state==='stale'&&
+      <p role="alert" className="rounded-md bg-amber-50 px-2 py-1 text-sm font-medium text-amber-950">ยังส่งตำแหน่งไม่ได้ ตรวจอินเทอร์เน็ตและให้แอปทำงานพื้นหลัง</p>}
+    {enrollment}
+    {isAndroid&&current?.canControl&&<details className="text-sm text-muted-foreground">
+      <summary className="cursor-pointer py-2">แชร์ขณะล็อกจอ</summary>
+      <p>ถ้าต้องแชร์ขณะล็อกจอ ให้อนุญาตให้ SmartCarConnect ทำงานพื้นหลังในการตั้งค่าโทรศัพท์</p>
+    </details>}
+  </section>;
   return <div className="space-y-2">
    {renderMenu(control)}
    {pending&&<p role="status" className="sr-only">{pending}</p>}
@@ -250,23 +301,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,pa
       </div>
       {copy&&<p role="status">{copy}</p>}
     </div>}
-    {setup&&onCancelOwnerSetup&&<OwnerPhoneSetupInVehicle key={setup.request.state} setup={setup} token={token} onCancel={onCancelOwnerSetup}/> }
-    {current&&!setup&&<div className="space-y-2 rounded-xl border border-border p-3 text-sm">
-      {isAndroid&&current.phoneLinked===true&&<p>เชื่อมโทรศัพท์แล้ว</p>}
-      {current.pairingOnly&&current.phoneLinked===true&&<p>รอบนี้ทดสอบเฉพาะการเชื่อมโทรศัพท์</p>}
-      {isAndroid&&current.phoneLinked===false?<a className="inline-flex min-h-11 items-center font-medium text-action-ink underline"
-        href={appOpen+'#action=setup&trial='+current.trialId+'&attempt='+phoneAttempt} referrerPolicy="no-referrer" onClick={e=>{
-          if(!beginOwnerPhoneAttempt(current.trialId,phoneAttempt)){e.preventDefault();setPhoneSetupError(true);return;}
-          setPhoneSetupError(false);window.setTimeout(()=>setPhoneAttempt(globalThis.crypto?.randomUUID?.()??''),400);
-        }}>เชื่อมโทรศัพท์เครื่องนี้</a>:
-        !isAndroid?<p>เปิดหน้ารถนี้บนโทรศัพท์ Android ที่จะส่งตำแหน่ง</p>:null}
-      {phoneSetupError&&<p role="status">เปิดการเชื่อมไม่ได้ กรุณาอนุญาตให้เบราว์เซอร์บันทึกข้อมูลเว็บไซต์แล้วลองใหม่</p>}
-      {isAndroid&&!installEnabled&&<details className="space-y-2"><summary className="cursor-pointer py-1 font-medium">ติดตั้งแอปครั้งแรก</summary>
-        {current.apkAvailable?<Button type="button" disabled={download==='busy'} onClick={()=>void downloadApk()}>{download==='busy'?'กำลังดาวน์โหลด…':'ดาวน์โหลดแอป SmartCarConnect สำหรับ Android'}</Button>:<p>ยังไม่มีไฟล์ติดตั้งพร้อมดาวน์โหลดจากหน้ารถนี้</p>}
-        {current.apkAvailable&&<p className="text-muted-foreground">ติดตั้งจากไฟล์นี้ครั้งแรก แล้วกลับมาที่หน้ารถเพื่อเริ่มงาน</p>}
-        {download==='error'&&<p role="status">ดาวน์โหลดไม่สำเร็จ กรุณาตรวจสิทธิ์และลองใหม่</p>}
-      </details>}
-    </div>}
+    {enrollment}
     </section>}
    </div>
   </div>;

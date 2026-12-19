@@ -106,7 +106,7 @@ function App({initialOwnerRequest=null}:{initialOwnerRequest?:OwnerPhoneRequest|
   if(selectWorkspace)return;
   const scope=ownerSetup.scope;
   const destination:FrontContext|undefined=scope.kind==='PERSONAL'?{kind:'personal'}:
-   front.current?.contexts.find(c=>c.kind==='fleet'&&c.id===scope.organizationId&&c.role==='OWNER');
+   front.current?.contexts.find(c=>c.kind==='fleet'&&c.id===scope.organizationId&&c.role===ownerSetup.viewerRole);
   if(!destination)return;
   if(contextKey(destination)!==contextKey(front.context)||profileOpen||savedOpen||moreOpen){
    if(!canLeave())return;

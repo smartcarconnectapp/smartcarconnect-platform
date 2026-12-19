@@ -9,11 +9,22 @@
       "destination": "https://smartcarconnect-platform.onrender.com/api/:path*"
     },
     {
+      "source": "/b09/android-return",
+      "destination": "/index.html"
+    },
+    {
       "source": "/admin",
       "destination": "/index.html"
     }
   ],
   "headers": [
+    {
+      "source": "/b09/android-return",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
     {
       "source": "/sw.js",
       "headers": [

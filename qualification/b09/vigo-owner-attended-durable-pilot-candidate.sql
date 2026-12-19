@@ -53,10 +53,10 @@ BEGIN
  IF p_action='start' THEN
    IF p_consent IS DISTINCT FROM true THEN RETURN '{"status":"consent_required"}'; END IF;
    UPDATE scc_b09_vigo_gps.pilot SET started_at=coalesce(started_at,t) WHERE id=run.id;
-   RETURN jsonb_build_object('status','sharing','endsAt',run.ends_at,'serverNow',t);
+   RETURN jsonb_build_object('status','sharing','endsAt',to_char(run.ends_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'serverNow',to_char(t at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
  END IF;
  IF run.started_at IS NULL THEN RETURN '{"status":"closed"}'; END IF;
- IF p_action='permit' THEN RETURN jsonb_build_object('status','sharing','endsAt',run.ends_at,'serverNow',t); END IF;
+ IF p_action='permit' THEN RETURN jsonb_build_object('status','sharing','endsAt',to_char(run.ends_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'serverNow',to_char(t at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')); END IF;
  IF p_event IS NULL OR p_at IS NULL OR p_lat IS NULL OR p_lng IS NULL OR p_accuracy IS NULL OR
     NOT (p_lat BETWEEN -90 AND 90) OR NOT (p_lng BETWEEN -180 AND 180) OR NOT (p_accuracy BETWEEN 0 AND 10000) THEN
     RETURN '{"status":"invalid"}';

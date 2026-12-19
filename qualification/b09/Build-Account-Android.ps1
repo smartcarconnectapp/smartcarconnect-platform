@@ -28,8 +28,8 @@ if($OwnerTrialDev){
  $androidNamespace='http://schemas.android.com/apk/res/android'
  $manager=[Xml.XmlNamespaceManager]::new($manifest.NameTable)
  $manager.AddNamespace('android',$androidNamespace)
- [void]$manifest.DocumentElement.SetAttribute('versionCode',$androidNamespace,'5')
- [void]$manifest.DocumentElement.SetAttribute('versionName',$androidNamespace,'0.5-durable-enroll-dev')
+ [void]$manifest.DocumentElement.SetAttribute('versionCode',$androidNamespace,'6')
+ [void]$manifest.DocumentElement.SetAttribute('versionName',$androidNamespace,'0.6-durable-verify-dev')
  $activity=$manifest.SelectSingleNode('/manifest/application/activity[@android:name="app.smartcarconnect.b00syntheticpair.ProtectedTrackingActivity"]',$manager)
  if($null -eq $activity){throw 'Owner DEV bridge activity missing'}
  $launcher=$activity.SelectNodes('intent-filter[action[@android:name="android.intent.action.MAIN"] and category[@android:name="android.intent.category.LAUNCHER"]]',$manager)

@@ -121,6 +121,29 @@ public final class ProtectedTrackingActivity extends Activity {
         // Only a live, explicit click marker in the signed-in website can authorize one-tap setup.
         if(!provisioned&&!ProtectedTrackingService.working&&!queuedControl&&!ProtectedTrackingService.controlUi.pending())openPairing();
     }
+    private static boolean durableRenew(Intent intent){
+        if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return false;
+        Uri u=intent.getData();
+        return u!=null&&u.isHierarchical()&&"https".equals(u.getScheme())&&
+           "smartcarconnect-platform.onrender.com".equals(u.getEncodedAuthority())&&
+           OWNER_OPEN.equals(u.getEncodedPath())&&u.getEncodedQuery()==null&&"action=renew".equals(u.getEncodedFragment());
+    }
+    private void renewDurableOnly(){
+        if(durableWire!=null||setupWire!=null||ProtectedTrackingService.working)return;
+        final ProtectedTransport w=new ProtectedTransport();durableWire=w;
+        new Thread(()->{
+            boolean verified=false;
+            try{verified=new ProtectedDeviceVault(this).maintainDurable(w,System.currentTimeMillis());}
+            catch(Exception ignored){}finally{w.close();}
+            final boolean result=verified;
+            main.post(()->{if(durableWire==w){
+                durableWire=null;
+                android.widget.Toast.makeText(this,result?"ยืนยันสิทธิ์โทรศัพท์แล้ว ยังไม่ได้แชร์ตำแหน่ง":
+                  "ยังยืนยันสิทธิ์โทรศัพท์ไม่ได้",android.widget.Toast.LENGTH_SHORT).show();
+                if(!isFinishing())finish();
+            }});
+        },"scc-durable-renew-only").start();
+    }
     private static String durableAttempt(Intent intent){
         if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return null;
         Uri u=intent.getData();
@@ -193,6 +216,7 @@ public final class ProtectedTrackingActivity extends Activity {
             return;
         }
         Intent intent=getIntent();
+        if(durableRenew(intent)){intent.setData(null);renewDurableOnly();return;}
         String attempt=durableAttempt(intent);
         if(attempt!=null){intent.setData(null);connectDurable(attempt);return;}
         OwnerOpen requested=ownerOpenRequest(intent);

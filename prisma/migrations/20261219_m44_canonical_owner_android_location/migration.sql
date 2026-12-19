@@ -1,5 +1,65 @@
 -- M44: canonical vehicle location and Android handset enrollment. No GPS write privileges granted to runtime.
 BEGIN;
+-- Accept a clean ledger baseline or only the exact closed legacy object contract.
+-- The checksum covers structural catalog metadata and effective privileges, not user rows.
+DO $m44_preflight$
+DECLARE
+ previous_search_path text := current_setting('search_path');
+ has_device boolean;
+ has_challenge boolean;
+ existing record;
+BEGIN
+ PERFORM set_config('search_path','pg_catalog',true);
+ has_device := to_regclass('scc."DurableAndroidDevice"') IS NOT NULL;
+ has_challenge := to_regclass('scc."DurableAndroidEnrollmentChallenge"') IS NOT NULL;
+ IF has_device <> has_challenge THEN RAISE EXCEPTION 'M44 refused: partial legacy Android registry'; END IF;
+ IF has_device THEN
+   LOCK TABLE scc."DurableAndroidDevice", scc."DurableAndroidEnrollmentChallenge" IN ACCESS EXCLUSIVE MODE;
+ END IF;
+ SELECT a.* INTO existing FROM (
+WITH shape AS (
+ SELECT c.relname AS obj,'table' AS category,c.relname AS key,
+ jsonb_build_array(c.relkind,pg_get_userbyid(c.relowner),c.relrowsecurity,c.relforcerowsecurity,c.relpersistence,
+ EXISTS(SELECT 1 FROM pg_policy y WHERE y.polrelid=c.oid),
+ (SELECT bool_or(has_table_privilege(r,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(r,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')) FROM unnest(ARRAY['scc_app_login','anon','authenticated','service_role']) r)) AS v
+ FROM pg_class c WHERE c.oid IN (to_regclass('scc."DurableAndroidDevice"'),to_regclass('scc."DurableAndroidEnrollmentChallenge"'))
+ UNION ALL
+ SELECT c.relname,'column',a.attname,jsonb_build_array(a.attnum,format_type(a.atttypid,a.atttypmod),a.attnotnull,a.attgenerated,a.attidentity,pg_get_expr(d.adbin,d.adrelid),col.collname)
+ FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum LEFT JOIN pg_collation col ON col.oid=a.attcollation
+ WHERE c.oid IN (to_regclass('scc."DurableAndroidDevice"'),to_regclass('scc."DurableAndroidEnrollmentChallenge"')) AND a.attnum>0 AND NOT a.attisdropped
+ UNION ALL
+ SELECT c.relname,'constraint',co.conname,jsonb_build_array(pg_get_constraintdef(co.oid),co.convalidated)
+ FROM pg_class c JOIN pg_constraint co ON co.conrelid=c.oid WHERE c.oid IN (to_regclass('scc."DurableAndroidDevice"'),to_regclass('scc."DurableAndroidEnrollmentChallenge"'))
+ UNION ALL
+ SELECT c.relname,'index',i.relname,jsonb_build_array(pg_get_indexdef(x.indexrelid),x.indisvalid,x.indisready)
+ FROM pg_class c JOIN pg_index x ON x.indrelid=c.oid JOIN pg_class i ON i.oid=x.indexrelid WHERE c.oid IN (to_regclass('scc."DurableAndroidDevice"'),to_regclass('scc."DurableAndroidEnrollmentChallenge"'))
+ UNION ALL
+ SELECT c.relname,'trigger',t.tgname,jsonb_build_array(pg_get_triggerdef(t.oid),t.tgenabled)
+ FROM pg_class c JOIN pg_trigger t ON t.tgrelid=c.oid WHERE c.oid IN (to_regclass('scc."DurableAndroidDevice"'),to_regclass('scc."DurableAndroidEnrollmentChallenge"')) AND NOT t.tgisinternal
+), entrypoints AS (
+ SELECT p.proname,pg_get_function_identity_arguments(p.oid) AS args,pg_get_function_result(p.oid) AS result,
+ pg_get_userbyid(p.proowner) AS owner,p.prosecdef AS secdef,p.provolatile AS volatility,p.proconfig AS config,
+ (SELECT bool_or(has_function_privilege(r,p.oid,'EXECUTE')) FROM unnest(ARRAY['scc_app_login','anon','authenticated','service_role']) r) AS open
+ FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.proname ~ '^b09_(durable|vehicle_drive)' AND p.prokind='f'
+) SELECT
+ (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(shape) ORDER BY obj COLLATE "C",category COLLATE "C",key COLLATE "C")::text,'[]'),'UTF8')),'hex') FROM shape) AS shape_checksum,
+ (SELECT count(*) FROM shape) AS items,
+ (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(entrypoints) ORDER BY proname COLLATE "C",args COLLATE "C")::text,'[]'),'UTF8')),'hex') FROM entrypoints) AS fn_checksum,
+ (SELECT count(*) FROM entrypoints) AS fns
+ ) a;
+ IF NOT has_device AND existing.items=0 AND existing.fns=0 THEN
+   PERFORM set_config('scc_m44.has_legacy','off',true);
+ ELSIF has_device AND existing.items=38 AND existing.fns=10
+       AND existing.shape_checksum='0655678be293f3ecf694cd5fe80fa4549d8d9074b78cad68ffe97b29ed201023'
+       AND existing.fn_checksum='68fbb78c5f9b102bad434a078add97f82f74f212a091816354e076b989cad40c' THEN
+   PERFORM set_config('scc_m44.has_legacy','on',true);
+ ELSE
+   RAISE EXCEPTION 'M44 refused: unknown Android registry schema or grants'
+      USING DETAIL=format('items=%s shape=%s functions=%s signatures=%s',existing.items,existing.shape_checksum,existing.fns,existing.fn_checksum);
+ END IF;
+ PERFORM set_config('search_path',previous_search_path,true);
+END $m44_preflight$;
+
 -- Source: qualification/b02/visibility-candidate.sql
 -- B02 candidate only. Apply to disposable PostgreSQL for qualification; no hosted slot assigned.
 
@@ -171,7 +231,7 @@ GRANT EXECUTE ON FUNCTION scc.b02_owner_vehicle_location(uuid,uuid,uuid,uuid,uui
 -- Preserve the A17 ownership period and shared-use grant. A single physical vehicle
 -- may be eligible in both contexts, but each session must choose only one.
 
-CREATE FUNCTION scc.b09_vehicle_drive_admission(p_user uuid,p_vehicle uuid,p_scope uuid)
+CREATE OR REPLACE FUNCTION scc.b09_vehicle_drive_admission(p_user uuid,p_vehicle uuid,p_scope uuid)
 RETURNS TABLE(scope_kind text,scope_id uuid,vehicle_id uuid,period_id uuid,fleet_use_id uuid,access_basis text)
 LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog
 AS $admission$
@@ -262,6 +322,9 @@ REVOKE ALL ON FUNCTION scc.b09_durable_gps_admission(uuid,uuid,uuid,uuid,uuid) F
 -- Apply after durable-gps-admission-candidate.sql in an isolated qualification DB.
 -- The trusted API must derive and supply digests; never accept browser claims as identity,
 -- include credentials in URLs, or log these arguments. No web/runtime grants in this file.
+DO $m44_create$
+BEGIN
+ IF current_setting('scc_m44.has_legacy')='off' THEN
 CREATE TABLE scc."DurableAndroidDevice" (
   id uuid PRIMARY KEY,
   "userId" uuid NOT NULL REFERENCES scc."AppUser"(id),
@@ -291,8 +354,10 @@ CREATE TABLE scc."DurableAndroidEnrollmentChallenge" (
 CREATE INDEX ON scc."DurableAndroidEnrollmentChallenge" ("expiresAt");
 ALTER TABLE scc."DurableAndroidEnrollmentChallenge" ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON scc."DurableAndroidEnrollmentChallenge" FROM PUBLIC;
+ END IF;
+END $m44_create$;
 
-CREATE FUNCTION scc.b09_durable_android_issue(
+CREATE OR REPLACE FUNCTION scc.b09_durable_android_issue(
   subj uuid, sid uuid, vehicle uuid, scope uuid, period uuid, challenge uuid, proof_digest text
 ) RETURNS boolean LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog
 AS $issue$
@@ -306,7 +371,7 @@ AS $issue$
  RETURNING true;
 $issue$;
 
-CREATE FUNCTION scc.b09_durable_android_claim(
+CREATE OR REPLACE FUNCTION scc.b09_durable_android_claim(
   challenge uuid, proof_digest text, device uuid, credential_digest text
 ) RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog
 AS $claim$
@@ -340,7 +405,7 @@ BEGIN
  RETURN issued_device;
 END $claim$;
 
-CREATE FUNCTION scc.b09_durable_android_can_use(
+CREATE OR REPLACE FUNCTION scc.b09_durable_android_can_use(
   device uuid, credential_digest text, subj uuid, sid uuid, vehicle uuid, scope uuid, period uuid
 ) RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog
 AS $use$
@@ -362,13 +427,18 @@ REVOKE ALL ON FUNCTION scc.b09_durable_android_can_use(uuid,text,uuid,uuid,uuid,
 -- Source: qualification/personal-location/durable-android-renewal-candidate.sql
 -- Candidate only. Append after durable-android-enrollment-candidate.sql.
 -- Enrollment timestamp must remain stable across successful renewal.
+DO $m44_device_renewal$
+BEGIN
+ IF current_setting('scc_m44.has_legacy')='off' THEN
 ALTER TABLE scc."DurableAndroidDevice" DROP CONSTRAINT durable_android_device_initial_expiry,
  ADD COLUMN "renewedAt" timestamptz,
  ADD CHECK ("renewedAt" IS NULL OR "renewedAt">="enrolledAt"),
  ADD CHECK ("expiresAt">coalesce("renewedAt","enrolledAt") AND
             "expiresAt"<=coalesce("renewedAt","enrolledAt")+interval '30 days');
+ END IF;
+END $m44_device_renewal$;
 
-CREATE FUNCTION scc.b09_durable_android_credential(
+CREATE OR REPLACE FUNCTION scc.b09_durable_android_credential(
   p_device uuid,p_current_digest text,p_action text,p_next_digest text
 ) RETURNS timestamptz LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog
 AS $credential$
@@ -400,7 +470,7 @@ REVOKE ALL ON FUNCTION scc.b09_durable_android_credential(uuid,text,text,text) F
 -- Source: qualification/personal-location/durable-android-enrollment-routes-candidate.sql
 -- Candidate-only wrappers. Install as the restricted owner of the enrollment tables.
 -- The web role receives ONLY these scoped entrypoints at approved DEV qualification.
-CREATE FUNCTION scc.b09_durable_android_issue_scope(
+CREATE OR REPLACE FUNCTION scc.b09_durable_android_issue_scope(
  subj uuid,sid uuid,vehicle uuid,p_scope_kind text,scope_ref uuid,period uuid,fleet_use uuid,attempt uuid,proof text
 ) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $body$
@@ -418,11 +488,11 @@ BEGIN
  ) THEN RETURN false; END IF;
  RETURN coalesce(scc.b09_durable_android_issue(subj,sid,vehicle,garage,period,attempt,proof),false);
 END $body$;
-CREATE FUNCTION scc.b09_durable_android_claim_route(attempt uuid,proof text,device uuid,credential text)
+CREATE OR REPLACE FUNCTION scc.b09_durable_android_claim_route(attempt uuid,proof text,device uuid,credential text)
 RETURNS uuid LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $body$
  SELECT scc.b09_durable_android_claim(attempt,proof,device,credential);
 $body$;
-CREATE FUNCTION scc.b09_durable_android_enrollment_status(subj uuid,sid uuid,attempt uuid)
+CREATE OR REPLACE FUNCTION scc.b09_durable_android_enrollment_status(subj uuid,sid uuid,attempt uuid)
 RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $body$
  SELECT CASE
  WHEN c."expiresAt"<=statement_timestamp() THEN 'expired'
@@ -433,7 +503,7 @@ RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS 
  WHERE c.id=attempt AND c."authSubject"=subj AND c."browserSession"=sid
    AND scc_auth_private.is_live_session(subj,sid);
 $body$;
-CREATE FUNCTION scc.b09_durable_android_credential_route(device uuid,current_digest text,action text,next_digest text)
+CREATE OR REPLACE FUNCTION scc.b09_durable_android_credential_route(device uuid,current_digest text,action text,next_digest text)
 RETURNS timestamptz LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $body$
  SELECT scc.b09_durable_android_credential(device,current_digest,action,next_digest);
 $body$;

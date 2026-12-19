@@ -1,3 +1,4 @@
+param([ValidateSet("Clean","Legacy","Drift")][string]$Baseline="Clean")
 $ErrorActionPreference='Stop'
 $root=(Get-Location).Path
 if($env:SCC_B01_PG_HOME){$pg=(Resolve-Path -LiteralPath $env:SCC_B01_PG_HOME).Path}else{$pg=Join-Path $env:LOCALAPPDATA 'SCC138-PG17-649bf233\pgsql'}
@@ -80,6 +81,44 @@ SELECT (SELECT count(*) FROM scc_migration._prisma_migrations WHERE finished_at 
  $proof=& "$pg\bin\psql.exe" @conn -At -d scc -c $audit
  if($LASTEXITCODE -ne 0 -or $proof -notmatch '^50\|0\|1\|2\|9\|t$'){throw "B01 migration/ACL readback mismatch: $proof"}
  Write-Output "PASS B01 ledger/ownership/ACL: $proof"
+ if($Baseline -ne 'Clean'){
+   foreach($file in @('vehicle-drive-admission-candidate.sql','durable-gps-admission-candidate.sql','durable-android-enrollment-candidate.sql','durable-android-renewal-candidate.sql','durable-android-enrollment-routes-candidate.sql')){
+     & "$pg\bin\psql.exe" @conn -d scc -c 'SET ROLE scc_migration_login;' -f "qualification/personal-location/$file"
+     if($LASTEXITCODE -ne 0){throw 'legacy overlay fixture failed'}
+   }
+   & "$pg\bin\psql.exe" @conn -d scc -f 'qualification/personal-location/m44-legacy-rows.test.sql'
+   if($LASTEXITCODE -ne 0){throw 'legacy synthetic enrollment fixture failed'}
+   $legacyRead=@"
+SELECT concat(
+ (SELECT count(*) FROM scc."DurableAndroidDevice"),':',
+ (SELECT count(*) FROM scc."DurableAndroidEnrollmentChallenge"),':',
+ (SELECT encode(sha256(convert_to(string_agg(to_jsonb(d)::text,'|' ORDER BY id),'UTF8')),'hex') FROM scc."DurableAndroidDevice" d),':',
+ (SELECT encode(sha256(convert_to(string_agg(to_jsonb(c)::text,'|' ORDER BY id),'UTF8')),'hex') FROM scc."DurableAndroidEnrollmentChallenge" c)
+);
+"@
+   $legacyReadFile=Join-Path $base 'legacy-proof.sql'
+   [IO.File]::WriteAllText($legacyReadFile,$legacyRead)
+   $legacyBefore=& "$pg\bin\psql.exe" @conn -At -d scc -f $legacyReadFile
+   if($LASTEXITCODE -ne 0 -or $legacyBefore -notmatch '^1:1:[a-f0-9]{64}:[a-f0-9]{64}$'){throw 'legacy seed fingerprint missing'}
+ }
+ if($Baseline -eq 'Drift'){
+   $driftFile=Join-Path $base 'drift.sql'
+   [IO.File]::WriteAllText($driftFile,'ALTER TABLE scc."DurableAndroidDevice" ADD COLUMN unexpected_test_flag boolean;')
+   & "$pg\bin\psql.exe" @conn -d scc -f $driftFile
+   if($LASTEXITCODE -ne 0){throw 'drift fixture failed'}
+   try {
+     $ErrorActionPreference='Continue'
+     $rejected=& "$pg\bin\psql.exe" @conn -d scc -c 'SET ROLE scc_migration_login;' -f 'prisma/migrations/20261219_m44_canonical_owner_android_location/migration.sql' 2>&1
+     $failed=$LASTEXITCODE -ne 0
+   } finally { $ErrorActionPreference='Stop' }
+   if(-not $failed -or ($rejected -join "`n") -notmatch 'M44 refused: unknown Android registry schema or grants'){throw ('M44 did not reject unknown overlay: '+($rejected -join "`n"))}
+   $checkFile=Join-Path $base 'drift-readback.sql'
+   [IO.File]::WriteAllText($checkFile,'SELECT to_regclass(''scc."PersonalLocationShare"'') IS NULL;')
+   $post=& "$pg\bin\psql.exe" @conn -At -d scc -f $checkFile
+   if($LASTEXITCODE -ne 0 -or $post -ne 't'){throw 'rejected overlay left schema changes'}
+   Write-Output 'PASS M44 drift refused; no partial schema changes'
+   return
+ }
  $ledger=@"
 SELECT md5(string_agg(row_to_json(m)::text,E'\n' ORDER BY migration_name))
  FROM scc_migration._prisma_migrations m WHERE migration_name<>'20261219_m44_canonical_owner_android_location';
@@ -98,6 +137,11 @@ SELECT md5(string_agg(row_to_json(m)::text,E'\n' ORDER BY migration_name))
  if($LASTEXITCODE -ne 0 -or $oldLedger -cne $newLedger){throw 'M44 modified historical ledger entries'}
  $count=& "$pg\bin\psql.exe" @conn -At -d scc -c 'SELECT count(*) FROM scc_migration._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL'
  if($LASTEXITCODE -ne 0 -or $count -ne '51'){throw 'M44 expected 51 applied migrations'}
+ if($Baseline -eq 'Legacy'){
+   $legacyAfter=& "$pg\bin\psql.exe" @conn -At -d scc -f $legacyReadFile
+   if($LASTEXITCODE -ne 0 -or $legacyAfter -cne $legacyBefore){throw 'existing Android enrollment changed'}
+   Write-Output 'PASS M44 exact legacy overlay adopted; existing device and consumed challenge unchanged'
+ }
  Write-Output 'PASS M44 restricted upgrade: 50 -> 51; historical ledger unchanged; restricted login closed'
  & "$pg\bin\psql.exe" @conn -d scc -f qualification/b02/owner-vehicle-location-native.test.sql
  if($LASTEXITCODE -ne 0){throw 'B02 native assertions failed'}

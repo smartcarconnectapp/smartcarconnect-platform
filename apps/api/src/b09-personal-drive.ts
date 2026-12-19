@@ -1,5 +1,6 @@
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {Identity} from './identity.js';
+import {permittedPersonal,type InvitationPilot} from './b09-invitation-pilot.js';
 type Body=Record<string,unknown>;
 type Query=(text:string,args:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>;
 const uuid=(s:unknown):s is string=>typeof s==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s);
@@ -26,7 +27,7 @@ function safeInvitations(value:unknown){
  });
 }
 export async function handleB09PersonalDrive(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,
- store:B09PersonalDrive|undefined,read:(req:IncomingMessage)=>Promise<Body|null>){
+ store:B09PersonalDrive|undefined,read:(req:IncomingMessage)=>Promise<Body|null>,pilot?:InvitationPilot){
  const path='/api/b09/personal-drive';
  if(req.url?.split('?')[0]!==path)return false;
  const reply=(code:number,b:Body)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(b));return true;};
@@ -36,19 +37,22 @@ export async function handleB09PersonalDrive(req:IncomingMessage,res:ServerRespo
   const actor=await identity?.verify(req.headers.authorization);
   if(!actor||actor.kind==='unavailable')return reply(503,{status:'unavailable'});
   if(actor.kind!=='verified')return reply(401,{status:'denied'});
+  const admitted=pilot?.personal(actor.subject);
+  if(!admitted)return reply(404,{status:'unavailable'});
   const b=await read(req),a=b?.action;
   if(!b||!(a==='list'||a==='issue'||a==='accept'||a==='revoke'))return reply(400,{status:'invalid'});
   const keys=Object.keys(b);
   if(a==='list'?keys.length!==1:
     a==='issue'?(keys.length!==7||!uuid(b.invitationId)||!uuid(b.vehicleId)||!uuid(b.scopeId)||!uuid(b.periodId)||!uuid(b.inviteeId)||!instant(b.endsAt)):
      keys.length!==2||!uuid(b.invitationId))return reply(400,{status:'invalid'});
+  if(!permittedPersonal(admitted,a,b))return reply(403,{status:'denied'});
   const payload=a==='list'?b:{...b,invitationId:String(b.invitationId).toLowerCase()};
   const r=await store(actor.subject,actor.sessionId,a,payload);
   if(r?.status==='denied')return reply(403,{status:'denied'});
   if(r?.status==='conflict')return reply(409,{status:'conflict'});
   if(r?.status==='invalid')return reply(400,{status:'invalid'});
   if(r?.status!=='ready')return reply(503,{status:'unavailable'});
-  if(a==='list'){const invitations=safeInvitations(r.invitations);return invitations?reply(200,{status:'ready',invitations}):reply(503,{status:'unavailable'});}
+  if(a==='list'){const invitations=safeInvitations(r.invitations);return invitations?reply(200,{status:'ready',invitations:invitations.filter(x=>x.invitationId===admitted.scope.invitationId&&x.vehicleId===admitted.scope.vehicleId&&x.periodId===admitted.scope.periodId),...(admitted.owner?{issueReference:admitted.scope.invitationId,issueTarget:{vehicleId:admitted.scope.vehicleId,scopeId:admitted.scope.scopeId,periodId:admitted.scope.periodId},pilotEndsAt:new Date(admitted.until).toISOString()}: {})}):reply(503,{status:'unavailable'});}
   if(r.invitationId!==payload.invitationId)return reply(503,{status:'unavailable'});
   return reply(200,{status:'ready',invitationId:r.invitationId});
  }catch{return reply(503,{status:'unavailable'});}

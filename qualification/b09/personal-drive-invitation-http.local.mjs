@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {PGlite} from '@electric-sql/pglite';
 import {createB09PersonalDrive,handleB09PersonalDrive} from '../../apps/api/src/b09-personal-drive.ts';
+import {createInvitationPilot} from '../../apps/api/src/b09-invitation-pilot.ts';
 const db=new PGlite();
 const uuid=n=>'3aa00000-0000-4000-8000-'+String(n).padStart(12,'0');
 const [o,os,ob,g,v,p,d,ds,dd,x,xs,xx,i,j,k]=Array.from({length:15},(_,n)=>uuid(n+1));
@@ -44,16 +45,21 @@ try{
  await db.exec('SET ROLE scc_app_login');
  await assert.rejects(db.query('SELECT * FROM scc.b09_personal_drive_invitation'),/permission denied/);
  const store=createB09PersonalDrive((sql,args)=>db.query(sql,args));
+ const expires=new Date(Date.now()+3600000).toISOString();
+ const pilot=createInvitationPilot({SCC_ENV:'dev',SCC_B09_PERSONAL_DRIVE_ENABLED:'true',SCC_B09_INVITATION_PILOT:JSON.stringify({
+  startsAt:new Date(Date.now()-1000).toISOString(),endsAt:expires,
+  personal:{ownerSubject:os,guestSubject:ds,guestAccountId:d,vehicleId:v,scopeId:g,periodId:p,invitationId:i}
+ })});
  let enabled=false;
  const people=new Map([['owner',[os,ob]],['driver',[ds,dd]],['other',[xs,xx]],['stale',[os,dd]]]);
  const identity={verify:async(auth)=>{const ids=people.get(auth?.replace('Bearer ',''));return ids?{kind:'verified',subject:ids[0],sessionId:ids[1]}:{kind:'denied'};}};
  server=createServer(async(req,res)=>{
-  if(await handleB09PersonalDrive(req,res,identity,enabled?store:undefined,async(req)=>{let raw='';for await(const c of req)raw+=c;return JSON.parse(raw);}))return;
+  if(await handleB09PersonalDrive(req,res,identity,enabled?store:undefined,async(req)=>{let raw='';for await(const c of req)raw+=c;return JSON.parse(raw);},pilot))return;
   res.writeHead(404);res.end();
  });
  server.listen(0,'127.0.0.1');await once(server,'listening');
  const post=async(b,user='owner')=>{const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/b09/personal-drive',{method:'POST',headers:{Authorization:'Bearer '+user,'Content-Type':'application/json'},body:JSON.stringify(b)});return {code:r.status,body:await r.json(),cache:r.headers.get('cache-control')};};
- const list={action:'list'},expires=new Date(Date.now()+3600000).toISOString();
+ const list={action:'list'};
  const issue={action:'issue',invitationId:i,vehicleId:v,periodId:p,scopeId:g,inviteeId:d,endsAt:expires};
  assert.equal((await post(list)).code,404);enabled=true;
  assert.equal((await post(list,'none')).code,401);
@@ -63,14 +69,14 @@ try{
  assert.equal((await post({...issue,unexpected:true})).code,400);
  assert.equal((await post(issue)).code,200);
  assert.equal((await post({...issue,invitationId:issue.invitationId.toUpperCase()})).code,200,'same command retry is idempotent across UUID casing');
- assert.equal((await post({...issue,invitationId:k})).code,409,'overlapping same person grant denied');
- assert.equal((await post({...issue,invitationId:j,inviteeId:x})).code,200,'two people may be invited for the same vehicle');
+ assert.equal((await post({...issue,invitationId:k})).code,403,'pilot cannot create a different invitation');
+ assert.equal((await post({...issue,invitationId:j,inviteeId:x})).code,403,'pilot rejects a second person even though production data model supports it');
  const inbox=await post(list,'driver');assert.equal(inbox.cache,'private, no-store');
  assert.equal(inbox.body.invitations.length,1);assert.equal(inbox.body.invitations[0].direction,'incoming');
  assert.equal(inbox.body.invitations[0].vehicleId,v);assert.equal(inbox.body.invitations[0].accepted,false);
  assert.equal('recipientSuffix' in inbox.body.invitations[0],false);assert.equal('scopeId' in inbox.body.invitations[0],false);
- assert.equal((await post(list)).body.invitations.length,2);
- assert.equal((await post({action:'accept',invitationId:i},'other')).code,403);
+ assert.equal((await post(list)).body.invitations.length,1);
+ assert.equal((await post({action:'accept',invitationId:i},'other')).code,404);
  assert.equal((await post({action:'accept',invitationId:i},'driver')).code,200);
  assert.equal((await post(list,'driver')).body.invitations[0].accepted,true);
  assert.equal((await post({action:'revoke',invitationId:i})).code,200);
@@ -78,8 +84,8 @@ try{
  assert.equal((await post({action:'accept',invitationId:i},'driver')).code,403);
  await db.exec('RESET ROLE');
  await db.query(`UPDATE scc."VehicleOwnershipPeriod" SET "endedAt"=clock_timestamp() WHERE id=$1`,[p]);
- assert.equal((await post(list,'other')).body.invitations.length,0);
- assert.equal((await post({action:'accept',invitationId:j},'other')).code,403);
+ assert.equal((await post(list,'driver')).body.invitations.length,0);
+ assert.equal((await post({action:'accept',invitationId:j},'other')).code,404);
  const current=await db.query('SELECT count(*)::int AS n FROM scc."Vehicle"');
  assert.equal(current.rows[0].n,1);
  console.log('SCC20Y_PERSONAL_DRIVER_HTTP_DB_PASS');

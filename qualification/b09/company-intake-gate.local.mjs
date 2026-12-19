@@ -6,6 +6,8 @@ assert.equal(blockedCompanyIntake(false,{action:'claim',vehicleId:'personal'}),f
 assert.equal(blockedCompanyIntake(true,{action:'claim',companyId:'company',periodId:'period'}),false);
 const result={status:'ready',intakes:[{id:'legacy'}],companyVehicles:[{id:'company-car'}],companyVehiclesHasMore:false};
 assert.deepEqual(projectCompanyIntake(false,'inbox',result),{status:'ready',intakes:[{id:'legacy'}]});
-assert.equal(projectCompanyIntake(true,'inbox',result),result);
+const scoped={subject:'keeper',companyId:'co',periodId:'period',vehicleId:'company-car',intakeId:'intake'};
+const candidates={...result,companyVehicles:[{id:'company-car',companyId:'co',periodId:'period'},{id:'second',companyId:'co',periodId:'period'}]};
+assert.deepEqual(projectCompanyIntake(true,'inbox',candidates,scoped).companyVehicles,[{id:'company-car',companyId:'co',periodId:'period',intakeId:'intake'}]);
 assert.equal(projectCompanyIntake(false,'claim',result),result);
 console.log('SCC20Y_COMPANY_INTAKE_DEFAULT_CLOSED_PASS');

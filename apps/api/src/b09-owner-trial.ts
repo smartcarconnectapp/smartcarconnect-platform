@@ -90,10 +90,16 @@ export async function handleB09OwnerTrial(req:IncomingMessage,res:ServerResponse
  if(!service)return send(404,{status:'unavailable'});
  if(req.method!=='POST')return send(405,{status:'invalid'});
  const action=path.slice(prefix.length);
- if(!['vehicles','authorize','redeem','latest','apk','switch'].includes(action))return send(404,{status:'unavailable'});
+ if(!['vehicles','authorize','redeem','claim','latest','apk','switch'].includes(action))return send(404,{status:'unavailable'});
  try{
  const b=await read(req);if(!b)return send(400,{status:'invalid'});
  const reply=(r:Result,values:Body={})=>send(status[r.status],{status:r.status,...(r.status==='ready'?values:{})});
+ if(action==='claim'){
+   if(!exact(b,'trialId','attemptId','verifier','deviceDigest')||!is(b.trialId,uuid)||!is(b.attemptId,uuid)
+     ||!is(b.verifier,part)||!is(b.deviceDigest,hex))return send(400,{status:'invalid'});
+   const r=await service.account('claim',null,null,b.trialId,b.attemptId,null,hash(b.verifier),b.deviceDigest);
+   return reply(r,{validUntil:r.validUntil});
+ }
  if(action==='redeem'){
    if(!exact(b,'grant','verifier','deviceDigest')||typeof b.grant!=='string'||b.grant.length>126||!is(b.verifier,part)||!is(b.deviceDigest,hex))return send(400,{status:'invalid'});
    const [tag,p,t,secret,...rest]=b.grant.split('.');
@@ -126,6 +132,12 @@ export async function handleB09OwnerTrial(req:IncomingMessage,res:ServerResponse
     'Content-Length':apk.length,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});
    res.end(apk);
    return true;
+ }
+ if(exact(b,'trialId','deviceChallenge','confirmPhone','attemptId')){
+   if(!is(b.attemptId,uuid)||!is(b.deviceChallenge,hex)||b.confirmPhone!==true)return send(400,{status:'invalid'});
+   const reserved=hash(randomBytes(32).toString('base64url'));
+   const r=await service.account('issue_one_tap',user.subject,user.sessionId,b.trialId,b.attemptId,reserved,b.deviceChallenge,null);
+   return reply(r,{validUntil:r.validUntil});
  }
  if(!exact(b,'trialId','deviceChallenge','confirmPhone')||!is(b.deviceChallenge,hex)||b.confirmPhone!==true)return send(400,{status:'invalid'});
  const phone=randomUUID(),secret=randomBytes(32).toString('base64url');

@@ -3,7 +3,7 @@ import {missingDeliveryCopy,readDeliveryHealth,type DeliveryHealth} from './b09-
 import { MapPin, RefreshCw } from 'lucide-react';
 import { Button } from './components/ui/button';
 import {OwnerVehicleInstallCard,saveAuthorizedApk} from './b09-vehicle-install';
-import {OwnerPhoneSetupInVehicle,sameScope,type OwnerSetup} from './b09-owner-handoff';
+import {OwnerPhoneSetupInVehicle,beginOwnerPhoneAttempt,sameScope,type OwnerSetup} from './b09-owner-handoff';
 import { isStale, isValidScope, matchingTrial, readLocation, type LocationScope } from './b09-location-model';
 
 const devOrigin = 'https://smartcarconnect-platform.vercel.app';
@@ -135,6 +135,8 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
   const stale=!!point&&isStale(point,Date.now());
   const isAndroid=/Android/i.test(navigator.userAgent);
   const stop=current?.state==='sharing';
+  const [phoneAttempt,setPhoneAttempt]=useState(()=>globalThis.crypto?.randomUUID?.()??'');
+  const [phoneSetupError,setPhoneSetupError]=useState(false);
   const setup=ownerSetup&&current&&ownerSetup.request.trialId===current.trialId&&sameScope(ownerSetup.scope,scope)&&current.phoneLinked!==true?ownerSetup:null;
   const switchValue=stop&&!current?.stopPending;
   function sendToggle(e:MouseEvent<HTMLAnchorElement>){
@@ -211,6 +213,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
     </div>}
     {setup&&onCancelOwnerSetup&&<OwnerPhoneSetupInVehicle key={setup.request.state} setup={setup} token={token} onCancel={onCancelOwnerSetup}/> }
     {current&&!setup&&<div className="space-y-2 rounded-xl border border-border p-3 text-sm">
+      {isAndroid&&current.phoneLinked===true&&<p>เชื่อมโทรศัพท์แล้ว</p>}
       {isAndroid&&current.phoneLinked===true?<a role="switch" aria-checked={switchValue} aria-disabled={!!toggle}
         className="flex min-h-11 items-center justify-between gap-4 font-medium text-action-ink focus-visible:outline-2"
         href={appOpen+'#action='+(stop?'stop':'start')+'&trial='+current.trialId+'&request='+requestId}
@@ -221,8 +224,12 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
           <span className={'absolute top-1 size-5 rounded-full bg-white '+(switchValue?'right-1':'left-1')}/>
         </span>
       </a>:isAndroid&&current.phoneLinked===false?<a className="inline-flex min-h-11 items-center font-medium text-action-ink underline"
-        href={appOpen+'#action=setup&trial='+current.trialId} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">เชื่อมโทรศัพท์</a>:
+        href={appOpen+'#action=setup&trial='+current.trialId+'&attempt='+phoneAttempt} referrerPolicy="no-referrer" onClick={e=>{
+          if(!beginOwnerPhoneAttempt(current.trialId,phoneAttempt)){e.preventDefault();setPhoneSetupError(true);return;}
+          setPhoneSetupError(false);window.setTimeout(()=>setPhoneAttempt(globalThis.crypto?.randomUUID?.()??''),400);
+        }}>เชื่อมโทรศัพท์เครื่องนี้</a>:
         <p>เปิดหน้ารถนี้บนโทรศัพท์ Android ที่จะส่งตำแหน่ง</p>}
+      {phoneSetupError&&<p role="status">เปิดการเชื่อมไม่ได้ กรุณาอนุญาตให้เบราว์เซอร์บันทึกข้อมูลเว็บไซต์แล้วลองใหม่</p>}
       <div role="status">{current.stopPending||toggle?.enabled===false?'กำลังหยุดแชร์':toggle?'กำลังเปิดการแชร์':toggleError}</div>
       {isAndroid&&showTrialInstall&&<details className="space-y-2"><summary className="cursor-pointer py-1 font-medium">ติดตั้งแอปครั้งแรก</summary>
         {current.apkAvailable?<Button type="button" disabled={download==='busy'} onClick={()=>void downloadApk()}>{download==='busy'?'กำลังดาวน์โหลด…':'ดาวน์โหลดแอป SmartCarConnect สำหรับ Android'}</Button>:<p>ยังไม่มีไฟล์ติดตั้งพร้อมดาวน์โหลดจากหน้ารถนี้</p>}

@@ -21,6 +21,7 @@ CREATE TABLE scc.b09_owner_phone (
  subject_id uuid NOT NULL,
  browser_session uuid NOT NULL,
  grant_hash text NOT NULL,
+ one_tap boolean NOT NULL DEFAULT false,
  verifier_hash text NOT NULL,
  grant_end timestamptz NOT NULL,
  device_hash text,
@@ -72,10 +73,12 @@ CREATE FUNCTION scc.b09_trial_account(a text, sub uuid,sid uuid,trial uuid,phone
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
 DECLARE tr scc.b09_owner_trial%ROWTYPE; h scc.b09_owner_phone%ROWTYPE; u uuid; t timestamptz; fresh_capture_at timestamptz; cmd scc.b09_owner_switch_command%ROWTYPE;
 BEGIN
- IF a IS NULL OR a NOT IN ('vehicles','issue','redeem','latest','switch_on','switch_off') THEN RETURN '{"status":"invalid"}'; END IF;
- IF a='redeem' THEN
+ IF a IS NULL OR a NOT IN ('vehicles','issue','issue_one_tap','redeem','claim','latest','switch_on','switch_off') THEN RETURN '{"status":"invalid"}'; END IF;
+ IF a IN ('redeem','claim') THEN
   SELECT * INTO h FROM scc.b09_owner_phone q WHERE q.id=phone AND q.trial_id=trial;
-  IF NOT FOUND OR grant_digest IS NULL OR proof IS NULL OR h.grant_hash<>grant_digest OR h.verifier_hash<>proof
+  IF NOT FOUND OR proof IS NULL OR h.verifier_hash<>proof
+   OR (a='redeem' AND (grant_digest IS NULL OR h.grant_hash<>grant_digest OR h.one_tap))
+   OR (a='claim' AND NOT h.one_tap)
    OR dev IS NULL OR dev !~ '^[a-f0-9]{64}$' THEN RETURN '{"status":"denied"}'; END IF;
   sub:=h.subject_id; sid:=h.browser_session;
  END IF;
@@ -151,13 +154,29 @@ BEGIN
    FROM scc.b09_owner_sample s JOIN scc.b09_owner_phone p ON p.id=s.phone_id
    WHERE p.trial_id=tr.id AND p.withdrawn_at IS NULL AND s.work_id=p.work_id ORDER BY s.occurred_at DESC LIMIT 1));
  END IF;
- IF a='issue' THEN
+ IF a IN ('issue','issue_one_tap') THEN
   IF phone IS NULL OR grant_digest IS NULL OR grant_digest !~ '^[a-f0-9]{64}$' OR proof IS NULL OR proof !~ '^[a-f0-9]{64}$'
    THEN RETURN '{"status":"invalid"}'; END IF;
-  IF EXISTS(SELECT 1 FROM scc.b09_owner_phone WHERE trial_id=tr.id AND withdrawn_at IS NULL AND (device_hash IS NOT NULL OR grant_end>t))
+  IF a='issue_one_tap' THEN
+   SELECT * INTO h FROM scc.b09_owner_phone WHERE id=phone AND trial_id=tr.id FOR UPDATE;
+   IF FOUND THEN
+    IF h.one_tap AND h.subject_id=sub AND h.browser_session=sid AND h.verifier_hash=proof
+     AND h.withdrawn_at IS NULL AND h.grant_end>t THEN
+     RETURN jsonb_build_object('status','ready','validUntil',h.grant_end);
+    END IF;
+    RETURN '{"status":"conflict"}';
+   END IF;
+   -- A retry can only invalidate this exact authenticated session's unclaimed requests.
+   -- Never rotate an already linked phone or a different session's pending request.
+   IF EXISTS(SELECT 1 FROM scc.b09_owner_phone WHERE trial_id=tr.id AND withdrawn_at IS NULL
+      AND (device_hash IS NOT NULL OR (grant_end>t AND (subject_id<>sub OR browser_session<>sid))))
+    THEN RETURN '{"status":"conflict"}'; END IF;
+   UPDATE scc.b09_owner_phone SET withdrawn_at=t WHERE trial_id=tr.id AND subject_id=sub AND browser_session=sid
+     AND device_hash IS NULL AND withdrawn_at IS NULL AND grant_end>t;
+  ELSIF EXISTS(SELECT 1 FROM scc.b09_owner_phone WHERE trial_id=tr.id AND withdrawn_at IS NULL AND (device_hash IS NOT NULL OR grant_end>t))
    THEN RETURN '{"status":"conflict"}'; END IF;
-  INSERT INTO scc.b09_owner_phone(id,trial_id,subject_id,browser_session,grant_hash,verifier_hash,grant_end)
-   VALUES(phone,tr.id,sub,sid,grant_digest,proof,least(t+interval '2 minutes',tr.closes_at));
+  INSERT INTO scc.b09_owner_phone(id,trial_id,subject_id,browser_session,grant_hash,one_tap,verifier_hash,grant_end)
+   VALUES(phone,tr.id,sub,sid,grant_digest,a='issue_one_tap',proof,least(t+interval '2 minutes',tr.closes_at));
   RETURN jsonb_build_object('status','ready','validUntil',least(t+interval '2 minutes',tr.closes_at));
  END IF;
  SELECT * INTO h FROM scc.b09_owner_phone WHERE id=phone AND trial_id=tr.id FOR UPDATE;

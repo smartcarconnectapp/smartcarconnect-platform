@@ -42,6 +42,8 @@ public final class ProtectedTrackingActivity extends Activity {
     private boolean workStyleStopping;
     private boolean provisioned,checking,hasDevice,queuedControl;
     private long nextReconcile;
+    private String setupAttempt="";
+    private volatile ProtectedTransport setupWire;
     private final Runnable refresh=new Runnable(){public void run(){
         if(!isFinishing()){
             if((queuedControl||ProtectedTrackingService.controlUi.pending())&&!checking&&!ProtectedTrackingService.working&&SystemClock.elapsedRealtime()>=nextReconcile)
@@ -66,7 +68,12 @@ public final class ProtectedTrackingActivity extends Activity {
         if((parts.length!=2&&parts.length!=3)||!parts[0].startsWith("action=")||!parts[1].startsWith("trial="))return null;
         String action=parts[0].substring(7),trial=parts[1].substring(6);
         if(!AccountPhoneHandoff.isTrial(trial)||!("setup".equals(action)||"start".equals(action)||"stop".equals(action)))return null;
-        if("setup".equals(action))return parts.length==2?new OwnerOpen(action,trial,""):null;
+        if("setup".equals(action)){
+            if(parts.length==2)return new OwnerOpen(action,trial,"");
+            if(!parts[2].startsWith("attempt="))return null;
+            String attempt=parts[2].substring(8);
+            return AccountPhoneHandoff.isTrial(attempt)?new OwnerOpen(action,trial,attempt):null;
+        }
         if(parts.length!=3||!parts[2].startsWith("request="))return null;
         String request=parts[2].substring(8);
         return AccountPhoneHandoff.isTrial(request)?new OwnerOpen(action,trial,request):null;
@@ -102,7 +109,7 @@ public final class ProtectedTrackingActivity extends Activity {
     private void trySetupShuttle(){
         if(!webEntryOnly()||!shuttleRequested||checking||matchingPhone)return;
         shuttleRequested=false;
-        // Opening the website never issues a grant. The signed-in user confirms there.
+        // Only a live, explicit click marker in the signed-in website can authorize one-tap setup.
         if(!provisioned&&!ProtectedTrackingService.working&&!queuedControl&&!ProtectedTrackingService.controlUi.pending())openPairing();
     }
     private void handleEntry(){
@@ -115,7 +122,8 @@ public final class ProtectedTrackingActivity extends Activity {
         OwnerOpen requested=ownerOpenRequest(intent);
         if(requested!=null){
             bridgeAction=requested.action;bridgeTrial=requested.trial;
-            switchRequest=requested.request;switchBusy=false;
+            setupAttempt="setup".equals(bridgeAction)?requested.request:"";
+            switchRequest="setup".equals(bridgeAction)?"":requested.request;switchBusy=false;
             switchDeadline=SystemClock.elapsedRealtime()+10_000L;
             shuttleRequested="setup".equals(bridgeAction);
             intent.setData(null); // UI request only. Compare the trial against the protected phone credential.
@@ -204,7 +212,7 @@ public final class ProtectedTrackingActivity extends Activity {
         backgroundHelp.setVisibility(needsHelp?View.VISIBLE:View.GONE);
         boolean allowSetup=!webEntryOnly()||("setup".equals(bridgeAction)&&AccountPhoneHandoff.isTrial(bridgeTrial));
         initialNotice.setVisibility(!webEntryOnly()||(allowSetup&&!provisioned&&!working)?View.VISIBLE:View.GONE);
-        enroll.setVisibility(!allowSetup||provisioned||working||pending?View.GONE:View.VISIBLE);
+        enroll.setVisibility(!allowSetup||AccountPhoneHandoff.isTrial(setupAttempt)||provisioned||working||pending?View.GONE:View.VISIBLE);
         verify.setVisibility(allowSetup&&!provisioned&&!working&&(hasDevice||checking||(getIntent()!=null&&getIntent().getData()!=null))?View.VISIBLE:View.GONE);
         enroll.setEnabled(!checking&&!matchingPhone&&!working&&!ProtectedTrackingService.controlUi.withdrawalPending());
         verify.setEnabled(!checking&&!working);
@@ -338,10 +346,66 @@ public final class ProtectedTrackingActivity extends Activity {
             if(vault.state().pending())throw new IllegalStateException("Pending work control");
             AccountPhoneHandoff pending=AccountPhoneHandoff.create(webEntryOnly()?bridgeTrial:null);
             vault.accountHandoff(pending);
-            startActivity(new Intent(Intent.ACTION_VIEW,pending.begin()));
+            if(webEntryOnly()&&AccountPhoneHandoff.isTrial(setupAttempt)){
+                startActivity(new Intent(Intent.ACTION_VIEW,pending.begin(setupAttempt)));
+                claimSetup(vault,pending,setupAttempt);
+            }else startActivity(new Intent(Intent.ACTION_VIEW,pending.begin()));
         }catch(Exception e){ProtectedTrackingService.status="เปิดการเข้าสู่ระบบไม่ได้";update();}
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);bridgeAction="";bridgeTrial="";deviceTrial="";deviceTrialCheck++;matchingPhone=false;shuttleRequested=false;switchRequest="";switchBusy=false;handleEntry();}
+    private void claimSetup(ProtectedDeviceVault vault,AccountPhoneHandoff pending,String attempt){
+        if(setupWire!=null||checking)return;
+        checking=true;update();
+        final ProtectedTransport wire=new ProtectedTransport();
+        setupWire=wire;
+        final long deadline=SystemClock.elapsedRealtime()+22_000L;
+        new Thread(()->{
+            boolean saved=false;
+            try{
+                String secret=pending.deviceSecret("one-tap:"+attempt+":"+pending.trial);
+                String digest=ProtectedLifecycle.deviceDigest(attempt,pending.trial,secret);
+                String body=new JSONObject().put("trialId",pending.trial).put("attemptId",attempt)
+                    .put("verifier",pending.verifier).put("deviceDigest",digest).toString();
+                while(setupWire==wire&&SystemClock.elapsedRealtime()<deadline){
+                    try{
+                        ProtectedTransport.Reply reply=wire.claimAccount(body);
+                        if(reply.ok()&&setupWire==wire){
+                            // Persist before reporting success. No location permission or capture is started here.
+                            vault.write("b01d."+attempt+"."+pending.trial+"."+secret);
+                            saved=true;vault.accountHandoff(null);break;
+                        }
+                        if(reply.code!=403&&!reply.retry())break;
+                    }catch(java.io.IOException ignored){}
+                    Thread.sleep(1250L);
+                }
+            }catch(Exception ignored){}finally{wire.close();}
+            final boolean linked=saved;
+            main.post(()->{
+                if(setupWire!=wire)return;
+                setupWire=null;checking=false;
+                if(linked){
+                    ProtectedTrackingService.lastConfirmed="";
+                    ProtectedTrackingService.controlUi.newEnrollment();
+                    readDeviceTrial();checkEnrollment(true);
+                }else{
+                    ProtectedTrackingService.status="ยังเชื่อมโทรศัพท์ไม่ได้ ให้ลองอีกครั้งจากหน้ารถ";
+                    update();
+                }
+            });
+        },"scc-b09-phone-claim").start();
+    }
+    @Override protected void onDestroy(){
+        ProtectedTransport wire=setupWire;
+        setupWire=null;
+        if(wire!=null)wire.close();
+        super.onDestroy();
+    }
+    @Override protected void onNewIntent(Intent intent){
+        OwnerOpen next=ownerOpenRequest(intent);
+        if(next!=null&&"setup".equals(next.action)&&setupWire!=null){
+            ProtectedTransport previous=setupWire;
+            setupWire=null;previous.close();checking=false;
+        }
+        super.onNewIntent(intent);setIntent(intent);bridgeAction="";bridgeTrial="";deviceTrial="";deviceTrialCheck++;matchingPhone=false;shuttleRequested=false;setupAttempt="";switchRequest="";switchBusy=false;handleEntry();}
     private void redeemAccountIntent(){
         if(checking||ProtectedTrackingService.working||getIntent()==null||getIntent().getData()==null)return;
         Uri callback=getIntent().getData();

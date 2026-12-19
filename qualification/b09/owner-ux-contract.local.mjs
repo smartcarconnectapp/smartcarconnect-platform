@@ -44,6 +44,29 @@ assert.equal(cars.vehicles.length,1);
 assert.deepEqual(Object.fromEntries(['vehicleId','scopeId','periodId','organizationId','fleetUseId'].map(k=>[k,cars.vehicles[0][k]])),{vehicleId:vehicle,scopeId:company,periodId:period,organizationId:org,fleetUseId:use});
 assert.deepEqual(await account('latest'),{status:'ready',phoneLinked:false,sharingState:'not_started',deliveryHealth:{state:'off',lastFreshAt:null},switchOffPending:false,latest:null});
 assert.deepEqual(await account('latest',other),{status:'denied'});
+const existing=uuid(21),first=uuid(22),second=uuid(23),third=uuid(24);
+const oneTap=(action,attempt,verifier,digest=null,withSession=true)=>
+  db.query('SELECT scc.b09_trial_account($1,$2,$3,$4,$5,$6,$7,$8) AS result',
+   [action,withSession?subject:null,withSession?session:null,trial,attempt,
+    action==='claim'?null:'a'.repeat(64),verifier,digest]).then(r=>r.rows[0].result.status);
+const p1='b'.repeat(64),p2='c'.repeat(64),device='d'.repeat(64);
+assert.equal(await oneTap('issue',existing,p1),'ready');
+assert.equal(await oneTap('claim',existing,p1,device,false),'denied','legacy grant cannot be claimed without legacy secret');
+assert.equal(await oneTap('issue_one_tap',first,p1),'ready','replaces same-session pending grant immediately');
+assert.equal(await oneTap('issue_one_tap',first,p1),'ready','safe HTTP retry');
+assert.equal(await oneTap('issue_one_tap',first,p2),'conflict','same ID cannot switch its phone proof');
+assert.equal(await oneTap('issue_one_tap',second,p2),'ready');
+assert.equal(await oneTap('claim',first,p1,device,false),'denied','superseded request cannot link');
+assert.equal(await oneTap('claim',second,p1,device,false),'denied','wrong proof cannot link');
+assert.equal(await oneTap('redeem',second,p2,device,false),'denied','one-tap cannot be redeemed via legacy API');
+assert.equal(await oneTap('claim',second,p2,device,false),'ready');
+assert.equal(await oneTap('claim',second,p2,device,false),'ready','lost claim reply can retry with same phone key');
+assert.equal(await oneTap('claim',second,p2,'e'.repeat(64),false),'denied','linked proof cannot rotate phone key');
+assert.equal(await oneTap('issue_one_tap',third,p1),'conflict','new attempt must not unlink an already linked phone');
+assert.deepEqual(await account('latest'),{status:'ready',phoneLinked:true,sharingState:'not_started',deliveryHealth:{state:'off',lastFreshAt:null},switchOffPending:false,latest:null});
+assert.equal((await db.query('SELECT count(*)::int n FROM scc.b09_owner_sample')).rows[0].n,0);
+await db.exec('DELETE FROM scc.b09_owner_phone');
+console.log('B09_ONE_TAP_DB_PASS 15 checks');
 await db.exec(`INSERT INTO scc.b09_owner_phone(id,trial_id,subject_id,browser_session,grant_hash,verifier_hash,grant_end,device_hash,work_id,started_at) VALUES (${u(phone)},${u(trial)},${u(subject)},${u(session)},repeat('a',64),repeat('b',64),clock_timestamp(),repeat('c',64),${u(work)},clock_timestamp());
 INSERT INTO scc.b09_owner_sample VALUES(${u(phone)},${u(work)},${u(event)},clock_timestamp(),clock_timestamp(),1,2,5);`);
 let verifier=await db.query("SELECT scc.b09_trial_work($1,$2,$3,'verify','{}') result",[phone,trial,'c'.repeat(64)]);

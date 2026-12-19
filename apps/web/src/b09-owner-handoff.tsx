@@ -9,22 +9,40 @@ const prefix='#b09-owner?';
 const trialPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const challengePattern=/^[a-f0-9]{64}$/;
 const statePattern=/^[A-Za-z0-9_-]{43}$/;
-const lifetime=180_000;
-export type OwnerPhoneRequest={trialId:string;challenge:string;state:string;expires:number};
+const lifetime=120_000;
+const attemptKey='scc:b09:phone-setup';
+export function beginOwnerPhoneAttempt(trialId:string,attemptId:string):boolean{
+ if(!ownerSetupEnabled()||!trialPattern.test(trialId)||!trialPattern.test(attemptId))return false;
+ try{localStorage.setItem(attemptKey,JSON.stringify({trialId,attemptId,expires:Date.now()+lifetime}));return true;}
+ catch{return false;}
+}
+function acceptsOwnerPhoneAttempt(request:OwnerPhoneRequest,now=Date.now()):boolean{
+ try{
+  const marker=JSON.parse(localStorage.getItem(attemptKey)??'null');
+  return !!marker&&marker.trialId===request.trialId&&marker.attemptId===request.attemptId&&
+   Number.isFinite(marker.expires)&&marker.expires>now&&marker.expires<=now+lifetime;
+ }catch{return false;}
+}
+export type OwnerPhoneRequest={trialId:string;challenge:string;state:string;expires:number;attemptId?:string};
 export type OwnerSetup={request:OwnerPhoneRequest;scope:LocationScope;vehicleLabel:string};
 export const ownerSetupEnabled=()=>import.meta.env.VITE_SCC_B09_OWNER_TRIAL_ENABLED==='true'&&window.location.origin===dev&&window.location.pathname==='/';
 export function parseOwnerPhoneHash(hash:string,now=Date.now()):OwnerPhoneRequest|null{
  if(!hash.startsWith(prefix))return null;
  const values=new URLSearchParams(hash.slice(prefix.length));
  const trialId=values.get('trial'),challenge=values.get('challenge'),state=values.get('state');
- if([...values.keys()].length!==3||!trialId||!trialPattern.test(trialId)||!challenge||!challengePattern.test(challenge)||!state||!statePattern.test(state))return null;
- return {trialId,challenge,state,expires:now+lifetime};
+ const attemptId=values.get('attempt');
+ const keys=[...values.keys()];
+ if(keys.length!==(attemptId?4:3)||new Set(keys).size!==keys.length||!trialId||!trialPattern.test(trialId)||
+  !challenge||!challengePattern.test(challenge)||!state||!statePattern.test(state)||
+  (values.has('attempt')&&(!attemptId||!trialPattern.test(attemptId))))return null;
+ return {trialId,challenge,state,expires:now+lifetime,...(attemptId?{attemptId}:{})};
 }
 export function takeOwnerPhoneRequest():OwnerPhoneRequest|null{
  const hash=window.location.hash;
  if(!ownerSetupEnabled()||!hash.startsWith(prefix))return null;
  history.replaceState(history.state,'',location.pathname+location.search);
- return parseOwnerPhoneHash(hash);
+ const request=parseOwnerPhoneHash(hash);
+ return request&&(!request.attemptId||acceptsOwnerPhoneAttempt(request))?request:null;
 }
 export const sameScope=(a:LocationScope,b:LocationScope)=>
  a.vehicleId===b.vehicleId&&a.periodId===b.periodId&&(a.kind==='PERSONAL'&&b.kind==='PERSONAL'?a.scopeId===b.scopeId:
@@ -72,17 +90,24 @@ export function OwnerPhoneSetupInVehicle({setup,token,onCancel}:{setup:OwnerSetu
  const {request,scope,vehicleLabel}=setup;
  const [link,setLink]=useState(''),[note,setNote]=useState(''),[busy,setBusy]=useState(false);
  const pending=useRef<AbortController|null>(null);
+ const [authorized,setAuthorized]=useState(false),[retry,setRetry]=useState(false);
  useEffect(()=>()=>{pending.current?.abort();pending.current=null;},[token,request]);
  async function connect(){
   if(!ownerSetupEnabled()||pending.current||link||request.expires<=Date.now())return;
+  if(request.attemptId&&!acceptsOwnerPhoneAttempt(request)){setRetry(true);return;}
   const a=new AbortController();pending.current=a;setBusy(true);setNote('');
   const timeout=setTimeout(()=>a.abort(),10_000);
   try{
    // Rights are verified again server-side for this exact built-in browser session and immutable trial.
    const r=await fetch('/api/b09/owner-trial/authorize',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-    body:JSON.stringify({trialId:request.trialId,deviceChallenge:request.challenge,confirmPhone:true}),cache:'no-store',redirect:'error',signal:a.signal});
+    body:JSON.stringify({trialId:request.trialId,deviceChallenge:request.challenge,confirmPhone:true,
+      ...(request.attemptId?{attemptId:request.attemptId}:{})}),cache:'no-store',redirect:'error',signal:a.signal});
    const x=await r.json();
    if(a.signal.aborted||pending.current!==a)return;
+   if(request.attemptId){
+    if(!r.ok||x?.status!=='ready')throw Error();
+    setAuthorized(true);return;
+   }
    if(r.status===409){setNote('มีคำขอเดิมที่ยังไม่หมดอายุ รอสักครู่แล้วลองอีกครั้ง');return;}
    if(!r.ok||x?.status!=='ready'||typeof x.grant!=='string')throw Error();
    const [tag,phone,trial,proof,...rest]=x.grant.split('.');
@@ -90,9 +115,19 @@ export function OwnerPhoneSetupInVehicle({setup,token,onCancel}:{setup:OwnerSetu
    const callback=new URL('/b09/owner-return',fromNative);
    callback.hash=new URLSearchParams({grant:x.grant,state:request.state}).toString();
    setLink(callback.toString());
-  }catch{if(pending.current===a)setNote('ยังเชื่อมโทรศัพท์ไม่ได้ กรุณาลองจากหน้ารถนี้อีกครั้ง');}
+  }catch{if(pending.current===a){setRetry(true);setNote('ยังเชื่อมโทรศัพท์ไม่ได้ กรุณาลองจากหน้ารถนี้อีกครั้ง');}}
   finally{clearTimeout(timeout);if(pending.current===a){pending.current=null;setBusy(false);}}
  }
+ useEffect(()=>{
+  if(!request.attemptId)return;
+  void connect();
+  const deadline=setTimeout(()=>setRetry(true),25_000);
+  return()=>clearTimeout(deadline);
+ },[request,token]);
+ if(request.attemptId)return <div className="space-y-2 rounded-xl border border-border p-3 text-sm" aria-live="polite">
+  <p>{retry?'ยังเชื่อมโทรศัพท์ไม่สำเร็จ':authorized?'กำลังรอโทรศัพท์ยืนยัน…':'กำลังเชื่อมโทรศัพท์เครื่องนี้…'}</p>
+  {retry&&<button type="button" className="min-h-11 underline" onClick={onCancel}>กลับไปเชื่อมอีกครั้ง</button>}
+ </div>;
  return <div className="space-y-2 rounded-xl border border-border bg-accent p-3 text-sm" aria-label="เชื่อมโทรศัพท์กับรถคันนี้">
   <p className="font-medium">{vehicleLabel} · {scope.kind==='COMPANY'?'รถในบริษัท':'รถส่วนตัว'}</p>
   <p>เชื่อมกับโทรศัพท์เครื่องนี้ครั้งแรก การเชื่อมยังไม่ส่งตำแหน่ง</p>

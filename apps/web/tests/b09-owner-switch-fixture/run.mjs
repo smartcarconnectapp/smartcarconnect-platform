@@ -16,7 +16,7 @@ try {
  browser=await chromium.launch({executablePath:process.env.SCC_B09_BROWSER??'/usr/bin/chromium',args:['--no-sandbox','--disable-background-networking']});
  const context=await browser.newContext({...devices['Pixel 7'], serviceWorkers:'block'});
  const page=await context.newPage();page.setDefaultTimeout(8000);
- let sharingState='not_started',health='waiting',stopPending=false,queued=[],fail=false,requests=0,popups=[];
+ let sharingState='not_started',health='waiting',stopPending=false,queued=[],fail=false,requests=0,popups=[],linking=[],phoneLinked=false;
  const visible=(x)=>x.waitFor({state:'visible',timeout:8500});
  page.on('popup',p=>popups.push(p));
  await context.route('**/*',async route=>{
@@ -32,8 +32,9 @@ try {
   requests++;
   const body=route.request().postDataJSON();
   const send=(x,status=200)=>route.fulfill({status,json:{status:status===200?'ready':'denied',...x}});
-  if(u.pathname.endsWith('/vehicles'))return send({vehicles:[{scopeKind:'PERSONAL',scopeId:id(1),periodId:id(2),vehicleId:id(3),trialId:id(4),endsAt:new Date(Date.now()+600000).toISOString()}]});
-  if(u.pathname.endsWith('/latest'))return send({phoneLinked:true,sharingState,switchOffPending:stopPending,deliveryHealth:{state:health,lastFreshAt:health==='stale'?null:new Date().toISOString()},latest:null});
+  if(u.pathname.endsWith('/vehicles'))return send({vehicles:[{scopeKind:'PERSONAL',scopeId:id(1),periodId:id(2),vehicleId:id(3),trialId:id(4),vehicle:'Tritron ทดสอบ',endsAt:new Date(Date.now()+600000).toISOString()}]});
+  if(u.pathname.endsWith('/authorize')){linking.push(body);return send({});}
+  if(u.pathname.endsWith('/latest'))return send({phoneLinked,sharingState,switchOffPending:stopPending,deliveryHealth:{state:health,lastFreshAt:health==='stale'?null:new Date().toISOString()},latest:null});
   if(u.pathname.endsWith('/switch')){
    queued.push(body);
    if(fail)return send({},403);
@@ -44,6 +45,28 @@ try {
  await page.goto(origin);
  await visible(page.getByRole('button',{name:'เมนู GPS'}));
  assert.equal(requests,0,'closed vehicle menu does not fetch location');
+ const hash=(attempt)=>'#b09-owner?trial='+id(4)+'&challenge='+'a'.repeat(64)+'&state='+'B'.repeat(43)+'&attempt='+attempt;
+ await page.goto(origin+'/'+hash(id(9)));await page.reload();
+ await visible(page.getByRole('button',{name:'เมนู GPS'}));
+ assert.equal(linking.length,0,'unsolicited native callback cannot authorize');
+ await page.getByRole('button',{name:'เมนู GPS'}).click();
+ const connect=page.getByRole('link',{name:'เชื่อมโทรศัพท์เครื่องนี้'});
+ await visible(connect);
+ const attempt=new URLSearchParams(new URL(await connect.getAttribute('href')).hash.slice(1)).get('attempt');
+ assert.ok(attempt);
+ await connect.click();
+ await page.waitForURL(app+'#**');
+ await page.goto(origin+'/'+hash(attempt));
+ await visible(page.getByText('กำลังรอโทรศัพท์ยืนยัน…'));
+ assert.deepEqual(linking,[{trialId:id(4),deviceChallenge:'a'.repeat(64),confirmPhone:true,attemptId:attempt}]);
+ assert.equal(queued.length,0,'one-tap setup never sends a switch command');
+ assert.equal(await page.getByRole('button',{name:'ยืนยันเชื่อมโทรศัพท์เครื่องนี้'}).count(),0);
+ phoneLinked=true;
+ await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+ await visible(page.getByText('เชื่อมโทรศัพท์แล้ว'));
+ assert.equal(await page.getByRole('switch',{name:'แชร์ตำแหน่ง'}).getAttribute('aria-checked'),'false');
+ console.log('B09_ONE_TAP_WEB_PASS (native callback simulated, single click, unsolicited callback denied, sharing off)');
+ await page.goto(origin);await page.reload();
  await page.getByRole('textbox',{name:'ข้อมูลรถ'}).fill('ข้อมูลยังไม่บันทึก');
  await page.getByRole('button',{name:'เมนู GPS'}).click();
  const toggle=page.getByRole('switch',{name:'แชร์ตำแหน่ง'});

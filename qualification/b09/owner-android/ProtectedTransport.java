@@ -23,6 +23,7 @@ final class ProtectedTransport {
         return request("/api/b09/owner-work/"+action,bearer,json);
     }
     Reply redeemAccount(String json)throws Exception{return request("/api/b09/owner-trial/redeem",null,json);}
+    Reply claimAccount(String json)throws Exception{return request("/api/b09/owner-trial/claim",null,json);}
     private Reply request(String path,String bearer,String json)throws Exception{
         HttpsURLConnection c=(HttpsURLConnection)new URL(ORIGIN+path).openConnection();
         synchronized(this){if(closed)throw new IOException("Connection closed");if(active!=null)throw new IOException("Request in flight");active=c;}

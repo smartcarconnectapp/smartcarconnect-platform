@@ -34,11 +34,13 @@ final class AccountPhoneHandoff {
         byte[] derived=MessageDigest.getInstance("SHA-256").digest(("scc-b09-device-key-v1:"+verifier+":"+grant).getBytes(StandardCharsets.UTF_8));
         return Base64.encodeToString(derived,Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING);
     }
-    Uri begin() throws Exception{
+    Uri begin() throws Exception{return begin(null);}
+    Uri begin(String attempt) throws Exception{
+        if(attempt!=null&&!isTrial(attempt))throw new IllegalArgumentException("Invalid attempt");
         byte[] bytes=MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.UTF_8));
         StringBuilder hex=new StringBuilder(64);
         for(byte b:bytes){hex.append(Character.forDigit((b>>4)&15,16));hex.append(Character.forDigit(b&15,16));}
-        return Uri.parse(WEB_ORIGIN+"/#b09-owner?challenge="+hex+"&state="+state+(trial==null?"":"&trial="+trial));
+        return Uri.parse(WEB_ORIGIN+"/#b09-owner?challenge="+hex+"&state="+state+(trial==null?"":"&trial="+trial)+(attempt==null?"":"&attempt="+attempt));
     }
     String grant(Uri callback){
         if(callback==null||!current()||callback.getUserInfo()!=null||callback.getPort()!=-1||callback.getEncodedQuery()!=null||

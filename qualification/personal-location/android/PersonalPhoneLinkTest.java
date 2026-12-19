@@ -1,0 +1,14 @@
+package app.smartcarconnect.releasebridge;
+public final class PersonalPhoneLinkTest {
+ public static void main(String[] args){
+  String id="00000000-0000-4000-8000-000000000001";
+  String frag="#vehicleId="+id+"&periodId="+id+"&scopeId="+id;
+  String path=PersonalPhoneLink.ROOT+PersonalPhoneLink.PATH;
+  if(PersonalPhoneLink.parse(path+frag)==null)throw new AssertionError("exact link rejected");
+  for(String bad:new String[]{path+"?x=1"+frag,path+frag+"&credential=x",path+frag+"&scopeId="+id,path+frag.replace("periodId","scopeId"),
+      path.replace("https:","http:")+frag,path.replace(".vercel.app",".vercel.app.example.org")+frag,path.replace("/gps/","/gps/x/")+frag,
+      path.replace(".vercel.app",".vercel.app:443")+frag,path.replace("smartcarconnect.vercel.app","user@smartcarconnect.vercel.app")+frag,path+frag.replace("000001","%3000001")})
+   if(PersonalPhoneLink.parse(bad)!=null)throw new AssertionError("untrusted link accepted");
+  System.out.println("SCC_PERSONAL_PHONE_LINK_JVM_PASS");
+ }
+}

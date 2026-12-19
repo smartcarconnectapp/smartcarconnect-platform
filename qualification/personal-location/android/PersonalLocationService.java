@@ -31,6 +31,7 @@ public final class PersonalLocationService extends Service {
     private static final int NOTE=945;
     private static final long INTERVAL=300_000L;
     private static volatile boolean active;
+    private static volatile String activeScope;
     private volatile boolean cancelled;
     private volatile Thread worker;
     private volatile ProtectedTransport wire;
@@ -48,6 +49,7 @@ public final class PersonalLocationService extends Service {
         }catch(RuntimeException e){return false;}
     }
     public static boolean isSharing(){return active;}
+    public static boolean isSharingFor(String vehicle,String period,String garage){return active&&(vehicle+":"+period+":"+garage).equals(activeScope);}
     public static void stopFromApp(Activity a){a.stopService(new Intent(a,PersonalLocationService.class));}
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int startId){
@@ -63,6 +65,7 @@ public final class PersonalLocationService extends Service {
         if(!nm.areNotificationsEnabled()||channel==null||channel.getImportance()==NotificationManager.IMPORTANCE_NONE||!permission()){stopSelf();return START_NOT_STICKY;}
         try{startForeground(NOTE,notice("กำลังตรวจสิทธิ์ก่อนแชร์ตำแหน่ง"),ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);}
         catch(RuntimeException bad){stopSelf();return START_NOT_STICKY;}
+        activeScope=selection.optString("vehicleId")+":"+selection.optString("periodId")+":"+selection.optString("scopeId");
         active=true;
         worker=new Thread(()->run(selection),"scc-personal-location");worker.start();
         return START_NOT_STICKY;
@@ -152,7 +155,7 @@ public final class PersonalLocationService extends Service {
                 try{String token=credential();if(token!=null&&reconcile(closer,token,selected))prefs.edit().remove(PENDING).commit();}
                 catch(Exception ignored){}finally{closer.close();}
             }
-            active=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
+            activeScope=null;active=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
         }
     }
     private Location freshFix(long wait)throws InterruptedException{

@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smartcarconnect.releasebridge">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smartcarconnect.releasebridge" android:versionCode="1" android:versionName="0.1.0-rc1">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -8,6 +8,14 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <application android:allowBackup="false" android:usesCleartextTraffic="false" android:label="SmartCarConnect">
+    <activity android:name=".PersonalLocationConsentActivity" android:exported="true">
+      <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="https" android:host="smartcarconnect.vercel.app" android:path="/gps/phone.html" />
+      </intent-filter>
+    </activity>
     <service android:name=".PersonalLocationService" android:foregroundServiceType="location" android:exported="false" />
   </application>
 </manifest>

@@ -16,7 +16,7 @@ try {
  browser=await chromium.launch({executablePath:process.env.SCC_B09_BROWSER??'/usr/bin/chromium',args:['--no-sandbox','--disable-background-networking']});
  const context=await browser.newContext({...devices['Pixel 7'], serviceWorkers:'block'});
  const page=await context.newPage();page.setDefaultTimeout(8000);
- let sharingState='not_started',health='waiting',stopPending=false,queued=[],fail=false,requests=0,popups=[],linking=[],phoneLinked=false;
+ let sharingState='not_started',health='waiting',stopPending=false,queued=[],fail=false,requests=0,popups=[],linking=[],phoneLinked=false,pairingOnly=false,slowReturn=false;
  const visible=(x)=>x.waitFor({state:'visible',timeout:8500});
  page.on('popup',p=>popups.push(p));
  await context.route('**/*',async route=>{
@@ -32,9 +32,9 @@ try {
   requests++;
   const body=route.request().postDataJSON();
   const send=(x,status=200)=>route.fulfill({status,json:{status:status===200?'ready':'denied',...x}});
-  if(u.pathname.endsWith('/vehicles'))return send({vehicles:[{scopeKind:'PERSONAL',scopeId:id(1),periodId:id(2),vehicleId:id(3),trialId:id(4),vehicle:'Tritron ทดสอบ',endsAt:new Date(Date.now()+600000).toISOString()}]});
+  if(u.pathname.endsWith('/vehicles')){if(slowReturn)await new Promise(r=>setTimeout(r,1500));return send({vehicles:[{scopeKind:'PERSONAL',scopeId:id(1),periodId:id(2),vehicleId:id(3),trialId:id(4),vehicle:'Tritron ทดสอบ',endsAt:new Date(Date.now()+600000).toISOString()}]});}
   if(u.pathname.endsWith('/authorize')){linking.push(body);return send({});}
-  if(u.pathname.endsWith('/latest'))return send({phoneLinked,sharingState,switchOffPending:stopPending,deliveryHealth:{state:health,lastFreshAt:health==='stale'?null:new Date().toISOString()},latest:null});
+  if(u.pathname.endsWith('/latest'))return send({phoneLinked,pairingOnly,sharingState,switchOffPending:stopPending,deliveryHealth:{state:health,lastFreshAt:health==='stale'?null:new Date().toISOString()},latest:null});
   if(u.pathname.endsWith('/switch')){
    queued.push(body);
    if(fail)return send({},403);
@@ -56,16 +56,28 @@ try {
  assert.ok(attempt);
  await connect.click();
  await page.waitForURL(app+'#**');
- await page.goto(origin+'/'+hash(attempt));
- await visible(page.getByText('กำลังรอโทรศัพท์ยืนยัน…'));
+ const returnPage=await context.newPage(); // Android may choose a fresh browser tab.
+ slowReturn=true;pairingOnly=true;
+ await returnPage.goto(origin+'/'+hash(attempt));
+ await visible(returnPage.getByText('กำลังเชื่อมโทรศัพท์…',{exact:true}));
+ assert.equal(await returnPage.evaluate(()=>window.scrollY),0,'return starts at the top while rights are loading');
+ await visible(returnPage.getByText('กำลังรอโทรศัพท์ยืนยัน…'));
+ assert.ok(await returnPage.evaluate(()=>window.scrollY)>500,'scrolls to the verified car card');
+ assert.equal(await returnPage.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'ตำแหน่งจากมือถือ');
+ await returnPage.getByText('กำลังเชื่อมโทรศัพท์…',{exact:true}).waitFor({state:'hidden'});
+ slowReturn=false;
  assert.deepEqual(linking,[{trialId:id(4),deviceChallenge:'a'.repeat(64),confirmPhone:true,attemptId:attempt}]);
  assert.equal(queued.length,0,'one-tap setup never sends a switch command');
- assert.equal(await page.getByRole('button',{name:'ยืนยันเชื่อมโทรศัพท์เครื่องนี้'}).count(),0);
+ assert.equal(await returnPage.getByRole('button',{name:'ยืนยันเชื่อมโทรศัพท์เครื่องนี้'}).count(),0);
  phoneLinked=true;
- await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
- await visible(page.getByText('เชื่อมโทรศัพท์แล้ว'));
- assert.equal(await page.getByRole('switch',{name:'แชร์ตำแหน่ง'}).getAttribute('aria-checked'),'false');
- console.log('B09_ONE_TAP_WEB_PASS (native callback simulated, single click, unsolicited callback denied, sharing off)');
+ await returnPage.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+ await visible(returnPage.getByText('เชื่อมโทรศัพท์แล้ว'));
+ const lockedSwitch=returnPage.getByRole('switch',{name:'แชร์ตำแหน่ง'});
+ assert.equal(await lockedSwitch.getAttribute('aria-checked'),'false');
+ assert.equal(await lockedSwitch.isDisabled(),true);
+ await returnPage.close();
+ pairingOnly=false;
+ console.log('B09_ONE_TAP_WEB_PASS (fresh tab, immediate status, exact card focus and scroll, sharing locked OFF)');
  await page.goto(origin);await page.reload();
  await page.getByRole('textbox',{name:'ข้อมูลรถ'}).fill('ข้อมูลยังไม่บันทึก');
  await page.getByRole('button',{name:'เมนู GPS'}).click();

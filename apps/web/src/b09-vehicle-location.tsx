@@ -1,9 +1,9 @@
-import { useEffect, useId, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import {missingDeliveryCopy,readDeliveryHealth,type DeliveryHealth} from './b09-delivery-alert';
 import { MapPin, RefreshCw } from 'lucide-react';
 import { Button } from './components/ui/button';
 import {OwnerVehicleInstallCard,saveAuthorizedApk} from './b09-vehicle-install';
-import {OwnerPhoneSetupInVehicle,beginOwnerPhoneAttempt,sameScope,type OwnerSetup} from './b09-owner-handoff';
+import {OwnerPhoneSetupInVehicle,announceOwnerPhoneCard,beginOwnerPhoneAttempt,sameScope,type OwnerSetup} from './b09-owner-handoff';
 import { isStale, isValidScope, matchingTrial, readLocation, type LocationScope } from './b09-location-model';
 
 const devOrigin = 'https://smartcarconnect-platform.vercel.app';
@@ -130,14 +130,30 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
     },Math.max(0,toggle.until-Date.now()));
     return ()=>clearTimeout(wait);
   },[current?.trialId,current?.state,toggle]);
-  if(result.status==='disabled')return null;
   const point=current?.point;
   const stale=!!point&&isStale(point,Date.now());
   const isAndroid=/Android/i.test(navigator.userAgent);
   const stop=current?.state==='sharing';
   const [phoneAttempt,setPhoneAttempt]=useState(()=>globalThis.crypto?.randomUUID?.()??'');
   const [phoneSetupError,setPhoneSetupError]=useState(false);
-  const setup=ownerSetup&&current&&ownerSetup.request.trialId===current.trialId&&sameScope(ownerSetup.scope,scope)&&current.phoneLinked!==true?ownerSetup:null;
+  const returnSetup=ownerSetup&&current&&ownerSetup.request.trialId===current.trialId&&sameScope(ownerSetup.scope,scope)?ownerSetup:null;
+  const setup=current?.phoneLinked===true?null:returnSetup;
+  const returnAttempt=returnSetup?.request.attemptId;
+  const card=useRef<HTMLElement|null>(null);
+  const handledReturn=useRef<string|null>(null);
+  useEffect(()=>{
+    if(!returnAttempt||handledReturn.current===returnAttempt)return;
+    // Lazy company/personal routes finish mounting before scrolling the verified card.
+    const frame=window.requestAnimationFrame(()=>{
+      const panel=card.current;
+      if(!panel)return;
+      handledReturn.current=returnAttempt;
+      panel.focus({preventScroll:true});
+      panel.scrollIntoView({block:'start',behavior:'instant'});
+      announceOwnerPhoneCard(returnAttempt);
+    });
+    return()=>window.cancelAnimationFrame(frame);
+  },[returnAttempt]);
   const switchValue=stop&&!current?.stopPending;
   function sendToggle(e:MouseEvent<HTMLAnchorElement>){
     if(!current||toggle||e.button!==0||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey){
@@ -169,7 +185,8 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
       setDownload('idle');
     }catch{setDownload('error');}
   }
-  return <section aria-label="ตำแหน่งจากมือถือ" className="space-y-3 rounded-2xl border border-border bg-surface p-4">
+  if(result.status==='disabled')return null;
+  return <section ref={card} tabIndex={-1} aria-label="ตำแหน่งจากมือถือ" className="scroll-mt-4 space-y-3 rounded-2xl border border-border bg-surface p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="flex items-center gap-2 font-semibold"><MapPin size={20} aria-hidden="true"/> ตำแหน่งล่าสุดจากมือถือ</h3>
       {(result.status==='offline'||result.status==='unavailable')&&<Button type="button" className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{setResult({status:'loading'});setRevision(x=>x+1);}}><RefreshCw size={16} aria-hidden="true"/> ลองใหม่</Button>}

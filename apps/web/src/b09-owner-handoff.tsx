@@ -44,6 +44,27 @@ export function takeOwnerPhoneRequest():OwnerPhoneRequest|null{
  const request=parseOwnerPhoneHash(hash);
  return request&&(!request.attemptId||acceptsOwnerPhoneAttempt(request))?request:null;
 }
+const ownerCardEvent='scc:b09-owner-card-visible';
+export function announceOwnerPhoneCard(attemptId:string){
+ window.dispatchEvent(new CustomEvent(ownerCardEvent,{detail:attemptId}));
+}
+export function OwnerPhoneReturnNotice({request,failed=false}:{request:OwnerPhoneRequest|null;failed?:boolean}){
+ const attemptId=request?.attemptId;
+ const [shownCard,setShownCard]=useState<string|null>(null);
+ useEffect(()=>{
+  if(!attemptId)return;
+  const expected=attemptId;
+  function onCard(event:Event){if((event as CustomEvent<string>).detail===expected)setShownCard(expected);}
+  window.addEventListener(ownerCardEvent,onCard);
+  return()=>window.removeEventListener(ownerCardEvent,onCard);
+ },[attemptId]);
+ if(!attemptId||failed||shownCard===attemptId)return null;
+ return <section role="status" aria-atomic="true" className="sticky top-0 z-20 rounded-xl border border-border bg-accent p-3 text-sm">
+  <p className="font-semibold">กำลังเชื่อมโทรศัพท์…</p>
+  <p>กำลังกลับไปที่รถคันเดิม ไม่ต้องกดเชื่อมซ้ำ</p>
+ </section>;
+}
+
 export const sameScope=(a:LocationScope,b:LocationScope)=>
  a.vehicleId===b.vehicleId&&a.periodId===b.periodId&&(a.kind==='PERSONAL'&&b.kind==='PERSONAL'?a.scopeId===b.scopeId:
  a.kind==='COMPANY'&&b.kind==='COMPANY'&&a.organizationId===b.organizationId&&a.fleetUseId===b.fleetUseId);

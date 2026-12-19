@@ -27,7 +27,6 @@ export function B09VehicleLocationCard(props:Props) {
 function VehicleGpsMenu({heading,contextHeading,trialEnabled,installEnabled,...props}:Props&{trialEnabled:boolean;installEnabled:boolean}){
   const setup=trialEnabled&&props.ownerSetup&&sameScope(props.ownerSetup.scope,props.scope)?props.ownerSetup.request.state:null;
   const [open,setOpen]=useState(false);
-  const [delivery,setDelivery]=useState<'off'|'sharing'|'stale'>('off');
   const [dismissedSetup,setDismissedSetup]=useState<string|null>(null);
   const visible=open||(!!setup&&dismissedSetup!==setup);
   const panelId=useId();
@@ -35,29 +34,30 @@ function VehicleGpsMenu({heading,contextHeading,trialEnabled,installEnabled,...p
     if(visible){setOpen(false);if(setup)setDismissedSetup(setup);}
     else setOpen(true);
   }
-  return <div className="space-y-2">
-    <div className="flex min-w-0 items-center gap-2">
+  function renderMenu(control:ReactNode){
+    return <div className="flex min-w-0 flex-wrap items-center gap-2">
       {(heading??contextHeading)&&<div className="min-w-0 flex-1">{heading??contextHeading}</div>}
-      <button type="button" className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-action-ink hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2"
-        title="GPS" aria-label="เมนู GPS" aria-expanded={visible} aria-controls={panelId} onClick={toggle}>
-        <MapPin size={18} aria-hidden="true"/>
-      </button>
-    </div>
-    {!visible&&delivery==='stale'&&
-      <p role="alert" className="rounded-md bg-amber-50 px-2 py-1 text-sm font-medium text-amber-950">{missingDeliveryCopy}</p>}
-    <div id={panelId} hidden={!visible}>
-      {(visible||delivery!=='off')&&<section aria-label="เมนู GPS ของรถ" className="space-y-2">
-        {visible&&installEnabled&&<OwnerVehicleInstallCard token={props.token} scope={props.scope}/>}
-        {trialEnabled&&<LocationScopeCard {...props} showTrialInstall={!installEnabled} reportDelivery={setDelivery}/>}
-      </section>}
-    </div>
+      <div className="ml-auto inline-flex shrink-0 items-center gap-2">
+        {control}
+        <button type="button" className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-action-ink hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2"
+          title="ดูตำแหน่ง" aria-label="เมนู GPS" aria-expanded={visible} aria-controls={panelId} onClick={toggle}>
+          <MapPin size={18} aria-hidden="true"/>
+        </button>
+      </div>
+    </div>;
+  }
+  if(trialEnabled)return <LocationScopeCard {...props} panelId={panelId} panelVisible={visible}
+    installEnabled={installEnabled} renderMenu={renderMenu}/>;
+  return <div className="space-y-2">{renderMenu(null)}
+    <div id={panelId} hidden={!visible}>{visible&&installEnabled&&<OwnerVehicleInstallCard token={props.token} scope={props.scope}/>}</div>
   </div>;
 }
 
-function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialInstall,reportDelivery}:Props&
- {showTrialInstall:boolean;reportDelivery:(state:'off'|'sharing'|'stale')=>void}) {
+function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,panelId,panelVisible,installEnabled,renderMenu}:Props&
+ {panelId:string;panelVisible:boolean;installEnabled:boolean;renderMenu:(control:ReactNode)=>ReactNode}) {
   const [result,setResult]=useState<State>({status:'loading'});
   const [copy,setCopy]=useState('');
+  const establishedLink=useRef(false);
   const [revision,setRevision]=useState(0);
  const [toggle,setToggle]=useState<{trialId:string;enabled:boolean;until:number}|null>(null);
  const [toggleError,setToggleError]=useState('');
@@ -86,11 +86,15 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
       try {
         const list=await post('vehicles',{},current.signal);
         if(!alive)return;
-        if(!list){setResult({status:'disabled'});return;}
+        if(!list){establishedLink.current=false;setResult({status:'disabled'});return;}
         const trialId=matchingTrial(list.vehicles,selected,Date.now());
-        if(!trialId){setResult({status:'no-trial'});return;}
-        const data=await post('latest',{trialId},current.signal);
-        if(alive){const time=Date.now();setResult({status:'ready',time,trialId,health:readDeliveryHealth(data.deliveryHealth),stopPending:data.switchOffPending===true,pairingOnly:data.pairingOnly===true,...readLocation(data,time)});}
+        if(!trialId){establishedLink.current=false;setResult({status:'no-trial'});return;}
+        const data=await post(panelVisible?'latest':'status',{trialId},current.signal);
+        if(alive&&data){
+          const time=Date.now();
+          establishedLink.current=data.phoneLinked===true;
+          setResult({status:'ready',time,trialId,health:readDeliveryHealth(data.deliveryHealth),stopPending:data.switchOffPending===true,pairingOnly:data.pairingOnly===true,...readLocation(panelVisible?data:{...data,latest:null,apkAvailable:false},time)});
+        }
       } catch {
         if(alive)setResult({status:navigator.onLine?'unavailable':'offline'});
       } finally {if(timer)clearTimeout(timer);running=false;}
@@ -98,7 +102,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
     void refresh();
     const scheduled=setInterval(()=>void refresh(),toggle?2_000:10_000);
     const offline=()=>{ctrl?.abort();setResult({status:'offline'});};
-    const visible=()=>{if(document.visibilityState==='visible')void refresh();else setResult({status:'loading'});};
+    const visible=()=>{if(document.visibilityState==='visible')void refresh();};
     document.addEventListener('visibilitychange',visible);
     window.addEventListener('online',refresh);
     window.addEventListener('offline',offline);
@@ -107,17 +111,9 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
       document.removeEventListener('visibilitychange',visible);
       window.removeEventListener('online',refresh);window.removeEventListener('offline',offline);
     };
-  },[token,scope.kind,scope.vehicleId,scope.periodId,scopeId,fleetUseId,revision,toggle]);
+  },[token,scope.kind,scope.vehicleId,scope.periodId,scopeId,fleetUseId,revision,toggle,panelVisible]);
 
   const current=result.status==='ready'?result:null;
-  useEffect(()=>{
-    // Preserve the active watcher across menu collapse and transient outages.
-    // Only explicit server OFF/expiry/revocation clears it.
-    if(current){
-      if(current.state!=='sharing'||current.stopPending){reportDelivery('off');return;}
-      reportDelivery(current.health?.state==='stale'&&toggle?.enabled!==false?'stale':'sharing');
-    }else if(result.status==='disabled'||result.status==='no-trial')reportDelivery('off');
-  },[current?.state,current?.stopPending,current?.health?.state,result.status,reportDelivery,toggle?.enabled]);
   useEffect(()=>{
     if(!toggle)return;
     if(current?.trialId===toggle.trialId&&
@@ -130,7 +126,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
     },Math.max(0,toggle.until-Date.now()));
     return ()=>clearTimeout(wait);
   },[current?.trialId,current?.state,toggle]);
-  const point=current?.point;
+  const point=panelVisible?current?.point:undefined;
   const stale=!!point&&isStale(point,Date.now());
   const isAndroid=/Android/i.test(navigator.userAgent);
   const stop=current?.state==='sharing';
@@ -138,7 +134,7 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
   const [phoneSetupError,setPhoneSetupError]=useState(false);
   const returnSetup=ownerSetup&&current&&ownerSetup.request.trialId===current.trialId&&sameScope(ownerSetup.scope,scope)?ownerSetup:null;
   const setup=current?.phoneLinked===true?null:returnSetup;
-  const returnAttempt=returnSetup?.request.attemptId;
+  const returnAttempt=panelVisible?returnSetup?.request.attemptId:undefined;
   const card=useRef<HTMLElement|null>(null);
   const handledReturn=useRef<string|null>(null);
   useEffect(()=>{
@@ -154,9 +150,8 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
     });
     return()=>window.cancelAnimationFrame(frame);
   },[returnAttempt]);
-  const switchValue=stop&&!current?.stopPending;
   function sendToggle(e:MouseEvent<HTMLAnchorElement>){
-    if(!current||toggle||e.button!==0||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey){
+    if(!current||current.pairingOnly||current.stopPending||toggle||e.button!==0||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey){
       e.preventDefault();return;
     }
     const trialId=current.trialId, enabled=!stop, id=requestId;
@@ -185,8 +180,35 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
       setDownload('idle');
     }catch{setDownload('error');}
   }
-  if(result.status==='disabled')return null;
-  return <section ref={card} tabIndex={-1} aria-label="ตำแหน่งจากมือถือ" className="scroll-mt-4 space-y-3 rounded-2xl border border-border bg-surface p-4">
+  const pending=current?.stopPending||toggle?.enabled===false?'กำลังปิด…':toggle?'กำลังเปิด…':null;
+  const confirmed=stop?'เปิด':'ปิด';
+  const labels=<span className="text-left text-xs leading-tight"><span className="block">แชร์ตำแหน่ง</span>
+    <span className="block font-semibold">{pending??confirmed}</span></span>;
+  const control=setup?null:current?.phoneLinked===true&&current.state!=='unknown'?
+    isAndroid?(current.pairingOnly?
+      <button type="button" role="switch" aria-label="แชร์ตำแหน่ง" aria-checked={false} disabled
+        className="flex min-h-11 shrink-0 items-center rounded-xl border border-border bg-surface px-2 text-muted-foreground">{labels}</button>:
+      <a role="switch" aria-label="แชร์ตำแหน่ง" aria-checked={stop} aria-disabled={!!pending}
+        className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-border bg-surface px-2 text-action-ink hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2"
+        href={appOpen+'#action='+(stop?'stop':'start')+'&trial='+current.trialId+'&request='+requestId}
+        target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" onClick={sendToggle}
+        onKeyDown={e=>{if(e.key===' '){e.preventDefault();e.currentTarget.click();}}}>
+        {labels}
+        <span aria-hidden="true" className={'relative h-5 w-9 rounded-full '+(stop?'bg-emerald-700':'bg-slate-500')}>
+          <span className={'absolute top-0.5 size-4 rounded-full bg-white '+(stop?'right-0.5':'left-0.5')}/>
+        </span>
+      </a>):<span className="text-xs">แชร์ตำแหน่ง: {pending??confirmed}</span>:
+    establishedLink.current&&(result.status==='offline'||result.status==='unavailable'||current?.state==='unknown')?
+      <span className="text-xs text-muted-foreground">ยังตรวจสถานะการแชร์ไม่ได้</span>:null;
+  return <div className="space-y-2">
+   {renderMenu(control)}
+   {pending&&<p role="status" className="sr-only">{pending}</p>}
+   {toggleError&&<p role="status" className="text-sm text-muted-foreground">{toggleError}</p>}
+   {!panelVisible&&current?.state==='sharing'&&!current.stopPending&&toggle?.enabled!==false&&current.health?.state==='stale'&&
+    <p role="alert" className="rounded-md bg-amber-50 px-2 py-1 text-sm font-medium text-amber-950">{missingDeliveryCopy}</p>}
+   <div id={panelId} hidden={!panelVisible} className="space-y-2">
+    {panelVisible&&installEnabled&&<OwnerVehicleInstallCard token={token} scope={scope}/>}
+    {panelVisible&&result.status!=='disabled'&&<section ref={card} tabIndex={-1} aria-label="ตำแหน่งจากมือถือ" className="scroll-mt-4 space-y-3 rounded-2xl border border-border bg-surface p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="flex items-center gap-2 font-semibold"><MapPin size={20} aria-hidden="true"/> ตำแหน่งล่าสุดจากมือถือ</h3>
       {(result.status==='offline'||result.status==='unavailable')&&<Button type="button" className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{setResult({status:'loading'});setRevision(x=>x+1);}}><RefreshCw size={16} aria-hidden="true"/> ลองใหม่</Button>}
@@ -231,31 +253,21 @@ function LocationScopeCard({token,scope,ownerSetup,onCancelOwnerSetup,showTrialI
     {setup&&onCancelOwnerSetup&&<OwnerPhoneSetupInVehicle key={setup.request.state} setup={setup} token={token} onCancel={onCancelOwnerSetup}/> }
     {current&&!setup&&<div className="space-y-2 rounded-xl border border-border p-3 text-sm">
       {isAndroid&&current.phoneLinked===true&&<p>เชื่อมโทรศัพท์แล้ว</p>}
-      {isAndroid&&current.phoneLinked===true&&current.pairingOnly?<div className="space-y-1">
-        <button type="button" role="switch" aria-checked={false} disabled>แชร์ตำแหน่ง</button>
-        <p>รอบนี้ทดสอบเฉพาะการเชื่อมโทรศัพท์</p>
-      </div>:isAndroid&&current.phoneLinked===true?<a role="switch" aria-checked={switchValue} aria-disabled={!!toggle}
-        className="flex min-h-11 items-center justify-between gap-4 font-medium text-action-ink focus-visible:outline-2"
-        href={appOpen+'#action='+(stop?'stop':'start')+'&trial='+current.trialId+'&request='+requestId}
-        target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" onClick={sendToggle}
-        onKeyDown={e=>{if(e.key===' '){e.preventDefault();e.currentTarget.click();}}}>
-        แชร์ตำแหน่ง
-        <span aria-hidden="true" className={'relative h-7 w-12 rounded-full '+(switchValue?'bg-emerald-700':'bg-slate-400')}>
-          <span className={'absolute top-1 size-5 rounded-full bg-white '+(switchValue?'right-1':'left-1')}/>
-        </span>
-      </a>:isAndroid&&current.phoneLinked===false?<a className="inline-flex min-h-11 items-center font-medium text-action-ink underline"
+      {current.pairingOnly&&current.phoneLinked===true&&<p>รอบนี้ทดสอบเฉพาะการเชื่อมโทรศัพท์</p>}
+      {isAndroid&&current.phoneLinked===false?<a className="inline-flex min-h-11 items-center font-medium text-action-ink underline"
         href={appOpen+'#action=setup&trial='+current.trialId+'&attempt='+phoneAttempt} referrerPolicy="no-referrer" onClick={e=>{
           if(!beginOwnerPhoneAttempt(current.trialId,phoneAttempt)){e.preventDefault();setPhoneSetupError(true);return;}
           setPhoneSetupError(false);window.setTimeout(()=>setPhoneAttempt(globalThis.crypto?.randomUUID?.()??''),400);
         }}>เชื่อมโทรศัพท์เครื่องนี้</a>:
-        <p>เปิดหน้ารถนี้บนโทรศัพท์ Android ที่จะส่งตำแหน่ง</p>}
+        !isAndroid?<p>เปิดหน้ารถนี้บนโทรศัพท์ Android ที่จะส่งตำแหน่ง</p>:null}
       {phoneSetupError&&<p role="status">เปิดการเชื่อมไม่ได้ กรุณาอนุญาตให้เบราว์เซอร์บันทึกข้อมูลเว็บไซต์แล้วลองใหม่</p>}
-      <div role="status">{current.stopPending||toggle?.enabled===false?'กำลังหยุดแชร์':toggle?'กำลังเปิดการแชร์':toggleError}</div>
-      {isAndroid&&showTrialInstall&&<details className="space-y-2"><summary className="cursor-pointer py-1 font-medium">ติดตั้งแอปครั้งแรก</summary>
+      {isAndroid&&!installEnabled&&<details className="space-y-2"><summary className="cursor-pointer py-1 font-medium">ติดตั้งแอปครั้งแรก</summary>
         {current.apkAvailable?<Button type="button" disabled={download==='busy'} onClick={()=>void downloadApk()}>{download==='busy'?'กำลังดาวน์โหลด…':'ดาวน์โหลดแอป SmartCarConnect สำหรับ Android'}</Button>:<p>ยังไม่มีไฟล์ติดตั้งพร้อมดาวน์โหลดจากหน้ารถนี้</p>}
         {current.apkAvailable&&<p className="text-muted-foreground">ติดตั้งจากไฟล์นี้ครั้งแรก แล้วกลับมาที่หน้ารถเพื่อเริ่มงาน</p>}
         {download==='error'&&<p role="status">ดาวน์โหลดไม่สำเร็จ กรุณาตรวจสิทธิ์และลองใหม่</p>}
       </details>}
     </div>}
-  </section>;
+    </section>}
+   </div>
+  </div>;
 }

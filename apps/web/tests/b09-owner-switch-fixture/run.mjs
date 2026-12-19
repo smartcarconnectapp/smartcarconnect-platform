@@ -16,7 +16,7 @@ try {
  browser=await chromium.launch({executablePath:process.env.SCC_B09_BROWSER??'/usr/bin/chromium',args:['--no-sandbox','--disable-background-networking']});
  const context=await browser.newContext({...devices['Pixel 7'], serviceWorkers:'block'});
  const page=await context.newPage();page.setDefaultTimeout(8000);
- let sharingState='not_started',health='waiting',stopPending=false,queued=[],fail=false,requests=0,popups=[],linking=[],phoneLinked=false,pairingOnly=false,slowReturn=false;
+ let sharingState='not_started',health='waiting',stopPending=false,queued=[],fail=false,requests=0,popups=[],linking=[],phoneLinked=false,pairingOnly=false,slowReturn=false,ownerVisible=true,viewCalls=0,statusCalls=0;
  const visible=(x)=>x.waitFor({state:'visible',timeout:8500});
  page.on('popup',p=>popups.push(p));
  await context.route('**/*',async route=>{
@@ -32,9 +32,14 @@ try {
   requests++;
   const body=route.request().postDataJSON();
   const send=(x,status=200)=>route.fulfill({status,json:{status:status===200?'ready':'denied',...x}});
-  if(u.pathname.endsWith('/vehicles')){if(slowReturn)await new Promise(r=>setTimeout(r,1500));return send({vehicles:[{scopeKind:'PERSONAL',scopeId:id(1),periodId:id(2),vehicleId:id(3),trialId:id(4),vehicle:'Tritron ทดสอบ',endsAt:new Date(Date.now()+600000).toISOString()}]});}
+  if(u.pathname.endsWith('/vehicles')){if(slowReturn)await new Promise(r=>setTimeout(r,1500));return send({vehicles:ownerVisible?[{scopeKind:'PERSONAL',scopeId:id(1),periodId:id(2),vehicleId:id(3),trialId:id(4),vehicle:'Tritron ทดสอบ',endsAt:new Date(Date.now()+600000).toISOString()}]:[]});}
   if(u.pathname.endsWith('/authorize')){linking.push(body);return send({});}
-  if(u.pathname.endsWith('/latest'))return send({phoneLinked,pairingOnly,sharingState,switchOffPending:stopPending,deliveryHealth:{state:health,lastFreshAt:health==='stale'?null:new Date().toISOString()},latest:null});
+  if(u.pathname.endsWith('/latest')||u.pathname.endsWith('/status')){
+   const details=u.pathname.endsWith('/latest');
+   if(details)viewCalls++;else statusCalls++;
+   return send({phoneLinked,pairingOnly,sharingState,switchOffPending:stopPending,deliveryHealth:{state:health,lastFreshAt:health==='stale'?null:new Date().toISOString()},
+    ...(details?{latest:null}:{})});
+  }
   if(u.pathname.endsWith('/switch')){
    queued.push(body);
    if(fail)return send({},403);
@@ -44,7 +49,8 @@ try {
  });
  await page.goto(origin);
  await visible(page.getByRole('button',{name:'เมนู GPS'}));
- assert.equal(requests,0,'closed vehicle menu does not fetch location');
+ await page.waitForFunction(()=>document.querySelector('[aria-label="เมนู GPS"]')?.getAttribute('aria-expanded')==='false');
+ assert.equal(viewCalls,0,'closed vehicle menu never fetches location details');
  const hash=(attempt)=>'#b09-owner?trial='+id(4)+'&challenge='+'a'.repeat(64)+'&state='+'B'.repeat(43)+'&attempt='+attempt;
  await page.goto(origin+'/'+hash(id(9)));await page.reload();
  await visible(page.getByRole('button',{name:'เมนู GPS'}));
@@ -76,22 +82,34 @@ try {
  assert.equal(await lockedSwitch.getAttribute('aria-checked'),'false');
  assert.equal(await lockedSwitch.isDisabled(),true);
  await returnPage.close();
+ await page.bringToFront();
  pairingOnly=false;
  console.log('B09_ONE_TAP_WEB_PASS (fresh tab, immediate status, exact card focus and scroll, sharing locked OFF)');
  await page.goto(origin);await page.reload();
  await page.getByRole('textbox',{name:'ข้อมูลรถ'}).fill('ข้อมูลยังไม่บันทึก');
- await page.getByRole('button',{name:'เมนู GPS'}).click();
+ const gpsButton=page.getByRole('button',{name:'เมนู GPS'});
+ const beforeDetails=viewCalls;
  const toggle=page.getByRole('switch',{name:'แชร์ตำแหน่ง'});
  await visible(toggle);
+ assert.ok(statusCalls>0,'reads only switch status without opening details');
+ assert.equal(viewCalls,beforeDetails,'still no location details request');
+ assert.equal(await gpsButton.getAttribute('aria-expanded'),'false','switch is visible with details closed');
+ assert.equal(await toggle.evaluate(s=>s.parentElement?.querySelector('[aria-label="เมนู GPS"]')!==null),true,'switch and pin share the same toolbar group');
  assert.equal(await toggle.getAttribute('aria-checked'),'false');
+ assert.match(await toggle.innerText(),/ปิด/);
  const onRequest=new URL(await toggle.getAttribute('href')).hash.match(/request=([^&]+)/)[1];
  await toggle.click();
- await visible(page.getByText('กำลังเปิดการแชร์'));
+ await visible(toggle.getByText('กำลังเปิด…',{exact:true}));
  assert.deepEqual(queued[0],{trialId:id(4),requestId:onRequest,enabled:true});
  assert.equal(await toggle.getAttribute('aria-checked'),'false','not on before handset ack');
  sharingState='sharing';health='receiving';
- await visible(page.getByText('กำลังได้รับตำแหน่ง'));
+ await visible(toggle.getByText('เปิด',{exact:true}));
  assert.equal(await toggle.getAttribute('aria-checked'),'true');
+ assert.equal(await gpsButton.getAttribute('aria-expanded'),'false');
+ await gpsButton.click();
+ await visible(page.getByText('กำลังได้รับตำแหน่ง'));
+ assert.equal(await page.getByRole('switch',{name:'แชร์ตำแหน่ง'}).count(),1,'details do not duplicate the switch');
+ await gpsButton.click();
  health='stale';
  // Arm a visibility event rather than waiting for the fixture's periodic poll.
  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
@@ -101,16 +119,23 @@ try {
  assert.equal(await toggle.getAttribute('aria-checked'),'true','warning does not fake a user OFF');
  const offRequest=new URL(await toggle.getAttribute('href')).hash.match(/request=([^&]+)/)[1];
  await toggle.click();
- await visible(page.getByText('กำลังหยุดแชร์',{exact:true}));
+ await visible(toggle.getByText('กำลังปิด…',{exact:true}));
+ assert.equal(await toggle.getAttribute('aria-checked'),'true','still shows actual ON until handset acknowledgement');
  assert.deepEqual(queued[1],{trialId:id(4),requestId:offRequest,enabled:false});
  await alert.getByText('ยังไม่ได้รับตำแหน่งจากโทรศัพท์').waitFor({state:'hidden'});
  sharingState='stopped';health='off';stopPending=false;
- await visible(page.getByText('หยุดแชร์ตำแหน่งแล้ว'));
+ await visible(toggle.getByText('ปิด',{exact:true}));
  assert.equal(await toggle.getAttribute('aria-checked'),'false');
  assert.equal(await page.getByRole('textbox',{name:'ข้อมูลรถ'}).inputValue(),'ข้อมูลยังไม่บันทึก');
  fail=true;
  await toggle.click();
  await visible(page.getByText('ยังเปลี่ยนสถานะไม่ได้ กรุณาตรวจการเชื่อมต่อแล้วลองอีกครั้ง'));
  assert.equal(await toggle.getAttribute('aria-checked'),'false');
- console.log('B09_SWITCH_WEB_PASS (mobile browser, synthetic responses)');
+ ownerVisible=false;
+ await page.reload();
+ await visible(page.getByRole('button',{name:'เมนู GPS'}));
+ await page.getByRole('button',{name:'เมนู GPS'}).click();
+ await visible(page.getByText('รถคันนี้ยังไม่มีรอบแชร์ตำแหน่งที่เปิดให้บัญชีนี้'));
+ assert.equal(await page.getByRole('switch',{name:'แชร์ตำแหน่ง'}).count(),0,'account without owner scope gets no control');
+ console.log('B09_INLINE_SWITCH_WEB_PASS (one switch beside pin, closed-details ON/OFF, stale warning, owner scope)');
 }finally{if(browser)await browser.close();await rm(out,{recursive:true,force:true});}

@@ -94,7 +94,7 @@ export async function handleB09OwnerTrial(req:IncomingMessage,res:ServerResponse
  if(!service)return send(404,{status:'unavailable'});
  if(req.method!=='POST')return send(405,{status:'invalid'});
  const action=path.slice(prefix.length);
- if(!['vehicles','authorize','redeem','claim','latest','apk','switch'].includes(action))return send(404,{status:'unavailable'});
+ if(!['vehicles','authorize','redeem','claim','status','latest','apk','switch'].includes(action))return send(404,{status:'unavailable'});
  try{
  const b=await read(req);if(!b)return send(400,{status:'invalid'});
  const reply=(r:Result,values:Body={})=>send(status[r.status],{status:r.status,...(r.status==='ready'?values:{})});
@@ -126,10 +126,13 @@ export async function handleB09OwnerTrial(req:IncomingMessage,res:ServerResponse
    const r=await service.account(b.enabled?'switch_on':'switch_off',user.subject,user.sessionId,b.trialId,b.requestId,null,null,null);
    return reply(r);
  }
- if(action==='latest'||action==='apk'){
+ if(action==='status'||action==='latest'||action==='apk'){
    if(!exact(b,'trialId'))return send(400,{status:'invalid'});
    const r=await service.account('latest',user.subject,user.sessionId,b.trialId,null,null,null,null);
    if(r.status!=='ready')return reply(r);
+   // The closed vehicle card needs control state, not a point or install artifact.
+   if(action==='status')return reply(r,{sharingState:r.sharingState,deliveryHealth:r.deliveryHealth,
+    switchOffPending:r.switchOffPending,phoneLinked:r.phoneLinked,pairingOnly:!service.canShare(b.trialId)});
    const apk=await service.apk?.();
    if(action==='latest')return reply(r,{latest:r.latest,sharingState:r.sharingState,deliveryHealth:r.deliveryHealth,switchOffPending:r.switchOffPending,phoneLinked:r.phoneLinked,pairingOnly:!service.canShare(b.trialId),apkAvailable:!!apk});
    if(!apk)return send(404,{status:'unavailable'});

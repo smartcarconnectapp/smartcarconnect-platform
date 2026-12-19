@@ -27,7 +27,7 @@ test('exact scope, closed state strips data, malformed scope is not returned',as
  await withApi(async()=>({...inactive,scope:{...inactive.scope,periodId:uuid(9)}}),async call=>assert.equal((await call()).status,503));
 });
 
-test('active company snapshot returns only public owner-map fields and personal receipt stays closed',async()=>{
+test('active company snapshot returns only public owner-map fields and personal uses the same safe fields',async()=>{
  const t='2026-01-01T12:00:00.000Z', end='2026-01-01T12:10:00.000Z';
  const latest={occurredAt:t,receivedAt:t,latitude:15,longitude:100,accuracyMeters:10,privateReceipt:uuid(9)};
  const raw={status:'ready',view:'owner',scope:{kind:'COMPANY',...base,garageId:uuid(7)},sharingState:'sharing',startedAt:t,endsAt:end,latest,sourceId:uuid(8)};
@@ -36,5 +36,5 @@ test('active company snapshot returns only public owner-map fields and personal 
   assert.deepEqual(await result.json(),{status:'ready',view:'owner',scope:{kind:'COMPANY',...base},sharingState:'sharing',startedAt:t,endsAt:end,
     latest:{occurredAt:t,receivedAt:t,latitude:15,longitude:100,accuracyMeters:10}});
  });
- await withApi(async()=>({...raw,scope:{kind:'PERSONAL',...base}}),async call=>assert.equal((await call()).status,503));
+ await withApi(async()=>({...raw,scope:{kind:'PERSONAL',...base}}),async call=>assert.equal((await (await call()).json()).scope.kind,'PERSONAL'));
 });

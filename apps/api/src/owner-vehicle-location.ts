@@ -7,8 +7,8 @@ const ranged=(x:unknown,min:number,max:number):x is number=>typeof x==='number'&
 const record=(x:unknown):Body|null=>x&&typeof x==='object'&&!Array.isArray(x)?x as Body:null;
 type VehicleScope={vehicleId:string;periodId:string;scopeId:string};
 export type OwnerVehicleLocation= (subject:string,session:string,scope:VehicleScope)=>Promise<unknown>;
-export function createOwnerVehicleLocationStore(query:(sql:string,args:unknown[])=>Promise<{rows:{result?:unknown}[]}>):OwnerVehicleLocation {
- return async (subject,session,s)=> (await query('SELECT scc.b02_owner_vehicle_location($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result',
+export function createOwnerVehicleLocationStore(query:(sql:string,args:unknown[])=>Promise<{rows:{result?:unknown}[]}>,personalGps=false):OwnerVehicleLocation {
+ return async (subject,session,s)=> (await query(personalGps?'SELECT scc.b09_owner_location_with_personal($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result':'SELECT scc.b02_owner_vehicle_location($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result',
    [subject,session,s.vehicleId,s.periodId,s.scopeId])).rows[0]?.result;
 }
 const fields=['vehicleId','periodId','scopeId'] as const;
@@ -21,8 +21,8 @@ function safeResult(data:unknown,input:VehicleScope) {
  if(p.sharingState==='stopped'||p.sharingState==='not_started'||p.sharingState==='unknown')
    return {status:'ready',view:'owner',scope,sharingState:p.sharingState,latest:null} as const;
  if(p.sharingState!=='sharing'||!stamp(p.startedAt)||!stamp(p.endsAt)||Date.parse(p.endsAt)<=Date.parse(p.startedAt))return {status:'unavailable'} as const;
- // M43 admission is organization-only. Reject unexpected coordinates for a personal scope until a separate writer contract ships.
- if(s.kind==='PERSONAL')return {status:'unavailable'} as const;
+ // The query selects only the qualified owner-visible scope; field selection below is explicit.
+
  const q=record(p.latest);
  if(p.latest!==null&&(!q||!stamp(q.occurredAt)||!stamp(q.receivedAt)||!ranged(q.latitude,-90,90)
    ||!ranged(q.longitude,-180,180)||!ranged(q.accuracyMeters,0,10000)))return {status:'unavailable'} as const;

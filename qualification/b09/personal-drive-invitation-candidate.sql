@@ -29,7 +29,7 @@ CREATE INDEX b09_personal_invitee_vehicle ON scc.b09_personal_drive_invitation
 
 CREATE FUNCTION scc.b09_personal_drive_invitation_action(
  p_subject uuid,p_session uuid,p_action text,p_invite uuid,p_vehicle uuid,p_scope uuid,
- p_invitee uuid,p_starts timestamptz,p_ends timestamptz
+ p_invitee uuid,p_starts timestamptz,p_ends timestamptz,p_expected_period uuid DEFAULT NULL
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $b09$
 DECLARE
  t timestamptz; actor uuid; owning_period uuid; i scc.b09_personal_drive_invitation%ROWTYPE;
@@ -43,11 +43,14 @@ BEGIN
  IF p_action='list' THEN
   RETURN jsonb_build_object('status','ready','invitations',coalesce((
    SELECT jsonb_agg(to_jsonb(x) ORDER BY x."endsAt",x."invitationId") FROM (
-    SELECT q.id AS "invitationId",q.vehicle_id AS "vehicleId",q.garage_id AS "scopeId",
+    SELECT q.id AS "invitationId",q.vehicle_id AS "vehicleId",q.period_id AS "periodId",
+     CASE WHEN q.invitee_id=actor THEN 'incoming' ELSE 'outgoing' END AS direction,
+     CASE WHEN q.owner_id=actor THEN right(q.invitee_id::text,8) END AS "recipientSuffix",
      coalesce(nullif(btrim(v.nickname),''),nullif(btrim(concat_ws(' ',v."enteredMake",v."enteredModel")),''),'รถส่วนตัว') AS vehicle,
      q.starts_at AS "startsAt",q.ends_at AS "endsAt",q.accepted_at IS NOT NULL AS accepted
     FROM scc.b09_personal_drive_invitation q JOIN scc."Vehicle" v ON v.id=q.vehicle_id
-    WHERE q.invitee_id=actor AND q.revoked_at IS NULL AND q.ends_at>t
+    WHERE (q.invitee_id=actor OR q.owner_id=actor) AND q.revoked_at IS NULL AND q.ends_at>t
+     AND EXISTS (SELECT 1 FROM scc."AppUser" u WHERE u.id=q.invitee_id AND u.status='ACTIVE')
      AND EXISTS (SELECT 1 FROM scc.b09_vehicle_drive_admission(q.owner_id,q.vehicle_id,q.garage_id) d
       WHERE d.period_id=q.period_id AND d.access_basis='VEHICLE_OWNER')
     ORDER BY q.ends_at,q.id LIMIT 100
@@ -55,18 +58,29 @@ BEGIN
  END IF;
  IF p_action='issue' THEN
   IF p_invite IS NULL OR p_vehicle IS NULL OR p_scope IS NULL OR p_invitee IS NULL
-   OR p_starts IS NULL OR p_ends IS NULL OR NOT isfinite(p_starts) OR NOT isfinite(p_ends)
-   OR p_ends<=greatest(p_starts,t) OR p_ends>t+interval '30 days'
-   OR p_starts<t-interval '1 minute' OR p_invitee=actor THEN RETURN '{"status":"invalid"}'; END IF;
+   OR p_ends IS NULL OR (p_starts IS NOT NULL AND NOT isfinite(p_starts)) OR NOT isfinite(p_ends)
+   OR p_invitee=actor THEN RETURN '{"status":"invalid"}'; END IF;
   -- All issuers for this vehicle serialize, but overlapping invitations to distinct people are allowed.
   PERFORM 1 FROM scc."Vehicle" WHERE id=p_vehicle AND "garageId"=p_scope FOR UPDATE;
   SELECT d.period_id INTO owning_period
    FROM scc.b09_vehicle_drive_admission(actor,p_vehicle,p_scope) d
    WHERE d.access_basis='VEHICLE_OWNER';
-  IF NOT FOUND OR NOT EXISTS (SELECT 1 FROM scc."AppUser" WHERE id=p_invitee AND status='ACTIVE')
+
+  IF NOT FOUND OR (p_expected_period IS NOT NULL AND p_expected_period<>owning_period)
+   OR NOT EXISTS (SELECT 1 FROM scc."AppUser" WHERE id=p_invitee AND status='ACTIVE')
    THEN RETURN '{"status":"denied"}'; END IF;
   t:=clock_timestamp();
-  IF p_ends<=greatest(p_starts,t) THEN RETURN '{"status":"invalid"}'; END IF;
+  SELECT * INTO i FROM scc.b09_personal_drive_invitation WHERE id=p_invite;
+  IF FOUND THEN
+   IF i.owner_id=actor AND i.invitee_id=p_invitee AND i.vehicle_id=p_vehicle AND i.garage_id=p_scope
+    AND i.period_id=owning_period AND i.ends_at=p_ends AND i.revoked_at IS NULL AND i.ends_at>t
+    AND (p_starts IS NULL OR i.starts_at=greatest(p_starts,i.issued_at))
+   THEN RETURN jsonb_build_object('status','ready','invitationId',i.id); END IF;
+   RETURN '{"status":"conflict"}';
+  END IF;
+  IF p_ends<=greatest(p_starts,t) OR p_ends>t+interval '30 days'
+   OR (p_starts IS NOT NULL AND p_starts<t-interval '1 minute')
+   THEN RETURN '{"status":"invalid"}'; END IF;
   IF EXISTS (SELECT 1 FROM scc.b09_personal_drive_invitation q WHERE q.vehicle_id=p_vehicle
    AND q.period_id=owning_period AND q.invitee_id=p_invitee AND q.revoked_at IS NULL
    AND q.starts_at<p_ends AND q.ends_at>greatest(p_starts,t))
@@ -178,8 +192,8 @@ BEGIN
 END $b09$;
 ALTER FUNCTION scc.b09_drive_vehicle_choices(uuid,uuid,uuid,uuid) OWNER TO scc_migration_login;
 REVOKE ALL ON FUNCTION scc.b09_drive_vehicle_choices(uuid,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
-ALTER FUNCTION scc.b09_personal_drive_invitation_action(uuid,uuid,text,uuid,uuid,uuid,uuid,timestamptz,timestamptz) OWNER TO scc_migration_login;
+ALTER FUNCTION scc.b09_personal_drive_invitation_action(uuid,uuid,text,uuid,uuid,uuid,uuid,timestamptz,timestamptz,uuid) OWNER TO scc_migration_login;
 ALTER FUNCTION scc.b09_lock_active_personal_invitation(uuid,uuid,uuid,uuid,uuid) OWNER TO scc_migration_login;
-REVOKE ALL ON FUNCTION scc.b09_personal_drive_invitation_action(uuid,uuid,text,uuid,uuid,uuid,uuid,timestamptz,timestamptz),
+REVOKE ALL ON FUNCTION scc.b09_personal_drive_invitation_action(uuid,uuid,text,uuid,uuid,uuid,uuid,timestamptz,timestamptz,uuid),
  scc.b09_lock_active_personal_invitation(uuid,uuid,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 COMMIT;

@@ -8,7 +8,7 @@ DECLARE
  o uuid:=gen_random_uuid(); d uuid:=gen_random_uuid(); x uuid:=gen_random_uuid();
  g uuid:=gen_random_uuid(); v uuid:=gen_random_uuid(); p uuid:=gen_random_uuid();
  i uuid:=gen_random_uuid(); j uuid:=gen_random_uuid();
- inv_sig text:='scc.b09_personal_drive_invitation_action(uuid,uuid,text,uuid,uuid,uuid,uuid,timestamptz,timestamptz)';
+ inv_sig text:='scc.b09_personal_drive_invitation_action(uuid,uuid,text,uuid,uuid,uuid,uuid,timestamptz,timestamptz,uuid)';
 BEGIN
  IF current_database()<>'scc' OR inet_server_addr()<>'127.0.0.1'::inet
   THEN RAISE EXCEPTION 'isolated loopback only'; END IF;

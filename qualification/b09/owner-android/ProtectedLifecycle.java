@@ -39,6 +39,10 @@ final class ProtectedLifecycle {
     }
     Access access(ProtectedTransport wire,boolean renew)throws Exception{
         synchronized(LOCK){
+            // Maintain a durable handset credential independently. Never pass it to trial work,
+            // change a consent decision, or start collection from a renewal response.
+            if(renew)try { vault.maintainDurable(wire,System.currentTimeMillis()); }
+            catch(Exception ignored) { /* Retry preserves the staged token; current trial behavior is unchanged. */ }
             String old=vault.read();
             if(old==null)return new Access(null,0,"unenrolled");
             // Attended trial credentials expire with the trial and cannot be renewed.

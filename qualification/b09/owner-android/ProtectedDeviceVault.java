@@ -64,6 +64,28 @@ final class ProtectedDeviceVault {
             throw new IllegalStateException("Save failed");
     }
     synchronized String read()throws Exception{return decrypt(prefs.getString("credential",null));}
+    synchronized boolean maintainDurable(ProtectedTransport wire,long now)throws Exception{
+        return DurableDeviceRenewal.maintain(new DurableDeviceRenewal.Vault(){
+            public String active()throws Exception{return decrypt(prefs.getString("durableCredential",null));}
+            public String staged()throws Exception{return decrypt(prefs.getString("durableRotation",null));}
+            public void stage(String value)throws Exception{
+                if(!prefs.edit().putString("durableRotation",encrypt(value)).commit())throw new IllegalStateException("Durable staging failed");
+            }
+            public void promote(String value)throws Exception{
+                if(!value.equals(staged()))throw new IllegalStateException("Durable rotation changed");
+                if(!prefs.edit().putString("durableCredential",encrypt(value)).remove("durableRotation").commit())
+                    throw new IllegalStateException("Durable promotion failed");
+            }
+        },wire.durableDeviceWire(),prefix->{
+            byte[] secret=new byte[32];new java.security.SecureRandom().nextBytes(secret);
+            return prefix+Base64.encodeToString(secret,Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING);
+        },now);
+    }
+    synchronized void writeDurable(String value)throws Exception{
+        if(DurableDeviceRenewal.prefix(value)==null)throw new IllegalArgumentException("Invalid durable device");
+        if(!prefs.edit().putString("durableCredential",encrypt(value)).remove("durableRotation").commit())
+            throw new IllegalStateException("Durable device save failed");
+    }
     synchronized void stage(String value)throws Exception{
         credential(value);
         if(!prefs.edit().putString("rotation",encrypt(value)).commit())throw new IllegalStateException("Stage failed");

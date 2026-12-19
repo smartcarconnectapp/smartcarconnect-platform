@@ -7,7 +7,7 @@ CREATE TABLE scc."DurableAndroidDevice" (
   "userId" uuid NOT NULL REFERENCES scc."AppUser"(id),
   "credentialDigest" text NOT NULL UNIQUE CHECK ("credentialDigest" ~ '^[0-9a-f]{64}$'),
   "enrolledAt" timestamptz NOT NULL,
-  "expiresAt" timestamptz NOT NULL CHECK ("expiresAt">"enrolledAt" AND "expiresAt"<="enrolledAt"+interval '30 days'),
+  "expiresAt" timestamptz NOT NULL CONSTRAINT durable_android_device_initial_expiry CHECK ("expiresAt">"enrolledAt" AND "expiresAt"<="enrolledAt"+interval '30 days'),
   "revokedAt" timestamptz CHECK ("revokedAt">="enrolledAt")
 );
 CREATE INDEX ON scc."DurableAndroidDevice" ("userId",id) WHERE "revokedAt" IS NULL;

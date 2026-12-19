@@ -10,7 +10,7 @@ Copy-Item -LiteralPath (Join-Path $root 'qualification\b01\android') -Destinatio
 $expected=@('AccountPhoneHandoff.java','ProtectedDeviceVault.java','ProtectedTransport.java','ProtectedTrackingActivity.java','AndroidManifest.xml')
 foreach($n in $expected){Copy-Item -LiteralPath (Join-Path $PSScriptRoot ('account-android\'+$n)) -Destination (Join-Path $dest 'android') -Force}
 if($OwnerTrial){
- foreach($n in 'AccountPhoneHandoff.java','ProtectedDeviceVault.java','ProtectedTransport.java','ProtectedLifecycle.java','ProtectedTrackingActivity.java'){
+ foreach($n in 'AccountPhoneHandoff.java','ProtectedDeviceVault.java','ProtectedTransport.java','ProtectedLifecycle.java','ProtectedTrackingActivity.java','DurableDeviceRenewal.java'){
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot ('owner-android\'+$n)) -Destination (Join-Path $dest 'android') -Force
  }
 }

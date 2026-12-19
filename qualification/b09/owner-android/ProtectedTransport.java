@@ -24,6 +24,21 @@ final class ProtectedTransport {
     }
     Reply redeemAccount(String json)throws Exception{return request("/api/b09/owner-trial/redeem",null,json);}
     Reply claimAccount(String json)throws Exception{return request("/api/b09/owner-trial/claim",null,json);}
+    DurableDeviceRenewal.Wire durableDeviceWire(){
+        return new DurableDeviceRenewal.Wire(){
+            public long verify(String credential)throws Exception{return expiry(request("/api/b09/durable-device/verify",credential,"{}"));}
+            public long rotate(String active,String replacement)throws Exception{
+                byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(replacement.getBytes(StandardCharsets.UTF_8));
+                StringBuilder hex=new StringBuilder(64);
+                for(byte x:digest){hex.append(Character.forDigit((x>>4)&15,16));hex.append(Character.forDigit(x&15,16));}
+                return expiry(request("/api/b09/durable-device/rotate",active,new JSONObject().put("nextDigest",hex.toString()).toString()));
+            }
+            private long expiry(Reply r)throws Exception{
+                if(r.retry())throw new IOException("Device permission temporarily unavailable");
+                return r.ok()?java.time.Instant.parse(r.data.getString("validUntil")).toEpochMilli():0L;
+            }
+        };
+    }
     private Reply request(String path,String bearer,String json)throws Exception{
         HttpsURLConnection c=(HttpsURLConnection)new URL(ORIGIN+path).openConnection();
         synchronized(this){if(closed)throw new IOException("Connection closed");if(active!=null)throw new IOException("Request in flight");active=c;}

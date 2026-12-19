@@ -1,6 +1,6 @@
 {
   "framework": "vite",
-  "buildCommand": "VITE_SCC_B09_VIGO_LIVE_ENABLED=true npm run build",
+  "buildCommand": "VITE_SCC_B09_STAGING_DEVICE_ENABLED=true VITE_SCC_B09_VIGO_LIVE_ENABLED=true npm run build",
   "outputDirectory": "dist",
   "installCommand": "npm ci",
   "rewrites": [

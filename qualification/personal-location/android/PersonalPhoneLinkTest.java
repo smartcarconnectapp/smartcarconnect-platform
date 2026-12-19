@@ -9,6 +9,8 @@ public final class PersonalPhoneLinkTest {
       path.replace("https:","http:")+frag,path.replace(".vercel.app",".vercel.app.example.org")+frag,path.replace("/gps/","/gps/x/")+frag,
       path.replace(".vercel.app",".vercel.app:443")+frag,path.replace("smartcarconnect.vercel.app","user@smartcarconnect.vercel.app")+frag,path+frag.replace("000001","%3000001")})
    if(PersonalPhoneLink.parse(bad)!=null)throw new AssertionError("untrusted link accepted");
+  if(!id.equals(PersonalPhoneLink.enrollmentAttempt(path+"#connect="+id))||PersonalPhoneLink.enrollmentAttempt(path+"#connect="+id+"&token=bad")!=null)
+   throw new AssertionError("enrollment link scope");
   System.out.println("SCC_PERSONAL_PHONE_LINK_JVM_PASS");
  }
 }

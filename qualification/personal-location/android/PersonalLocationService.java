@@ -101,7 +101,12 @@ public final class PersonalLocationService extends Service {
         PowerManager.WakeLock wake=null;
         ProtectedTransport http=new ProtectedTransport();wire=http;
         try{
-            String token=credential();
+            String token;
+            synchronized(ProtectedDeviceVault.ACCESS_LOCK){
+                ProtectedDeviceVault vault=new ProtectedDeviceVault(this);
+                if(!vault.maintainDurable(http,System.currentTimeMillis()))return;
+                token=vault.readDurable();
+            }
             if(token==null){status("ยังไม่ได้เชื่อมโทรศัพท์");return;}
             String prior=prefs.getString(PENDING,null);
             if(prior!=null){

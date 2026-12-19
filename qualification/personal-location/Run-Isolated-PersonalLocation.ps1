@@ -102,12 +102,14 @@ SELECT (SELECT count(*) FROM scc_migration._prisma_migrations WHERE finished_at 
  if($LASTEXITCODE -ne 0){throw 'Owner snapshot install failed'}
  & "$pg\bin\psql.exe" @conn -d scc -f qualification/b02/owner-vehicle-location-native.test.sql
  if($LASTEXITCODE -ne 0){throw 'B02 native assertions failed'}
- foreach($file in 'vehicle-drive-admission-candidate.sql','durable-gps-admission-candidate.sql','durable-android-enrollment-candidate.sql','personal-location-candidate.sql') {
+ foreach($file in 'vehicle-drive-admission-candidate.sql','durable-gps-admission-candidate.sql','durable-android-enrollment-candidate.sql','durable-android-renewal-candidate.sql','durable-android-enrollment-routes-candidate.sql','durable-android-revoke-candidate.sql','durable-android-list-candidate.sql','personal-location-candidate.sql') {
    & "$pg\bin\psql.exe" @conn -d scc -c 'SET ROLE scc_migration_login' -f "qualification/personal-location/$file"
    if($LASTEXITCODE -ne 0){throw "Personal candidate install failed: $file"}
  }
  & "$pg\bin\psql.exe" @conn -d scc -f qualification/personal-location/personal-location-native.test.sql
  if($LASTEXITCODE -ne 0){throw 'personal native fixture failed'}
+ & "$pg\bin\psql.exe" @conn -d scc -f qualification/personal-location/durable-device-main-schema.test.sql
+ if($LASTEXITCODE -ne 0){throw 'durable native fixture failed'}
 } finally {
  Remove-Item Env:SCC_B01_ISOLATED_URL -ErrorAction SilentlyContinue
  if($started){& "$pg\bin\pg_ctl.exe" -D $cluster -w -m fast stop; if($LASTEXITCODE -ne 0){throw 'isolated cleanup failed'} }

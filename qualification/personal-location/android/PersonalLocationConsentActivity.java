@@ -14,12 +14,14 @@ import android.widget.TextView;
 
 /** No launcher, no automatic start. Android only opens a confirmation screen. */
 public final class PersonalLocationConsentActivity extends Activity {
+    private final PersonalDeviceEnrollment enrollment=new PersonalDeviceEnrollment();
+    @Override public void onDestroy(){enrollment.close();super.onDestroy();}
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         render();
     }
-    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);render();}
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);enrollment.close();setIntent(i);render();}
     private void render(){
         Intent i=getIntent();
         final PersonalPhoneLink s=i!=null&&Intent.ACTION_VIEW.equals(i.getAction())&&i.getData()!=null
@@ -30,6 +32,14 @@ public final class PersonalLocationConsentActivity extends Activity {
         TextView title=new TextView(this);title.setTextSize(22);title.setText("แชร์ตำแหน่งรถส่วนตัว");box.addView(title);
         TextView detail=new TextView(this);detail.setTextSize(16);box.addView(detail);
         Button done=new Button(this);done.setText("กลับ SmartCarConnect");done.setOnClickListener(v->finish());
+        String attempt=i!=null&&Intent.ACTION_VIEW.equals(i.getAction())&&i.getData()!=null
+            ?PersonalPhoneLink.enrollmentAttempt(i.getData().toString()):null;
+        if(attempt!=null){
+            title.setText("เชื่อมโทรศัพท์");
+            if(PersonalLocationService.isSharing()){detail.setText("กรุณาหยุดแชร์ตำแหน่งก่อนเชื่อมโทรศัพท์");box.addView(done);}
+            else enrollment.render(this,attempt,box,detail,done);
+            setContentView(box);return;
+        }
         if(s==null){detail.setText("ลิงก์นี้ไม่ตรงกับหน้ารถใน SmartCarConnect");box.addView(done);setContentView(box);return;}
         boolean thisCar=PersonalLocationService.isSharingFor(s.vehicle,s.period,s.garage);
         detail.setText(thisCar?"โทรศัพท์กำลังแชร์ตำแหน่งสำหรับรถที่เลือก":"ส่งพิกัดจากโทรศัพท์ให้เจ้าของรถที่เลือกเท่านั้น จนกว่าคุณจะหยุดแชร์หรือหมดเวลา");

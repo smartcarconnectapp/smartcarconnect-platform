@@ -160,7 +160,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
     return <MaintenancePanel mode={w} refreshRevision={usageRevision+expenseRevision} onSaved={id=>{setExpenseRevision(n=>n+1);notify('compliance',id);}} {...props}/>;
    }}/>
    {!captureReview&&<>
-   {!work&&snapshot?.garageId&&import.meta.env.VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true'&&<OwnerVehicleLocation key={access.accountId+':'+selected.id+':'+selected.periodId} token={access.token} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}
+   {!work&&snapshot?.garageId&&import.meta.env.VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true'&&<OwnerVehicleLocation key={access.accountId+':'+selected.id+':'+selected.periodId} token={access.token} accountId={access.accountId} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}
    {!work&&<SmartVehicleDashboard key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} periodId={selected.periodId} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
    {!work&&<ActivityWorkspaceMenu actions={workMenu} latestActualKm={latestActualKm} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
 

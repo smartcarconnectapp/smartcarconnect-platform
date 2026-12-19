@@ -1,0 +1,22 @@
+const attemptPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const hex=/^[0-9a-f]{64}$/;
+const TTL=120000;
+export const bridgeMarkerKey='scc:personal-device-link:v1';
+export const bridgePrefix='#phone-link?';
+export const releasePhoneOrigin='https://smartcarconnect.vercel.app';
+export type PendingDeviceLink={attempt:string;accountId:string;vehicle:string;scope:string;period:string;expires:number};
+export function nativeEnrollmentLink(attempt:string) {
+ return attemptPattern.test(attempt)?releasePhoneOrigin+'/gps/phone.html#connect='+attempt:null;
+}
+export function decodeEnrollmentCallback(hash:string,storage:string|null,accountId:string,now:number) {
+ if(!hash.startsWith(bridgePrefix)||!Number.isFinite(now))return null;
+ try{
+  const input=new URLSearchParams(hash.slice(bridgePrefix.length));
+  const attempt=input.get('attempt'),challenge=input.get('challenge');
+  if([...input.keys()].join(',')!=='attempt,challenge'||!attempt||!attemptPattern.test(attempt)||!challenge||!hex.test(challenge))return null;
+  const m=JSON.parse(storage??'null') as PendingDeviceLink|null;
+  if(!m||m.attempt!==attempt||m.accountId!==accountId||!Number.isFinite(m.expires)||m.expires<=now||m.expires>now+TTL||
+   ![m.accountId,m.vehicle,m.scope,m.period].every(v=>typeof v==='string'&&attemptPattern.test(v)))return null;
+  return {m,challenge};
+ }catch{return null;}
+}

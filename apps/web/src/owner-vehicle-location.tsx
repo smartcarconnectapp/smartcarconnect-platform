@@ -1,9 +1,10 @@
 import {useEffect,useState} from 'react';
 import {VehicleLocationPanel} from './vehicle-location-panel';
 import {personalPhoneLink} from './personal-phone-link';
+import {ConnectPersonalPhone} from './personal-device-enrollment';
 import type {VehicleLocationScope} from './vehicle-location-model';
 type Snapshot={scopeKey:string; token:string; at:number; raw:unknown};
-export function OwnerVehicleLocation({token,scope}:{token:string;scope:VehicleLocationScope}){
+export function OwnerVehicleLocation({token,scope,accountId}:{token:string;scope:VehicleLocationScope;accountId:string}){
  const [open,setOpen]=useState(false);
  const [value,setValue]=useState<Snapshot|null>(null);
  const {vehicleId,periodId,scopeId,kind,fleetUseId}=scope.kind==='COMPANY'?scope:{...scope,fleetUseId:undefined};
@@ -33,7 +34,8 @@ export function OwnerVehicleLocation({token,scope}:{token:string;scope:VehicleLo
    {open&&(value&&value.scopeKey===scopeKey&&value.token===token
      ? <VehicleLocationPanel snapshot={value.raw} scope={scope} now={value.at}/>
      : <p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>)}
-   {appLink&&<a className="inline-block rounded-lg border border-border px-3 py-2 text-sm text-action-ink" href={appLink}
+   {mapReady&&<ConnectPersonalPhone scope={scope} accountId={accountId}/>}
+      {appLink&&<a className="inline-block rounded-lg border border-border px-3 py-2 text-sm text-action-ink" href={appLink}
      rel="noreferrer" referrerPolicy="no-referrer">เปิดหรือหยุดแชร์ในโทรศัพท์</a>}
  </div>;
 }

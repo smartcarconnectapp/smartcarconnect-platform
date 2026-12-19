@@ -6,6 +6,7 @@ import type {GarageWorkRequest} from './garage';
 import {Button} from './components/ui/button';
 import {ScreenHeader,ScreenStatus,SkipToContent} from './components/ui/screen';
 import {IdentityPanel,type GarageAccess,type Phase} from './identity';
+import {usePersonalPhoneEnrollmentReturn} from './personal-device-enrollment';
 import {RouteLoading} from './route-loading';
 import {useFrontOffice,FrontContextBar,contextKey,type FrontContext} from './front-office';
 import {SavedProducts,clearSavedProductPending} from './saved-products';
@@ -40,6 +41,7 @@ function App(){
  const [updateActive,setUpdateActive]=useState(false),[updateNotice,setUpdateNotice]=useState('');
  const updateRequested=useRef(false);
  const [garageAccess,setGarageAccess]=useState<GarageAccess|null>(null);
+ const phoneEnrollmentStatus=usePersonalPhoneEnrollmentReturn(garageAccess?.accountId??null,garageAccess?.token??null);
  const [homeRevision,setHomeRevision]=useState(0),[navNotice,setNavNotice]=useState('');
  const screenKey=profileOpen?'profile':savedOpen?'saved':moreOpen?'more':'home';
  const lastScreen=useRef(screenKey);
@@ -143,6 +145,7 @@ function App(){
    {profileOpen?<ScreenHeader title="โปรไฟล์ของฉัน" backLabel="กลับหน้าหลัก" onBack={()=>navigate(false)}/>:null}
    <InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen))} openSignal={installGuideSignal}/>
    <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
+   {phoneEnrollmentStatus&&<p role="status" className="rounded-lg border border-border p-3 text-sm">{phoneEnrollmentStatus}</p>}
    {profileOpen&&garageAccess&&!selectWorkspace&&<><AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/><RouteLoading key={garageAccess.accountId}><SupportCases key={garageAccess.accountId} access={garageAccess}/></RouteLoading></>}
    {selectWorkspace&&<section aria-label="เลือกพื้นที่ใช้งาน" className="space-y-4 rounded-2xl border border-border bg-surface p-5">
     {!activeEntry||activeEntry.state==='checking'?<ScreenStatus tone="loading">กำลังตรวจสอบพื้นที่ใช้งาน…</ScreenStatus>:activeEntry.state==='choice'?<>

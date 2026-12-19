@@ -1,0 +1,65 @@
+import {useEffect,useRef,useState} from 'react';
+import {bridgeMarkerKey,bridgePrefix,decodeEnrollmentCallback,nativeEnrollmentLink,releasePhoneOrigin} from './device-enrollment-link';
+import type {VehicleLocationScope} from './vehicle-location-model';
+
+const enabled=()=>import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true'&&location.origin===releasePhoneOrigin&&location.pathname==='/';
+const endpoint='/api/b09/durable-device/';
+export function ConnectPersonalPhone({scope,accountId}:{scope:VehicleLocationScope;accountId:string}){
+ const [attempt,setAttempt]=useState(()=>crypto.randomUUID()),[problem,setProblem]=useState(false);
+ const href=nativeEnrollmentLink(attempt);
+ if(!enabled()||scope.kind!=='PERSONAL'||!/Android/i.test(navigator.userAgent)||!href)return null;
+ return <span className="inline-flex flex-col gap-1">
+  <a className="rounded-lg border border-border px-3 py-2 text-sm text-action-ink" href={href} referrerPolicy="no-referrer" rel="noreferrer"
+    onClick={e=>{
+      if(e.button!==0||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey){e.preventDefault();return;}
+      try{localStorage.setItem(bridgeMarkerKey,JSON.stringify({attempt,accountId,vehicle:scope.vehicleId,scope:scope.scopeId,period:scope.periodId,expires:Date.now()+120000}));setProblem(false);
+       window.setTimeout(()=>setAttempt(crypto.randomUUID()),400);}
+      catch{e.preventDefault();setProblem(true);}
+    }}>เชื่อมโทรศัพท์</a>
+  {problem&&<span role="status">ยังเตรียมการเชื่อมโทรศัพท์ไม่ได้</span>}
+ </span>;
+}
+export function usePersonalPhoneEnrollmentReturn(accountId:string|null,token:string|null){
+ const [message,setMessage]=useState('');
+ const latestToken=useRef(token);latestToken.current=token;const authenticated=!!token;
+ useEffect(()=>{
+  if(!accountId||!authenticated||!enabled())return;
+  let ctrl:AbortController|null=null;
+  let ownedAttempt:string|null=null;
+  const clear=(attempt:string)=>{try{if(JSON.parse(localStorage.getItem(bridgeMarkerKey)??'null')?.attempt===attempt)localStorage.removeItem(bridgeMarkerKey);}catch{}};
+  const handle=()=>{
+   const h=location.hash;if(!h.startsWith(bridgePrefix))return;
+   history.replaceState(history.state,'',location.pathname+location.search);
+   let callback:ReturnType<typeof decodeEnrollmentCallback>=null;
+   try{callback=decodeEnrollmentCallback(h,localStorage.getItem(bridgeMarkerKey),accountId,Date.now());}catch{}
+   if(!callback){setMessage('คำขอเชื่อมโทรศัพท์หมดอายุหรือไม่ตรงกับบัญชีนี้');return;}
+   ctrl?.abort();const c=new AbortController();ctrl=c;
+   const {m,challenge}=callback;
+   ownedAttempt=m.attempt;
+   const post=async(path:string,body:Record<string,unknown>)=>{
+    const current=latestToken.current;if(!current)throw Error();
+    const res=await fetch(endpoint+path,{method:'POST',headers:{Authorization:'Bearer '+current,'Content-Type':'application/json'},cache:'no-store',
+      redirect:'error',body:JSON.stringify(body),signal:AbortSignal.any([c.signal,AbortSignal.timeout(7000)])});
+    return {ok:res.ok,data:await res.json()};
+   };
+   void(async()=>{
+     try {
+      setMessage('กำลังเชื่อมโทรศัพท์กับบัญชีเดิม');
+      const start=await post('issue',{attempt:m.attempt,vehicle:m.vehicle,scope:m.scope,period:m.period,kind:'PERSONAL',fleetUse:null,challenge});
+      if(!start.ok||start.data.status!=='pending')throw Error();
+      while(!c.signal.aborted&&Date.now()<m.expires){
+       const result=await post('enrollment-status',{attempt:m.attempt});
+       if(result.ok&&result.data.status==='linked'){if(!c.signal.aborted)setMessage('ระบบยืนยันการเชื่อมโทรศัพท์แล้ว การแชร์ตำแหน่งยังปิดอยู่');return;}
+       if(!result.ok||result.data.status!=='pending')throw Error();
+       await new Promise(resolve=>setTimeout(resolve,800));
+      }
+      if(!c.signal.aborted)throw Error();
+     }catch{if(!c.signal.aborted)setMessage('ยังเชื่อมโทรศัพท์ไม่ได้ กรุณาลองจากหน้ารถอีกครั้ง');}
+     finally {clear(m.attempt);if(ownedAttempt===m.attempt)ownedAttempt=null;}
+   })();
+  };
+  handle();window.addEventListener('hashchange',handle);
+  return()=>{window.removeEventListener('hashchange',handle);ctrl?.abort();if(ownedAttempt)clear(ownedAttempt);};
+ },[accountId,authenticated]);
+ return message;
+}

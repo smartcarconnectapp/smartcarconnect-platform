@@ -7,6 +7,13 @@ final class PersonalPhoneLink {
     static final String PATH="/gps/phone.html";
     final String vehicle,period,garage;
     private PersonalPhoneLink(String v,String p,String g){vehicle=v;period=p;garage=g;}
+    static String enrollmentAttempt(String input){
+        if(input==null||input.length()>190)return null;
+        String prefix=ROOT+PATH+"#connect=";
+        if(!input.startsWith(prefix))return null;
+        String attempt=input.substring(prefix.length());
+        return PersonalLocationLease.uuid(attempt)?attempt:null;
+    }
     static PersonalPhoneLink parse(String input){
         if(input==null||input.length()>260)return null;
         try{

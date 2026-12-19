@@ -37,6 +37,7 @@ BEGIN
  IF scc_b09_vigo_gps.device_action(rid,d,repeat('b',64),'start',true,null,null,null,null,null)->>'status'<>'denied' THEN RAISE EXCEPTION 'wrong proof'; END IF;
  IF scc_b09_vigo_gps.device_action(rid,d,key,'start',false,null,null,null,null,null)->>'status'<>'consent_required' THEN RAISE EXCEPTION 'missing consent'; END IF;
  IF scc_b09_vigo_gps.device_action(rid,d,key,'start',true,null,null,null,null,null)->>'status'<>'sharing' THEN RAISE EXCEPTION 'start'; END IF;
+ IF scc_b09_vigo_gps.device_action(rid,d,key,'permit',null,null,null,null,null,null)->>'status'<>'sharing' THEN RAISE EXCEPTION 'no active slot'; END IF;
  t:=clock_timestamp();
  IF scc_b09_vigo_gps.device_action(rid,d,key,'ingest',null,ev,t,13,100,10)->>'status'<>'accepted' THEN RAISE EXCEPTION 'write'; END IF;
  IF scc_b09_vigo_gps.device_action(rid,d,key,'ingest',null,ev,t,13,100,10)->>'status'<>'duplicate' THEN RAISE EXCEPTION 'duplicate'; END IF;
@@ -48,7 +49,9 @@ BEGIN
  IF scc_b09_vigo_gps.device_action(rid,d,key,'stop',null,null,null,null,null,null)->>'status'<>'stopped' THEN RAISE EXCEPTION 'stop'; END IF;
  IF scc_b09_vigo_gps.device_action(rid,d,key,'ingest',null,wrong,clock_timestamp(),14,100,10)->>'status'<>'closed'
  OR scc_b09_vigo_gps.owner_latest(u,sid,rid) ? 'latest' THEN RAISE EXCEPTION 'post-stop leak'; END IF;
- IF scc_b09_vigo_gps.device_action(rid,d,key,'start',true,null,null,null,null,null)->>'status'<>'closed' THEN RAISE EXCEPTION 'restarted stopped window'; END IF;
+ IF scc_b09_vigo_gps.device_action(rid,d,key,'start',true,null,null,null,null,null)->>'status'<>'closed' OR
+    scc_b09_vigo_gps.device_action(rid,d,key,'permit',null,null,null,null,null,null)->>'status'<>'closed'
+ THEN RAISE EXCEPTION 'restarted stopped window'; END IF;
  UPDATE scc_b09_vigo_gps.pilot SET opens_at=clock_timestamp()-interval '3 min',ends_at=clock_timestamp()-interval '1 min',started_at=NULL,stopped_at=NULL;
  IF scc_b09_vigo_gps.device_action(rid,d,key,'start',true,null,null,null,null,null)->>'status'<>'denied' THEN RAISE EXCEPTION 'expiry'; END IF;
  SELECT count(*) INTO n FROM scc_b09_vigo_gps.sample;

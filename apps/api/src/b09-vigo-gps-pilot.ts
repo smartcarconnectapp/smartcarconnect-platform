@@ -41,7 +41,7 @@ export function createVigoGpsPilot(q:Query,config:{environment?:string;enabled?:
    const action=body.action;
    if(action==='start'){
     if(!exact(body,['action','consent'])||body.consent!==true)return send(400,{status:'invalid'});
-   }else if(action==='stop'){
+   }else if(action==='stop'||action==='permit'){
     if(!exact(body,['action']))return send(400,{status:'invalid'});
    }else if(action==='ingest'){
     if(!exact(body,['action','eventId','occurredAt','latitude','longitude','accuracyMeters'])||!isId(body.eventId)||

@@ -30,7 +30,7 @@ CREATE FUNCTION scc_b09_vigo_gps.device_action(
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $vigo$
 DECLARE run scc_b09_vigo_gps.pilot%ROWTYPE; prior scc_b09_vigo_gps.sample%ROWTYPE; t timestamptz;
 BEGIN
- IF p_action IS NULL OR p_action NOT IN ('start','stop','ingest') OR p_id IS NULL OR p_device IS NULL OR p_digest IS NULL OR p_digest !~ '^[0-9a-f]{64}$' THEN
+ IF p_action IS NULL OR p_action NOT IN ('start','stop','permit','ingest') OR p_id IS NULL OR p_device IS NULL OR p_digest IS NULL OR p_digest !~ '^[0-9a-f]{64}$' THEN
    RETURN '{"status":"invalid"}';
  END IF;
  SELECT * INTO run FROM scc_b09_vigo_gps.pilot WHERE id=p_id AND device_id=p_device FOR UPDATE;
@@ -53,9 +53,10 @@ BEGIN
  IF p_action='start' THEN
    IF p_consent IS DISTINCT FROM true THEN RETURN '{"status":"consent_required"}'; END IF;
    UPDATE scc_b09_vigo_gps.pilot SET started_at=coalesce(started_at,t) WHERE id=run.id;
-   RETURN jsonb_build_object('status','sharing','endsAt',run.ends_at);
+   RETURN jsonb_build_object('status','sharing','endsAt',run.ends_at,'serverNow',t);
  END IF;
  IF run.started_at IS NULL THEN RETURN '{"status":"closed"}'; END IF;
+ IF p_action='permit' THEN RETURN jsonb_build_object('status','sharing','endsAt',run.ends_at,'serverNow',t); END IF;
  IF p_event IS NULL OR p_at IS NULL OR p_lat IS NULL OR p_lng IS NULL OR p_accuracy IS NULL OR
     NOT (p_lat BETWEEN -90 AND 90) OR NOT (p_lng BETWEEN -180 AND 180) OR NOT (p_accuracy BETWEEN 0 AND 10000) THEN
     RETURN '{"status":"invalid"}';
@@ -81,7 +82,7 @@ CREATE FUNCTION scc_b09_vigo_gps.owner_latest(p_subject uuid,p_sid uuid,p_id uui
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $vigo$
 DECLARE run scc_b09_vigo_gps.pilot%ROWTYPE; pt scc_b09_vigo_gps.sample%ROWTYPE; t timestamptz:=statement_timestamp();
 BEGIN
- SELECT * INTO run FROM scc_b09_vigo_gps.pilot WHERE id=p_id AND subject_id=p_subject AND browser_session_id=p_sid;
+ SELECT * INTO run FROM scc_b09_vigo_gps.pilot WHERE id=p_id AND subject_id=p_subject;
  IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM scc.b09_durable_gps_admission(
    p_subject,p_sid,'56e64323-fd12-4e67-b199-11825618b18c','48932c9c-9bce-448c-ad1a-5839ab0f8017','41226043-0ea4-4b0c-b740-9f8209b70a07'
  ) WHERE may_read_precise AND scope_kind='PERSONAL' AND access_basis='VEHICLE_OWNER') THEN RETURN '{"status":"denied"}'; END IF;

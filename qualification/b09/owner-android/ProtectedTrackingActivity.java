@@ -183,7 +183,7 @@ public final class ProtectedTrackingActivity extends Activity {
                 }
                 final String token=value;
                 String device=token.substring("sccad1.".length(),"sccad1.".length()+36);
-                final String cb=AccountPhoneHandoff.WEB_ORIGIN+"/#b09-durable?attempt="+attempt+"&challenge="+durableHash(proof);
+                final String cb=AccountPhoneHandoff.WEB_ORIGIN+"/b09/android-return#b09-durable?attempt="+attempt+"&challenge="+durableHash(proof);
                 main.post(()->{if(durableWire==wire&&!isFinishing())try{
                     startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(cb)));
                 }catch(RuntimeException e){wire.close();}});

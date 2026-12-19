@@ -4,6 +4,7 @@ import {isValidScope,type LocationScope} from './b09-location-model';
 const web='https://smartcarconnect-platform.vercel.app';
 const native='https://smartcarconnect-platform.onrender.com/b09/owner-open';
 const key='scc:durable-phone-attempt';
+const returnPath='/b09/android-return';
 const prefix='#b09-durable?';
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const hex=/^[0-9a-f]{64}$/;
@@ -45,12 +46,12 @@ export function durableEnrollmentEnabled(){return enabled();}
 export function useDurableEnrollmentReturn(token:string|null){
  const [notice,setNotice]=useState('');
  useEffect(()=>{
-  if(!token||!enabled())return;
+  if(!token||import.meta.env.VITE_SCC_B09_DURABLE_ANDROID_ENROLL_ENABLED!=='true'||window.location.origin!==web||!(window.location.pathname==='/'||window.location.pathname===returnPath))return;
   let ctrl:AbortController|null=null;
   const stop=()=>ctrl?.abort();
   const resume=()=>{
    const hash=location.hash;if(!hash.startsWith(prefix))return;
-   history.replaceState(history.state,'',location.pathname+location.search);
+   history.replaceState(history.state,'',location.pathname===returnPath?'/':location.pathname+location.search);
    let request:null|ReturnType<typeof parseDurableReturn>=null;
    try{request=parseDurableReturn(hash,localStorage.getItem(key),Date.now());}catch{}
    if(!request){setNotice('คำขอเชื่อมโทรศัพท์ไม่มีผล กรุณาเริ่มจากหน้ารถเดิม');return;}

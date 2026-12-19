@@ -5,7 +5,7 @@ DECLARE t timestamptz(3):=date_trunc('milliseconds',clock_timestamp());
  o uuid:=gen_random_uuid(); x uuid:=gen_random_uuid(); g uuid:=gen_random_uuid(); v uuid:=gen_random_uuid(); p uuid:=gen_random_uuid();
  tr uuid:=gen_random_uuid(); device uuid:=gen_random_uuid(); w uuid:=gen_random_uuid(); next_w uuid:=gen_random_uuid(); e uuid:=gen_random_uuid();
  d text:=repeat('a',64); h text:=repeat('b',64); proof text:=repeat('c',64);
- r jsonb; b jsonb; start_body jsonb;
+ r jsonb; b jsonb; start_body jsonb; click_on uuid:=gen_random_uuid(); click_again uuid:=gen_random_uuid();
 BEGIN
  IF current_database()<>'scc' OR inet_server_addr()<>'127.0.0.1'::inet THEN RAISE EXCEPTION 'isolated loopback only'; END IF;
  INSERT INTO auth.users(id) VALUES(os),(xs);
@@ -41,7 +41,9 @@ BEGIN
  IF r->>'vehicleLabel' IS DISTINCT FROM 'fixture authorized vehicle'
   OR scc.b09_trial_work(device,tr,h,'verify','{}') ? 'vehicleLabel'
  THEN RAISE EXCEPTION 'bound vehicle label exposed on wrong credential'; END IF;
- start_body:=jsonb_build_object('sessionId',w,'permission',true,'consent',true,'controlRevision',1);
+ IF scc.b09_trial_account('switch_on',os,ob,tr,click_on,NULL,NULL,NULL)->>'status' IS DISTINCT FROM 'ready'
+  THEN RAISE EXCEPTION 'owner toggle not authorized'; END IF;
+ start_body:=jsonb_build_object('sessionId',w,'permission',true,'consent',true,'controlRevision',1,'requestId',click_on);
  IF scc.b09_trial_work(device,tr,d,'permit',start_body)->>'status' IS DISTINCT FROM 'denied'
   OR scc.b09_trial_work(device,tr,d,'start',start_body||'{"consent":false}')->>'status' IS DISTINCT FROM 'consent_required'
   THEN RAISE EXCEPTION 'GPS not closed before consent'; END IF;
@@ -64,7 +66,9 @@ BEGIN
  IF scc.b09_trial_work(device,tr,d,'ingest',b)->>'status' IS DISTINCT FROM 'denied'
   OR scc.b09_trial_work(device,tr,d,'start',start_body)->>'status' IS DISTINCT FROM 'denied'
   THEN RAISE EXCEPTION 'stop fence failed'; END IF;
- r:=scc.b09_trial_work(device,tr,d,'start',start_body||jsonb_build_object('sessionId',next_w,'controlRevision',3));
+ IF scc.b09_trial_account('switch_on',os,ob,tr,click_again,NULL,NULL,NULL)->>'status' IS DISTINCT FROM 'ready'
+  THEN RAISE EXCEPTION 'owner second toggle not authorized'; END IF;
+ r:=scc.b09_trial_work(device,tr,d,'start',start_body||jsonb_build_object('sessionId',next_w,'controlRevision',3,'requestId',click_again));
  IF r->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'restart failed: %',r; END IF;
  r:=scc.b09_trial_work(device,tr,d,'withdraw',jsonb_build_object('sessionId',next_w,'controlRevision',4));
  IF r->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'withdraw failed: %',r; END IF;

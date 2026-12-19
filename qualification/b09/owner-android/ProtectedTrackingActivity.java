@@ -27,12 +27,15 @@ public final class ProtectedTrackingActivity extends Activity {
     private static final DateTimeFormatter RECEIPT_TIME=DateTimeFormatter.ofPattern("HH:mm น.",new Locale("th","TH"));
     private final Handler main=new Handler(Looper.getMainLooper());
 
-    private TextView state,receipt;
+    private TextView state,receipt,initialNotice;
     private Button enroll,verify,work,withdraw,backgroundHelp,returnWeb;
     private String bridgeAction="",bridgeTrial="",deviceTrial="",vehicleLabel="",vehicleLabelTrial="";
     private TextView vehicleContext;
     private int deviceTrialCheck;
     private boolean matchingPhone,shuttleRequested;
+    private String switchRequest="";
+    private boolean switchBusy,ownerVisible;
+    private long switchDeadline=0L;
     private static final String OWNER_OPEN="/b09/owner-open";
     private static final String OWNER_PACKAGE="app.smartcarconnect.b09ownertrial";
     private long startRequestedAt=-1L, workObservedAt=-1L;
@@ -43,13 +46,13 @@ public final class ProtectedTrackingActivity extends Activity {
         if(!isFinishing()){
             if((queuedControl||ProtectedTrackingService.controlUi.pending())&&!checking&&!ProtectedTrackingService.working&&SystemClock.elapsedRealtime()>=nextReconcile)
                 checkEnrollment(false);
-            update();main.postDelayed(this,600);
+            update();tryWebSwitch();main.postDelayed(this,600);
         }
     }};
     private boolean webEntryOnly(){return OWNER_PACKAGE.equals(getPackageName());}
     private static final class OwnerOpen {
-        final String action,trial;
-        private OwnerOpen(String action,String trial){this.action=action;this.trial=trial;}
+        final String action,trial,request;
+        private OwnerOpen(String action,String trial,String request){this.action=action;this.trial=trial;this.request=request;}
     }
     private static OwnerOpen ownerOpenRequest(Intent intent){
         if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return null;
@@ -58,12 +61,15 @@ public final class ProtectedTrackingActivity extends Activity {
             !"smartcarconnect-platform.onrender.com".equals(uri.getEncodedAuthority())||
             !OWNER_OPEN.equals(uri.getEncodedPath())||uri.getEncodedQuery()!=null)return null;
         String fragment=uri.getEncodedFragment();
-        if(fragment==null||fragment.length()>55)return null;
+        if(fragment==null||fragment.length()>100)return null;
         String[] parts=fragment.split("&",-1);
-        if(parts.length!=2||!parts[0].startsWith("action=")||!parts[1].startsWith("trial="))return null;
+        if((parts.length!=2&&parts.length!=3)||!parts[0].startsWith("action=")||!parts[1].startsWith("trial="))return null;
         String action=parts[0].substring(7),trial=parts[1].substring(6);
         if(!AccountPhoneHandoff.isTrial(trial)||!("setup".equals(action)||"start".equals(action)||"stop".equals(action)))return null;
-        return new OwnerOpen(action,trial);
+        if("setup".equals(action))return parts.length==2?new OwnerOpen(action,trial,""):null;
+        if(parts.length!=3||!parts[2].startsWith("request="))return null;
+        String request=parts[2].substring(8);
+        return AccountPhoneHandoff.isTrial(request)?new OwnerOpen(action,trial,request):null;
     }
     private static String credentialTrial(String credential){
         if(credential==null)return "";
@@ -109,6 +115,8 @@ public final class ProtectedTrackingActivity extends Activity {
         OwnerOpen requested=ownerOpenRequest(intent);
         if(requested!=null){
             bridgeAction=requested.action;bridgeTrial=requested.trial;
+            switchRequest=requested.request;switchBusy=false;
+            switchDeadline=SystemClock.elapsedRealtime()+10_000L;
             shuttleRequested="setup".equals(bridgeAction);
             intent.setData(null); // UI request only. Compare the trial against the protected phone credential.
             readDeviceTrial();
@@ -121,6 +129,42 @@ public final class ProtectedTrackingActivity extends Activity {
         }
         update();
     }
+    private void tryWebSwitch(){
+        if(!webEntryOnly()||!ownerVisible||!hasWindowFocus()||!matchesCar()||checking||matchingPhone||switchBusy||switchRequest.isEmpty())return;
+        final boolean on="start".equals(bridgeAction);
+        if(on&&(!provisioned||ProtectedTrackingService.working||queuedControl||ProtectedTrackingService.controlUi.pending()))return;
+        final long deadline=switchDeadline;
+        if(SystemClock.elapsedRealtime()>=deadline){switchRequest="";return;}
+        final String request=switchRequest,trial=bridgeTrial;
+        switchBusy=true;
+        new Thread(()->{
+            boolean authorized=false;
+            ProtectedTransport http=new ProtectedTransport();
+            try {
+                String token=new ProtectedDeviceVault(this).read();
+                if(sameTrial(trial,credentialTrial(token))) {
+                    String body=new JSONObject().put("requestId",request).put("enabled",on).toString();
+                    while(!authorized&&SystemClock.elapsedRealtime()<deadline) {
+                        authorized=http.post("switch_check",token,body).ok();
+                        if(!authorized)Thread.sleep(280L);
+                    }
+                }
+            }catch(Exception ignored){}finally{http.close();}
+            final boolean ok=authorized;
+            main.post(()->{
+                if(!request.equals(switchRequest))return;
+                switchRequest="";switchBusy=false;
+                if(!ownerVisible||!hasWindowFocus()||!matchesCar()||!trial.equals(bridgeTrial)||SystemClock.elapsedRealtime()>=deadline)return;
+                if(!ok){ProtectedTrackingService.status="ยังยืนยันคำสั่งไม่ได้ กลับไปที่หน้ารถแล้วลองอีกครั้ง";update();return;}
+                if(on)startWork(request);
+                else if(ProtectedTrackingService.working)stopWork();
+                else checkEnrollment(true); // restores and reconciles interrupted local Stop journal
+            });
+        },"scc-b09-switch-check").start();
+    }
+    @Override protected void onResume(){super.onResume();ownerVisible=true;tryWebSwitch();}
+    @Override protected void onPause(){ownerVisible=false;switchRequest="";switchBusy=false;super.onPause();}
+
     private static boolean staleReceipt(String receivedAt,long elapsedSinceStart,long nowMs){
         if(receivedAt.isEmpty())return elapsedSinceStart>=RECEIPT_STALE_MS;
         try{return nowMs-Instant.parse(receivedAt).toEpochMilli()>=RECEIPT_STALE_MS;}
@@ -159,11 +203,12 @@ public final class ProtectedTrackingActivity extends Activity {
             serviceStatus.startsWith("รอบนี้ยังไม่ได้รับ"))));
         backgroundHelp.setVisibility(needsHelp?View.VISIBLE:View.GONE);
         boolean allowSetup=!webEntryOnly()||("setup".equals(bridgeAction)&&AccountPhoneHandoff.isTrial(bridgeTrial));
+        initialNotice.setVisibility(!webEntryOnly()||(allowSetup&&!provisioned&&!working)?View.VISIBLE:View.GONE);
         enroll.setVisibility(!allowSetup||provisioned||working||pending?View.GONE:View.VISIBLE);
         verify.setVisibility(allowSetup&&!provisioned&&!working&&(hasDevice||checking||(getIntent()!=null&&getIntent().getData()!=null))?View.VISIBLE:View.GONE);
         enroll.setEnabled(!checking&&!matchingPhone&&!working&&!ProtectedTrackingService.controlUi.withdrawalPending());
         verify.setEnabled(!checking&&!working);
-        boolean allowsWorkButton=!webEntryOnly()||(!working&&matchesCar()&&"start".equals(bridgeAction))||(working&&canStopHere());
+        boolean allowsWorkButton=!webEntryOnly()||(working&&canStopHere());
         work.setVisibility(allowsWorkButton&&(provisioned||working||pending||launching)?View.VISIBLE:View.GONE);
         returnWeb.setVisibility(webEntryOnly()?View.VISIBLE:View.GONE);
         work.setText(ProtectedTrackingService.controlUi.withdrawing()?"กำลังถอนความยินยอม":
@@ -250,9 +295,9 @@ public final class ProtectedTrackingActivity extends Activity {
         TextView title=new TextView(this);title.setText("แชร์ตำแหน่งจากมือถือ");title.setTextSize(24);
         title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);title.setTextColor(color("#163D39"));card.addView(title);
         vehicleContext=new TextView(this);vehicleContext.setTextSize(16);vehicleContext.setTextColor(color("#115E59"));card.addView(vehicleContext);
-        TextView notice=new TextView(this);
-        notice.setText("ส่งตำแหน่งประมาณทุก 5 นาทีเฉพาะหลังคุณยินยอมและเริ่มงาน ระหว่างแชร์จะมีการแจ้งเตือนค้างไว้ กดหยุดงานได้จากเว็บหรือการแจ้งเตือน");
-        notice.setTextColor(color("#365C58"));notice.setPadding(0,dp(6),0,dp(16));card.addView(notice);
+        initialNotice=new TextView(this);
+        initialNotice.setText("ส่งตำแหน่งประมาณทุก 5 นาทีเฉพาะหลังคุณยินยอมและเริ่มงาน ระหว่างแชร์จะมีการแจ้งเตือนค้างไว้ กดหยุดงานได้จากเว็บหรือการแจ้งเตือน");
+        initialNotice.setTextColor(color("#365C58"));initialNotice.setPadding(0,dp(6),0,dp(16));card.addView(initialNotice);
         state=new TextView(this);state.setTextSize(17);state.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         state.setTextColor(color("#115E59"));card.addView(state);
         receipt=new TextView(this);receipt.setTextColor(color("#365C58"));card.addView(receipt);
@@ -266,19 +311,14 @@ public final class ProtectedTrackingActivity extends Activity {
         backgroundHelp.setOnClickListener(v->showBackgroundHelp());
         work.setOnClickListener(v->{
           if(ProtectedTrackingService.working){
-            if(!webEntryOnly()){stopWork();return;}
-            if(!canStopHere())return;
-            new AlertDialog.Builder(this).setTitle("หยุดแชร์ตำแหน่งรถ")
-                .setMessage("โทรศัพท์จะหยุดเก็บตำแหน่งสำหรับรอบงานนี้")
-                .setPositiveButton("หยุดงาน",(dialog,which)->stopWork())
-                .setNegativeButton("ยกเลิก",null).show();
+            if(canStopHere())stopWork();
             return;
           }
-          if(webEntryOnly()&&(!"start".equals(bridgeAction)||!matchesCar()))return;
+          if(webEntryOnly())return; // The confirmed web gesture is the only owner start path.
           new AlertDialog.Builder(this)
             .setTitle("อนุญาตให้ส่งตำแหน่งสำหรับรอบทดสอบนี้")
             .setMessage("มือถือจะส่งตำแหน่งประมาณทุก 5 นาทีในช่วงทดสอบของบัญชีเจ้าของรถนี้ แม้ล็อกจอ คุณกดหยุดหรือถอนความยินยอมได้ทุกเมื่อ")
-            .setPositiveButton("ยินยอมและเริ่มงาน",(dialog,which)->startWork())
+            .setPositiveButton("ยินยอมและเริ่มงาน",(dialog,which)->startWork(null))
             .setNegativeButton("ยังไม่เริ่ม",null).show();
         });
         withdraw.setOnClickListener(v->new AlertDialog.Builder(this)
@@ -301,7 +341,7 @@ public final class ProtectedTrackingActivity extends Activity {
             startActivity(new Intent(Intent.ACTION_VIEW,pending.begin()));
         }catch(Exception e){ProtectedTrackingService.status="เปิดการเข้าสู่ระบบไม่ได้";update();}
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);bridgeAction="";bridgeTrial="";deviceTrial="";deviceTrialCheck++;matchingPhone=false;shuttleRequested=false;handleEntry();}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);bridgeAction="";bridgeTrial="";deviceTrial="";deviceTrialCheck++;matchingPhone=false;shuttleRequested=false;switchRequest="";switchBusy=false;handleEntry();}
     private void redeemAccountIntent(){
         if(checking||ProtectedTrackingService.working||getIntent()==null||getIntent().getData()==null)return;
         Uri callback=getIntent().getData();
@@ -408,21 +448,23 @@ public final class ProtectedTrackingActivity extends Activity {
             });
         },"scc-b01-withdraw").start();
     }
-    private void startWork(){
-        if(webEntryOnly()&&(!"start".equals(bridgeAction)||!matchesCar()))return;
+    private void startWork(String ownerRequest){
+        if(webEntryOnly()&&(!"start".equals(bridgeAction)||!matchesCar()||!ownerVisible||!hasWindowFocus()||!AccountPhoneHandoff.isTrial(ownerRequest)))return;
         if(!provisioned||checking||queuedControl||ProtectedTrackingService.working||ProtectedTrackingService.controlUi.pending()||ProtectedTrackingService.controlUi.withdrawing())return;
         if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},100);
-            ProtectedTrackingService.status="อนุญาตตำแหน่งแบบแม่นยำ แล้วกดเริ่มงานอีกครั้ง";return;
+            ProtectedTrackingService.status=webEntryOnly()?"อนุญาตตำแหน่งแบบแม่นยำ แล้วกลับไปเปิดสวิตช์ที่หน้ารถ":"อนุญาตตำแหน่งแบบแม่นยำ แล้วกดเริ่มงานอีกครั้ง";return;
         }
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},101);
-            ProtectedTrackingService.status="อนุญาตการแจ้งเตือน แล้วกดเริ่มงานอีกครั้ง";return;
+            ProtectedTrackingService.status=webEntryOnly()?"อนุญาตการแจ้งเตือน แล้วกลับไปเปิดสวิตช์ที่หน้ารถ":"อนุญาตการแจ้งเตือน แล้วกดเริ่มงานอีกครั้ง";return;
         }
         try{
             startRequestedAt=SystemClock.elapsedRealtime();
             ProtectedTrackingService.lastConfirmed="";
-            startForegroundService(new Intent(this,ProtectedTrackingService.class).setAction(ProtectedTrackingService.START));
+            Intent service=new Intent(this,ProtectedTrackingService.class).setAction(ProtectedTrackingService.START);
+            if(webEntryOnly())service.putExtra("ownerSwitchRequest",ownerRequest);
+            startForegroundService(service);
         }catch(RuntimeException e){startRequestedAt=-1L;ProtectedTrackingService.status="ไม่ได้เริ่มงาน: เปิดบริการ GPS ไม่สำเร็จ";}
         update();
     }

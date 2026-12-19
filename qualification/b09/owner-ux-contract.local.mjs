@@ -42,7 +42,7 @@ const account=async (action,sid=session)=>(await db.query("SELECT scc.b09_trial_
 const cars=await account('vehicles');
 assert.equal(cars.vehicles.length,1);
 assert.deepEqual(Object.fromEntries(['vehicleId','scopeId','periodId','organizationId','fleetUseId'].map(k=>[k,cars.vehicles[0][k]])),{vehicleId:vehicle,scopeId:company,periodId:period,organizationId:org,fleetUseId:use});
-assert.deepEqual(await account('latest'),{status:'ready',phoneLinked:false,sharingState:'not_started',latest:null});
+assert.deepEqual(await account('latest'),{status:'ready',phoneLinked:false,sharingState:'not_started',deliveryHealth:{state:'off',lastFreshAt:null},switchOffPending:false,latest:null});
 assert.deepEqual(await account('latest',other),{status:'denied'});
 await db.exec(`INSERT INTO scc.b09_owner_phone(id,trial_id,subject_id,browser_session,grant_hash,verifier_hash,grant_end,device_hash,work_id,started_at) VALUES (${u(phone)},${u(trial)},${u(subject)},${u(session)},repeat('a',64),repeat('b',64),clock_timestamp(),repeat('c',64),${u(work)},clock_timestamp());
 INSERT INTO scc.b09_owner_sample VALUES(${u(phone)},${u(work)},${u(event)},clock_timestamp(),clock_timestamp(),1,2,5);`);

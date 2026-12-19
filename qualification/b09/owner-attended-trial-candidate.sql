@@ -44,10 +44,24 @@ CREATE TABLE scc.b09_owner_sample (
  accuracy numeric NOT NULL CHECK(accuracy BETWEEN 0 AND 10000),
  PRIMARY KEY(phone_id,event_id)
 );
+-- Short-lived commands are private, exact-device-bound and cascade with the existing pilot purge.
+CREATE TABLE scc.b09_owner_switch_command(
+ request_id uuid PRIMARY KEY,
+ phone_id uuid NOT NULL REFERENCES scc.b09_owner_phone(id) ON DELETE CASCADE,
+ browser_session uuid NOT NULL,
+ desired_on boolean NOT NULL,
+ base_revision bigint NOT NULL,
+ created_at timestamptz NOT NULL,
+ expires_at timestamptz NOT NULL,
+ applied_work_id uuid,
+ CHECK(expires_at>created_at AND expires_at<=created_at+interval '20 seconds')
+);
+CREATE INDEX b09_owner_switch_latest ON scc.b09_owner_switch_command(phone_id,created_at DESC,request_id DESC);
+
 DO $acl$
 DECLARE n text;
 BEGIN
- FOREACH n IN ARRAY ARRAY['b09_owner_trial','b09_owner_phone','b09_owner_sample'] LOOP
+ FOREACH n IN ARRAY ARRAY['b09_owner_trial','b09_owner_phone','b09_owner_sample','b09_owner_switch_command'] LOOP
   EXECUTE format('ALTER TABLE scc.%I OWNER TO scc_migration_login',n);
   EXECUTE format('ALTER TABLE scc.%I ENABLE ROW LEVEL SECURITY',n);
   EXECUTE format('REVOKE ALL ON scc.%I FROM PUBLIC,anon,authenticated,service_role,scc_app_login',n);
@@ -56,9 +70,9 @@ END $acl$;
 
 CREATE FUNCTION scc.b09_trial_account(a text, sub uuid,sid uuid,trial uuid,phone uuid,grant_digest text,proof text,dev text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
-DECLARE tr scc.b09_owner_trial%ROWTYPE; h scc.b09_owner_phone%ROWTYPE; u uuid; t timestamptz;
+DECLARE tr scc.b09_owner_trial%ROWTYPE; h scc.b09_owner_phone%ROWTYPE; u uuid; t timestamptz; fresh_capture_at timestamptz; cmd scc.b09_owner_switch_command%ROWTYPE;
 BEGIN
- IF a IS NULL OR a NOT IN ('vehicles','issue','redeem','latest') THEN RETURN '{"status":"invalid"}'; END IF;
+ IF a IS NULL OR a NOT IN ('vehicles','issue','redeem','latest','switch_on','switch_off') THEN RETURN '{"status":"invalid"}'; END IF;
  IF a='redeem' THEN
   SELECT * INTO h FROM scc.b09_owner_phone q WHERE q.id=phone AND q.trial_id=trial;
   IF NOT FOUND OR grant_digest IS NULL OR proof IS NULL OR h.grant_hash<>grant_digest OR h.verifier_hash<>proof
@@ -87,12 +101,49 @@ BEGIN
  IF NOT FOUND OR tr.cancelled_at IS NOT NULL OR t>=tr.closes_at OR t<tr.opens_at OR NOT EXISTS (
   SELECT 1 FROM scc.b09_vehicle_drive_admission(u,tr.vehicle_id,tr.scope_id) d
   WHERE d.period_id=tr.period_id AND d.access_basis IN ('VEHICLE_OWNER','COMPANY_OWNER')) THEN RETURN '{"status":"denied"}'; END IF;
+ IF a IN ('switch_on','switch_off') THEN
+  -- phone is the web-generated correlation UUID only for these two actions.
+  IF phone IS NULL THEN RETURN '{"status":"invalid"}'; END IF;
+  SELECT * INTO h FROM scc.b09_owner_phone q WHERE q.trial_id=tr.id AND q.subject_id=sub
+     AND q.browser_session=sid AND q.device_hash IS NOT NULL AND q.withdrawn_at IS NULL FOR UPDATE;
+  IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
+  SELECT * INTO cmd FROM scc.b09_owner_switch_command q WHERE q.request_id=phone;
+  IF FOUND THEN
+   IF cmd.phone_id=h.id AND cmd.browser_session=sid AND cmd.desired_on=(a='switch_on') AND cmd.expires_at>t
+    THEN RETURN '{"status":"ready"}'; ELSE RETURN '{"status":"conflict"}'; END IF;
+  END IF;
+  IF a='switch_on' AND h.started_at IS NOT NULL AND h.stopped_at IS NULL
+   THEN RETURN '{"status":"conflict"}'; END IF;
+  -- Limit writes in one testing window. Never replace a newer user command on HTTP replay.
+  IF (SELECT count(*) FROM scc.b09_owner_switch_command q WHERE q.phone_id=h.id)>=60
+   THEN RETURN '{"status":"conflict"}'; END IF;
+  INSERT INTO scc.b09_owner_switch_command(request_id,phone_id,browser_session,desired_on,base_revision,created_at,expires_at)
+  VALUES(phone,h.id,sid,a='switch_on',h.control_rev,t,least(t+interval '20 seconds',tr.closes_at));
+  RETURN '{"status":"ready"}';
+ END IF;
  IF a='latest' THEN
   -- This is the last server-confirmed state of the approved handset, not proof
   -- that future points will arrive. A withdrawn handset is not exposed.
   SELECT * INTO h FROM scc.b09_owner_phone p
    WHERE p.trial_id=tr.id AND p.device_hash IS NOT NULL AND p.withdrawn_at IS NULL;
-  RETURN jsonb_build_object('status','ready','phoneLinked',h.id IS NOT NULL,'sharingState',CASE
+  -- Refresh health using the latest live capture, never when replay was accepted
+  -- or an old queued sample was uploaded. Historical samples remain viewable.
+  IF h.started_at IS NOT NULL AND h.stopped_at IS NULL THEN
+   SELECT max(s.occurred_at) INTO fresh_capture_at FROM scc.b09_owner_sample s
+    WHERE s.phone_id=h.id AND s.work_id=h.work_id AND s.occurred_at>=h.started_at
+      AND s.occurred_at<=s.received_at AND s.received_at<=t
+      AND s.received_at-s.occurred_at<=interval '30 seconds';
+  END IF;
+  RETURN jsonb_build_object('status','ready','phoneLinked',h.id IS NOT NULL,
+   'deliveryHealth',jsonb_build_object('state',CASE
+     WHEN h.started_at IS NULL OR h.stopped_at IS NOT NULL THEN 'off'
+     WHEN t>=coalesce(fresh_capture_at,h.started_at)+interval '5 minutes' THEN 'stale'
+     WHEN fresh_capture_at IS NULL THEN 'waiting'
+     ELSE 'receiving' END,'lastFreshAt',fresh_capture_at),
+   'switchOffPending',h.started_at IS NOT NULL AND h.stopped_at IS NULL AND coalesce((
+     SELECT NOT q.desired_on FROM scc.b09_owner_switch_command q WHERE q.phone_id=h.id
+     ORDER BY q.created_at DESC,q.request_id DESC LIMIT 1),false),
+   'sharingState',CASE
    WHEN h.started_at IS NULL THEN 'not_started'
    WHEN h.stopped_at IS NOT NULL THEN 'stopped'
    ELSE 'sharing' END,'latest',(
@@ -120,9 +171,9 @@ END $fn$;
 CREATE FUNCTION scc.b09_trial_work(phone uuid,trial uuid,digest text,a text,body jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
 DECLARE tr scc.b09_owner_trial%ROWTYPE; h scc.b09_owner_phone%ROWTYPE; s scc.b09_owner_sample%ROWTYPE;
- t timestamptz; tm timestamptz; wid uuid; eid uuid; rev bigint; la numeric; lo numeric; ac numeric; replay boolean:=false;
+ t timestamptz; tm timestamptz; wid uuid; eid uuid; rev bigint; la numeric; lo numeric; ac numeric; replay boolean:=false; cmd scc.b09_owner_switch_command%ROWTYPE; request_id uuid;
 BEGIN
- IF digest IS NULL OR digest !~ '^[a-f0-9]{64}$' OR a IS NULL OR a NOT IN ('verify','start','stop','permit','ingest','withdraw','rotate')
+ IF digest IS NULL OR digest !~ '^[a-f0-9]{64}$' OR a IS NULL OR a NOT IN ('verify','start','stop','permit','ingest','withdraw','rotate','switch_check')
   THEN RETURN '{"status":"invalid"}'; END IF;
  SELECT * INTO tr FROM scc.b09_owner_trial WHERE id=trial FOR UPDATE;
  IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
@@ -157,9 +208,28 @@ BEGIN
     FROM scc."Vehicle" v WHERE v.id=tr.vehicle_id));
  END IF;
  IF a='rotate' THEN RETURN '{"status":"denied"}'; END IF;
+ SELECT q.* INTO cmd FROM scc.b09_owner_switch_command q WHERE q.phone_id=h.id
+  ORDER BY q.created_at DESC,q.request_id DESC LIMIT 1;
+ IF a='switch_check' THEN
+  request_id:=(body->>'requestId')::uuid;
+  IF cmd.request_id IS NULL OR request_id IS DISTINCT FROM cmd.request_id
+     OR cmd.browser_session IS DISTINCT FROM h.browser_session OR cmd.expires_at<=t
+     OR cmd.applied_work_id IS NOT NULL OR cmd.base_revision<>h.control_rev THEN RETURN '{"status":"denied"}'; END IF;
+  IF body->'enabled' IS DISTINCT FROM to_jsonb(cmd.desired_on) THEN RETURN '{"status":"denied"}'; END IF;
+  RETURN '{"status":"ready"}';
+ END IF;
+ -- No new point can be stored after the server accepted OFF, even if the
+ -- phone was offline or couldn't open the app. Native Stop still reconciles.
+ IF a IN ('permit','ingest') AND cmd.desired_on IS FALSE THEN RETURN '{"status":"denied"}'; END IF;
  wid:=(body->>'sessionId')::uuid;
  IF wid IS NULL THEN RETURN '{"status":"invalid"}'; END IF;
  IF a='start' THEN
+  request_id:=(body->>'requestId')::uuid;
+  IF request_id IS NULL OR request_id IS DISTINCT FROM cmd.request_id OR cmd.desired_on IS DISTINCT FROM true
+    OR cmd.browser_session IS DISTINCT FROM h.browser_session
+    OR (cmd.applied_work_id IS NULL AND (cmd.expires_at<=t OR cmd.base_revision<>h.control_rev))
+    OR (cmd.applied_work_id IS NOT NULL AND cmd.applied_work_id IS DISTINCT FROM wid)
+    THEN RETURN '{"status":"denied"}'; END IF;
   rev:=(body->>'controlRevision')::bigint;
   IF body->'permission' IS DISTINCT FROM 'true'::jsonb OR body->'consent' IS DISTINCT FROM 'true'::jsonb
    THEN RETURN '{"status":"consent_required"}'; END IF;
@@ -169,6 +239,8 @@ BEGIN
   IF rev>h.control_rev THEN
    IF (h.started_at IS NOT NULL AND h.stopped_at IS NULL) OR wid IS NOT DISTINCT FROM h.work_id
      THEN RETURN '{"status":"conflict"}'; END IF;
+   IF cmd.applied_work_id IS NOT NULL THEN RETURN '{"status":"denied"}'; END IF;
+   UPDATE scc.b09_owner_switch_command SET applied_work_id=wid WHERE b09_owner_switch_command.request_id=cmd.request_id;
    UPDATE scc.b09_owner_phone SET work_id=wid,started_at=t,stopped_at=NULL,control_rev=rev WHERE id=h.id RETURNING * INTO h;
   END IF;
  ELSIF h.work_id IS DISTINCT FROM wid OR h.started_at IS NULL OR h.stopped_at IS NOT NULL

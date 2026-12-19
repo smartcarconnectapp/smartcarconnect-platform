@@ -3,7 +3,7 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {Identity} from './identity.js';
 
 type RecordBody=Record<string,unknown>;
-type Work='start'|'stop'|'permit'|'ingest'|'rotate'|'verify'|'withdraw';
+type Work='switch_check'|'start'|'stop'|'permit'|'ingest'|'rotate'|'verify'|'withdraw';
 type Enroll='issue'|'redeem'|'revoke'|'list';
 type Result={status:'ready'|'invalid'|'denied'|'conflict'|'unavailable'|'revoked'|'expired'|'consent_required';[key:string]:unknown};
 export type B01Store={
@@ -63,8 +63,10 @@ export async function handleB01(req:IncomingMessage,res:ServerResponse,identity:
  if(!store||req.url!==path)return send(404,{status:'unavailable'});
  if(req.method!=='POST')return send(405,{status:'invalid'});
  const action=path.slice(prefix.length);
+ const ownerPrefix=prefix==='/api/b09/owner-work/';
  if(accountOnly&&(action==='issue'||action==='redeem'||(prefix!==defaultPrefix&&(action==='list'||action==='revoke'))))return send(404,{status:'unavailable'});
- if(!['issue','redeem','revoke','list','start','stop','permit','ingest','rotate','verify','withdraw'].includes(action))return send(404,{status:'invalid'});
+ if(action==='switch_check'&&!ownerPrefix)return send(404,{status:'unavailable'});
+ if(!['switch_check','issue','redeem','revoke','list','start','stop','permit','ingest','rotate','verify','withdraw'].includes(action))return send(404,{status:'invalid'});
  // Error replies below never echo an input body, location, ticket or bearer.
  const reply=(r:Result,safe?:RecordBody)=>send(codes[r.status],r.status==='ready'?{status:'ready',...wireFields(safe)}:{status:r.status});
  try{
@@ -117,8 +119,12 @@ export async function handleB01(req:IncomingMessage,res:ServerResponse,identity:
    const r=await store.work(source,assignment,proof,'rotate',body);
    return reply(r,{validUntil:r.validUntil});
   }
+  if(action==='switch_check'){
+   if(!exact(body,'requestId','enabled')||!id(body.requestId)||typeof body.enabled!=='boolean')return send(400,{status:'invalid'});
+   return reply(await store.work(source,assignment,proof,'switch_check',body));
+  }
   const validRev=(n:unknown)=>typeof n==='number'&&Number.isSafeInteger(n)&&n>0&&n<1e15;
-  if(action==='start'&&(!exact(body,'sessionId','permission','consent','controlRevision')||!id(body.sessionId)||!validRev(body.controlRevision)))return send(400,{status:'invalid'});
+  if(action==='start'&&(!(ownerPrefix?exact(body,'sessionId','permission','consent','controlRevision','requestId')&&!!id(body.requestId):exact(body,'sessionId','permission','consent','controlRevision'))||!id(body.sessionId)||!validRev(body.controlRevision)))return send(400,{status:'invalid'});
   if((action==='stop'||action==='withdraw')&&(!exact(body,'sessionId','controlRevision')||!id(body.sessionId)||!validRev(body.controlRevision)))return send(400,{status:'invalid'});
   if(action==='permit'&&(!exact(body,'sessionId')||!id(body.sessionId)))return send(400,{status:'invalid'});
   if(action==='ingest'&&(!exact(body,'sessionId','eventId','occurredAt','latitude','longitude','accuracyMeters')

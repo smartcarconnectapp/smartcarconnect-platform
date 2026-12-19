@@ -31,10 +31,10 @@ try{
   const page=await context.newPage();page.setDefaultTimeout(6000);
   const errors=[],calls=[],installCalls=[],externals=[];
   let sharingState='not_started',phoneLinked=false,denied=false,apkAvailable=false,selectedVehicleId=setup?vehicle:null;
-  let latest=null;
+  let latest=null,deliveryHealth=null;
   page.on('pageerror',e=>errors.push(e.message));
   const controls={
-   set(value){if(Object.hasOwn(value,'latest'))latest=value.latest;if(Object.hasOwn(value,'sharingState'))sharingState=value.sharingState;
+   set(value){if(Object.hasOwn(value,'deliveryHealth'))deliveryHealth=value.deliveryHealth;if(Object.hasOwn(value,'latest'))latest=value.latest;if(Object.hasOwn(value,'sharingState'))sharingState=value.sharingState;
     if(Object.hasOwn(value,'phoneLinked'))phoneLinked=value.phoneLinked;if(Object.hasOwn(value,'denied'))denied=value.denied;
     if(Object.hasOwn(value,'apkAvailable'))apkAvailable=value.apkAvailable;},
    calls,installCalls,externals
@@ -86,7 +86,7 @@ try{
       {...base,scopeKind:'COMPANY',scopeId:u(202),organizationId:u(203),fleetUseId:u(204),trialId:u(115)}
      ]};
     }else if(action==='latest'){
-     assert.deepEqual(body,{trialId:trial});data={latest,sharingState,phoneLinked,apkAvailable};
+     assert.deepEqual(body,{trialId:trial});data={latest,sharingState,phoneLinked,apkAvailable,deliveryHealth};
     }else if(action==='authorize'){
      assert.deepEqual(body,{trialId:trial,deviceChallenge:challenge,confirmPhone:true});
      data={grant:'b09g.'+u(111)+'.'+trial+'.'+'x'.repeat(43)};
@@ -227,11 +227,12 @@ try{
    await expect(field).toHaveValue('92345');
    await card.getByText('ติดตั้งแอปครั้งแรก').click();
    await expect(card.getByText('ยังไม่มีไฟล์ติดตั้งพร้อมดาวน์โหลดจากหน้ารถนี้')).toBeVisible();
-   ctl.set({sharingState:'sharing',phoneLinked:true,apkAvailable:true,latest:{occurredAt:new Date(Date.now()-480_000).toISOString(),latitude:13.12345,longitude:100.12345,accuracyMeters:19}});
-   await card.getByRole('button',{name:'รีเฟรช'}).click();
-   await expect(card.getByText('ยังไม่ได้รับตำแหน่งตามรอบล่าสุด')).toBeVisible();
+   ctl.set({sharingState:'sharing',phoneLinked:true,apkAvailable:true,deliveryHealth:{state:'stale',lastFreshAt:null},latest:{occurredAt:new Date(Date.now()-480_000).toISOString(),latitude:13.12345,longitude:100.12345,accuracyMeters:19}});
+   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+   await expect(card.getByRole('alert')).toContainText('ยังไม่ได้รับตำแหน่งจากโทรศัพท์');
    await expect(card.getByText('ความแม่นยำประมาณ 19 ม.')).toBeVisible();
-   await expect(card.getByRole('link',{name:'หยุดงาน'})).toHaveAttribute('href',launch+'#action=stop&trial='+trial);
+   await expect(card.getByRole('switch',{name:'แชร์ตำแหน่ง'})).toHaveAttribute('aria-checked','true');
+   assert.ok((await card.getByRole('switch').getAttribute('href')).startsWith(launch+'#action=stop&trial='+trial+'&request='));
    await expect(card.getByText('เป็นพิกัดที่มือถือส่งล่าสุด ไม่ยืนยันตำแหน่งปัจจุบันของรถ')).toBeVisible();
    page.once('dialog',d=>d.dismiss());
    await card.getByRole('button',{name:'เปิดใน Google Maps'}).click();
@@ -240,12 +241,13 @@ try{
    const download=page.waitForEvent('download');
    await card.getByRole('button',{name:'ดาวน์โหลดแอป SmartCarConnect สำหรับ Android'}).click();
    assert.equal((await download).suggestedFilename(),'SmartCarConnect-Android.apk');
-   ctl.set({sharingState:'stopped'});
-   await card.getByRole('button',{name:'รีเฟรช'}).click();
+   ctl.set({sharingState:'stopped',deliveryHealth:{state:'off',lastFreshAt:null}});
+   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
    await expect(card.getByText('หยุดแชร์ตำแหน่งแล้ว')).toBeVisible();
-   await expect(card.getByRole('link',{name:'เริ่มงาน'})).toHaveAttribute('href',launch+'#action=start&trial='+trial);
+   await expect(card.getByRole('switch',{name:'แชร์ตำแหน่ง'})).toHaveAttribute('aria-checked','false');
+   assert.ok((await card.getByRole('switch').getAttribute('href')).startsWith(launch+'#action=start&trial='+trial+'&request='));
    ctl.set({denied:true});
-   await card.getByRole('button',{name:'รีเฟรช'}).click();
+   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
    await expect(card.getByText(/ดูตำแหน่งไม่ได้/)).toBeVisible();
    await expect(card.getByText('13.12345, 100.12345')).toHaveCount(0);
   });

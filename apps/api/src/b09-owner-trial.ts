@@ -90,7 +90,7 @@ export async function handleB09OwnerTrial(req:IncomingMessage,res:ServerResponse
  if(!service)return send(404,{status:'unavailable'});
  if(req.method!=='POST')return send(405,{status:'invalid'});
  const action=path.slice(prefix.length);
- if(!['vehicles','authorize','redeem','latest','apk'].includes(action))return send(404,{status:'unavailable'});
+ if(!['vehicles','authorize','redeem','latest','apk','switch'].includes(action))return send(404,{status:'unavailable'});
  try{
  const b=await read(req);if(!b)return send(400,{status:'invalid'});
  const reply=(r:Result,values:Body={})=>send(status[r.status],{status:r.status,...(r.status==='ready'?values:{})});
@@ -110,12 +110,17 @@ export async function handleB09OwnerTrial(req:IncomingMessage,res:ServerResponse
    return reply(r,{vehicles:r.vehicles});
  }
  if(!is(b.trialId,uuid))return send(400,{status:'invalid'});
+ if(action==='switch'){
+   if(!exact(b,'trialId','requestId','enabled')||!is(b.requestId,uuid)||typeof b.enabled!=='boolean')return send(400,{status:'invalid'});
+   const r=await service.account(b.enabled?'switch_on':'switch_off',user.subject,user.sessionId,b.trialId,b.requestId,null,null,null);
+   return reply(r);
+ }
  if(action==='latest'||action==='apk'){
    if(!exact(b,'trialId'))return send(400,{status:'invalid'});
    const r=await service.account('latest',user.subject,user.sessionId,b.trialId,null,null,null,null);
    if(r.status!=='ready')return reply(r);
    const apk=await service.apk?.();
-   if(action==='latest')return reply(r,{latest:r.latest,sharingState:r.sharingState,phoneLinked:r.phoneLinked,apkAvailable:!!apk});
+   if(action==='latest')return reply(r,{latest:r.latest,sharingState:r.sharingState,deliveryHealth:r.deliveryHealth,switchOffPending:r.switchOffPending,phoneLinked:r.phoneLinked,apkAvailable:!!apk});
    if(!apk)return send(404,{status:'unavailable'});
    res.writeHead(200,{'Content-Type':'application/vnd.android.package-archive','Content-Disposition':'attachment; filename="SmartCarConnect-GPS-DEV.apk"',
     'Content-Length':apk.length,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});

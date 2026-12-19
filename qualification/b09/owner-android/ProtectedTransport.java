@@ -18,7 +18,7 @@ final class ProtectedTransport {
         boolean retry(){return code>=500||code==429;}
     }
     Reply post(String action,String bearer,String json) throws Exception {
-        if(!action.matches("verify|start|permit|ingest|stop|rotate|withdraw")||bearer==null||bearer.length()>12000)
+        if(!action.matches("verify|switch_check|start|permit|ingest|stop|rotate|withdraw")||bearer==null||bearer.length()>12000)
             throw new IOException("Invalid request state");
         return request("/api/b09/owner-work/"+action,bearer,json);
     }

@@ -44,6 +44,8 @@ self.addEventListener('fetch',e=>{
   })());return;
  }
  if(e.request.method!=='GET'||u.origin!==self.location.origin||u.pathname.startsWith('/api/'))return;
+ // Native enrollment must reach the current deployment while an older PWA worker controls the page.
+ if(u.pathname==='/b09/android-return')return;
  const shell=e.request.mode==='navigate'&&(u.pathname==='/'||u.pathname==='/index.html');
  const key=shell?'/index.html':u.pathname;
  if(!shell&&!ASSETS.includes(key))return;

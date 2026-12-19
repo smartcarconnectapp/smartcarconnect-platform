@@ -1,3 +1,4 @@
+import {assertStagingDatabaseUrl,createStagingDurablePool} from './b09-staging-boundary.js';
 import {createB01Store} from './b01-android.js';
 import {createPa03Service} from './platform-support.js';
 import {createAccountRightsService} from './account-rights-route.js';
@@ -46,9 +47,14 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     if (!/^aws-\d+-ap-southeast-2\.pooler\.supabase\.com$/.test(parsed.hostname)||parsed.port!=='5432'||parsed.pathname!=='/postgres'||decodeURIComponent(parsed.username)!=='scc_app_login.dlgqnjsyseshrsetdvte'||!env.DATABASE_CA_PEM) throw new Error('Invalid DEV database boundary');
     if (parsed.search||parsed.hash) throw new Error('Database URL must not override TLS settings');
   }
-  const pool=new Pool({connectionString:url,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000,query_timeout:5000,statement_timeout:5000,ssl:env.SCC_ENV==='dev'?{ca:env.DATABASE_CA_PEM,rejectUnauthorized:true}:undefined});
+  if(env.SCC_ENV==='b09-staging'){
+    assertStagingDatabaseUrl(url,'scc_app_login');
+    if(!env.DATABASE_CA_PEM)throw new Error('Staging database certificate not configured');
+  }
+  const durable=createStagingDurablePool(env);
+  const pool=new Pool({connectionString:url,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000,query_timeout:5000,statement_timeout:5000,ssl:(env.SCC_ENV==='dev'||env.SCC_ENV==='b09-staging')?{ca:env.DATABASE_CA_PEM,rejectUnauthorized:true}:undefined});
   pool.on('error',()=>console.error('Idle database connection failed'));
-  return {b01:env.SCC_ENV==='dev'&&env.SCC_B01_ANDROID_ENABLED==='true'?createB01Store((text,values)=>pool.query(text,values)):undefined,accountRights:createAccountRightsService(pool),pa03:createPa03Service((text,values)=>pool.query(text,values)),health:async():Promise<DatabaseHealth>=>{
+  return {durableDevice:durable?.store,stagingDeviceLinks:env.SCC_ENV==='b09-staging'&&env.SCC_B09_STAGING_APP_LINKS==='true',b01:env.SCC_ENV==='dev'&&env.SCC_B01_ANDROID_ENABLED==='true'?createB01Store((text,values)=>pool.query(text,values)):undefined,accountRights:createAccountRightsService(pool),pa03:createPa03Service((text,values)=>pool.query(text,values)),health:async():Promise<DatabaseHealth>=>{
     try {const r=await pool.query('SELECT 1 AS ok');return {status:r.rows[0]?.ok===1?'ready':'unavailable'};}
     catch {return {status:'unavailable'};}
   },
@@ -231,5 +237,5 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     }
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
    }catch{return {status:'unavailable'};}
-  },close:async()=>{await pool.end();}};
+  },close:async()=>{await Promise.all([pool.end(),durable?.close()]);}};
 }

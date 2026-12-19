@@ -29,7 +29,8 @@ function connect(){
   const r=await fetch('/api/identity/config',{cache:'no-store'});
   if(!r.ok)throw new Error('unconfigured');
   const c=await r.json() as Config;
-  if(c.url!=='https://dlgqnjsyseshrsetdvte.supabase.co'||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(c.publishableKey)||!Array.isArray(c.providers)||!c.providers.every(p=>choices.some(x=>x.id===p)))throw new Error('invalid config');
+  const expected=window.location.origin==='https://scc-b09-integrated-web-staging.vercel.app'?'https://mnoevtwjngysachswivj.supabase.co':'https://dlgqnjsyseshrsetdvte.supabase.co';
+  if(c.url!==expected||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(c.publishableKey)||!Array.isArray(c.providers)||!c.providers.every(p=>choices.some(x=>x.id===p)))throw new Error('invalid config');
   return {config:c,client:createClient(c.url,c.publishableKey,{auth:{flowType:'pkce',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}})};
  })().catch(e=>{authPromise=undefined;throw e;});
  return authPromise;

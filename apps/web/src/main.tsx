@@ -1,3 +1,4 @@
+import {useDurableEnrollmentReturn,StagingDeviceSettings} from './b09-staging-device';
 import React,{useEffect,useState,useRef,useCallback} from 'react';
 import {createRoot} from 'react-dom/client';
 import {CarFront,ShieldCheck,WifiOff,RefreshCw,Home,ArrowLeft,Bookmark,Ellipsis,CircleHelp} from 'lucide-react';
@@ -40,6 +41,7 @@ function App(){
  const [updateActive,setUpdateActive]=useState(false),[updateNotice,setUpdateNotice]=useState('');
  const updateRequested=useRef(false);
  const [garageAccess,setGarageAccess]=useState<GarageAccess|null>(null);
+ const stagingDeviceNotice=useDurableEnrollmentReturn(garageAccess?.token??null);
  const [homeRevision,setHomeRevision]=useState(0),[navNotice,setNavNotice]=useState('');
  const screenKey=profileOpen?'profile':savedOpen?'saved':moreOpen?'more':'home';
  const lastScreen=useRef(screenKey);
@@ -143,6 +145,8 @@ function App(){
    {profileOpen?<ScreenHeader title="โปรไฟล์ของฉัน" backLabel="กลับหน้าหลัก" onBack={()=>navigate(false)}/>:null}
    <InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen))} openSignal={installGuideSignal}/>
    <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
+   {stagingDeviceNotice&&<p role="status">{stagingDeviceNotice}</p>}
+   {garageAccess&&(profileOpen||!!stagingDeviceNotice)&&<StagingDeviceSettings key={garageAccess.accountId} token={garageAccess.token} refreshKey={stagingDeviceNotice}/>}
    {profileOpen&&garageAccess&&!selectWorkspace&&<><AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/><RouteLoading key={garageAccess.accountId}><SupportCases key={garageAccess.accountId} access={garageAccess}/></RouteLoading></>}
    {selectWorkspace&&<section aria-label="เลือกพื้นที่ใช้งาน" className="space-y-4 rounded-2xl border border-border bg-surface p-5">
     {!activeEntry||activeEntry.state==='checking'?<ScreenStatus tone="loading">กำลังตรวจสอบพื้นที่ใช้งาน…</ScreenStatus>:activeEntry.state==='choice'?<>

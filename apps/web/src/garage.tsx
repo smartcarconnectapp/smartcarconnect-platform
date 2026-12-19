@@ -1,3 +1,4 @@
+import {DurableEnrollmentControl} from './b09-staging-device';
 import {PendingCapturePanel,type CaptureTargetKind,type CaptureWork} from './pending-capture';
 import {ActivityWorkspaceMenu} from './activity-workspace-menu';
 import {FamilyPanel} from './family';
@@ -150,6 +151,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
    {morePage==='archive'&&<><h2 className="font-semibold">รถที่เก็บเข้าคลัง</h2>{snapshot.vehicles.filter(v=>v.status==='ARCHIVED').map(v=><article key={v.id} className="rounded-xl border border-border bg-surface p-4"><h3 className="font-semibold">{carTitle(v)}</h3><Button disabled={busy} onClick={()=>void call('restore',v.id)}><RotateCcw size={16}/> นำกลับมาใช้</Button></article>)}{!snapshot.vehicles.some(v=>v.status==='ARCHIVED')&&<p className="text-sm text-muted-foreground">ไม่มีรถที่เก็บเข้าคลัง</p>}</>}
   </section>}
   {selected&&!form&&!privateForm&&<div key={selected.id} className="space-y-3">
+   {snapshot?.garageId&&selected.status==='ACTIVE'&&!work&&<DurableEnrollmentControl scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}
    <PendingCapturePanel key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} activity={work&&(['odometer','energy','expense','service','tax','insurance'] as string[]).includes(work)?work as CaptureWork:null} onReviewChange={setCaptureReview} renderEntry={(w,saved)=>{
     const props={access,vehicleId:selected.id,vehicleName:selected.nickname||carTitle(selected),captureEntry:true};
     const notify=(kind:CaptureTargetKind,id?:string)=>{if(id)saved(kind,id);};

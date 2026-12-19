@@ -6,7 +6,11 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://smartcarconnect-platform.onrender.com/api/:path*"
+      "destination": "https://scc-b09-online-field-staging.onrender.com/api/:path*"
+    },
+    {
+      "source": "/b09/android-return",
+      "destination": "/index.html"
     },
     {
       "source": "/admin",
@@ -14,6 +18,13 @@
     }
   ],
   "headers": [
+    {
+      "source": "/b09/android-return",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
     {
       "source": "/sw.js",
       "headers": [

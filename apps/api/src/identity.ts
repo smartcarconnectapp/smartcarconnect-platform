@@ -12,7 +12,8 @@ export function createIdentity(env:NodeJS.ProcessEnv,transport:typeof fetch=fetc
  const url=env.SCC_AUTH_URL,key=env.SCC_AUTH_PUBLISHABLE_KEY;
  let config:Config|null=null;
  if(url||key||env.SCC_AUTH_PROVIDERS){
-  if(url!=='https://dlgqnjsyseshrsetdvte.supabase.co'||!key||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))throw new Error('Invalid DEV auth boundary');
+  const expected=env.SCC_ENV==='b09-staging'?'https://mnoevtwjngysachswivj.supabase.co':'https://dlgqnjsyseshrsetdvte.supabase.co';
+  if(url!==expected||!key||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))throw new Error('Invalid account auth boundary');
   const providers=(env.SCC_AUTH_PROVIDERS??'').split(',').map(x=>x.trim()).filter(Boolean);
   if(!providers.every(provider)||new Set(providers).size!==providers.length)throw new Error('Invalid auth provider allowlist');
   config={url,key,providers,manualLinking:env.SCC_AUTH_MANUAL_LINKING==='true'};

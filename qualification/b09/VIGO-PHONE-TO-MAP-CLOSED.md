@@ -1,0 +1,12 @@
+# B09 Vigo: closed phone-to-map qualification candidate
+
+Exact integrated source: `d6cb9d14f02756d0e1904959dcd687ee447049cb`. Android package `app.smartcarconnect.b09stagingdevice`, version 3, minimum API 29, target 34. Same recorded Staging signing certificate. Signed APK SHA-256 `083c7271ad1f91e4c03679bb9f8503471d357c1b95cbe7e138414945cf41b9bc`. It is not the currently downloadable APK.
+
+The handset begins location requests only after a visible user action and a successful server Start and current slot Permit. It uses no location history or disk queue, never launches location collection at boot, and stops locally immediately on Stop. If a Stop acknowledgement is lost, the server's bounded expiry and the local stop journal remain the safety nets. A successful pilot receipt is qualification evidence, not promotion of pilot storage into canonical product telemetry.
+
+## Still closed
+- Existing Staging website still shows the verified synthetic panel. Render, Supabase, DEV and Production are unchanged. No pilot exists in the database or has been deployed.
+- The previous temporary phone qualification was closed and that test device was revoked. Do not restore its credentials or grant broad GPS authority to the application role.
+- For an attended round, first verify a restore-capable Staging backup, deploy the exact API with the gates closed, and isolate the restricted `scc_b09_vigo_gps_runtime` role with only two stored-routine permissions and a hard expiry (no table SELECT, no writes outside the private pilot). The existing valid handset enrollment path must be available before a newly consented pilot is provisioned. No real person or vehicle beyond the approved owner/phone/Vigo scope.
+- The private pilot uses one scoped row and at most 20 minutes; pair/app credential itself must not acquire a 20-minute expiry. Keep site and GIS API flags closed until the backup, device, and independent expiry cleanup are confirmed. At Stop/end, verify zero post-stop points, purge the isolated pilot and its samples, revoke the restricted runtime login, close flags, and verify the original site is intact. Do not purge unrelated data.
+- Accept once on the physical device: start explicitly, see a server-received point on the owner map, lock screen with Wi-Fi off and check the next planned point, stop, confirm no later writes. If any step fails, record it without marking live delivery as passed.

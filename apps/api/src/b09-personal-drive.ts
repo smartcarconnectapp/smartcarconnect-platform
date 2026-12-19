@@ -42,13 +42,14 @@ export async function handleB09PersonalDrive(req:IncomingMessage,res:ServerRespo
   if(a==='list'?keys.length!==1:
     a==='issue'?(keys.length!==7||!uuid(b.invitationId)||!uuid(b.vehicleId)||!uuid(b.scopeId)||!uuid(b.periodId)||!uuid(b.inviteeId)||!instant(b.endsAt)):
      keys.length!==2||!uuid(b.invitationId))return reply(400,{status:'invalid'});
-  const r=await store(actor.subject,actor.sessionId,a,b);
+  const payload=a==='list'?b:{...b,invitationId:String(b.invitationId).toLowerCase()};
+  const r=await store(actor.subject,actor.sessionId,a,payload);
   if(r?.status==='denied')return reply(403,{status:'denied'});
   if(r?.status==='conflict')return reply(409,{status:'conflict'});
   if(r?.status==='invalid')return reply(400,{status:'invalid'});
   if(r?.status!=='ready')return reply(503,{status:'unavailable'});
   if(a==='list'){const invitations=safeInvitations(r.invitations);return invitations?reply(200,{status:'ready',invitations}):reply(503,{status:'unavailable'});}
-  if(r.invitationId!==b.invitationId)return reply(503,{status:'unavailable'});
+  if(r.invitationId!==payload.invitationId)return reply(503,{status:'unavailable'});
   return reply(200,{status:'ready',invitationId:r.invitationId});
  }catch{return reply(503,{status:'unavailable'});}
 }

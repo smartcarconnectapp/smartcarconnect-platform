@@ -5,7 +5,7 @@ import {once} from 'node:events';
 import {PGlite} from '@electric-sql/pglite';
 import {createB09PersonalDrive,handleB09PersonalDrive} from '../../apps/api/src/b09-personal-drive.ts';
 const db=new PGlite();
-const uuid=n=>'30000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const uuid=n=>'3aa00000-0000-4000-8000-'+String(n).padStart(12,'0');
 const [o,os,ob,g,v,p,d,ds,dd,x,xs,xx,i,j,k]=Array.from({length:15},(_,n)=>uuid(n+1));
 const q=s=>"'"+s+"'";
 const exact=(path)=>readFile(new URL(path,import.meta.url),'utf8');
@@ -62,7 +62,7 @@ try{
  assert.equal((await post({...issue,inviteeId:x},'driver')).code,403,'legacy family rights never grant issuing authority');
  assert.equal((await post({...issue,unexpected:true})).code,400);
  assert.equal((await post(issue)).code,200);
- assert.equal((await post(issue)).code,200,'same command retry is idempotent');
+ assert.equal((await post({...issue,invitationId:issue.invitationId.toUpperCase()})).code,200,'same command retry is idempotent across UUID casing');
  assert.equal((await post({...issue,invitationId:k})).code,409,'overlapping same person grant denied');
  assert.equal((await post({...issue,invitationId:j,inviteeId:x})).code,200,'two people may be invited for the same vehicle');
  const inbox=await post(list,'driver');assert.equal(inbox.cache,'private, no-store');

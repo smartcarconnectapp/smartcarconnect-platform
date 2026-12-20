@@ -7,12 +7,12 @@ const ranged=(x:unknown,min:number,max:number):x is number=>typeof x==='number'&
 const record=(x:unknown):Body|null=>x&&typeof x==='object'&&!Array.isArray(x)?x as Body:null;
 type VehicleScope={vehicleId:string;periodId:string;scopeId:string};
 export type OwnerVehicleLocation= (subject:string,session:string,scope:VehicleScope)=>Promise<unknown>;
-export function createOwnerVehicleLocationStore(query:(sql:string,args:unknown[])=>Promise<{rows:{result?:unknown}[]}>,personalGps=false,kind:'existing'|'company'='existing'):OwnerVehicleLocation {
- return async (subject,session,s)=> (await query(kind==='company'?'SELECT scc.b09_company_owner_location($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result':personalGps?'SELECT scc.b09_owner_location_with_personal($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result':'SELECT scc.b02_owner_vehicle_location($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result',
+export function createOwnerVehicleLocationStore(query:(sql:string,args:unknown[])=>Promise<{rows:{result?:unknown}[]}>,personalGps=false,kind:'existing'|'company'|'personal-guest'|'guest-compatible'='existing'):OwnerVehicleLocation {
+ return async (subject,session,s)=> (await query(kind==='guest-compatible'?'SELECT scc.b09_owner_location_guest_compatible($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result':kind==='personal-guest'?'SELECT scc.b09_personal_owner_guest_location($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result':kind==='company'?'SELECT scc.b09_company_owner_location($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result':personalGps?'SELECT scc.b09_owner_location_with_personal($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result':'SELECT scc.b02_owner_vehicle_location($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result',
    [subject,session,s.vehicleId,s.periodId,s.scopeId])).rows[0]?.result;
 }
 const fields=['vehicleId','periodId','scopeId'] as const;
-function safeResult(data:unknown,input:VehicleScope) {
+function safeResult(data:unknown,input:VehicleScope,reporterExpected=false) {
  const p=record(data),s=record(p?.scope);
  if(p?.status==='denied')return {status:'denied'} as const;
  if(p?.status!=='ready'||p.view!=='owner'||!s||!(s.kind==='PERSONAL'||s.kind==='COMPANY')||
@@ -20,6 +20,7 @@ function safeResult(data:unknown,input:VehicleScope) {
  const scope={kind:s.kind,...input};
  if(p.sharingState==='stopped'||p.sharingState==='not_started'||p.sharingState==='unknown')
    return {status:'ready',view:'owner',scope,sharingState:p.sharingState,latest:null} as const;
+ if(reporterExpected&&p.reporterRole!=='owner'&&p.reporterRole!=='guest')return {status:'unavailable'} as const;
  if(p.sharingState!=='sharing'||!stamp(p.startedAt)||!stamp(p.endsAt)||Date.parse(p.endsAt)<=Date.parse(p.startedAt))return {status:'unavailable'} as const;
  // The query selects only the qualified owner-visible scope; field selection below is explicit.
 
@@ -27,11 +28,11 @@ function safeResult(data:unknown,input:VehicleScope) {
  if(p.latest!==null&&(!q||!stamp(q.occurredAt)||!stamp(q.receivedAt)||!ranged(q.latitude,-90,90)
    ||!ranged(q.longitude,-180,180)||!ranged(q.accuracyMeters,0,10000)))return {status:'unavailable'} as const;
  return {status:'ready',view:'owner',scope,sharingState:'sharing',startedAt:p.startedAt,endsAt:p.endsAt,
-   latest:q?{occurredAt:q.occurredAt,receivedAt:q.receivedAt,latitude:q.latitude,longitude:q.longitude,accuracyMeters:q.accuracyMeters}:null} as const;
+   ...(reporterExpected&&(p.reporterRole==='owner'||p.reporterRole==='guest')?{reporterRole:p.reporterRole}:{}),latest:q?{occurredAt:q.occurredAt,receivedAt:q.receivedAt,latitude:q.latitude,longitude:q.longitude,accuracyMeters:q.accuracyMeters}:null} as const;
 }
 export async function handleOwnerVehicleLocation(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,
- store:OwnerVehicleLocation|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:'existing'|'company'='existing') {
- const path=kind==='company'?'/api/vehicles/company-owner-location':'/api/vehicles/owner-location';
+ store:OwnerVehicleLocation|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:'existing'|'company'|'personal-guest'='existing') {
+ const path=kind==='personal-guest'?'/api/vehicles/personal-owner-guest-location':kind==='company'?'/api/vehicles/company-owner-location':'/api/vehicles/owner-location';
  if(req.url?.split('?')[0]!==path)return false;
  res.setHeader('Content-Type','application/json; charset=utf-8');
  res.setHeader('Cache-Control','private, no-store');
@@ -46,8 +47,8 @@ export async function handleOwnerVehicleLocation(req:IncomingMessage,res:ServerR
    const p=await readBody(req);
    if(!p||Object.keys(p).length!==fields.length||fields.some(k=>typeof p[k]!=='string'||!uuid.test(p[k] as string)))return send(400,{status:'invalid'});
    const scope={vehicleId:p.vehicleId as string,periodId:p.periodId as string,scopeId:p.scopeId as string};
-   const r=safeResult(await store(a.subject,a.sessionId,scope),scope);
-   if(kind==='company'&&r.status==='ready'&&r.scope.kind!=='COMPANY')return send(503,{status:'unavailable'});
+   const r=safeResult(await store(a.subject,a.sessionId,scope),scope,kind==='personal-guest');
+   if(r.status==='ready'&&((kind==='company'&&r.scope.kind!=='COMPANY')||(kind==='personal-guest'&&r.scope.kind!=='PERSONAL')))return send(503,{status:'unavailable'});
    return send(r.status==='ready'?200:r.status==='denied'?403:503,r);
  }catch{return send(503,{status:'unavailable'});}
 }

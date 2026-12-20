@@ -3,7 +3,8 @@ package app.smartcarconnect.releasebridge;
 /** Server route selector, never sent in the request body. Missing legacy Stop marker is PERSONAL. */
 enum PhoneLocationKind {
     PERSONAL("/api/vehicles/personal-phone-location"),
-    COMPANY("/api/vehicles/company-phone-location");
+    COMPANY("/api/vehicles/company-phone-location"),
+    PERSONAL_GUEST("/api/vehicles/personal-guest-phone-location");
 
     static final String JOURNAL_FIELD="scopeKind";
     final String endpoint;
@@ -13,6 +14,7 @@ enum PhoneLocationKind {
         if(!fieldPresent)return PERSONAL;
         if("COMPANY".equals(marker))return COMPANY;
         if("PERSONAL".equals(marker))return PERSONAL;
+        if("PERSONAL_GUEST".equals(marker))return PERSONAL_GUEST;
         // Never send a mislabelled interrupted session to the personal endpoint.
         throw new IllegalArgumentException("Invalid phone location scope");
     }

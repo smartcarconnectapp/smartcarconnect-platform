@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 
-type EnrollmentScope={kind:"PERSONAL"|"COMPANY";vehicle:string;scope:string;period:string;fleetUse:string|null};
+type EnrollmentScope={kind:"PERSONAL"|"COMPANY"|"PERSONAL_GUEST";vehicle:string;scope:string;period:string;fleetUse:string|null};
 type WebIdentity={verify(header:string|undefined):Promise<{kind:string;subject?:string;sessionId?:string}>};
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const hex=/^[0-9a-f]{64}$/;
@@ -15,6 +15,7 @@ export type DurableDeviceStore={
  credential(device:string,digest:string,action:Action,next:string|null):Promise<Date|null>;
  enrollment?:{
    companyScoped?:boolean;
+   personalGuestScoped?:boolean;
    issue(subject:string,session:string,scope:EnrollmentScope,attempt:string,proof:string):Promise<boolean>;
    status(subject:string,session:string,attempt:string):Promise<string|null>;
    claim(attempt:string,proof:string,device:string,digest:string):Promise<boolean>;
@@ -64,7 +65,7 @@ export async function handleDurableDevice(req:IncomingMessage,res:ServerResponse
    }
    if(!exact(p,'attempt','vehicle','scope','period','kind','fleetUse','challenge')||
      !is(p.vehicle,uuid)||!is(p.scope,uuid)||!is(p.period,uuid)||!is(p.challenge,hex)||
-     (p.kind!=='PERSONAL'&&(p.kind!=='COMPANY'||enrollment.companyScoped!==true))||p.fleetUse!==null)return send(400,{status:'invalid'});
+     (p.kind!=='PERSONAL'&&(p.kind!=='COMPANY'||enrollment.companyScoped!==true)&&(p.kind!=='PERSONAL_GUEST'||enrollment.personalGuestScoped!==true))||p.fleetUse!==null)return send(400,{status:'invalid'});
    const scope:EnrollmentScope={kind:p.kind,vehicle:p.vehicle,scope:p.scope,period:p.period,fleetUse:p.fleetUse};
    return await enrollment.issue(who.subject,who.sessionId,scope,p.attempt,p.challenge)?send(200,{status:'pending'}):send(403,{status:'denied'});
   }catch{return send(503,{status:'unavailable'});}
@@ -90,6 +91,7 @@ type DeviceQuery=(statement:string,bind:Array<string|null>)=>Promise<{rows:Array
 export function createClosedGpsDurableDeviceStore(env:NodeJS.ProcessEnv,query:DeviceQuery):DurableDeviceStore|undefined{
  if(env.SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED!=='true'||env.SCC_B01_ANDROID_ENABLED==='true'||
     env.SCC_B09_OWNER_TRIAL_ENABLED==='true'||env.SCC_B09_ACCOUNT_ENROLL_ENABLED==='true')return;
+ const guestScoped=env.SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true'&&env.SCC_B09_PERSONAL_GUEST_ENROLLMENT_ENABLED==='true';
  const first=async(statement:string,args:Array<string|null>)=>(await query(statement,args)).rows[0]?.result;
  return {
    list:async(subject,session)=>{const items=await first('select scc.b09_durable_android_list($1::uuid,$2::uuid) as result',[subject,session]);return Array.isArray(items)?items:null;},
@@ -99,18 +101,18 @@ export function createClosedGpsDurableDeviceStore(env:NodeJS.ProcessEnv,query:De
     return expiry instanceof Date&&Number.isFinite(expiry.getTime())?expiry:null;
    },
    enrollment:{
-    companyScoped:env.SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED==='true',
-    issue:async(subject,session,scope,attempt,proof)=>scope.kind==='COMPANY'?
+    companyScoped:env.SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED==='true',personalGuestScoped:guestScoped,
+    issue:async(subject,session,scope,attempt,proof)=>scope.kind==='PERSONAL_GUEST'?guestScoped&&await first('select scc.b09_personal_guest_issue_scope($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::text) as result',[subject,session,scope.vehicle,scope.scope,scope.period,attempt,proof])===true:scope.kind==='COMPANY'?
       env.SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED==='true'&&await first('select scc.b09_company_driver_issue_scope($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::text) as result',
         [subject,session,scope.vehicle,scope.scope,scope.period,attempt,proof])===true:
       await first('select scc.b09_durable_android_issue_scope($1::uuid,$2::uuid,$3::uuid,$4::text,$5::uuid,$6::uuid,$7::uuid,$8::uuid,$9::text) as result',
         [subject,session,scope.vehicle,scope.kind,scope.scope,scope.period,scope.fleetUse,attempt,proof])===true,
     status:async(subject,session,attempt)=>{
-      const state=await first('select scc.b09_durable_android_enrollment_status($1::uuid,$2::uuid,$3::uuid) as result',[subject,session,attempt]);
+      const state=await first(guestScoped?'select scc.b09_guest_aware_enrollment_status($1::uuid,$2::uuid,$3::uuid) as result':'select scc.b09_durable_android_enrollment_status($1::uuid,$2::uuid,$3::uuid) as result',[subject,session,attempt]);
       return typeof state==='string'?state:null;
     },
     claim:async(attempt,proof,device,digest)=>
-      await first('select scc.b09_durable_android_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result',[attempt,proof,device,digest])===device
+      await first(guestScoped?'select scc.b09_guest_aware_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result':'select scc.b09_durable_android_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result',[attempt,proof,device,digest])===device
    }
  };
 }

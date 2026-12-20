@@ -10,6 +10,7 @@ export function OwnerVehicleLocation({token,scope,accountId}:{token:string;scope
  const [open,setOpen]=useState(false),[refresh,setRefresh]=useState(0);
  const [value,setValue]=useState<Snapshot|null>(null);
  const {vehicleId,periodId,scopeId,kind,fleetUseId}=scope.kind==='COMPANY'?scope:{...scope,fleetUseId:undefined};
+ const personalGuestCanonical=kind==='PERSONAL'&&import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true';
  const companyCanonical=kind==='COMPANY'&&import.meta.env.VITE_SCC_B09_COMPANY_OWNER_LOCATION_ENABLED==='true';
  const scopeKey=[kind,scopeId,vehicleId,periodId,fleetUseId??''].join(':');
  useEffect(()=>{
@@ -19,7 +20,7 @@ export function OwnerVehicleLocation({token,scope,accountId}:{token:string;scope
   const load=async()=>{
     if(document.visibilityState!=='visible')return;
     try{
-     const r=await fetch(companyCanonical?'/api/vehicles/company-owner-location':'/api/vehicles/owner-location',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+     const r=await fetch(personalGuestCanonical?'/api/vehicles/personal-owner-guest-location':companyCanonical?'/api/vehicles/company-owner-location':'/api/vehicles/owner-location',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
        body:JSON.stringify({vehicleId,periodId,scopeId}),cache:'no-store',signal:AbortSignal.any([c.signal,AbortSignal.timeout(7000)])});
      const raw=r.ok?await r.json():null;
      if(!c.signal.aborted)setValue({scopeKey,token,at:Date.now(),raw});
@@ -29,12 +30,14 @@ export function OwnerVehicleLocation({token,scope,accountId}:{token:string;scope
   const resume=()=>{if(document.visibilityState==='visible'){c.abort();if(timer!==undefined)window.clearTimeout(timer);setRefresh(v=>v+1);}};
   window.addEventListener('pageshow',resume);document.addEventListener('visibilitychange',resume);void load();
   return()=>{c.abort();if(timer!==undefined)window.clearTimeout(timer);window.removeEventListener('pageshow',resume);document.removeEventListener('visibilitychange',resume);};
- },[open,kind,token,scopeKey,vehicleId,periodId,scopeId,refresh,companyCanonical]);
+ },[open,kind,token,scopeKey,vehicleId,periodId,scopeId,refresh,companyCanonical,personalGuestCanonical]);
  const current=value&&value.scopeKey===scopeKey&&value.token===token?value:null;
  const state=current?readOwnerLocation(current.raw,scope,current.at):null;
  const freshOwner=state!==null&&state.kind!=='unavailable';
  const on=state?.kind==='waiting'||state?.kind==='fresh'||state?.kind==='stale';
- const canLink=freshOwner&&kind==='PERSONAL'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent)&&import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true';
+ const reporter=current?.raw&&typeof current.raw==='object'&&'reporterRole' in current.raw?current.raw.reporterRole:null;
+ const guestSharing=personalGuestCanonical&&on&&reporter==='guest';
+ const canLink=freshOwner&&!guestSharing&&kind==='PERSONAL'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent)&&import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true';
  const appLink=canLink?personalPhoneLink(scope,on?'stop':'start'):null;
  const button='inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
  return <section className="space-y-2" aria-label="การแชร์ตำแหน่งรถ">

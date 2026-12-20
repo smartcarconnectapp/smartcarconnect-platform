@@ -1,6 +1,6 @@
-param([ValidateSet("Clean","Legacy","Drift")][string]$Baseline="Clean",[switch]$CompanyStatusOnly,[switch]$CompanyFlowOnly)
+param([ValidateSet("Clean","Legacy","Drift")][string]$Baseline="Clean",[switch]$CompanyStatusOnly,[switch]$CompanyFlowOnly,[switch]$GuestFlowOnly)
 $ErrorActionPreference='Stop'
-if(($CompanyStatusOnly -or $CompanyFlowOnly) -and $Baseline -ne 'Clean'){throw 'Company status fixture requires a clean isolated baseline'}
+if(($CompanyStatusOnly -or $CompanyFlowOnly -or $GuestFlowOnly) -and $Baseline -ne 'Clean'){throw 'Company status fixture requires a clean isolated baseline'}
 $root=(Get-Location).Path
 if($env:SCC_B01_PG_HOME){$pg=(Resolve-Path -LiteralPath $env:SCC_B01_PG_HOME).Path}else{$pg=Join-Path $env:LOCALAPPDATA 'SCC138-PG17-649bf233\pgsql'}
 $base=Join-Path $env:LOCALAPPDATA ('SCC-B02-Native-'+[Guid]::NewGuid().ToString('N'))
@@ -144,6 +144,15 @@ SELECT md5(string_agg(row_to_json(m)::text,E'\n' ORDER BY migration_name))
    Write-Output 'PASS M44 exact legacy overlay adopted; existing device and consumed challenge unchanged'
  }
  Write-Output 'PASS M44 restricted upgrade: 50 -> 51; historical ledger unchanged; restricted login closed'
+ if($GuestFlowOnly){
+  foreach($path in @('qualification/b09/personal-drive-invitation-candidate.sql','qualification/personal-location/personal-guest-location-candidate.sql','qualification/personal-location/personal-guest-enrollment-candidate.sql','qualification/personal-location/personal-guest-compatible-owner-candidate.sql')){
+   & "$pg\bin\psql.exe" @conn -d scc -c 'SET ROLE scc_migration_login;' -f $path
+   if($LASTEXITCODE -ne 0){throw "isolated guest SQL failed: $path"}
+  }
+  & "$pg\bin\psql.exe" @conn -d scc -f qualification/personal-location/personal-guest-location-flow.test.sql
+  if($LASTEXITCODE -ne 0){throw 'isolated guest location proof failed'}
+  return
+ }
  if($CompanyStatusOnly -or $CompanyFlowOnly){
   $paths=@('company-phone-location-candidate.sql','company-driver-location-web-candidate.sql')
   if($CompanyFlowOnly){$paths+=@('company-phone-location-route-candidate.sql','company-owner-location-candidate.sql','company-driver-enrollment-candidate.sql')}

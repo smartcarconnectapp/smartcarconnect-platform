@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {personalPhoneLink,companyDriverPhoneLink} from '../src/personal-phone-link.ts';
+import {personalPhoneLink,companyDriverPhoneLink,personalGuestPhoneLink} from '../src/personal-phone-link.ts';
 const scope={kind:'PERSONAL',vehicleId:'00000000-0000-4000-8000-000000000001',periodId:'00000000-0000-4000-8000-000000000002',scopeId:'00000000-0000-4000-8000-000000000003'};
 test('exact first-party URL and scope only',()=>{
  const url=new URL(personalPhoneLink({...scope,credential:'forbidden'}));
@@ -31,4 +31,11 @@ test('company Android link is exact, typed and free of assignment or account dat
  assert.equal(companyDriverPhoneLink({...scope,kind:'PERSONAL'},'stop'),null);
  assert.equal(companyDriverPhoneLink({...scope,scopeId:'other'},'stop'),null);
  assert.equal(companyDriverPhoneLink(scope,'setup'),null);
+});
+
+test('guest phone URL contains only the vehicle, period and accepted invitation, not the recipient',()=>{
+ const v='00000000-0000-4000-8000-000000000011',p='00000000-0000-4000-8000-000000000012',i='00000000-0000-4000-8000-000000000013';
+ assert.equal(personalGuestPhoneLink({vehicleId:v,periodId:p,scopeId:i},'start'),'https://smartcarconnect.vercel.app/gps/phone.html#vehicleId='+v+'&periodId='+p+'&scopeId='+i+'&kind=PERSONAL_GUEST&action=start');
+ assert.equal(personalGuestPhoneLink({vehicleId:v,periodId:p,scopeId:'invalid'},'stop'),null);
+ assert.equal(personalGuestPhoneLink({vehicleId:v,periodId:p,scopeId:i},'audience'),null);
 });

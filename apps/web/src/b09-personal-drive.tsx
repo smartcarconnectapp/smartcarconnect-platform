@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
+import {CompanyDriverLocationStatus} from './company-driver-location-status';
 import {useNavigationGuard} from './navigation';
 type OwnerVehicle={vehicleId:string;periodId:string;scopeId:string};
 type Invitation={invitationId:string;vehicleId:string;periodId:string;vehicle:string;direction:'incoming'|'outgoing';accepted:boolean;startsAt:string;endsAt:string;recipientSuffix?:string};
@@ -52,6 +53,7 @@ export function B09PersonalDrivePanel({access,vehicle,onOpenInbox}:{access:Garag
   {visible.map(i=><article key={i.invitationId} className="space-y-2 rounded-xl border border-border p-3">
    <p className="font-medium">{i.vehicle}{i.recipientSuffix&&' · บัญชีลงท้าย '+i.recipientSuffix}</p>
    <p className="text-sm">{!i.accepted?'รอตอบรับ':Date.parse(i.startsAt)>Date.now()?'ตอบรับแล้ว · ยังไม่ถึงเวลา':'ตอบรับแล้ว'} · ถึง {time(i.endsAt)}</p>
+   {!vehicle&&i.direction==='incoming'&&i.accepted&&Date.parse(i.startsAt)<=Date.now()&&Date.parse(i.endsAt)>Date.now()&&[i.invitationId,i.vehicleId,i.periodId].every(x=>uuid.test(x))&&import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true'&&<CompanyDriverLocationStatus key={access.accountId+':'+i.invitationId+':'+i.periodId} scope={{scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}} accountId={access.accountId} token={access.token} kind="PERSONAL_GUEST"/>}
    {!vehicle&&!i.accepted&&<Button type="button" disabled={busy} onClick={()=>void run({action:'accept',invitationId:i.invitationId})}>ตอบรับคำเชิญ</Button>}
    <Button type="button" disabled={busy} onClick={()=>{if(window.confirm(vehicle?'เพิกถอนสิทธิ์สำหรับรถคันนี้?':'ยกเลิกคำเชิญหรือสิทธิ์ขับรถคันนี้?'))void run({action:'revoke',invitationId:i.invitationId});}}>{vehicle?'เพิกถอนสิทธิ์':i.accepted?'ยกเลิกสิทธิ์ขับ':'ไม่รับคำเชิญ'}</Button>
   </article>)}

@@ -24,7 +24,7 @@ final class PersonalPhoneLink {
             if(!"https".equals(u.getScheme())||!"smartcarconnect.vercel.app".equals(u.getRawAuthority())||
                !PATH.equals(u.getRawPath())||u.getRawQuery()!=null||u.getRawFragment()==null)return null;
             String[] f=u.getRawFragment().split("&",-1);
-            if(f.length==5)return company(f);
+            if(f.length==5)return typed(f);
             if((f.length!=3&&f.length!=4)||!f[0].startsWith("vehicleId=")||!f[1].startsWith("periodId=")||!f[2].startsWith("scopeId="))return null;
             String v=f[0].substring(10),p=f[1].substring(9),g=f[2].substring(8);
             if(!PersonalLocationLease.uuid(v)||!PersonalLocationLease.uuid(p)||!PersonalLocationLease.uuid(g))return null;
@@ -33,7 +33,7 @@ final class PersonalPhoneLink {
         }catch(IllegalArgumentException malformed){return null;}
     }
 
-    private static PersonalPhoneLink company(String[] fields){
+    private static PersonalPhoneLink typed(String[] fields){
         Map<String,String> values=new HashMap<>();
         for(String field:fields){
             int separator=field.indexOf('=');
@@ -44,8 +44,11 @@ final class PersonalPhoneLink {
             if(values.putIfAbsent(key,field.substring(separator+1))!=null)return null;
         }
         String action=values.get("action"),vehicle=values.get("vehicleId"),period=values.get("periodId"),scope=values.get("scopeId");
-        if(!"COMPANY".equals(values.get("kind"))||!("start".equals(action)||"stop".equals(action))||
+        String typedKind=values.get("kind");
+        PhoneLocationKind kind="COMPANY".equals(typedKind)?PhoneLocationKind.COMPANY:
+            "PERSONAL_GUEST".equals(typedKind)?PhoneLocationKind.PERSONAL_GUEST:null;
+        if(kind==null||!("start".equals(action)||"stop".equals(action))||
             !PersonalLocationLease.uuid(vehicle)||!PersonalLocationLease.uuid(period)||!PersonalLocationLease.uuid(scope))return null;
-        return new PersonalPhoneLink(vehicle,period,scope,action,PhoneLocationKind.COMPANY);
+        return new PersonalPhoneLink(vehicle,period,scope,action,kind);
     }
 }

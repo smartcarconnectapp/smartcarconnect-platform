@@ -44,6 +44,7 @@ public final class PersonalLocationConsentActivity extends Activity {
         }
         if(s==null){detail.setText("ลิงก์นี้ไม่ตรงกับหน้ารถใน SmartCarConnect");box.addView(done);setContentView(box);return;}
         if(s.kind==PhoneLocationKind.COMPANY)title.setText("แชร์ตำแหน่งรถบริษัท");
+        else if(s.kind==PhoneLocationKind.PERSONAL_GUEST)title.setText("แชร์ตำแหน่งรถที่ได้รับอนุญาต");
         boolean thisCar=PersonalLocationService.isSharingFor(s.kind,s.vehicle,s.period,s.garage);
         if("stop".equals(s.action)&&!thisCar){
             if(!PersonalLocationService.hasPendingStopFor(this,s.kind,s.vehicle,s.period,s.garage)){
@@ -73,10 +74,39 @@ public final class PersonalLocationConsentActivity extends Activity {
             "ส่งตำแหน่งจากโทรศัพท์ให้ผู้มีสิทธิ์ของบริษัทสำหรับรถที่เลือกเท่านั้น จนกว่าคุณจะหยุดแชร์หรือหมดเวลา":
             "ส่งพิกัดจากโทรศัพท์ให้เจ้าของรถที่เลือกเท่านั้น จนกว่าคุณจะหยุดแชร์หรือหมดเวลา");
         Button action=new Button(this);action.setText(thisCar?"หยุดแชร์ตำแหน่ง":"ยินยอมและเริ่มแชร์ตำแหน่ง");box.addView(action);
+        boolean guestStart=s.kind==PhoneLocationKind.PERSONAL_GUEST&&"start".equals(s.action);
+        if(guestStart&&PersonalLocationService.isSharing()){
+            detail.setText("กำลังแชร์ตำแหน่งของรถอีกคันอยู่ กรุณาหยุดรอบนั้นก่อน");box.addView(done);setContentView(box);return;
+        }
+        final GuestLocationAudience[] disclosed={null};
+        Button retryAudience=new Button(this);retryAudience.setText("ตรวจผู้รับตำแหน่งอีกครั้ง");
+        retryAudience.setVisibility(android.view.View.GONE);if(guestStart)box.addView(retryAudience);
+        Runnable loadAudience=()->{
+            disclosed[0]=null;action.setEnabled(false);retryAudience.setVisibility(android.view.View.GONE);
+            detail.setText("กำลังตรวจผู้รับตำแหน่งจาก SmartCarConnect");
+            new Thread(()->{
+                var result=PersonalLocationService.queryGuestAudience(getApplicationContext(),s.vehicle,s.period,s.garage);
+                ui.post(()->{
+                    if(isFinishing()||isDestroyed()||getIntent()!=i)return;
+                    if(result==null){
+                        detail.setText("ยังยืนยันเจ้าของรถไม่ได้ กรุณาตรวจคำเชิญหรือการเชื่อมโทรศัพท์บน SmartCarConnect ก่อน");
+                        retryAudience.setVisibility(android.view.View.VISIBLE);return;
+                    }
+                    disclosed[0]=result;
+                    detail.setText("ส่งตำแหน่งจากโทรศัพท์นี้ให้ "+result.ownerLabel+" (เจ้าของรถ) เฉพาะรถที่เลือก จนกว่าคุณจะหยุดแชร์หรือหมดเวลา");
+                    action.setEnabled(true);
+                });
+            },"scc-guest-location-audience").start();
+        };
+        retryAudience.setOnClickListener(v->loadAudience.run());
         action.setOnClickListener(v->{
             if(PersonalLocationService.isSharingFor(s.kind,s.vehicle,s.period,s.garage)){if(!"start".equals(s.action)){if(PersonalLocationService.stopFromApp(this,s.kind,s.vehicle,s.period,s.garage))finish();}return;}
             if("stop".equals(s.action))return;
             if(PersonalLocationService.isSharing()){detail.setText("กำลังแชร์ตำแหน่งของรถอีกคันอยู่ กรุณาหยุดรอบนั้นก่อน");return;}
+            GuestLocationAudience guest=disclosed[0];
+            if(guestStart&&(guest==null||!guest.availableFor(s.vehicle,s.period,s.garage,android.os.SystemClock.elapsedRealtime()))){
+                loadAudience.run();return; // Consent requires a fresh second tap after the recipient is shown.
+            }
             // The service verifies or renews the credential off the UI thread before asking for a share lease.
             if(!new ProtectedDeviceVault(this).hasStoredDurable()){
                 detail.setText("ยังไม่ได้เชื่อมโทรศัพท์เครื่องนี้กับ SmartCarConnect");return;
@@ -90,7 +120,7 @@ public final class PersonalLocationConsentActivity extends Activity {
             if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){
                 detail.setText("เปิดการแจ้งเตือนของ SmartCarConnect เพื่อให้กดหยุดแชร์ได้");return;
             }
-            if(PersonalLocationService.beginAfterUserConsent(this,s.kind,s.vehicle,s.period,s.garage)){
+            if(PersonalLocationService.beginAfterUserConsent(this,s.kind,s.vehicle,s.period,s.garage,guest)){
                 action.setEnabled(false); detail.setText("กำลังรอระบบยืนยันการแชร์ตำแหน่ง");
                 long by=android.os.SystemClock.elapsedRealtime()+15_000L;
                 ui.post(new Runnable(){public void run(){
@@ -103,5 +133,6 @@ public final class PersonalLocationConsentActivity extends Activity {
             }else detail.setText("ยังเริ่มแชร์ตำแหน่งไม่ได้");
         });
         box.addView(done);setContentView(box);
+        if(guestStart)loadAudience.run();
     }
 }

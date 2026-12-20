@@ -9,15 +9,15 @@ type Selection=Record<(typeof fields)[number],string>;
 export type CompanyDriverLocation=(subject:string,session:string,selection:Selection)=>Promise<unknown>;
 type Query=(text:string,params:string[])=>Promise<{rows:Array<{result?:unknown}>}>;
 
-export function createCompanyDriverLocation(query:Query):CompanyDriverLocation {
+export function createCompanyDriverLocation(query:Query,kind:'company'|'personal-guest'='company'):CompanyDriverLocation {
  return async(subject,session,s)=>(await query(
-   'SELECT scc.b09_company_driver_location_for_vehicle($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result',
+   kind==='personal-guest'?'SELECT scc.b09_personal_guest_status($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result':'SELECT scc.b09_company_driver_location_for_vehicle($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result',
    [subject,session,s.vehicleId,s.periodId,s.scopeId]
  )).rows[0]?.result;
 }
 
-export async function handleCompanyDriverLocation(req:IncomingMessage,res:ServerResponse,identity:Pick<Identity,'verify'>|undefined,store:CompanyDriverLocation|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>){
- const path='/api/vehicles/company-driver-location/status';
+export async function handleCompanyDriverLocation(req:IncomingMessage,res:ServerResponse,identity:Pick<Identity,'verify'>|undefined,store:CompanyDriverLocation|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:'company'|'personal-guest'='company'){
+ const path=kind==='personal-guest'?'/api/vehicles/personal-guest-location/status':'/api/vehicles/company-driver-location/status';
  if(req.url?.split('?')[0]!==path)return false;
  const send=(code:number,payload:Body)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(payload));return true;};
  if(!store||req.url!==path)return send(404,{status:'unavailable'});

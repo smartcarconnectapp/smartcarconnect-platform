@@ -11,7 +11,7 @@
 
 - The existing company membership control separates staff invitations from legacy driver membership and explains the distinction on acceptance. It uses the existing authenticated invitation endpoint, with no car specified for staff.
 - Existing per-car driver assignment and all security policies are unchanged. The legacy driver path remains available to existing operators. The existing M51/M52 acceptance scope is not expanded.
-- The server presently enforces the existing FINANCE and FLEET_MANAGER role presets. The subsequent M53 foundation implements owner-editable staff grants and an independent per-vehicle invitation lifecycle on the server; the owner and recipient screens use it behind paired flags. M54 connects expense read and append to these permissions; other activity writers are not connected yet.
+- The server presently enforces the existing FINANCE and FLEET_MANAGER role presets. The subsequent M53 foundation implements owner-editable staff grants and an independent per-vehicle invitation lifecycle on the server; the owner and recipient screens use it behind paired flags. M54 connects expense read and append to these permissions. M55 connects the company evidence handoff and its canonical activity writers.
 
 ## M53 backend foundation
 
@@ -31,4 +31,11 @@
 - The gated web UI uses the normal account session to edit company staff capabilities, issue a targeted invitation from an owned company car, and individually accept, reject or close an invitation from the inbox. The legacy assignment list remains available for ending older grants. The old create/assign route is disabled while the new invitation gate is on.
 - M54 keeps existing expense categories, amount validation, idempotency and canonical records. Staff expense checks run in the same transaction as the read/write. Append-only users receive no ledger entries, totals or export and cannot submit odometer readings through this path. Staff cannot request an all-vehicle ledger or a personal vehicle by this route.
 - The default-off flags are SCC_COMPANY_ACCESS_GRANTS_ENABLED and SCC_COMPANY_LEDGER_PERMISSIONS_ENABLED on the API, and the corresponding VITE_SCC_COMPANY_ACCESS_GRANTS_ENABLED and VITE_SCC_COMPANY_LEDGER_PERMISSIONS_ENABLED on the web. These switches are not permission to deploy migrations. Do not enable this incomplete bundle on Production.
-- Still to integrate: company evidence review/confirmation, and activity recording under the independent company-driver grant. Neither a staff membership nor a new driver grant enables location collection.
+- Neither a staff membership nor a new driver grant enables location collection.
+
+## M55 evidence handoff
+
+- Company evidence has its own authenticated queue and a separate flag pair (SCC_COMPANY_EVIDENCE_ENABLED and VITE_SCC_COMPANY_EVIDENCE_ENABLED), in addition to the relevant evidence and company-access flags. Defaults remain closed. The company selector is rejected while an M51 pilot is configured; it cannot broaden that pilot.
+- Per-car owner policy is required. The owner must grant each accepted driver the needed photo or record capabilities explicitly. Optional self-entry is for one authorized driver when no accountant is assigned. A pending accounting job requires a different authorized account with photo-review, accounting-confirmation and applicable record-write rights.
+- Photo and document permissions are checked again in the transaction. A same-type open event blocks another while different event types remain independent. Exact reviewed photos are matched before the single canonical write. On success the corresponding temporary images are removed from the live tables; existing backups retain their own retention policy. Older personal and company-legacy evidence actions cannot read or close tagged company jobs.
+- Local review procedure: replay with Run-Isolated-M51.ps1 -CompanyAccess, run company-evidence.test.mjs plus the legacy pilot test, then run company-access.spec.ts with the specified VITE feature flags enabled. A production migration and enablement require a separate release decision, exact candidate review and operational backup.

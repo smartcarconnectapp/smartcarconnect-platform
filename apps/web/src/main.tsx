@@ -144,7 +144,7 @@ function App(){
   <QuickGuide open={guideOpen} hasGarageAccess={!!garageAccess&&!selectWorkspace} onClose={()=>setGuideOpen(false)} onAction={runGuideAction}/>
   <main id="main-content" tabIndex={-1} className="space-y-4 px-4 pt-5">
   <DriverInvitationEntry access={garageAccess}/>
-  {garageAccess&&<EvidenceWorkQueue key={garageAccess.accountId} access={garageAccess}/>}
+  {garageAccess&&<><EvidenceWorkQueue key={garageAccess.accountId} access={garageAccess}/><EvidenceWorkQueue key={garageAccess.accountId+':company'} access={garageAccess} company/></>}
   <AccountantInviteEntry key={garageAccess?.accountId??'anonymous'} access={garageAccess}/>
    {navNotice&&<ScreenStatus tone="error" className="sticky top-2 z-20">{navNotice}</ScreenStatus>}
    {updateBanner()}

@@ -34,7 +34,12 @@ function queueResponse(r:Body){
  }
  return {status:'ready',vehicles,next:r.vehicles.length===51?vehicles[49].vehicleId:null};
 }
-export function parseHandoffOwner(b:Body|null){
+export function parseHandoffOwner(b:Body|null):Body|null{
+ if(b&&own(b,'companyEvidence')){
+  if(b.companyEvidence!==true||!['work-queue','policy-read','policy-set','member-read','member-set','photo-upload','photo-list','photo-view','photo-confirm'].includes(String(b.action)))return null;
+  const {companyEvidence,...body}=b;const parsed=parseHandoffOwner(body);
+  return parsed?{...parsed,companyEvidence}:null;
+ }
  if(b&&own(b,'action')&&typeof b.action==='string'&&['photo-upload','photo-list','photo-view','photo-confirm'].includes(b.action)){
   const len=Object.keys(b).length;
   if(!['vehicleId','periodId','jobId'].every(k=>own(b,k)&&uuid(b[k])))return null;
@@ -89,10 +94,11 @@ export function parseHandoffPilot(env:NodeJS.ProcessEnv):HandoffPilot|null|undef
    until>Date.now()+4*60*60*1000||list.length<2||list.length>6||subjects.size!==list.length||list.some(x=>!uuid(x)))return null;
  return {vehicleId:vehicleId.toLowerCase(),periodId:periodId.toLowerCase(),subjects,until};
 }
-export function createHandoffOwnerStore(q:Query,photosEnabled=false,pilot?:HandoffPilot|null){
+export function createHandoffOwnerStore(q:Query,photosEnabled=false,pilot?:HandoffPilot|null,companyEvidenceEnabled=false){
  return async(subject:string,session:string,b:Body)=>{
   const tokenAction=b.action==='account-preview'||b.action==='account-request';
-  if(pilot===null)return {status:'disabled'};
+  const company=b.companyEvidence===true;
+  if(pilot===null||(company&&(!companyEvidenceEnabled||pilot!==undefined)))return {status:'disabled'};
   if(pilot){
    if(Date.now()>=pilot.until||!pilot.subjects.has(subject.toLowerCase()))return {status:'denied'};
    if(!tokenAction&&b.action!=='work-queue'&&
@@ -103,17 +109,17 @@ export function createHandoffOwnerStore(q:Query,photosEnabled=false,pilot?:Hando
   if(typeof b.action==='string'&&b.action.startsWith('photo-')){
    if(!photosEnabled)return {status:'disabled'};
    if(b.action==='photo-confirm'){
-    const {rows}=await q('SELECT scc.vehicle_handoff_confirm($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::jsonb) AS result',
+    const {rows}=await q(company?'SELECT scc.company_handoff_confirm($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::jsonb) AS result':'SELECT scc.vehicle_handoff_confirm($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::jsonb) AS result',
      [subject,session,b.vehicleId,b.periodId,b.jobId,JSON.stringify(b.entry)]);
     return rows[0]?.result as Body|undefined;
    }
 
-   const {rows}=await q('SELECT scc.vehicle_handoff_photo_action($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::text,$8::uuid,$9::text,$10::bytea) AS result',
+   const {rows}=await q(company?'SELECT scc.company_handoff_photo_action($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::text,$8::uuid,$9::text,$10::bytea) AS result':'SELECT scc.vehicle_handoff_photo_action($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::text,$8::uuid,$9::text,$10::bytea) AS result',
     [subject,session,b.vehicleId,b.periodId,b.jobId,b.action.slice(6),b.eventType??null,b.photoId??null,b.kind??null,b.image??null]);
    return rows[0]?.result as Body|undefined;
   }
   if(b.action==='work-queue'){
-   const {rows}=await q('SELECT scc.vehicle_handoff_queue($1::uuid,$2::uuid,$3::uuid) AS result',[subject,session,b.after??null]);
+   const {rows}=await q(company?'SELECT scc.company_handoff_queue($1::uuid,$2::uuid,$3::uuid) AS result':'SELECT scc.vehicle_handoff_queue($1::uuid,$2::uuid,$3::uuid) AS result',[subject,session,b.after??null]);
    const result=rows[0]?.result as Body|undefined;
    if(pilot&&result?.status==='ready'){
     if(!Array.isArray(result.vehicles))return undefined;
@@ -127,7 +133,7 @@ export function createHandoffOwnerStore(q:Query,photosEnabled=false,pilot?:Hando
      tokenAction&&pilot?pilot.periodId:b.periodId??null,b.requestId??b.token??null,b.capabilities??null]);
    return rows[0]?.result as Body|undefined;
   }
-  const {rows}=await q('SELECT scc.vehicle_handoff_owner_action($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::text,$6::uuid,$7::text[],$8::text) AS result',
+  const {rows}=await q(company?'SELECT scc.company_handoff_owner_action($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::text,$6::uuid,$7::text[],$8::text) AS result':'SELECT scc.vehicle_handoff_owner_action($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::text,$6::uuid,$7::text[],$8::text) AS result',
    [subject,session,b.vehicleId,b.periodId,b.action,b.requestId??null,b.capabilities??null,b.mode??null]);
   return rows[0]?.result as Body|undefined;
  };

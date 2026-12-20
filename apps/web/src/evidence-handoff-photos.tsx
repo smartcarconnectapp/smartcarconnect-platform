@@ -4,7 +4,7 @@ import {compact,base64} from './private-image';
 import type {GarageAccess} from './identity';
 
 export const evidencePhotosEnabled=import.meta.env.VITE_SCC_VEHICLE_EVIDENCE_PHOTOS_ENABLED==='true';
-type Scope={vehicleId:string;periodId:string};
+type Scope={vehicleId:string;periodId:string;companyEvidence?:true};
 type Photo={photoId:string;kind:'ODOMETER'|'BILL'};
 const label=(kind:Photo['kind'])=>kind==='ODOMETER'?'เลขไมล์':'บิลหรือใบเสร็จ';
 async function call(access:GarageAccess,scope:Scope,data:object,signal:AbortSignal){

@@ -58,6 +58,23 @@ test('M53 owner sets staff capabilities and driver accepts one vehicle without a
   }
   await r.fulfill({status:code,json:reply});
  });
+ const companyPhotos=process.env.VITE_SCC_COMPANY_EVIDENCE_ENABLED==='true';
+ const proofJob='61000000-0000-4000-8000-000000000531',photo='62000000-0000-4000-8000-000000000531';
+ const evidenceCalls:Record<string,unknown>[]=[];
+ let reviewed=false;
+ if(companyPhotos){
+  await page.route('**/api/vehicles/evidence-permissions',r=>{
+   const req=r.request().postDataJSON();
+   const vehicles=req.companyEvidence&&employee?[{vehicleId:a.id,periodId:a.periodId,label:a.nickname,canReview:true,canSubmit:false,jobs:reviewed?[]:[{jobId:proofJob,eventType:'EXPENSE',state:'PENDING',createdAt:new Date().toISOString(),odometerPhotos:0,billPhotos:1}]}]:[];
+   return r.fulfill({json:{status:'ready',vehicles,next:null}});
+  });
+  await page.route('**/api/vehicles/evidence-photos',r=>{
+   const req=r.request().postDataJSON();evidenceCalls.push(req);
+   if(req.companyEvidence!==true||req.vehicleId!==a.id||req.periodId!==a.periodId||req.jobId!==proofJob)return r.fulfill({status:403,json:{status:'denied'}});
+   if(req.action==='photo-confirm'){reviewed=true;return r.fulfill({json:{status:'ready',recordId:proofJob,replayed:false}});}
+   return r.fulfill({json:{status:'ready',photos:[{photoId:photo,kind:'BILL'}],canConfirm:true,canOdometer:false}});
+  });
+ }
  await page.goto('/');
  await page.getByRole('button',{name:'รถบริษัท',exact:true}).click();
  await page.getByRole('button',{name:'จัดการบริษัท',exact:true}).click();
@@ -108,5 +125,15 @@ test('M53 owner sets staff capabilities and driver accepts one vehicle without a
  await costs.getByRole('button',{name:'บันทึกค่าใช้จ่าย',exact:true}).click();
  await expect(costs.getByText(/บันทึกค่าใช้จ่ายสำเร็จ/)).toBeVisible();
  expect(sent.at(-1)).toMatchObject({action:'record',scope:'vehicle',amount:'123.45'});
+ if(companyPhotos){
+  const proofs=page.getByRole('region',{name:'คิวหลักฐานรถบริษัท',exact:true});
+  await proofs.getByRole('button',{name:'ดูรูปหลักฐาน',exact:true}).click();
+  await proofs.getByLabel('ยอดเงิน (บาท)').fill('89.50');
+  await proofs.getByRole('checkbox').check();
+  await proofs.getByRole('button',{name:'ยืนยันบันทึกและล้างรูป',exact:true}).click();
+  await expect(proofs.getByRole('status')).toHaveText('บันทึกเข้าประวัติรถและล้างรูปชั่วคราวแล้ว');
+  expect(evidenceCalls.at(-1)).toMatchObject({action:'photo-confirm',companyEvidence:true,vehicleId:a.id,periodId:a.periodId,jobId:proofJob,entry:{photos:[photo],amount:'89.50'}});
+ }
+
 
 });

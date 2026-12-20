@@ -3,6 +3,8 @@ import type {FormEvent} from 'react';
 import type {GarageAccess} from './identity';
 import {Button} from './components/ui/button';
 
+export const companyEvidenceEnabled=import.meta.env.VITE_SCC_COMPANY_ACCESS_GRANTS_ENABLED==='true'&&import.meta.env.VITE_SCC_COMPANY_EVIDENCE_ENABLED==='true';
+export const companyEvidenceChanged='scc-company-evidence-changed';
 export const evidencePermissionsEnabled=import.meta.env.VITE_SCC_VEHICLE_EVIDENCE_PERMISSIONS_ENABLED==='true';
 export const capabilities=[
  ['CAPTURE_SUBMIT','ส่งรูปหลักฐาน'],['CAPTURE_REVIEW','เปิดดูรูปหลักฐานที่รอตรวจ'],
@@ -11,13 +13,13 @@ export const capabilities=[
  ['SERVICE_APPEND','บันทึกงานซ่อมบำรุง'],['DOCUMENT_APPEND','บันทึกข้อมูลภาษีและประกัน'],['CAPTURE_HISTORY_READ','ดูประวัติการส่งหลักฐาน'],
 ] as const;
 type Mode='SELF'|'ACCOUNTING';
-type Scope={vehicleId:string;periodId:string};
+type Scope={vehicleId:string;periodId:string;companyEvidence?:true};
 type Props={access:GarageAccess;vehicle:Scope;requestId?:string};
 type Settings={capabilities?:string[];mode?:Mode|null;accountantAssigned?:boolean};
 async function request(access:GarageAccess,vehicle:Scope,action:string,fields:object,signal:AbortSignal){
  const response=await fetch('/api/vehicles/evidence-permissions',{method:'POST',cache:'no-store',signal,
   headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},
-  body:JSON.stringify({action,vehicleId:vehicle.vehicleId,periodId:vehicle.periodId,...fields})});
+  body:JSON.stringify({action,vehicleId:vehicle.vehicleId,periodId:vehicle.periodId,...(vehicle.companyEvidence?{companyEvidence:true}:{}),...fields})});
  if(!response.ok)throw new Error();
  const payload=await response.json();if(payload.status!=='ready')throw new Error();
  return payload as Settings;
@@ -47,6 +49,7 @@ function Editor({access,vehicle,requestId}:Props){
   setBusy(true);setStatus('');setError('');
   try{
    await request(access,vehicle,member?'member-set':'policy-set',member?{requestId,capabilities:checked}:{mode},lifecycle.signal);
+   if(!lifecycle.signal.aborted&&vehicle.companyEvidence)window.dispatchEvent(new Event(companyEvidenceChanged));
    if(!lifecycle.signal.aborted)setStatus('บันทึกแล้ว');
   }catch{if(!lifecycle.signal.aborted)setError('บันทึกไม่ได้ กรุณาลองอีกครั้ง');}
   finally{if(submission.current===lifecycle)submission.current=null;if(!lifecycle.signal.aborted)setBusy(false);}
@@ -55,7 +58,7 @@ function Editor({access,vehicle,requestId}:Props){
  return <form onSubmit={save} className="space-y-2">
   {member?<fieldset disabled={busy} className="grid gap-2">
    <legend className="text-sm">เลือกสิทธิ์สำหรับคนนี้ในรถคันนี้ ไม่เปลี่ยนสิทธิ์ขับรถเดิม</legend>
-   {capabilities.map(([key,name])=><label key={key} className="flex items-center gap-2 text-sm">
+   {capabilities.filter(([key])=>!vehicle.companyEvidence||['CAPTURE_SUBMIT','ODOMETER_APPEND','ENERGY_APPEND','EXPENSE_APPEND','SERVICE_APPEND','DOCUMENT_APPEND'].includes(key)).map(([key,name])=><label key={key} className="flex items-center gap-2 text-sm">
     <input type="checkbox" checked={checked.includes(key)} onChange={()=>toggle(key)}/>{name}
    </label>)}
   </fieldset>:<fieldset disabled={busy} className="space-y-2">
@@ -88,7 +91,7 @@ function usePilotOwnerAccess(access:GarageAccess,vehicle:Scope){
 export function HandoffOwnerSettings(props:Props){
  const [open,setOpen]=useState(false);
  const pilotAccess=usePilotOwnerAccess(props.access,props.vehicle);
- if(!evidencePermissionsEnabled||!pilotAccess)return null;
+ if(!evidencePermissionsEnabled||!pilotAccess||(props.vehicle.companyEvidence&&!companyEvidenceEnabled))return null;
  return <div className="space-y-2">
   <Button type="button" variant="secondary" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>
    {props.requestId?'สิทธิ์บันทึกและหลักฐาน':'ตั้งค่าการยืนยันหลักฐาน'}

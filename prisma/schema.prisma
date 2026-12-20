@@ -3509,6 +3509,7 @@ model CompanyStaffCapability {
 }
 
 model CompanyVehicleDriverGrant {
+  evidenceCapabilities String[] @default([]) @map("evidence_capabilities")
   id String @id @db.Uuid
   organizationId String @map("organization_id") @db.Uuid
   vehicleId String @map("vehicle_id") @db.Uuid

@@ -35,6 +35,7 @@ public final class PersonalLocationService extends Service {
     private static final long INTERVAL=300_000L;
     private static volatile boolean active;
     private static volatile String activeScope,confirmedScope;
+    private static volatile PersonalStopReceipt lastStop;
     private volatile boolean cancelled;
     private String workChannel=CHANNEL;
     private volatile Thread worker;
@@ -63,6 +64,17 @@ public final class PersonalLocationService extends Service {
     static boolean stopFromApp(Activity a,PhoneLocationKind kind,String vehicle,String period,String scope){
         if(!isSharingFor(kind,vehicle,period,scope))return false;
         return a.stopService(new Intent(a,PersonalLocationService.class));
+    }
+    static boolean hasRecentConfirmedStop(PhoneLocationKind kind,String vehicle,String period,String scope){
+        PersonalStopReceipt receipt=lastStop;
+        return receipt!=null&&!isSharingFor(kind,vehicle,period,scope)&&
+            receipt.matches(kind.scopeKey(vehicle,period,scope),SystemClock.elapsedRealtime());
+    }
+    private static boolean rememberStop(PhoneLocationKind kind,JSONObject selection,ProtectedTransport.Reply reply){
+        lastStop=PersonalStopReceipt.accept(kind.scopeKey(selection.optString("vehicleId"),selection.optString("periodId"),
+            selection.optString("scopeId")),reply.code,reply.data.optString("status"),reply.data.optString("sharingState"),
+            SystemClock.elapsedRealtime());
+        return lastStop!=null;
     }
     /** Read-only disclosure, on the caller's worker. No location service or permission starts here. */
     static GuestLocationAudience queryGuestAudience(Context context,String vehicle,String period,String invitation){
@@ -111,6 +123,7 @@ public final class PersonalLocationService extends Service {
                 if(!PhoneLocationKind.confirmedStop(reply.code,reply.data.optString("status"),reply.data.optString("sharingState")))
                     return StopRecovery.PENDING; // denial or no network isn't an acknowledgement
                 if(!saved.equals(prefs.getString(PENDING,null))||!prefs.edit().remove(PENDING).commit())return StopRecovery.PENDING;
+                rememberStop(kind,journal,reply);
                 return StopRecovery.CONFIRMED;
             }catch(Exception unavailable){return StopRecovery.PENDING;}
             finally{http.close();}
@@ -143,6 +156,7 @@ public final class PersonalLocationService extends Service {
         if(!nm.areNotificationsEnabled()||channel==null||channel.getImportance()==NotificationManager.IMPORTANCE_NONE||!permission()){stopSelf();return START_NOT_STICKY;}
         try{startForeground(NOTE,notice("กำลังตรวจสิทธิ์ก่อนแชร์ตำแหน่ง"),ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);}
         catch(RuntimeException bad){stopSelf();return START_NOT_STICKY;}
+        lastStop=null;
         activeScope=kind.scopeKey(selection.optString("vehicleId"),selection.optString("periodId"),selection.optString("scopeId"));
         active=true;
         worker=new Thread(()->run(kind,selection,audienceOwnerId),"scc-phone-location");worker.start();
@@ -178,7 +192,7 @@ public final class PersonalLocationService extends Service {
         PhoneLocationKind priorKind=PhoneLocationKind.fromJournal(s.has(PhoneLocationKind.JOURNAL_FIELD),s.opt(PhoneLocationKind.JOURNAL_FIELD));
         ProtectedTransport.Reply r=t.phoneGps(priorKind,token,action(s,"stop"));
         // Valid handset credential was attached; server denies a no-longer-authorized share, or confirms Stop.
-        return (r.ok()&&"stopped".equals(r.data.optString("sharingState")))||(r.code==403&&"denied".equals(r.data.optString("status")));
+        return rememberStop(priorKind,s,r)||(r.code==403&&"denied".equals(r.data.optString("status")));
     }
     private static long left(ProtectedTransport.Reply r){
         return PersonalLocationLease.remaining(r.code,r.data.optString("sharingState"),r.data.optString("endsAt"),r.data.optString("serverNow"));

@@ -14,6 +14,8 @@ import android.widget.TextView;
 
 /** No launcher, no automatic start. Android only opens a confirmation screen. */
 public final class PersonalLocationConsentActivity extends Activity {
+    private static final String STOP_CONFIRMED="หยุดแชร์ตำแหน่งแล้ว (เซิร์ฟเวอร์ยืนยัน)";
+    private static final String STOP_UNKNOWN="เครื่องนี้ไม่ได้แชร์ตำแหน่งของรถคันนี้อยู่ แต่ยังยืนยันการหยุดจากเซิร์ฟเวอร์ไม่ได้ ดูสถานะล่าสุดที่หน้ารถ";
     private final PersonalDeviceEnrollment enrollment=new PersonalDeviceEnrollment();
     private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
     @Override public void onDestroy(){ui.removeCallbacksAndMessages(null);enrollment.close();super.onDestroy();}
@@ -47,8 +49,10 @@ public final class PersonalLocationConsentActivity extends Activity {
         else if(s.kind==PhoneLocationKind.PERSONAL_GUEST)title.setText("แชร์ตำแหน่งรถที่ได้รับอนุญาต");
         boolean thisCar=PersonalLocationService.isSharingFor(s.kind,s.vehicle,s.period,s.garage);
         if("stop".equals(s.action)&&!thisCar){
-            if(!PersonalLocationService.hasPendingStopFor(this,s.kind,s.vehicle,s.period,s.garage)){
-                detail.setText("ไม่พบงานแชร์ตำแหน่งหรือคำสั่งหยุดของรถคันนี้บนโทรศัพท์เครื่องนี้");
+            if(PersonalLocationService.hasRecentConfirmedStop(s.kind,s.vehicle,s.period,s.garage)){
+                detail.setText(STOP_CONFIRMED);
+            }else if(!PersonalLocationService.hasPendingStopFor(this,s.kind,s.vehicle,s.period,s.garage)){
+                detail.setText(STOP_UNKNOWN);
             }else{
                 detail.setText("เครื่องนี้ไม่ได้ส่งตำแหน่งของรถคันนี้แล้ว แต่เซิร์ฟเวอร์ยังไม่ได้ยืนยันคำสั่งหยุด");
                 Button recover=new Button(this);recover.setText("ส่งคำสั่งหยุดอีกครั้ง");box.addView(recover);
@@ -58,10 +62,11 @@ public final class PersonalLocationConsentActivity extends Activity {
                         var result=PersonalLocationService.recoverPendingStop(getApplicationContext(),s.kind,s.vehicle,s.period,s.garage);
                         ui.post(()->{
                             if(isFinishing()||isDestroyed()||getIntent()!=i)return;
-                            if(result==PersonalLocationService.StopRecovery.CONFIRMED)
-                                detail.setText("เซิร์ฟเวอร์ยืนยันการหยุดแชร์แล้ว");
+                            if(result==PersonalLocationService.StopRecovery.CONFIRMED||
+                                PersonalLocationService.hasRecentConfirmedStop(s.kind,s.vehicle,s.period,s.garage))
+                                detail.setText(STOP_CONFIRMED);
                             else if(result==PersonalLocationService.StopRecovery.NO_MATCH)
-                                detail.setText("ไม่พบคำสั่งหยุดค้างสำหรับรถคันนี้บนโทรศัพท์เครื่องนี้");
+                                detail.setText(STOP_UNKNOWN);
                             else{detail.setText("ยังไม่ได้รับการยืนยันคำสั่งหยุด ลองใหม่เมื่อเชื่อมต่อได้");recover.setEnabled(true);}
                         });
                     },"scc-scoped-stop-recovery").start();
@@ -100,8 +105,19 @@ public final class PersonalLocationConsentActivity extends Activity {
         };
         retryAudience.setOnClickListener(v->loadAudience.run());
         action.setOnClickListener(v->{
-            if(PersonalLocationService.isSharingFor(s.kind,s.vehicle,s.period,s.garage)){if(!"start".equals(s.action)){if(PersonalLocationService.stopFromApp(this,s.kind,s.vehicle,s.period,s.garage))finish();}return;}
-            if("stop".equals(s.action))return;
+            if("stop".equals(s.action)){
+                if(!PersonalLocationService.stopFromApp(this,s.kind,s.vehicle,s.period,s.garage)){render();return;}
+                action.setEnabled(false);detail.setText("กำลังรอเซิร์ฟเวอร์ยืนยันการหยุดแชร์ตำแหน่ง");
+                long by=android.os.SystemClock.elapsedRealtime()+15_000L;
+                ui.post(new Runnable(){public void run(){
+                    if(isFinishing()||isDestroyed()||getIntent()!=i)return;
+                    if(!PersonalLocationService.isSharingFor(s.kind,s.vehicle,s.period,s.garage)){render();return;}
+                    if(android.os.SystemClock.elapsedRealtime()<by){ui.postDelayed(this,250L);return;}
+                    detail.setText("ยังไม่ได้รับการยืนยันว่าหยุดแชร์แล้ว ดูสถานะล่าสุดที่หน้ารถ");
+                }});
+                return;
+            }
+            if(PersonalLocationService.isSharingFor(s.kind,s.vehicle,s.period,s.garage))return;
             if(PersonalLocationService.isSharing()){detail.setText("กำลังแชร์ตำแหน่งของรถอีกคันอยู่ กรุณาหยุดรอบนั้นก่อน");return;}
             GuestLocationAudience guest=disclosed[0];
             if(guestStart&&(guest==null||!guest.availableFor(s.vehicle,s.period,s.garage,android.os.SystemClock.elapsedRealtime()))){

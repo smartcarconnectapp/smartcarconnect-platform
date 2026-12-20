@@ -5,7 +5,7 @@ const label={off:'ปิดการแชร์ตำแหน่ง',waiting:'
 export function VehicleLocationPanel({snapshot,scope,now}:{snapshot:unknown;scope:VehicleLocationScope;now:number}){
   const v=readOwnerLocation(snapshot,scope,now);
   return <section className="space-y-2" aria-label="ตำแหน่งรถ">
-    <p role="status">{label[v.kind]}</p>
+    <p role={v.kind==='stale'?'alert':'status'}>{label[v.kind]}</p>
     {v.point&&<>
       <p className="text-xs text-muted-foreground">เวลาพิกัดล่าสุด <time dateTime={v.point.occurredAt}>{new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'medium',timeZone:'Asia/Bangkok'}).format(new Date(v.point.occurredAt))}</time></p>
       <VehicleLocationMap point={v.point} fresh={v.kind==='fresh'}/>

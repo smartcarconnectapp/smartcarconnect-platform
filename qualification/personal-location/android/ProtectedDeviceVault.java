@@ -60,6 +60,7 @@ final class ProtectedDeviceVault {
             return prefix+Base64.encodeToString(secret,Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING);
         },now);
     }
+    boolean hasStoredDurable(){return prefs.contains("durableCredential");}
     synchronized String readDurable()throws Exception{return decrypt(prefs.getString("durableCredential",null));}
     synchronized String recentEnrollmentCredential()throws Exception{
         String raw=decrypt(prefs.getString("durableEnrollmentCandidate",null));

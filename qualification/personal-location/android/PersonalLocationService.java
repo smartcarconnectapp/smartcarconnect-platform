@@ -28,17 +28,18 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class PersonalLocationService extends Service {
     private static final String CHANNEL="scc_personal_location", STOP="app.smartcarconnect.releasebridge.STOP_PERSONAL";
     private static final String PREFS="scc_personal_stop_v1", PENDING="pendingStop";
-    private static final int NOTE=945;
+    private static final int NOTE=945, DELIVERY_NOTE=947;
+    private static final String DELIVERY_CHANNEL="scc_personal_delivery_health";
     private static final long INTERVAL=300_000L;
     private static volatile boolean active;
-    private static volatile String activeScope;
+    private static volatile String activeScope,confirmedScope;
     private volatile boolean cancelled;
     private volatile Thread worker;
     private volatile ProtectedTransport wire;
     private static final String[] SCOPE={"shareId","vehicleId","periodId","scopeId"};
 
     public static boolean beginAfterUserConsent(Activity a,String vehicleId,String periodId,String scopeId){
-        if(a.isFinishing()||!PersonalLocationLease.uuid(vehicleId)||!PersonalLocationLease.uuid(periodId)||!PersonalLocationLease.uuid(scopeId)||
+        if(active||a.isFinishing()||!PersonalLocationLease.uuid(vehicleId)||!PersonalLocationLease.uuid(periodId)||!PersonalLocationLease.uuid(scopeId)||
            !a.hasWindowFocus()||a.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED||
            (Build.VERSION.SDK_INT>=33&&a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED))
            return false;
@@ -50,6 +51,7 @@ public final class PersonalLocationService extends Service {
     }
     public static boolean isSharing(){return active;}
     public static boolean isSharingFor(String vehicle,String period,String garage){return active&&(vehicle+":"+period+":"+garage).equals(activeScope);}
+    public static boolean confirmedFor(String vehicle,String period,String garage){return active&&(vehicle+":"+period+":"+garage).equals(confirmedScope);}
     public static void stopFromApp(Activity a){a.stopService(new Intent(a,PersonalLocationService.class));}
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int startId){
@@ -78,6 +80,15 @@ public final class PersonalLocationService extends Service {
             .addAction(new Notification.Action.Builder(null,"หยุดแชร์",stop).build()).build();
     }
     private void status(String msg){if(!cancelled)getSystemService(NotificationManager.class).notify(NOTE,notice(msg));}
+    private void deliveryWarning(DeliveryHealth health){
+        if(cancelled||!health.warnOnce(SystemClock.elapsedRealtime()))return;
+        NotificationManager nm=getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(DELIVERY_CHANNEL,"การแจ้งเตือนส่งตำแหน่ง",NotificationManager.IMPORTANCE_HIGH));
+        nm.notify(DELIVERY_NOTE,new Notification.Builder(this,DELIVERY_CHANNEL).setContentTitle("SmartCarConnect")
+            .setContentText("ยังไม่ได้รับตำแหน่งจากโทรศัพท์").setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true).build());
+    }
+    private void clearDeliveryWarning(){getSystemService(NotificationManager.class).cancel(DELIVERY_NOTE);}
     private void cancel(){cancelled=true;ProtectedTransport t=wire;if(t!=null)t.close();Thread w=worker;if(w!=null)w.interrupt();}
     @Override public void onDestroy(){cancel();super.onDestroy();}
     private static JSONObject action(JSONObject s,String a)throws Exception{
@@ -118,20 +129,22 @@ public final class PersonalLocationService extends Service {
             long sent=SystemClock.elapsedRealtime();
             long remaining=left(http.personalGps(token,action(selected,"start").put("consent",true).put("permission",true)));
             if(remaining<=0)return;
+            confirmedScope=activeScope;
             long deadline=sent+remaining,next=SystemClock.elapsedRealtime();
+            DeliveryHealth health=new DeliveryHealth(next);
             wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"SCC:PersonalLocation");
             wake.setReferenceCounted(false);
             while(!cancelled&&permission()&&SystemClock.elapsedRealtime()<deadline){
                 if(wake.isHeld())wake.release();
                 wake.acquire(Math.min(330_000L,Math.max(1,deadline-SystemClock.elapsedRealtime())));
                 while(!cancelled&&SystemClock.elapsedRealtime()<Math.min(deadline,next))
-                    Thread.sleep(Math.min(1000L,Math.max(1L,Math.min(deadline,next)-SystemClock.elapsedRealtime())));
+                    { deliveryWarning(health); Thread.sleep(Math.min(1000L,Math.max(1L,Math.min(deadline,next)-SystemClock.elapsedRealtime()))); }
                 if(cancelled||!permission()||SystemClock.elapsedRealtime()>=deadline)break;
                 boolean accepted=false; long began=SystemClock.elapsedRealtime(); token=credential(); if(token==null)break;
                 try{
                     ProtectedTransport.Reply permit=http.personalGps(token,action(selected,"permit"));
                     if(left(permit)==0){
-                        if(permit.retry()){status("ยังไม่ได้รับตำแหน่งใหม่");next=Math.max(next+INTERVAL,began+INTERVAL);continue;}
+                        if(permit.retry()){deliveryWarning(health);next=Math.max(next+INTERVAL,began+INTERVAL);continue;}
                         break;
                     }
                     deadline=Math.min(deadline,began+left(permit));
@@ -143,10 +156,11 @@ public final class PersonalLocationService extends Service {
                             .put("longitude",fix.getLongitude()).put("accuracyMeters",fix.getAccuracy());
                         ProtectedTransport.Reply receipt=http.personalGps(token,packet);
                         if(receipt.code==401||receipt.code==403)break;
-                        accepted=receipt.ok();
+                        accepted=receipt.ok()&&"ready".equals(receipt.data.optString("status"))&&receipt.data.opt("replayed") instanceof Boolean;
                     }
                 }catch(java.io.IOException noNetwork){if(cancelled)break;}
-                if(!cancelled)status(accepted?"ระบบได้รับตำแหน่งแล้ว":"ยังไม่ได้รับตำแหน่งใหม่");
+                if(!cancelled&&accepted){health.acknowledge(SystemClock.elapsedRealtime()); clearDeliveryWarning(); status("ระบบได้รับตำแหน่งแล้ว");}
+                else if(!cancelled)deliveryWarning(health);
                 next=Math.max(next+INTERVAL,began+INTERVAL);
             }
         }catch(InterruptedException ignored){}
@@ -160,7 +174,7 @@ public final class PersonalLocationService extends Service {
                 try{String token=credential();if(token!=null&&reconcile(closer,token,selected))prefs.edit().remove(PENDING).commit();}
                 catch(Exception ignored){}finally{closer.close();}
             }
-            activeScope=null;active=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
+            clearDeliveryWarning();confirmedScope=null;activeScope=null;active=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
         }
     }
     private Location freshFix(long wait)throws InterruptedException{

@@ -84,7 +84,7 @@ final class PersonalDeviceEnrollment {
                 a.runOnUiThread(()->{
                     if(transport!=r)return;
                     transport=null;
-                    if(ok){android.widget.Toast.makeText(a,"เชื่อมโทรศัพท์แล้ว ยังไม่ได้เริ่มแชร์ตำแหน่ง",android.widget.Toast.LENGTH_SHORT).show();a.finish();}
+                    if(ok){DeviceMaintenanceJob.ensureScheduled(a);android.widget.Toast.makeText(a,"เชื่อมโทรศัพท์แล้ว ยังไม่ได้เริ่มแชร์ตำแหน่ง",android.widget.Toast.LENGTH_SHORT).show();a.finish();}
                     else {detail.setText("ยังเชื่อมโทรศัพท์ไม่สำเร็จ กลับไปเริ่มจากหน้ารถได้เลย");yes.setEnabled(false);}
                 });
             },"scc-personal-device-enrollment").start();

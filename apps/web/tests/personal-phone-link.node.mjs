@@ -11,3 +11,15 @@ test('exact first-party URL and scope only',()=>{
  assert.equal(personalPhoneLink({...scope,kind:'COMPANY'}),null);
  assert.equal(personalPhoneLink({...scope,scopeId:scope.scopeId+'&token=x'}),null);
 });
+
+test('only explicit start or stop intent is added to the canonical fragment',()=>{
+ for(const action of ['start','stop']){
+   const url=new URL(personalPhoneLink(scope,action));
+   assert.equal(url.origin,'https://smartcarconnect.vercel.app');
+   assert.equal(url.pathname,'/gps/phone.html');
+   assert.equal(url.search,'');
+   assert.equal(new URLSearchParams(url.hash.slice(1)).get('action'),action);
+ }
+ assert.equal(personalPhoneLink(scope,'toggle'),null);
+ assert.equal(personalPhoneLink({...scope,kind:'COMPANY'},'start'),null);
+});

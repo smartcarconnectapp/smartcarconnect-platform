@@ -1,19 +1,22 @@
 import {useEffect,useState} from 'react';
+import {MapPin, LocateFixed} from 'lucide-react';
 import {VehicleLocationPanel} from './vehicle-location-panel';
 import {personalPhoneLink} from './personal-phone-link';
 import {ConnectPersonalPhone} from './personal-device-enrollment';
-import type {VehicleLocationScope} from './vehicle-location-model';
+import {readOwnerLocation,type VehicleLocationScope} from './vehicle-location-model';
+import {releasePhoneOrigin} from './device-enrollment-link';
 type Snapshot={scopeKey:string; token:string; at:number; raw:unknown};
 export function OwnerVehicleLocation({token,scope,accountId}:{token:string;scope:VehicleLocationScope;accountId:string}){
- const [open,setOpen]=useState(false);
+ const [open,setOpen]=useState(false),[refresh,setRefresh]=useState(0);
  const [value,setValue]=useState<Snapshot|null>(null);
  const {vehicleId,periodId,scopeId,kind,fleetUseId}=scope.kind==='COMPANY'?scope:{...scope,fleetUseId:undefined};
  const scopeKey=[kind,scopeId,vehicleId,periodId,fleetUseId??''].join(':');
  useEffect(()=>{
-  if(!open)return;
+  if(!open&&kind!=='PERSONAL')return;
   const c=new AbortController();
   let timer:number|undefined;
   const load=async()=>{
+    if(document.visibilityState!=='visible')return;
     try{
      const r=await fetch('/api/vehicles/owner-location',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
        body:JSON.stringify({vehicleId,periodId,scopeId}),cache:'no-store',signal:AbortSignal.any([c.signal,AbortSignal.timeout(7000)])});
@@ -22,20 +25,25 @@ export function OwnerVehicleLocation({token,scope,accountId}:{token:string;scope
     }catch{if(!c.signal.aborted)setValue({scopeKey,token,at:Date.now(),raw:null});}
     if(!c.signal.aborted)timer=window.setTimeout(()=>void load(),15000);
   };
-  void load();
-  return()=>{c.abort();if(timer!==undefined)window.clearTimeout(timer);};
- },[open,token,scopeKey,vehicleId,periodId,scopeId]);
- const mapReady=open&&value&&value.scopeKey===scopeKey&&value.token===token&&typeof value.raw==='object'&&value.raw!==null&&
-   (value.raw as {status?:unknown}).status==='ready';
- const appLink=mapReady&&import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true'?personalPhoneLink(scope):null;
- return <div className="space-y-2">
-   <button type="button" className="rounded-lg border border-border px-3 py-2 text-sm text-action-ink" aria-expanded={open}
-     onClick={()=>{setValue(null);setOpen(o=>!o);}}>ตำแหน่งรถ</button>
-   {open&&(value&&value.scopeKey===scopeKey&&value.token===token
-     ? <VehicleLocationPanel snapshot={value.raw} scope={scope} now={value.at}/>
-     : <p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>)}
-   {mapReady&&<ConnectPersonalPhone scope={scope} accountId={accountId}/>}
-      {appLink&&<a className="inline-block rounded-lg border border-border px-3 py-2 text-sm text-action-ink" href={appLink}
-     rel="noreferrer" referrerPolicy="no-referrer">เปิดหรือหยุดแชร์ในโทรศัพท์</a>}
- </div>;
+  const resume=()=>{if(document.visibilityState==='visible'){c.abort();if(timer!==undefined)window.clearTimeout(timer);setRefresh(v=>v+1);}};
+  window.addEventListener('pageshow',resume);document.addEventListener('visibilitychange',resume);void load();
+  return()=>{c.abort();if(timer!==undefined)window.clearTimeout(timer);window.removeEventListener('pageshow',resume);document.removeEventListener('visibilitychange',resume);};
+ },[open,kind,token,scopeKey,vehicleId,periodId,scopeId,refresh]);
+ const current=value&&value.scopeKey===scopeKey&&value.token===token?value:null;
+ const state=current?readOwnerLocation(current.raw,scope,current.at):null;
+ const freshOwner=state!==null&&state.kind!=='unavailable';
+ const on=state?.kind==='waiting'||state?.kind==='fresh'||state?.kind==='stale';
+ const canLink=freshOwner&&kind==='PERSONAL'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent)&&import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true';
+ const appLink=canLink?personalPhoneLink(scope,on?'stop':'start'):null;
+ const button='inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
+ return <section className="space-y-2" aria-label="การแชร์ตำแหน่งรถ">
+   <div className="flex flex-wrap items-center gap-2">
+    <button type="button" className={button} aria-expanded={open} onClick={()=>setOpen(o=>!o)}><MapPin size={16} aria-hidden="true"/> ตำแหน่งรถ</button>
+    {canLink&&<ConnectPersonalPhone key={scopeKey} scope={scope} accountId={accountId}/>}
+    {appLink&&<a className={button+(on?' bg-accent':'')} href={appLink} rel="noreferrer" referrerPolicy="no-referrer"><LocateFixed size={16} aria-hidden="true"/>{on?'ปิดแชร์ตำแหน่ง':'เปิดแชร์ตำแหน่ง'}</a>}
+   </div>
+   {kind==='PERSONAL'&&state?.kind!=='unavailable'&&state&&<p className="text-xs text-muted-foreground">{on?'เปิดแชร์ตำแหน่งอยู่':'ปิดแชร์ตำแหน่งอยู่'}</p>}
+   {!open&&state?.kind==='stale'&&<p role="alert" className="text-sm text-error">ยังไม่ได้รับตำแหน่งใหม่จากโทรศัพท์</p>}
+   {open&&(current?<VehicleLocationPanel snapshot={current.raw} scope={scope} now={current.at}/>:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>)}
+ </section>;
 }

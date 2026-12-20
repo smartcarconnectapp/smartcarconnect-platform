@@ -943,6 +943,7 @@ model ServiceLocation {
 }
 // D07
 model ServiceRecord {
+  customIntervalKm Int?
   id String @id @default(uuid()) @db.Uuid
   vehicleId String @db.Uuid
   periodId String @db.Uuid
@@ -1074,6 +1075,7 @@ model ServiceTaskCompletion {
   id String @id @default(uuid()) @db.Uuid
   serviceRecordId String @db.Uuid
   taskId String @db.Uuid
+  nextIntervalKm Int?
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   serviceRecord ServiceRecord @relation("ServiceTaskCompletion_serviceRecordId", fields: [serviceRecordId], references: [id], onDelete: Restrict)

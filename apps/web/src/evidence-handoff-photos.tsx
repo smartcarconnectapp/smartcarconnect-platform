@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {dueAt,maintenanceKinds,requiresInterval} from './maintenance-interval';
 import {Button} from './components/ui/button';
 import {compact,base64} from './private-image';
 import type {GarageAccess} from './identity';
@@ -60,7 +61,12 @@ export function HandoffPhotoSubmit({access,scope,events,jobs,onChange}:{access:G
 const categories=[['OTHER','อื่น ๆ'],['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','อะไหล่'],['LABOR','ค่าแรง'],['TOLL','ค่าทางด่วน'],['PARKING','ค่าจอดรถ'],['CAR_WASH','ล้างรถ'],['ACCESSORIES','อุปกรณ์เสริม']];
 function ConfirmEntry({eventType,canOdometer,photos,save,busy,direct=false}:{eventType:string;canOdometer:boolean;photos:Photo[];save:(entry:object)=>void;busy:boolean;direct?:boolean}){
  const [checked,setChecked]=useState(false);
- const needsKm=eventType==='ODOMETER'||photos.some(x=>x.kind==='ODOMETER');
+ const [task,setTask]=useState(''),[km,setKm]=useState(''),[interval,setIntervalKm]=useState('');
+ const kind=({OIL_CHANGE:'ENGINE_OIL',TIMING_BELT:'TIMING_BELT',TIRES:'TIRE_REPLACEMENT',BRAKES:'BRAKE_SERVICE'} as Record<string,string>)[eventType]??task;
+ const isCustom=eventType==='SERVICE'&&kind==='CUSTOM';
+ const mustSetInterval=isCustom||requiresInterval(kind);
+ const due=dueAt(km,interval);
+ const needsKm=eventType==='ODOMETER'||photos.some(x=>x.kind==='ODOMETER')||mustSetInterval||!!interval;
  const document=['TAX','INSURANCE'].includes(eventType);
  const money=['FUEL','CHARGING','EXPENSE'].includes(eventType);
  const initial=new Date();
@@ -70,13 +76,19 @@ function ConfirmEntry({eventType,canOdometer,photos,save,busy,direct=false}:{eve
   const data=new FormData(e.currentTarget), date=new Date(String(data.get('occurredAt')));
   if(!Number.isFinite(date.getTime())||(needsKm&&!canOdometer))return;
   const entry:Record<string,unknown>={occurredAt:date.toISOString(),photos:photos.map(p=>p.photoId)};
-  for(const k of ['odometerKm','amount','quantity','note','category','documentType','effectiveFrom','expiresOn','renewCurrent']){const v=String(data.get(k)??'').trim();if(v)entry[k]=v;}
+  for(const k of ['odometerKm','amount','quantity','note','category','documentType','effectiveFrom','expiresOn','renewCurrent','maintenanceTask','maintenanceName','nextIntervalKm']){const v=String(data.get(k)??'').trim();if(v&&!(k==='maintenanceTask'&&isCustom))entry[k]=v;}
   save(entry);
  }}>
   <h4 className="font-medium">บันทึกเข้าประวัติรถ</h4>
   <fieldset disabled={busy} className="grid gap-2">
    <label>วันและเวลาที่เกิดเหตุการณ์ <input name="occurredAt" type="datetime-local" required defaultValue={localNow}/></label>
-   {canOdometer&&<label>เลขไมล์ (กม.) <input name="odometerKm" inputMode="numeric" pattern="[0-9]{1,9}" required={needsKm}/></label>}
+   {eventType==='SERVICE'&&<label>ชนิดงานบำรุงรักษา <select name="maintenanceTask" value={task} onChange={e=>{setTask(e.target.value);setIntervalKm('');}}>
+    <option value="">งานทั่วไป (ไม่มีรอบตามระยะทาง)</option><option value="CUSTOM">งานอื่นที่มีรอบตามระยะทาง</option>{maintenanceKinds.map(([key,label])=><option key={key} value={key}>{label}</option>)}
+   </select></label>}
+   {isCustom&&<label>ชื่องาน <input name="maintenanceName" required maxLength={120}/></label>}
+   {canOdometer&&<label>เลขไมล์ (กม.) <input name="odometerKm" inputMode="numeric" pattern="[0-9]{1,9}" maxLength={9} value={km} onChange={e=>setKm(e.target.value)} required={needsKm}/></label>}
+   {kind&&canOdometer&&<label>ระยะถึงรอบถัดไป (กม.) <input name="nextIntervalKm" inputMode="numeric" pattern="[1-9][0-9]{0,6}" maxLength={7} required={mustSetInterval} value={interval} onChange={e=>setIntervalKm(e.target.value)}/></label>}
+   {due!==null&&kind&&<p aria-live="polite">ครบกำหนดที่ {due.toLocaleString('th-TH')} กม.</p>}
    {document&&<>
     <label>ประเภทเอกสาร <select name="documentType">{(eventType==='TAX'?
      [['ROAD_TAX','ภาษีรถ'],['INSPECTION','ตรวจสภาพรถ']]:[['COMPULSORY_INSURANCE','พ.ร.บ.'],['VOLUNTARY_INSURANCE','ประกันภัยสมัครใจ']])

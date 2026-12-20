@@ -1,0 +1,8 @@
+# M56 — mileage-based maintenance interval per service
+
+- Confirm the actual odometer and distance to next service for every mileage-based item. A later item for the same task takes precedence; other tasks retain their respective intervals. A manual form may contain more than one standard task, each with its own interval.
+- Mileage-based maintenance not on the list can be saved by work name. Reuse the same name on subsequent work for that vehicle and ownership period. No cross-vehicle or cross-period carryover. A suggested previous interval is used only after the person explicitly clicks to reuse it.
+- The current service scope, canonical odometer, expense links, consent/GPS, APK, and evidence activation controls are not changed. The handoff writer persists the interval when recording a maintenance task, while keeping the existing approval and atomic evidence cleanup.
+- Fuel/charging, insurance, compulsory insurance and tax are not assigned mileage-based intervals. Existing optional odometer and document behavior is preserved; no schema backfill or inferred interval for historical events.
+- Distance status and next due mileage appear in the maintenance screens. A07 push/in-app notification release is not included, and an unknown, reset or corrected odometer is not treated as a reliable reading. New UI requires confirmation for mileage-based choices; older clients may still record history without an interval.
+- Release order: verified fresh backup/restore, apply only M56 to the 61-entry known production ledger (M45 excluded), read back 62 with restricted login closed, then publish the exact Main revision on Vercel and Render. No activation of M51–M55.

@@ -163,6 +163,8 @@ function restrictToPersonalPilot(store:DurableDeviceStore,p:PersonalPilot):Durab
     if(!allowed(subject,s)||busy||device)return false;
     busy=true;
     try{
+     const existing=await store.list(subject,session);
+     if(!active()||!existing||existing.length!==0)return false;
      if(!await real.issue(subject,session,s,attempt,proof))return false;
      pending={attempt,expires:Math.min(p.expires,Date.now()+120_000)};
      return true;

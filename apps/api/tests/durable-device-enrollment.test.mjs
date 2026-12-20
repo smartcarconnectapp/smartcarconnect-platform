@@ -62,7 +62,7 @@ test('one personal pilot requires an exact owner, car and ownership period; deni
  const calls=[];
  const subject=id(1),sessionId=id(2),vehicle=id(4),scope=id(5),period=id(6),attempt=id(3),device=id(7);
  const env={SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED:'true',SCC_DURABLE_ANDROID_PERSONAL_PILOT:JSON.stringify({subject,vehicle,scope,period,validUntil:new Date(Date.now()+600_000).toISOString()})};
- const query=async(sql,args)=>{calls.push({sql,args});return {rows:[{result:sql.includes('claim_route')?device:sql.includes('enrollment_status')?'linked':true}]}};
+ const query=async(sql,args)=>{calls.push({sql,args});return {rows:[{result:sql.includes('claim_route')?device:sql.includes('enrollment_status')?'linked':sql.includes('durable_android_list')?[]:true}]}};
  const p=createClosedGpsDurableDeviceStore(env,query);
  assert.ok(p);
  const who={kind:'verified',subject,sessionId};
@@ -82,8 +82,18 @@ test('one personal pilot requires an exact owner, car and ownership period; deni
  assert.equal((await run(p,'claim',claim,null)).status,403);
  assert.equal((await run(p,'issue',{...issue,attempt:id(9)},who)).status,403);
  assert.equal((await run(p,'enrollment-status',{attempt},who)).json.status,'linked');
- assert.equal(calls.length,3);
+ assert.equal(calls.length,4);
  assert.equal(createClosedGpsDurableDeviceStore({...env,SCC_PERSONAL_PHONE_LOCATION_ENABLED:'true'},query),undefined);
  assert.equal(createClosedGpsDurableDeviceStore({...env,SCC_DURABLE_ANDROID_PERSONAL_PILOT:'{}'},query),undefined);
  assert.equal(createClosedGpsDurableDeviceStore({...env,SCC_DURABLE_ANDROID_PERSONAL_PILOT:JSON.stringify({subject,vehicle,scope,period,validUntil:new Date(Date.now()-1_000).toISOString()})},query),undefined);
+});
+test('a service restart cannot enroll a second phone when the account already has one',async()=>{
+ const subject=id(1),vehicle=id(4),scope=id(5),period=id(6);
+ const env={SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED:'true',SCC_DURABLE_ANDROID_PERSONAL_PILOT:JSON.stringify({subject,vehicle,scope,period,validUntil:new Date(Date.now()+600_000).toISOString()})};
+ const calls=[];
+ const p=createClosedGpsDurableDeviceStore(env,async(sql)=>{calls.push(sql);return {rows:[{result:[{id:id(7)}]}]};});
+ const issue={attempt:id(3),vehicle,scope,period,kind:'PERSONAL',fleetUse:null,challenge:'a'.repeat(64)};
+ assert.equal((await run(p,'issue',issue,{kind:'verified',subject,sessionId:id(2)})).status,403);
+ assert.equal(calls.length,1);
+ assert.match(calls[0],/b09_durable_android_list/);
 });

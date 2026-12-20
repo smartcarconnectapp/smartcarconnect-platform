@@ -20,6 +20,7 @@ import {registerPwa} from './pwa';
 import {hasOwnerDraft} from './owner-draft-recovery';
 import {InstallApp} from './install-app';
 import {B01Pairing,readB01PairSetup} from './b01-pairing';
+import {OwnerRoutePush} from './owner-route-push';
 import {DriverInvitationEntry} from './driver-invitation-links';
 import './style.css';
 const FleetWorkspace=React.lazy(()=>import('./fleet-workspace').then(m=>({default:m.FleetWorkspace})));
@@ -151,6 +152,7 @@ function App(){
    {profileOpen?<ScreenHeader title="โปรไฟล์ของฉัน" backLabel="กลับหน้าหลัก" onBack={()=>navigate(false)}/>:null}
    <InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen))} openSignal={installGuideSignal}/>
    <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
+   {garageAccess&&!selectWorkspace&&!savedOpen&&!moreOpen&&<OwnerRoutePush key={garageAccess.accountId} access={garageAccess} onClose={()=>{if(location.hash==='#scc-route-alerts')history.replaceState(history.state,'',location.pathname+location.search);}}/>}
    {phoneEnrollmentStatus&&<p role="status" className="rounded-lg border border-border p-3 text-sm">{phoneEnrollmentStatus}</p>}
    {profileOpen&&garageAccess&&!selectWorkspace&&<><AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/><RouteLoading key={garageAccess.accountId}><SupportCases key={garageAccess.accountId} access={garageAccess}/></RouteLoading></>}
    {selectWorkspace&&<section aria-label="เลือกพื้นที่ใช้งาน" className="space-y-4 rounded-2xl border border-border bg-surface p-5">

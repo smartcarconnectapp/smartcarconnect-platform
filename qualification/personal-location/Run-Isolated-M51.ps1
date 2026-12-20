@@ -114,6 +114,8 @@ SELECT 'M51_REPLAY_AND_ACL_PASS';
   if($RouteWatch){
    Query -c 'SET ROLE scc_migration_login' -f 'qualification/route-watch/route-watch-candidate.sql'
    Query -f 'qualification/route-watch/route-watch-native.test.sql'
+    Query -c 'SET ROLE scc_migration_login' -f 'qualification/route-watch/route-watch-push-candidate.sql'
+    Query -f 'qualification/route-watch/route-watch-push.test.sql'
   }
  }
  Query -f 'qualification/personal-location/m51-full-schema.test.sql'

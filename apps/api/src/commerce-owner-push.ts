@@ -12,11 +12,13 @@ export function commercePushEndpoint(value:unknown):string|null{
 const b64=(s:string)=>Buffer.from(s).toString('base64url');
 // RFC 8030/8292: an empty body avoids sending member data, listing IDs, URLs or counts.
 export function createCommercePush(env:NodeJS.ProcessEnv,transport:typeof fetch=fetch):CommercePushTransport|undefined{
- if(env.SCC_PA02_PUSH_ENABLED!=='true'||!env.SCC_PA02_PUSH_PRIVATE_KEY||!env.SCC_PA02_PUSH_SUBJECT)return undefined;
- const subject=env.SCC_PA02_PUSH_SUBJECT;
+ return env.SCC_PA02_PUSH_ENABLED==='true'?createEmptyWebPush(env.SCC_PA02_PUSH_PRIVATE_KEY,env.SCC_PA02_PUSH_SUBJECT,'scc-commerce',transport):undefined;
+}
+export function createEmptyWebPush(privateKey:string|undefined,subject:string|undefined,topic:'scc-commerce'|'scc-route',transport:typeof fetch=fetch):CommercePushTransport|undefined{
+ if(!privateKey||!subject)return undefined;
  if(!/^mailto:[^@\s]+@[^@\s]+\.[^@\s]+$/.test(subject)&&!/^https:\/\/[A-Za-z0-9.-]+(?:\/[A-Za-z0-9_./-]*)?$/.test(subject))return undefined;
  try{
-  const key=createPrivateKey(env.SCC_PA02_PUSH_PRIVATE_KEY.replace(/\\n/g,'\n'));
+  const key=createPrivateKey(privateKey.replace(/\\n/g,'\n'));
   const jwk=createPublicKey(key).export({format:'jwk'});
   if(jwk.kty!=='EC'||jwk.crv!=='P-256'||!jwk.x||!jwk.y)return undefined;
   const publicKey=Buffer.concat([Buffer.from([4]),Buffer.from(jwk.x,'base64url'),Buffer.from(jwk.y,'base64url')]).toString('base64url');
@@ -25,7 +27,7 @@ export function createCommercePush(env:NodeJS.ProcessEnv,transport:typeof fetch=
    try{
     const claims=b64(JSON.stringify({typ:'JWT',alg:'ES256'}))+'.'+b64(JSON.stringify({aud:new URL(valid).origin,exp:Math.floor(Date.now()/1000)+3600,sub:subject}));
     const jwt=claims+'.'+sign('sha256',Buffer.from(claims),{key,dsaEncoding:'ieee-p1363'}).toString('base64url');
-    const response=await transport(valid,{method:'POST',headers:{Authorization:'vapid t='+jwt+', k='+publicKey,TTL:'300',Urgency:'normal',Topic:'scc-commerce'},redirect:'error',signal:AbortSignal.timeout(5000)});
+    const response=await transport(valid,{method:'POST',headers:{Authorization:'vapid t='+jwt+', k='+publicKey,TTL:'300',Urgency:'normal',Topic:topic},redirect:'error',signal:AbortSignal.timeout(5000)});
     const status=response.status;await response.body?.cancel().catch(()=>{});
     if(status===404||status===410)return 'expired';if(status===429||status>=500)return 'retry';
     return status>=200&&status<300?'accepted':'rejected';

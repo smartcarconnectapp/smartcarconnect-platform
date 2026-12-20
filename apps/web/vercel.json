@@ -18,6 +18,7 @@
     }
   ],
   "headers": [
+    { "source": "/route-watch-push/sw.js", "headers": [{ "key": "Cache-Control", "value": "no-store" }] },
     {
       "source": "/b09/android-return",
       "headers": [

@@ -9,7 +9,8 @@ final class PersonalPhoneLink {
     static final String PATH="/gps/phone.html";
     final String vehicle,period,garage,action;
     final PhoneLocationKind kind;
-    private PersonalPhoneLink(String v,String p,String g,String a,PhoneLocationKind k){vehicle=v;period=p;garage=g;action=a;kind=k;}
+    final boolean watch;
+    private PersonalPhoneLink(String v,String p,String g,String a,PhoneLocationKind k,boolean w){vehicle=v;period=p;garage=g;action=a;kind=k;watch=w;}
     static String enrollmentAttempt(String input){
         if(input==null||input.length()>190)return null;
         String prefix=ROOT+PATH+"#connect=";
@@ -23,17 +24,20 @@ final class PersonalPhoneLink {
             URI u=URI.create(input);
             if(!"https".equals(u.getScheme())||!"smartcarconnect.vercel.app".equals(u.getRawAuthority())||
                !PATH.equals(u.getRawPath())||u.getRawQuery()!=null||u.getRawFragment()==null)return null;
-            String[] f=u.getRawFragment().split("&",-1);
-            if(f.length==5)return typed(f);
+            String fragment=u.getRawFragment(), marker="&watch=OWNER_WATCH_V1";
+            boolean watch=fragment.endsWith(marker);
+            if(watch)fragment=fragment.substring(0,fragment.length()-marker.length());
+            String[] f=fragment.split("&",-1);
+            if(f.length==5)return typed(f,watch);
             if((f.length!=3&&f.length!=4)||!f[0].startsWith("vehicleId=")||!f[1].startsWith("periodId=")||!f[2].startsWith("scopeId="))return null;
             String v=f[0].substring(10),p=f[1].substring(9),g=f[2].substring(8);
             if(!PersonalLocationLease.uuid(v)||!PersonalLocationLease.uuid(p)||!PersonalLocationLease.uuid(g))return null;
             String a=f.length==3?"choose":"action=start".equals(f[3])?"start":"action=stop".equals(f[3])?"stop":null;
-            return a==null?null:new PersonalPhoneLink(v,p,g,a,PhoneLocationKind.PERSONAL);
+            return a==null||(watch&&!"start".equals(a))?null:new PersonalPhoneLink(v,p,g,a,PhoneLocationKind.PERSONAL,watch);
         }catch(IllegalArgumentException malformed){return null;}
     }
 
-    private static PersonalPhoneLink typed(String[] fields){
+    private static PersonalPhoneLink typed(String[] fields,boolean watch){
         Map<String,String> values=new HashMap<>();
         for(String field:fields){
             int separator=field.indexOf('=');
@@ -47,8 +51,8 @@ final class PersonalPhoneLink {
         String typedKind=values.get("kind");
         PhoneLocationKind kind="COMPANY".equals(typedKind)?PhoneLocationKind.COMPANY:
             "PERSONAL_GUEST".equals(typedKind)?PhoneLocationKind.PERSONAL_GUEST:null;
-        if(kind==null||!("start".equals(action)||"stop".equals(action))||
+        if(kind==null||(watch&&!"start".equals(action))||!("start".equals(action)||"stop".equals(action))||
             !PersonalLocationLease.uuid(vehicle)||!PersonalLocationLease.uuid(period)||!PersonalLocationLease.uuid(scope))return null;
-        return new PersonalPhoneLink(vehicle,period,scope,action,kind);
+        return new PersonalPhoneLink(vehicle,period,scope,action,kind,watch);
     }
 }

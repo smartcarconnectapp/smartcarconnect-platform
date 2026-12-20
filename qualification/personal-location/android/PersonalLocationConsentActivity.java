@@ -78,6 +78,8 @@ public final class PersonalLocationConsentActivity extends Activity {
         detail.setText(thisCar?"โทรศัพท์กำลังแชร์ตำแหน่งสำหรับรถที่เลือก":s.kind==PhoneLocationKind.COMPANY?
             "ส่งตำแหน่งจากโทรศัพท์ให้ผู้มีสิทธิ์ของบริษัทสำหรับรถที่เลือกเท่านั้น จนกว่าคุณจะหยุดแชร์หรือหมดเวลา":
             "ส่งพิกัดจากโทรศัพท์ให้เจ้าของรถที่เลือกเท่านั้น จนกว่าคุณจะหยุดแชร์หรือหมดเวลา");
+        final String watchDisclosure=" เมื่อยินยอม ระบบจะตรวจนอกเส้นทางถ้าเปิดโหมดนั้น เจ้าของดูประวัติเฉพาะเที่ยวนี้ได้ไม่เกิน 24 ชั่วโมง จุดใหม่จะไม่ถูกเก็บหลังหยุดแชร์";
+        if(s.watch)detail.append(watchDisclosure);
         Button action=new Button(this);action.setText(thisCar?"หยุดแชร์ตำแหน่ง":"ยินยอมและเริ่มแชร์ตำแหน่ง");box.addView(action);
         boolean guestStart=s.kind==PhoneLocationKind.PERSONAL_GUEST&&"start".equals(s.action);
         if(guestStart&&PersonalLocationService.isSharing()){
@@ -98,7 +100,7 @@ public final class PersonalLocationConsentActivity extends Activity {
                         retryAudience.setVisibility(android.view.View.VISIBLE);return;
                     }
                     disclosed[0]=result;
-                    detail.setText("ส่งตำแหน่งจากโทรศัพท์นี้ให้ "+result.ownerLabel+" (เจ้าของรถ) เฉพาะรถที่เลือก จนกว่าคุณจะหยุดแชร์หรือหมดเวลา");
+                    detail.setText("ส่งตำแหน่งจากโทรศัพท์นี้ให้ "+result.ownerLabel+" (เจ้าของรถ) เฉพาะรถที่เลือก จนกว่าคุณจะหยุดแชร์หรือหมดเวลา"+(s.watch?watchDisclosure:""));
                     action.setEnabled(true);
                 });
             },"scc-guest-location-audience").start();
@@ -136,7 +138,7 @@ public final class PersonalLocationConsentActivity extends Activity {
             if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){
                 detail.setText("เปิดการแจ้งเตือนของ SmartCarConnect เพื่อให้กดหยุดแชร์ได้");return;
             }
-            if(PersonalLocationService.beginAfterUserConsent(this,s.kind,s.vehicle,s.period,s.garage,guest)){
+            if(PersonalLocationService.beginAfterUserConsent(this,s.kind,s.vehicle,s.period,s.garage,guest,s.watch)){
                 action.setEnabled(false); detail.setText("กำลังรอระบบยืนยันการแชร์ตำแหน่ง");
                 long by=android.os.SystemClock.elapsedRealtime()+15_000L;
                 ui.post(new Runnable(){public void run(){

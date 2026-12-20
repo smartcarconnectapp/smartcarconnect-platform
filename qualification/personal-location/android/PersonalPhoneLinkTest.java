@@ -9,6 +9,13 @@ public final class PersonalPhoneLinkTest {
      !"stop".equals(PersonalPhoneLink.parse(path+frag+"&action=stop").action)||
      PersonalPhoneLink.parse(path+frag+"&action=toggle")!=null||
      PersonalPhoneLink.parse(path+frag+"&action=start&action=stop")!=null)throw new AssertionError("exact action");
+  PersonalPhoneLink watched=PersonalPhoneLink.parse(path+frag+"&action=start&watch=OWNER_WATCH_V1");
+  PersonalPhoneLink company=PersonalPhoneLink.parse(path+frag+"&kind=COMPANY&action=start&watch=OWNER_WATCH_V1");
+  if(watched==null||!watched.watch||company==null||!company.watch||company.kind!=PhoneLocationKind.COMPANY||
+     PersonalPhoneLink.parse(path+frag+"&action=stop&watch=OWNER_WATCH_V1")!=null||
+     PersonalPhoneLink.parse(path+frag+"&action=start&watch=anything")!=null||
+     PersonalPhoneLink.parse(path+frag+"&action=start&watch=OWNER_WATCH_V1&watch=OWNER_WATCH_V1")!=null)
+   throw new AssertionError("watch consent start only");
   for(String bad:new String[]{path+"?x=1"+frag,path+frag+"&credential=x",path+frag+"&scopeId="+id,path+frag.replace("periodId","scopeId"),
       path.replace("https:","http:")+frag,path.replace(".vercel.app",".vercel.app.example.org")+frag,path.replace("/gps/","/gps/x/")+frag,
       path.replace(".vercel.app",".vercel.app:443")+frag,path.replace("smartcarconnect.vercel.app","user@smartcarconnect.vercel.app")+frag,path+frag.replace("000001","%3000001")})

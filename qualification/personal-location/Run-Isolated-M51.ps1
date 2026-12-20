@@ -1,4 +1,4 @@
-param([switch]$ScopedPilot,[switch]$CompanyAccess,[switch]$PerServiceCycle)
+param([switch]$ScopedPilot,[switch]$CompanyAccess,[switch]$PerServiceCycle,[switch]$RouteWatch)
 # Run from the repository root. Local loopback only; no hosted access.
 # Replays 56 migrations up to M50, intentionally excluding M45.
 $ErrorActionPreference='Stop'
@@ -91,12 +91,12 @@ SELECT 'M51_REPLAY_AND_ACL_PASS';
 '@
  $m51=$all[-1]
  Query -c $beforeFn -c 'SET ROLE scc_migration_login' -f (Join-Path $m51.FullName 'migration.sql') -c $afterFn
- if($ScopedPilot -or $CompanyAccess -or $PerServiceCycle){
+ if($ScopedPilot -or $CompanyAccess -or $PerServiceCycle -or $RouteWatch){
   $m52=(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory -Filter '*_m52_*')
   Query -c 'SET ROLE scc_migration_login' -f (Join-Path $m52.FullName 'migration.sql')
   Query -f 'qualification/personal-location/m52-accountant-pilot.test.sql'
  }
- if($CompanyAccess -or $PerServiceCycle){
+ if($CompanyAccess -or $PerServiceCycle -or $RouteWatch){
   $m53=(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory -Filter '*_m53_*')
   Query -c 'SET ROLE scc_migration_login' -f (Join-Path $m53.FullName 'migration.sql')
   $m54=(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory -Filter '*_m54_*')
@@ -106,11 +106,15 @@ SELECT 'M51_REPLAY_AND_ACL_PASS';
   Query -c 'SET ROLE scc_migration_login' -f (Join-Path $m55.FullName 'migration.sql')
   Query -f 'qualification/personal-location/m55-company-evidence.test.sql'
  }
- if($PerServiceCycle){
+ if($PerServiceCycle -or $RouteWatch){
   $m56=(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory -Filter '*_m56_*')
   Query -c 'SET ROLE scc_migration_login' -f (Join-Path $m56.FullName 'migration.sql')
   Query -f 'qualification/personal-location/m56-per-service-cycle.test.sql'
   Query -f 'qualification/personal-location/m56-company-interval.test.sql'
+  if($RouteWatch){
+   Query -c 'SET ROLE scc_migration_login' -f 'qualification/route-watch/route-watch-candidate.sql'
+   Query -f 'qualification/route-watch/route-watch-native.test.sql'
+  }
  }
  Query -f 'qualification/personal-location/m51-full-schema.test.sql'
  Query -f 'prisma/tests/personal-garage.sql'

@@ -1,7 +1,7 @@
 export type VehicleLocationScope =
   {kind:'PERSONAL';vehicleId:string;periodId:string;scopeId:string} |
   {kind:'COMPANY';vehicleId:string;periodId:string;scopeId:string;fleetUseId?:string};
-export type LocationPoint={occurredAt:string;latitude:number;longitude:number;accuracyMeters:number};
+export type LocationPoint={occurredAt:string;receivedAt:string;latitude:number;longitude:number;accuracyMeters:number};
 export type LocationSnapshot={kind:'off'|'waiting'|'fresh'|'stale'|'unavailable';point:LocationPoint|null};
 const closed:LocationSnapshot={kind:'unavailable',point:null};
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -28,5 +28,5 @@ export function readOwnerLocation(payload:unknown,scope:VehicleLocationScope,now
      !ranged(q.accuracyMeters,0,10000))return closed;
   const at=Date.parse(q.occurredAt), received=Date.parse(q.receivedAt);
   if(at<began||at>Math.min(now+30_000,Date.parse(p.endsAt))||received<at-30_000||received>now+30_000)return closed;
-  return {kind:now-at>=ttl?'stale':'fresh',point:{occurredAt:q.occurredAt,latitude:q.latitude,longitude:q.longitude,accuracyMeters:q.accuracyMeters}};
+  return {kind:now-at>=ttl?'stale':'fresh',point:{occurredAt:q.occurredAt,receivedAt:q.receivedAt,latitude:q.latitude,longitude:q.longitude,accuracyMeters:q.accuracyMeters}};
 }

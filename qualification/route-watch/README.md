@@ -1,0 +1,15 @@
+# Vehicle location monitoring with Leaflet + OSM — scoped candidate
+
+SmartCarConnect monitors by exception, not as a navigation service. Reuse the existing five-minute GPS producer. Server acceptance and monitoring do not use the tile provider or require a viewer. The current owner screen checks the canonical no-store snapshot every five seconds while visible and open. A stale snapshot is not a live position.
+
+- The street layer is lazy and explicit. VITE_SCC_MAP_TILE_PROVIDER=osm-standard selects the community tile provider for limited qualification, with visible OSM attribution, normal HTTP caching and origin-only referrer. Never prefetch or use for offline downloads. If it fails, return to the bundled overview. Tile indices reveal the viewed area; no identifiers, token or precise raw coordinate query is sent. Provider choice is separate from the GPS contract.
+- An owner sets routine or free for the next share. A routine trip locks the selected path and tolerance on explicit consent. Evaluation uses accepted fixes and persists one incident after two reliable outside fixes separated by 3–7 minutes. Low accuracy, late evidence or missing fixes do not create a deviation finding. Return requires two reliable inside points. Free trips do not run corridor checks. The sampling interval can miss brief deviations.
+- The versioned Android notice reuses the existing affirmative Start action. An old APK or ordinary Start does not opt into watch or history. Only canonical owner authority configures and reads; no mixed-use or driver-side coordinates. Stop ends the live view. Opt-in trip history is available for the existing short retention window and is suppressed by authority revocation. No copies of GPS points, or longer point retention. Trace lines connect samples and break at gaps; a stationary cluster is not proven parking.
+- Incidents are recorded even when the map is not open. The currently opened vehicle workspace shows an in-app alert. No external notification, LINE, recurring charge or push configuration was installed. Notification when the app is closed needs an owner-opted delivery lane with durable claim, retry, a one-per-incident rule and generic lock-screen text.
+
+## Qualification and release boundary
+Use the exact 62-entry M56 baseline, excluding M45. Apply this SQL only in an isolated PostgreSQL. It sits deliberately outside prisma/migrations. No runtime EXECUTE grants. Experimental UI flags require matching authorization, a signed Android APK disclosing the new scope, and ordinary backup/release gates before a real pilot.
+
+Local command: powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File qualification/personal-location/Run-Isolated-M51.ps1 -RouteWatch
+
+Before pilot: choose and verify out-of-app delivery; qualify company-owner and guest consent end to end on the signed handset; approve a retention job for short-lived derived incidents; check local road coverage in Nakhon Sawan. Preserve the already accepted handset cadence unless a specific regression calls for another test.

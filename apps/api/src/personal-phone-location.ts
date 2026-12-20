@@ -12,9 +12,16 @@ const keys=['shareId','vehicleId','periodId','scopeId'] as const;
 const iso=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v));
 const fields={audience:[],start:['consent','permission'],stop:[],permit:[],ingest:['eventId','occurredAt','latitude','longitude','accuracyMeters']} as const;
 const codes={ready:200,denied:403,invalid:400,conflict:409,rate_limited:429} as const;
-export function createPersonalPhoneLocationStore(query:(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>,kind:LocationKind='personal'):PersonalPhoneLocationStore {
- return async(device,digest,action,s,payload)=>(await query(kind==='personal-guest'?'SELECT scc.b09_personal_guest_phone_location($1::uuid,$2::text,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result':kind==='company'?'SELECT scc.b09_company_phone_location_for_vehicle($1::uuid,$2::text,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result':'SELECT scc.b09_personal_phone_location($1::uuid,$2::text,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result',
+export function createPersonalPhoneLocationStore(query:(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>,kind:LocationKind='personal',allowWatch=false):PersonalPhoneLocationStore {
+ return async(device,digest,action,s,payload)=>{
+  if(payload.watchPolicy!==undefined){
+   if(!allowWatch||action!=='start'||payload.watchPolicy!=='OWNER_WATCH_V1')return {status:'denied'};
+   return (await query('SELECT scc.route_watch_start($1::text,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result',
+    [kind,device,digest,s.shareId,s.vehicleId,s.periodId,s.scopeId,JSON.stringify(payload)])).rows[0]?.result;
+  }
+  return (await query(kind==='personal-guest'?'SELECT scc.b09_personal_guest_phone_location($1::uuid,$2::text,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result':kind==='company'?'SELECT scc.b09_company_phone_location_for_vehicle($1::uuid,$2::text,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result':'SELECT scc.b09_personal_phone_location($1::uuid,$2::text,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result',
   [device,digest,action,s.shareId,s.vehicleId,s.periodId,s.scopeId,JSON.stringify(payload)])).rows[0]?.result;
+ };
 }
 export async function handlePersonalPhoneLocation(req:IncomingMessage,res:ServerResponse,store:PersonalPhoneLocationStore|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:LocationKind='personal'){
  const path=kind==='personal-guest'?'/api/vehicles/personal-guest-phone-location':kind==='company'?'/api/vehicles/company-phone-location':'/api/vehicles/personal-phone-location';
@@ -32,6 +39,10 @@ export async function handlePersonalPhoneLocation(req:IncomingMessage,res:Server
   if(!p||(action!=='start'&&action!=='stop'&&action!=='permit'&&action!=='ingest'&&(action!=='audience'||kind!=='personal-guest'))||
     keys.some(k=>typeof p[k]!=='string'||!uuid.test(p[k] as string)))return send(400,{status:'invalid'});
   const actionFields:string[]=action==='start'&&kind==='personal-guest'?[...fields.start,'audienceOwnerId']:[...fields[action]];
+  if(Object.hasOwn(p,'watchPolicy')){
+   if(action!=='start'||p.watchPolicy!=='OWNER_WATCH_V1')return send(400,{status:'invalid'});
+   actionFields.push('watchPolicy');
+  }
   const all:string[]=['action',...keys,...actionFields];
   if(Object.keys(p).length!==all.length||!all.every(k=>Object.hasOwn(p,k)))return send(400,{status:'invalid'});
   if(action==='start'&&(p.consent!==true||p.permission!==true||(kind==='personal-guest'&&(typeof p.audienceOwnerId!=='string'||!uuid.test(p.audienceOwnerId)))))return send(403,{status:'denied'});

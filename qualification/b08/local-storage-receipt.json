@@ -1,0 +1,12 @@
+{
+  "rows": 19200,
+  "purgeMs": 10.667,
+  "insertMs": 1067.023,
+  "dbVersion": "17.12",
+  "purgedRows": 9700,
+  "totalBytes": 12222464,
+  "latestReads": 100,
+  "nonTempRows": 0,
+  "readTotalMs": 4.262,
+  "retainedRows": 9500
+}

@@ -13,14 +13,14 @@ test('accountant invitation does not call the driving invitation path',async({pa
   localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id:owner,aud:'authenticated',role:'authenticated',app_metadata:{provider:'facebook'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
  },{owner:id});
  await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
- let approvals=false,requested=false;const drivingCalls:string[]=[];
+ let approvals=false,requested=false,canDirect=false;const drivingCalls:string[]=[];
  await page.route('**/api/vehicles/driver-invitation-links',r=>{drivingCalls.push(r.request().url());return r.fulfill({status:500});});
  await page.route('**/api/vehicles/evidence-permissions',r=>{
   const data=r.request().postDataJSON();
   if(data.action==='work-queue'){
    expect(data).toEqual({action:'work-queue'});
    return r.fulfill({json:{status:'ready',next:null,vehicles:approvals?[{
-    vehicleId:id,periodId:'00000000-0000-4000-8000-000000000003',label:'Mitsubishi Triton',canReview:true,canSubmit:true,
+    vehicleId:id,periodId:'00000000-0000-4000-8000-000000000003',label:'Mitsubishi Triton',canReview:true,canSubmit:true,...(canDirect?{directTypes:['TAX','ODOMETER']}:{}),
     jobs:[{jobId:'00000000-0000-4000-8000-000000000004',eventType:'TIRES',state:'PENDING',
      createdAt:'2026-12-20T10:00:00Z',odometerPhotos:1,billPhotos:2}],
    }]:[]}});
@@ -69,6 +69,12 @@ test('accountant invitation does not call the driving invitation path',async({pa
     uploaded=data.image;return r.fulfill({json:{status:'ready'}});
    }
    if(data.action==='photo-list')return r.fulfill({json:{status:'ready',canConfirm:true,canOdometer:true,photos:[{kind:'ODOMETER',photoId:id}]}});
+   if(data.action==='photo-confirm'&&data.entry.directEvent){
+    expect(data.entry.photos).toEqual([]);
+    expect(data.entry.directEvent).toBe('TAX');
+    expect(data.entry.documentType).toBe('ROAD_TAX');
+    expect(data.entry.expiresOn).toBe('2027-12-01');return r.fulfill({json:{status:'ready',recordId:id,replayed:false}});
+   }
    if(data.action==='photo-confirm'){
     expect(data.entry.photos).toEqual([id]);expect(data.entry.odometerKm).toBe('145000');
     confirmed=true;return r.fulfill({json:{status:'ready',recordId:id,replayed:false}});
@@ -93,6 +99,17 @@ test('accountant invitation does not call the driving invitation path',async({pa
   await confirm.click();
   await expect(queue.getByText('บันทึกเข้าประวัติรถและล้างรูปชั่วคราวแล้ว')).toBeVisible();
   expect(confirmed).toBe(true);
+  await expect(queue.getByRole('button',{name:'กรอกข้อมูลโดยไม่ถ่ายรูป'})).toHaveCount(0);
+  canDirect=true;
+  await queue.getByRole('button',{name:'อัปเดตคิว'}).click();
+  await queue.getByRole('button',{name:'กรอกข้อมูลโดยไม่ถ่ายรูป'}).click();
+  await queue.getByLabel('ประเภทงานที่บันทึกตรงได้').selectOption('TAX');
+  await queue.getByLabel('วันที่เริ่มมีผล').fill('2026-12-01');
+  await queue.getByLabel('วันหมดอายุ').fill('2027-12-01');
+  await queue.getByRole('checkbox',{name:/ถ้ามีฉบับปัจจุบัน/}).check();
+  await queue.getByRole('checkbox',{name:'ตรวจข้อมูลแล้ว',exact:true}).check();
+  await queue.getByRole('button',{name:'ยืนยันบันทึก',exact:true}).click();
+  await expect(queue.getByText('บันทึกเข้าประวัติรถแล้ว',{exact:true})).toBeVisible();
  }
  approvals=false;
  await queue.getByRole('button',{name:'อัปเดตคิว'}).click();

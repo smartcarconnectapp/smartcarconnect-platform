@@ -273,7 +273,7 @@ BEGIN
   PERFORM 1 FROM scc."ServiceRecord" r WHERE r.id=p_record AND r."vehicleId"=p_vehicle AND r."periodId"=p_period AND r."recordedById"=who AND r.status='ACTIVE';
  ELSE
   PERFORM 1 FROM scc."VehicleDocumentExpiry" r WHERE r.id=p_record AND r."vehicleId"=p_vehicle AND r."periodId"=p_period AND r."recordedById"=who AND r.status='ACTIVE'
-   AND ((item.event_type='TAX' AND r.type IN ('ROAD_TAX','COMPULSORY_INSURANCE','INSPECTION')) OR (item.event_type='INSURANCE' AND r.type='VOLUNTARY_INSURANCE'));
+   AND ((item.event_type='TAX' AND r.type IN ('ROAD_TAX','INSPECTION')) OR (item.event_type='INSURANCE' AND r.type IN ('COMPULSORY_INSURANCE','VOLUNTARY_INSURANCE')));
  END IF;
  IF NOT FOUND THEN RETURN 'conflict'; END IF;
  UPDATE scc.vehicle_evidence_handoff SET
@@ -511,6 +511,26 @@ REVOKE ALL ON FUNCTION scc.vehicle_accountant_invite(uuid,uuid,text,uuid,uuid,uu
 GRANT EXECUTE ON FUNCTION scc.vehicle_accountant_invite(uuid,uuid,text,uuid,uuid,uuid,text[]) TO scc_app_login;
 -- Work queue uses only active grants and the current ownership period. No file URLs,
 -- storage identifiers, plates, GPS, users, expenses, or completed history are returned.
+-- Discover only the existing writer privileges a sole driver may use directly.
+CREATE FUNCTION scc.vehicle_handoff_direct_types(p_subject uuid,p_session uuid,p_vehicle uuid,p_period uuid,p_actor uuid)
+RETURNS text[] LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $direct$
+DECLARE types text[];
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM scc.vehicle_handoff_policy p WHERE p.vehicle_id=p_vehicle AND p.period_id=p_period AND p.mode='SELF'
+    AND scc.driver_invitation_link_owner(p.manager_id,p_vehicle,p_period,p.garage_id))
+  OR scc.vehicle_handoff_has_accountant(p_vehicle,p_period) OR NOT scc.vehicle_handoff_sole_driver(p_vehicle,p_period,p_actor)
+ THEN RETURN '{}'::text[]; END IF;
+ SELECT coalesce(array_agg(x.ev ORDER BY x.n),'{}'::text[]) INTO types
+ FROM (VALUES
+  (1,'ODOMETER','ODOMETER_APPEND'),(2,'FUEL','ENERGY_APPEND'),(3,'CHARGING','ENERGY_APPEND'),(4,'EXPENSE','EXPENSE_APPEND'),
+  (5,'OIL_CHANGE','SERVICE_APPEND'),(6,'TIMING_BELT','SERVICE_APPEND'),(7,'TIRES','SERVICE_APPEND'),(8,'BRAKES','SERVICE_APPEND'),
+  (9,'SERVICE','SERVICE_APPEND'),(10,'TAX','DOCUMENT_APPEND'),(11,'INSURANCE','DOCUMENT_APPEND')
+ ) AS x(n,ev,cap)
+ WHERE EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,x.cap) g WHERE g.actor_id=p_actor);
+ RETURN types;
+END $direct$;
+REVOKE ALL ON FUNCTION scc.vehicle_handoff_direct_types(uuid,uuid,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+
 CREATE FUNCTION scc.vehicle_handoff_queue(p_subject uuid,p_session uuid,p_after uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $queue$
 DECLARE actor uuid; vehicles jsonb;
@@ -519,7 +539,7 @@ BEGIN
  SELECT u.id INTO actor FROM scc."AppUser" u WHERE u."authSubject"=p_subject AND u.status='ACTIVE' FOR SHARE;
  IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
  WITH scoped AS MATERIALIZED (
-  SELECT g.vehicle_id,g.period_id,g.garage_id,r.can_review,r.can_submit
+  SELECT g.vehicle_id,g.period_id,g.garage_id,r.can_review,r.can_submit,r.direct_types
   FROM scc.vehicle_collaborator_grant g
   CROSS JOIN LATERAL (
    SELECT CASE WHEN 'CAPTURE_REVIEW'=ANY(g.capabilities) THEN EXISTS(
@@ -527,18 +547,20 @@ BEGIN
    ) ELSE false END AS can_review,
    CASE WHEN 'CAPTURE_SUBMIT'=ANY(g.capabilities) THEN EXISTS(
     SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,g.vehicle_id,g.period_id,'CAPTURE_SUBMIT') s WHERE s.grant_id=g.id
-   ) ELSE false END AS can_submit
+   ) ELSE false END AS can_submit,
+   CASE WHEN g.capabilities && ARRAY['ODOMETER_APPEND','ENERGY_APPEND','EXPENSE_APPEND','SERVICE_APPEND','DOCUMENT_APPEND']
+   THEN scc.vehicle_handoff_direct_types(p_subject,p_session,g.vehicle_id,g.period_id,actor) ELSE '{}'::text[] END AS direct_types
    OFFSET 0
   ) r
   WHERE g.member_id=actor AND g.revoked_at IS NULL AND (p_after IS NULL OR g.vehicle_id>p_after)
-   AND (r.can_review OR r.can_submit)
+   AND (r.can_review OR r.can_submit OR cardinality(r.direct_types)>0)
   ORDER BY g.vehicle_id LIMIT 51
  )
  SELECT coalesce(jsonb_agg(jsonb_build_object(
   'vehicleId',s.vehicle_id,'periodId',s.period_id,
   'label',left(coalesce(nullif(btrim(v.nickname),''),nullif(concat_ws(' ',
    coalesce(nullif(btrim(v."enteredMake"),''),mk.name),coalesce(nullif(btrim(v."enteredModel"),''),vm.name)),''),'รถ'),120),
-  'canReview',s.can_review,'canSubmit',s.can_submit,'jobs',q.jobs
+  'canReview',s.can_review,'canSubmit',s.can_submit,'directTypes',s.direct_types,'jobs',q.jobs
  ) ORDER BY s.vehicle_id),'[]'::jsonb)
  INTO vehicles
  FROM scoped s
@@ -646,7 +668,7 @@ BEGIN
    'canOdometer',EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,'ODOMETER_APPEND')),
    'canConfirm', EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,
    CASE item.event_type WHEN 'ODOMETER' THEN 'ODOMETER_APPEND' WHEN 'FUEL' THEN 'ENERGY_APPEND' WHEN 'CHARGING' THEN 'ENERGY_APPEND'
-    WHEN 'EXPENSE' THEN 'EXPENSE_APPEND' WHEN 'TAX' THEN NULL WHEN 'INSURANCE' THEN NULL ELSE 'SERVICE_APPEND' END))
+    WHEN 'EXPENSE' THEN 'EXPENSE_APPEND' WHEN 'TAX' THEN 'DOCUMENT_APPEND' WHEN 'INSURANCE' THEN 'DOCUMENT_APPEND' ELSE 'SERVICE_APPEND' END))
    AND CASE WHEN item.requires_accounting OR scc.vehicle_handoff_has_accountant(p_vehicle,p_period)
     OR EXISTS(SELECT 1 FROM scc.vehicle_handoff_policy p WHERE p.vehicle_id=p_vehicle AND p.period_id=p_period AND p.mode='ACCOUNTING')
     THEN EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,'CAPTURE_REVIEW'))
@@ -670,13 +692,14 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $c
 DECLARE who uuid; item scc.vehicle_evidence_handoff%ROWTYPE; cap text; ev text; dig text; supplied uuid[]; actual uuid[];
  when_at timestamptz; started timestamptz; km integer; odo uuid; writer record; category uuid;
  money numeric; qty numeric; exp_kind scc."ExpenseKind"; note text; work_label text; prior_km integer; following_km integer;
- answer text; direct boolean;
+ answer text; direct boolean; doc_type scc."VehicleComplianceType"; effective date; expiry date; event_day date;
+ previous uuid; previous_expiry date; previous_effective date; active_docs integer;
 BEGIN
  IF p_vehicle IS NULL OR p_period IS NULL OR p_job IS NULL OR p_data IS NULL OR jsonb_typeof(p_data)<>'object'
   OR pg_column_size(p_data)>6144 THEN RETURN '{"status":"invalid"}'; END IF;
  IF EXISTS(SELECT 1 FROM jsonb_each(p_data) AS j(key,value)
    WHERE (key='photos' AND jsonb_typeof(value)<>'array') OR (key<>'photos' AND
-    (key NOT IN ('occurredAt','odometerKm','amount','quantity','note','category','directEvent') OR jsonb_typeof(value)<>'string'
+    (key NOT IN ('occurredAt','odometerKm','amount','quantity','note','category','directEvent','documentType','effectiveFrom','expiresOn','renewCurrent') OR jsonb_typeof(value)<>'string'
       OR length(value#>>'{}')>300 OR (value#>>'{}')~'[[:cntrl:]]')))
  THEN RETURN '{"status":"invalid"}'; END IF;
  IF coalesce(p_data->>'occurredAt','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$'
@@ -702,7 +725,7 @@ BEGIN
  ev:=coalesce(item.event_type,p_data->>'directEvent');
  IF direct AND (ev IS DISTINCT FROM p_data->>'directEvent' OR cardinality(supplied)<>0) THEN RETURN '{"status":"invalid"}'; END IF;
  cap:=CASE ev WHEN 'ODOMETER' THEN 'ODOMETER_APPEND' WHEN 'FUEL' THEN 'ENERGY_APPEND' WHEN 'CHARGING' THEN 'ENERGY_APPEND'
-  WHEN 'EXPENSE' THEN 'EXPENSE_APPEND' WHEN 'OIL_CHANGE' THEN 'SERVICE_APPEND' WHEN 'TIMING_BELT' THEN 'SERVICE_APPEND'
+  WHEN 'EXPENSE' THEN 'EXPENSE_APPEND' WHEN 'TAX' THEN 'DOCUMENT_APPEND' WHEN 'INSURANCE' THEN 'DOCUMENT_APPEND' WHEN 'OIL_CHANGE' THEN 'SERVICE_APPEND' WHEN 'TIMING_BELT' THEN 'SERVICE_APPEND'
   WHEN 'TIRES' THEN 'SERVICE_APPEND' WHEN 'BRAKES' THEN 'SERVICE_APPEND' WHEN 'SERVICE' THEN 'SERVICE_APPEND' END;
  IF cap IS NULL THEN RETURN '{"status":"unsupported"}'; END IF;
  SELECT * INTO writer FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,cap);
@@ -719,7 +742,7 @@ BEGIN
  dig:=encode(sha256(convert_to(((p_data-'photos')||jsonb_build_object('photos',supplied))::text,'UTF8')),'hex');
  IF item.id IS NOT NULL AND item.state<>'PENDING' THEN
   IF item.state='CLEARED' AND item.recorded_by=who AND item.confirmation_digest=dig THEN
-   RETURN jsonb_build_object('status','ready','recordId',coalesce(item.odometer_id,item.expense_id,item.service_id),'replayed',true);
+   RETURN jsonb_build_object('status','ready','recordId',coalesce(item.odometer_id,item.expense_id,item.service_id,item.document_id),'replayed',true);
   END IF;
   RETURN '{"status":"conflict"}';
  END IF;
@@ -750,6 +773,27 @@ BEGIN
   IF km<prior_km OR km>following_km THEN RETURN '{"status":"odometer_conflict"}'; END IF;
  ELSIF ev='ODOMETER' OR EXISTS(SELECT 1 FROM scc.vehicle_evidence_photo p WHERE p.job_id=p_job AND p.kind='ODOMETER')
  THEN RETURN '{"status":"invalid"}'; END IF;
+ IF cap='DOCUMENT_APPEND' THEN
+  IF coalesce(p_data->>'documentType','') NOT IN (CASE WHEN ev='TAX' THEN 'ROAD_TAX' ELSE 'COMPULSORY_INSURANCE' END,
+     CASE WHEN ev='TAX' THEN 'INSPECTION' ELSE 'VOLUNTARY_INSURANCE' END)
+   OR coalesce(p_data->>'effectiveFrom','')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+   OR coalesce(p_data->>'expiresOn','')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+   OR p_data->>'renewCurrent' IS DISTINCT FROM 'yes' THEN RETURN '{"status":"invalid"}'; END IF;
+  doc_type:=(p_data->>'documentType')::scc."VehicleComplianceType";
+  effective:=(p_data->>'effectiveFrom')::date; expiry:=(p_data->>'expiresOn')::date;
+  event_day:=(when_at AT TIME ZONE 'Asia/Bangkok')::date;
+  IF effective<(started AT TIME ZONE 'Asia/Bangkok')::date OR expiry<effective OR expiry>date '2200-01-01' THEN RETURN '{"status":"invalid"}'; END IF;
+  SELECT count(*) INTO active_docs FROM scc."VehicleDocumentExpiry" d
+   WHERE d."vehicleId"=p_vehicle AND d."periodId"=p_period AND d.type=doc_type AND d.status='ACTIVE'
+   AND NOT EXISTS(SELECT 1 FROM scc."VehicleDocumentExpiry" n WHERE n."supersedesId"=d.id);
+  IF active_docs>1 THEN RETURN '{"status":"document_conflict"}'; END IF;
+  SELECT d.id,d."expiresOn",d."effectiveFrom" INTO previous,previous_expiry,previous_effective FROM scc."VehicleDocumentExpiry" d
+   WHERE d."vehicleId"=p_vehicle AND d."periodId"=p_period AND d.type=doc_type AND d.status='ACTIVE'
+   AND NOT EXISTS(SELECT 1 FROM scc."VehicleDocumentExpiry" n WHERE n."supersedesId"=d.id)
+   FOR UPDATE;
+  IF previous IS NOT NULL AND ((previous_expiry IS NOT NULL AND expiry<=previous_expiry)
+    OR (previous_effective IS NOT NULL AND effective<previous_effective)) THEN RETURN '{"status":"document_conflict"}'; END IF;
+ ELSIF p_data ?| ARRAY['documentType','effectiveFrom','expiresOn','renewCurrent'] THEN RETURN '{"status":"invalid"}'; END IF;
  note:=nullif(btrim(p_data->>'note'),'');
  IF cap IN ('ENERGY_APPEND','EXPENSE_APPEND') THEN
   IF coalesce(p_data->>'amount','')!~'^[0-9]{1,10}([.][0-9]{1,2})?$' THEN RETURN '{"status":"invalid"}'; END IF;
@@ -781,6 +825,20 @@ BEGIN
    WHEN 'TIRES' THEN 'เปลี่ยนยาง' WHEN 'BRAKES' THEN 'งานเบรก' ELSE 'ซ่อมบำรุง' END;
   INSERT INTO scc."ServiceRecord"(id,"vehicleId","periodId","performedAt","workType","odometerRecordId",summary,"recordedById","idempotencyKey","updatedAt")
    VALUES(p_job,p_vehicle,p_period,when_at,work_label,odo,note,who,'m51:'||p_job::text,clock_timestamp());
+ ELSIF cap='DOCUMENT_APPEND' THEN
+  INSERT INTO scc."VehicleDocumentExpiry"(id,"vehicleId","periodId",type,"expiresOn","effectiveFrom","recordedById","supersedesId",
+    note,"requestDigest","odometerRecordId","updatedAt")
+   VALUES(p_job,p_vehicle,p_period,doc_type,expiry,effective,who,previous,note,dig,odo,clock_timestamp());
+  IF doc_type='ROAD_TAX' THEN
+   INSERT INTO scc."VehicleTaxRecord"(id,"vehicleId","periodId","expiryId","paidOn","updatedAt")
+    VALUES(gen_random_uuid(),p_vehicle,p_period,p_job,event_day,clock_timestamp());
+  ELSIF doc_type='INSPECTION' THEN
+   INSERT INTO scc."VehicleInspectionRecord"(id,"vehicleId","periodId","expiryId","inspectedOn","updatedAt")
+    VALUES(gen_random_uuid(),p_vehicle,p_period,p_job,event_day,clock_timestamp());
+  ELSE
+   INSERT INTO scc."VehicleInsurancePolicy"(id,"vehicleId","periodId","expiryId",type,"updatedAt")
+    VALUES(gen_random_uuid(),p_vehicle,p_period,p_job,doc_type,clock_timestamp());
+  END IF;
  ELSIF cap IN ('EXPENSE_APPEND','ENERGY_APPEND') THEN
   INSERT INTO scc."Expense"(id,"vehicleId","periodId","occurredAt","categoryId",amount,currency,kind,note,"recordedById","odometerRecordId","idempotencyKey","updatedAt")
    VALUES(p_job,p_vehicle,p_period,when_at,category,money,'THB',exp_kind,note,who,odo,'m51:'||p_job::text,clock_timestamp());

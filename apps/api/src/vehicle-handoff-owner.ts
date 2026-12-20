@@ -18,7 +18,10 @@ function queueResponse(r:Body){
  const vehicles=[];
  for(const x of r.vehicles.slice(0,50)){
   if(!isObject(x)||!uuid(x.vehicleId)||!uuid(x.periodId)||typeof x.label!=='string'||typeof x.canReview!=='boolean'||
-   typeof x.canSubmit!=='boolean'||(!x.canReview&&!x.canSubmit)||!Array.isArray(x.jobs)||x.jobs.length>11)return null;
+   typeof x.canSubmit!=='boolean'||!Array.isArray(x.jobs)||x.jobs.length>11)return null;
+  const directTypes=x.directTypes??[];
+  if(!Array.isArray(directTypes)||directTypes.length>handoffEvents.size||!directTypes.every(v=>typeof v==='string'&&handoffEvents.has(v))||
+    new Set(directTypes).size!==directTypes.length||(!x.canReview&&!x.canSubmit&&!directTypes.length))return null;
   const jobs=[];
   for(const j of x.jobs){
    if(!isObject(j)||!uuid(j.jobId)||typeof j.eventType!=='string'||!handoffEvents.has(j.eventType)||
@@ -27,7 +30,7 @@ function queueResponse(r:Body){
    jobs.push({jobId:j.jobId,eventType:j.eventType,state:j.state,createdAt:j.createdAt,
     odometerPhotos:j.state==='PENDING'?j.odometerPhotos:0,billPhotos:j.state==='PENDING'?j.billPhotos:0});
   }
-  vehicles.push({vehicleId:x.vehicleId,periodId:x.periodId,label:x.label.slice(0,120),canReview:x.canReview,canSubmit:x.canSubmit,jobs});
+  vehicles.push({vehicleId:x.vehicleId,periodId:x.periodId,label:x.label.slice(0,120),canReview:x.canReview,canSubmit:x.canSubmit,...(directTypes.length?{directTypes}:{}),jobs});
  }
  return {status:'ready',vehicles,next:r.vehicles.length===51?vehicles[49].vehicleId:null};
 }
@@ -118,6 +121,7 @@ export async function handleHandoffOwner(req:IncomingMessage,res:ServerResponse,
   if(r?.status==='limit')return reply(409,{status:'limit'});
   if(r?.status==='denied')return reply(403,{status:'denied'});
   if(r?.status==='unsupported')return reply(422,{status:'unsupported'});
+  if(r?.status==='document_conflict')return reply(409,{status:'document_conflict'});
   if(r?.status==='odometer_conflict')return reply(409,{status:'odometer_conflict'});
   if(r?.status==='invalid')return reply(400,{status:'invalid'});
   if(r?.status==='conflict')return reply(409,{status:'conflict'});

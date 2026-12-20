@@ -11,7 +11,7 @@ async function call(access:GarageAccess,scope:Scope,data:object,signal:AbortSign
  const r=await fetch('/api/vehicles/evidence-photos',{method:'POST',cache:'no-store',signal,
  headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({...scope,...data})});
  const result=await r.json();
- if(!r.ok||result.status!=='ready')throw new Error(r.status===403?'คุณไม่มีสิทธิ์ทำรายการนี้แล้ว':result.status==='odometer_conflict'?'เลขไมล์ไม่สอดคล้องกับรายการก่อนหรือหลัง กรุณาตรวจวันที่และเลขไมล์':result.status==='unsupported'?'เหตุการณ์นี้ยังบันทึกจากคิวไม่ได้':result.status==='limit'?'พื้นที่รูปชั่วคราวเต็ม กรุณาเคลียร์รายการที่ค้างอยู่':r.status===409?'เหตุการณ์นี้มีรูปซ้ำหรือรายการเดิมยังไม่ถูกเคลียร์':'ทำรายการไม่สำเร็จ กรุณาลองใหม่');
+ if(!r.ok||result.status!=='ready')throw new Error(r.status===403?'คุณไม่มีสิทธิ์ทำรายการนี้แล้ว':result.status==='document_conflict'?'พบฉบับเดิมที่วันหมดอายุเท่ากันหรือใหม่กว่า หรือมีฉบับปัจจุบันหลายรายการ กรุณาตรวจประวัติก่อน':result.status==='odometer_conflict'?'เลขไมล์ไม่สอดคล้องกับรายการก่อนหรือหลัง กรุณาตรวจวันที่และเลขไมล์':result.status==='unsupported'?'เหตุการณ์นี้ยังบันทึกจากคิวไม่ได้':result.status==='limit'?'พื้นที่รูปชั่วคราวเต็ม กรุณาเคลียร์รายการที่ค้างอยู่':r.status===409?'เหตุการณ์นี้มีรูปซ้ำหรือรายการเดิมยังไม่ถูกเคลียร์':'ทำรายการไม่สำเร็จ กรุณาลองใหม่');
  return result;
 }
 function message(e:unknown){return e instanceof Error?e.message:'ทำรายการไม่สำเร็จ';}
@@ -58,9 +58,10 @@ export function HandoffPhotoSubmit({access,scope,events,jobs,onChange}:{access:G
 }
 
 const categories=[['OTHER','อื่น ๆ'],['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','อะไหล่'],['LABOR','ค่าแรง'],['TOLL','ค่าทางด่วน'],['PARKING','ค่าจอดรถ'],['CAR_WASH','ล้างรถ'],['ACCESSORIES','อุปกรณ์เสริม']];
-function ConfirmEntry({eventType,canOdometer,photos,save,busy}:{eventType:string;canOdometer:boolean;photos:Photo[];save:(entry:object)=>void;busy:boolean}){
+function ConfirmEntry({eventType,canOdometer,photos,save,busy,direct=false}:{eventType:string;canOdometer:boolean;photos:Photo[];save:(entry:object)=>void;busy:boolean;direct?:boolean}){
  const [checked,setChecked]=useState(false);
  const needsKm=eventType==='ODOMETER'||photos.some(x=>x.kind==='ODOMETER');
+ const document=['TAX','INSURANCE'].includes(eventType);
  const money=['FUEL','CHARGING','EXPENSE'].includes(eventType);
  const initial=new Date();
  const localNow=new Date(initial.getTime()-initial.getTimezoneOffset()*60000).toISOString().slice(0,16);
@@ -69,22 +70,57 @@ function ConfirmEntry({eventType,canOdometer,photos,save,busy}:{eventType:string
   const data=new FormData(e.currentTarget), date=new Date(String(data.get('occurredAt')));
   if(!Number.isFinite(date.getTime())||(needsKm&&!canOdometer))return;
   const entry:Record<string,unknown>={occurredAt:date.toISOString(),photos:photos.map(p=>p.photoId)};
-  for(const k of ['odometerKm','amount','quantity','note','category']){const v=String(data.get(k)??'').trim();if(v)entry[k]=v;}
+  for(const k of ['odometerKm','amount','quantity','note','category','documentType','effectiveFrom','expiresOn','renewCurrent']){const v=String(data.get(k)??'').trim();if(v)entry[k]=v;}
   save(entry);
  }}>
   <h4 className="font-medium">บันทึกเข้าประวัติรถ</h4>
   <fieldset disabled={busy} className="grid gap-2">
    <label>วันและเวลาที่เกิดเหตุการณ์ <input name="occurredAt" type="datetime-local" required defaultValue={localNow}/></label>
    {canOdometer&&<label>เลขไมล์ (กม.) <input name="odometerKm" inputMode="numeric" pattern="[0-9]{1,9}" required={needsKm}/></label>}
+   {document&&<>
+    <label>ประเภทเอกสาร <select name="documentType">{(eventType==='TAX'?
+     [['ROAD_TAX','ภาษีรถ'],['INSPECTION','ตรวจสภาพรถ']]:[['COMPULSORY_INSURANCE','พ.ร.บ.'],['VOLUNTARY_INSURANCE','ประกันภัยสมัครใจ']])
+     .map(([key,value])=><option key={key} value={key}>{value}</option>)}</select></label>
+    <label>วันที่เริ่มมีผล <input name="effectiveFrom" type="date" required/></label>
+    <label>วันหมดอายุ <input name="expiresOn" type="date" required/></label>
+    <label className="flex gap-2"><input type="checkbox" name="renewCurrent" value="yes" required/>
+     ถ้ามีฉบับปัจจุบัน ให้บันทึกเป็นฉบับต่ออายุและเก็บฉบับเดิมไว้ในประวัติ</label>
+   </>}
    {money&&<label>ยอดเงิน (บาท) <input name="amount" inputMode="decimal" pattern="[0-9]{1,10}([.][0-9]{1,2})?" required/></label>}
    {eventType==='EXPENSE'&&<label>หมวดค่าใช้จ่าย <select name="category">{categories.map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>}
    {(eventType==='FUEL'||eventType==='CHARGING')&&<label>{eventType==='FUEL'?'จำนวนลิตร':'จำนวน kWh'} <input name="quantity" inputMode="decimal" pattern="[0-9]{1,8}([.][0-9]{1,4})?"/></label>}
    {eventType!=='ODOMETER'&&<label>หมายเหตุ <input name="note" maxLength={300}/></label>}
-   <label className="flex gap-2"><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/>ตรวจข้อมูลแล้ว ล้างรูปได้หลังบันทึกสำเร็จ</label>
+   <label className="flex gap-2"><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/>{direct?'ตรวจข้อมูลแล้ว':'ตรวจข้อมูลแล้ว ล้างรูปได้หลังบันทึกสำเร็จ'}</label>
    {needsKm&&!canOdometer&&<p>ขอสิทธิ์บันทึกเลขไมล์จากเจ้าของรถก่อนยืนยันรูปชุดนี้</p>}
-   <Button type="submit" disabled={!checked||busy||(needsKm&&!canOdometer)}>ยืนยันบันทึกและล้างรูป</Button>
+   <Button type="submit" disabled={!checked||busy||(needsKm&&!canOdometer)}>{direct?'ยืนยันบันทึก':'ยืนยันบันทึกและล้างรูป'}</Button>
   </fieldset>
  </form>;
+}
+export function HandoffDirectEntry({access,scope,types,events,onRecorded}:{access:GarageAccess;scope:Scope;types:string[];events:Record<string,string>;onRecorded:()=>void}){
+ const [event,setEvent]=useState(''),[selected,setSelected]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
+ const ref=useRef<{event:string;jobId:string}|null>(null);
+ const running=useRef<AbortController|null>(null);
+ const current=types.includes(event)?event:types[0];
+ useEffect(()=>()=>running.current?.abort(),[]);
+ async function save(entry:object){
+  if(running.current||!current)return;
+  if(ref.current?.event!==current)ref.current={event:current,jobId:crypto.randomUUID()};
+  const request=new AbortController();running.current=request;setBusy(true);setNotice('');
+  try{await call(access,scope,{action:'photo-confirm',jobId:ref.current.jobId,entry:{...entry,directEvent:current}},request.signal);
+   if(!request.signal.aborted){setSelected(false);ref.current=null;onRecorded();}
+  }catch(e){if(!request.signal.aborted)setNotice(message(e));}
+  finally{if(running.current===request){running.current=null;if(!request.signal.aborted)setBusy(false);}}
+ }
+ if(!evidencePhotosEnabled||!current)return null;
+ if(!selected)return <Button type="button" variant="secondary" onClick={()=>setSelected(true)}>กรอกข้อมูลโดยไม่ถ่ายรูป</Button>;
+ return <div className="space-y-2 rounded-xl border border-border p-2">
+  <label>ประเภทงานที่บันทึกตรงได้ <select disabled={busy} value={current} onChange={e=>{setEvent(e.target.value);setNotice('');}}>
+   {types.map(x=><option key={x} value={x}>{events[x]}</option>)}
+  </select></label>
+  <ConfirmEntry key={current} eventType={current} canOdometer={types.includes('ODOMETER')} photos={[]} direct save={entry=>void save(entry)} busy={busy}/>
+  {notice&&<p role="alert">{notice}</p>}
+  <Button type="button" variant="secondary" disabled={busy} onClick={()=>{setSelected(false);setNotice('');}}>ปิดแบบกรอกตรง</Button>
+ </div>;
 }
 export function HandoffPhotoReview({access,scope,jobId,eventType,onRecorded}:{access:GarageAccess;scope:Scope;jobId:string;eventType:string;onRecorded:()=>void}){
  const [canConfirm,setCanConfirm]=useState(false),[canOdometer,setCanOdometer]=useState(false);

@@ -33,6 +33,13 @@ CREATE FUNCTION scc_auth_private.vehicle_handoff_object_state(text) RETURNS text
  SELECT CASE WHEN EXISTS(SELECT 1 FROM scc_auth_private.test_storage s WHERE s.object_key=$1) THEN 'PRESENT' ELSE 'ABSENT' END
 $$;
 
+CREATE TYPE scc."VehicleComplianceType" AS ENUM('ROAD_TAX','INSPECTION','COMPULSORY_INSURANCE','VOLUNTARY_INSURANCE');
+ALTER TABLE scc."VehicleDocumentExpiry" ALTER COLUMN type TYPE scc."VehicleComplianceType" USING type::scc."VehicleComplianceType", ALTER COLUMN status SET DEFAULT 'ACTIVE';
+ALTER TABLE scc."VehicleDocumentExpiry" ADD COLUMN "expiresOn" date, ADD COLUMN "effectiveFrom" date, ADD COLUMN "supersedesId" uuid UNIQUE,
+ ADD COLUMN note text, ADD COLUMN "requestDigest" text, ADD COLUMN "odometerRecordId" uuid, ADD COLUMN "updatedAt" timestamptz;
+CREATE TABLE scc."VehicleTaxRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"expiryId" uuid UNIQUE,"paidOn" date,"updatedAt" timestamptz);
+CREATE TABLE scc."VehicleInspectionRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"expiryId" uuid UNIQUE,"inspectedOn" date,"updatedAt" timestamptz);
+CREATE TABLE scc."VehicleInsurancePolicy"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"expiryId" uuid UNIQUE,type scc."VehicleComplianceType","updatedAt" timestamptz);
 CREATE TYPE scc."ExpenseKind" AS ENUM('GENERAL','FUEL','CHARGING','SERVICE','COMPLIANCE');
 CREATE TYPE scc."ObservationSource" AS ENUM('MANUAL','CALCULATED');
 ALTER TABLE scc."OdometerRecord" ADD COLUMN "occurredAt" timestamptz, ADD COLUMN "valueKm" integer, ADD COLUMN source scc."ObservationSource" DEFAULT 'MANUAL',
@@ -262,14 +269,16 @@ DECLARE v uuid:=md5('car-b')::uuid; p uuid:=md5('p-car-b')::uuid; g uuid:=md5('g
  j uuid:=md5('confirm-tires')::uuid; oil uuid:=md5('confirm-oil')::uuid; fuel uuid:=md5('confirm-fuel')::uuid; direct uuid:=md5('confirm-direct')::uuid;
  pic uuid:=md5('confirm-photo')::uuid; receipt uuid:=md5('confirm-receipt')::uuid; fuelpic uuid:=md5('confirm-fuel-photo')::uuid;
  recent uuid:=md5('confirm-recent')::uuid;
+ tax1 uuid:=md5('confirm-tax')::uuid; tax2 uuid:=md5('confirm-tax-renew')::uuid; ins uuid:=md5('confirm-insurance')::uuid;
+ taxpic1 uuid:=md5('confirm-tax-photo')::uuid; taxpic2 uuid:=md5('confirm-tax-renew-photo')::uuid; inspic uuid:=md5('confirm-ins-photo')::uuid;
  img bytea:=decode('ffd8'||repeat('01',20)||'ffd9','hex'); img2 bytea:=decode('ffd8'||repeat('02',20)||'ffd9','hex');
  moment text:=to_char((clock_timestamp()-interval '3 hour') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"');
  data jsonb; result jsonb;
 BEGIN
  IF has_function_privilege('authenticated','scc.vehicle_handoff_confirm(uuid,uuid,uuid,uuid,uuid,jsonb)','EXECUTE') THEN RAISE EXCEPTION 'confirm ACL'; END IF;
  INSERT INTO scc.vehicle_collaborator_grant(vehicle_id,period_id,garage_id,member_id,appointed_by,starts_at,capabilities)
- VALUES(v,p,g,d,o,now()-interval '1 hour',ARRAY['DRIVE','CAPTURE_SUBMIT','SERVICE_APPEND','ODOMETER_APPEND']),
-       (v,p,g,a,o,now()-interval '1 hour',ARRAY['CAPTURE_REVIEW','ACCOUNTING_CONFIRM','SERVICE_APPEND','ODOMETER_APPEND','ENERGY_APPEND']);
+ VALUES(v,p,g,d,o,now()-interval '1 hour',ARRAY['DRIVE','CAPTURE_SUBMIT','SERVICE_APPEND','ODOMETER_APPEND','DOCUMENT_APPEND']),
+       (v,p,g,a,o,now()-interval '1 hour',ARRAY['CAPTURE_REVIEW','ACCOUNTING_CONFIRM','SERVICE_APPEND','ODOMETER_APPEND','ENERGY_APPEND','DOCUMENT_APPEND']);
  INSERT INTO scc."OdometerRecord"(id,"vehicleId","periodId","recordedById","occurredAt","valueKm") VALUES(recent,v,p,o,now()-interval '1 hour',6000);
  INSERT INTO scc."ExpenseCategory" VALUES(gen_random_uuid(),'FUEL','ACTIVE');
  IF scc.vehicle_handoff_photo_action(d,s,v,p,j,'upload','TIRES',pic,'ODOMETER',img)->>'status' IS DISTINCT FROM 'ready'
@@ -295,11 +304,39 @@ BEGIN
  IF result->>'status' IS DISTINCT FROM 'ready' OR NOT EXISTS(SELECT 1 FROM scc."FuelRecord" WHERE "expenseId"=fuel AND litres=30)
  OR NOT EXISTS(SELECT 1 FROM scc."Expense" WHERE id=fuel AND amount=900 AND kind='FUEL')
  THEN RAISE EXCEPTION 'canonical energy and expense %',result; END IF;
+
+ -- Accountant must record the actual type. Renewal preserves the older history entry and does not accept a stale date.
+ IF cardinality(scc.vehicle_handoff_direct_types(d,s,v,p,d))<>0 THEN RAISE EXCEPTION 'direct hidden with accountant'; END IF;
+ IF scc.vehicle_handoff_photo_action(d,s,v,p,tax1,'upload','TAX',taxpic1,'BILL',img)->>'status' IS DISTINCT FROM 'ready'
+ THEN RAISE EXCEPTION 'tax upload'; END IF;
+ data:=jsonb_build_object('occurredAt',moment,'photos',jsonb_build_array(taxpic1),'documentType','ROAD_TAX',
+  'effectiveFrom',((now() AT TIME ZONE 'Asia/Bangkok')::date)::text,'expiresOn',(((now() AT TIME ZONE 'Asia/Bangkok')::date)+300)::text,'renewCurrent','yes');
+ result:=scc.vehicle_handoff_confirm(a,s,v,p,tax1,data);
+ IF result->>'status' IS DISTINCT FROM 'ready' OR NOT EXISTS(SELECT 1 FROM scc."VehicleTaxRecord" WHERE "expiryId"=tax1)
+  OR EXISTS(SELECT 1 FROM scc.vehicle_evidence_blob WHERE photo_id=taxpic1)
+ THEN RAISE EXCEPTION 'tax initial %',result; END IF;
+ IF scc.vehicle_handoff_photo_action(d,s,v,p,tax2,'upload','TAX',taxpic2,'BILL',img2)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'tax renewal upload'; END IF;
+ data:=data||jsonb_build_object('photos',jsonb_build_array(taxpic2));
+ IF scc.vehicle_handoff_confirm(a,s,v,p,tax2,data)->>'status' IS DISTINCT FROM 'document_conflict'
+  OR NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_blob WHERE photo_id=taxpic2)
+ THEN RAISE EXCEPTION 'stale tax date must preserve photo'; END IF;
+ data:=data||jsonb_build_object('expiresOn',(((now() AT TIME ZONE 'Asia/Bangkok')::date)+600)::text);
+ result:=scc.vehicle_handoff_confirm(a,s,v,p,tax2,data);
+ IF result->>'status' IS DISTINCT FROM 'ready'
+ OR NOT EXISTS(SELECT 1 FROM scc."VehicleDocumentExpiry" WHERE id=tax2 AND "supersedesId"=tax1 AND "vehicleId"=v AND "periodId"=p)
+ THEN RAISE EXCEPTION 'same-period tax renewal %',result; END IF;
+ IF scc.vehicle_handoff_photo_action(d,s,v,p,ins,'upload','INSURANCE',inspic,'BILL',img)->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'insurance upload'; END IF;
+ data:=data||jsonb_build_object('photos',jsonb_build_array(inspic),'documentType','COMPULSORY_INSURANCE');
+ result:=scc.vehicle_handoff_confirm(a,s,v,p,ins,data);
+ IF result->>'status' IS DISTINCT FROM 'ready' OR NOT EXISTS(SELECT 1 FROM scc."VehicleInsurancePolicy" WHERE "expiryId"=ins AND type='COMPULSORY_INSURANCE')
+ THEN RAISE EXCEPTION 'canonical compulsory policy %',result; END IF;
  IF scc.vehicle_handoff_open(d,s,v,p,oil,'TIRES',true) IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'release same event after clearing'; END IF;
  DELETE FROM scc.vehicle_evidence_handoff WHERE id=oil;
  data:=jsonb_build_object('occurredAt',moment,'odometerKm','5900','photos','[]'::jsonb,'directEvent','OIL_CHANGE');
  IF scc.vehicle_handoff_confirm(d,s,v,p,direct,data)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'accountant requires photo review'; END IF;
  UPDATE scc.vehicle_collaborator_grant SET revoked_at=clock_timestamp() WHERE vehicle_id=v AND member_id=a AND revoked_at IS NULL;
+ IF NOT ('TAX'=ANY(scc.vehicle_handoff_direct_types(d,s,v,p,d))) OR 'FUEL'=ANY(scc.vehicle_handoff_direct_types(d,s,v,p,d))
+ THEN RAISE EXCEPTION 'direct discovery only writer capabilities'; END IF;
  result:=scc.vehicle_handoff_confirm(d,s,v,p,direct,data);
  IF result->>'status' IS DISTINCT FROM 'ready' OR NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_handoff WHERE id=direct AND state='CLEARED')
  THEN RAISE EXCEPTION 'sole driver direct %',result; END IF;

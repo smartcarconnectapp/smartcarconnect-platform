@@ -5,6 +5,10 @@
   "installCommand": "npm ci",
   "rewrites": [
     {
+      "source": "/b09/android-return",
+      "destination": "/index.html"
+    },
+    {
       "source": "/api/:path*",
       "destination": "https://smartcarconnect-platform.onrender.com/api/:path*"
     },
@@ -14,6 +18,13 @@
     }
   ],
   "headers": [
+    {
+      "source": "/b09/android-return",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
     {
       "source": "/",
       "headers": [

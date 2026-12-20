@@ -54,6 +54,8 @@ self.addEventListener('fetch',e=>{
   })());return;
  }
  if(e.request.method!=='GET'||u.origin!==self.location.origin||u.pathname.startsWith('/api/'))return;
+ // Legacy Android return goes directly to the current online shell, even if an asset shares its name.
+ if(u.pathname==='/b09/android-return')return;
  if(e.request.mode==='navigate'){
   if(!['/','/index.html','/admin','/admin/'].includes(u.pathname))return;
   // Let the browser complete the provider exchange without a service worker fallback.

@@ -618,7 +618,7 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
    case 'unlinkVehicle':linked=false;useMutations.push(p);break;
    case 'register':created=true;mutations.push(p);break;
    case 'addVehicle':added=true;mutations.push(p);break;
-   case 'invite':invited=true;mutations.push(p);break;
+   case 'invite':if(p.role==='DRIVER')invited=true;mutations.push(p);break;
    case 'assign':assigned=true;mutations.push(p);break;
    case 'accept':pending=false;mutations.push(p);break;
   }
@@ -659,6 +659,18 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await box.getByRole('button',{name:'บันทึกรถบริษัท',exact:true}).click();
  await expect(box.getByText('Fleet car',{exact:true})).toBeVisible();
  await box.getByRole('button',{name:'สมาชิก',exact:true}).click();
+ await expect(box.getByRole('region',{name:'เชิญพนักงานเข้าบริษัท'})).toBeVisible();
+ const staff=box.getByRole('region',{name:'เชิญพนักงานเข้าบริษัท'});
+ await expect(staff.getByLabel('บทบาทพนักงาน')).toHaveValue('FINANCE');
+ await staff.getByLabel('รหัสบัญชีพนักงาน').fill(account);
+ await staff.getByRole('button',{name:'ส่งคำเชิญเข้าบริษัท'}).click();
+ await expect.poll(()=>mutations.at(-1)?.action).toEqual('invite');
+ const staffInvite=mutations.pop();
+ expect(staffInvite).toMatchObject({action:'invite',organizationId:org,recipientCode:account,role:'FINANCE'});
+ expect(staffInvite).not.toHaveProperty('vehicleId');
+ expect(staffInvite).not.toHaveProperty('periodId');
+
+ await box.getByText('เพิ่มสมาชิกคนขับสำหรับการมอบหมายรถ',{exact:true}).click();
  await box.getByLabel('รหัสบัญชีสมาชิก').fill(account);
  await box.getByRole('button',{name:'ส่งคำเชิญสมาชิก'}).click();
  await expect(box.getByText('Fixture Driver',{exact:true})).toBeVisible();
@@ -705,7 +717,8 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await expect(entry.getByRole('button',{name:'ตรวจสอบและส่งรายการเดิม'})).toBeVisible();
  expect(records[2]).toMatchObject({vehicleId:car,details:{action:'record',workType:'เชื่อมรายการเดิม',payments:[{mode:'existing',id:paymentId}]}});
  await page.reload();
- await expect(page.getByRole('combobox',{name:'พื้นที่ใช้งาน',exact:true})).toHaveValue('fleet:'+org);
+ const driverTab=page.getByRole('button',{name:'รถที่ได้รับมอบหมาย',exact:true});
+ await driverTab.click();
  await expect(box.getByRole('button',{name:'เลือกรถบริษัท Fleet car',exact:true})).toBeVisible();
  await expect(box.getByRole('button',{name:'บันทึกการใช้งานรถ',exact:true})).toHaveCount(0);
  await box.getByRole('button',{name:'เลือกรถบริษัท Fleet car',exact:true}).click();
@@ -717,18 +730,19 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  expect(records[3]).toEqual(records[2]);
  expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('scc-fleet-pending-v1:')))).toEqual([]);
  await entry.getByRole('button',{name:'กลับรายการรถบริษัท',exact:true}).click();
- await page.getByRole('combobox',{name:'พื้นที่ใช้งาน',exact:true}).selectOption('personal');
- await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
- await page.getByRole('combobox',{name:'พื้นที่ใช้งาน',exact:true}).selectOption('fleet:'+org);
+ const personalTab=page.getByRole('button',{name:'รถส่วนตัว',exact:true});
+ await personalTab.click();
+ await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();
+ await driverTab.click();
  await expect(box.getByRole('button',{name:'เลือกรถบริษัท Fleet car',exact:true})).toBeVisible();
  await expect(box.getByRole('button',{name:'จัดการบริษัท',exact:true})).toHaveCount(0);
  // Verified additional provider workspace is front-office only, and a chosen scope survives reload.
  providerActive=true;
- await page.getByRole('button',{name:'อัปเดตสิทธิ์พื้นที่ใช้งาน'}).click();
- const chooser=page.getByRole('combobox',{name:'พื้นที่ใช้งาน',exact:true});
- await expect(chooser.locator('option[value="partner:'+provider+'"]')).toHaveCount(1);
- await chooser.selectOption('partner:'+provider);
- const partnerBox=page.getByRole('region',{name:'สถานบริการ',exact:true});
+ await page.reload();
+ await expect(driverTab).toHaveAttribute('aria-current','page');
+ const providerTab=page.getByRole('button',{name:'รถลูกค้า',exact:true});
+ await providerTab.click();
+ const partnerBox=page.getByRole('region',{name:'รถลูกค้า',exact:true});
  await expect(partnerBox.getByRole('button',{name:/Fixture Partner car 2010/})).toBeVisible();
  await expect(partnerBox.getByRole('button',{name:'บันทึกประวัติซ่อมบำรุง'})).toHaveCount(0);
  await expect(partnerBox.getByLabel('รหัสรถที่เจ้าของส่งให้')).not.toBeVisible();
@@ -737,13 +751,13 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await expect(partnerBox.getByRole('button',{name:'บันทึกวันหมดอายุ'})).toHaveCount(0);
  await partnerBox.getByRole('button',{name:'กลับรายการรถในความดูแล'}).click();
  await page.reload();
- await expect(chooser).toHaveValue('partner:'+provider);
+ await expect(providerTab).toHaveAttribute('aria-current','page');
  await expect(partnerBox.getByRole('button',{name:/Fixture Partner car 2010/})).toBeVisible();
  providerActive=false;
- await page.getByRole('button',{name:'อัปเดตสิทธิ์พื้นที่ใช้งาน'}).click();
- await expect(chooser).toHaveValue('personal');
+ await page.reload();
+ await expect(personalTab).toHaveAttribute('aria-current','page');
  await expect(partnerBox).toHaveCount(0);
- await expect(chooser.locator('option[value="partner:'+provider+'"]')).toHaveCount(0);
+ await expect(providerTab).toHaveCount(0);
 
  await page.setViewportSize({width:360,height:780});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

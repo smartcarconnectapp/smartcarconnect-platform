@@ -6,7 +6,7 @@ import {ConnectPersonalPhone} from './personal-device-enrollment';
 import {readOwnerLocation,type VehicleLocationScope} from './vehicle-location-model';
 import {releasePhoneOrigin} from './device-enrollment-link';
 type Snapshot={scopeKey:string; token:string; at:number; raw:unknown};
-export function OwnerVehicleLocation({token,scope,accountId}:{token:string;scope:VehicleLocationScope;accountId:string}){
+export function OwnerVehicleLocation({token,scope,accountId,pilot=false}:{token:string;scope:VehicleLocationScope;accountId:string;pilot?:boolean}){
  const [open,setOpen]=useState(false),[refresh,setRefresh]=useState(0);
  const [value,setValue]=useState<Snapshot|null>(null);
  const {vehicleId,periodId,scopeId,kind,fleetUseId}=scope.kind==='COMPANY'?scope:{...scope,fleetUseId:undefined};
@@ -37,13 +37,14 @@ export function OwnerVehicleLocation({token,scope,accountId}:{token:string;scope
  const on=state?.kind==='waiting'||state?.kind==='fresh'||state?.kind==='stale';
  const reporter=current?.raw&&typeof current.raw==='object'&&'reporterRole' in current.raw?current.raw.reporterRole:null;
  const guestSharing=personalGuestCanonical&&on&&reporter==='guest';
- const canLink=freshOwner&&!guestSharing&&kind==='PERSONAL'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent)&&import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true';
+ const canLink=freshOwner&&!guestSharing&&kind==='PERSONAL'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent)&&(pilot||import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true');
  const appLink=canLink?personalPhoneLink(scope,on?'stop':'start'):null;
  const button='inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
+ if(pilot&&!freshOwner)return null;
  return <section className="space-y-2" aria-label="การแชร์ตำแหน่งรถ">
    <div className="flex flex-wrap items-center gap-2">
     <button type="button" className={button} aria-expanded={open} onClick={()=>setOpen(o=>!o)}><MapPin size={16} aria-hidden="true"/> ตำแหน่งรถ</button>
-    {canLink&&<ConnectPersonalPhone key={scopeKey} scope={scope} accountId={accountId}/>}
+    {!pilot&&canLink&&<ConnectPersonalPhone key={scopeKey} scope={scope} accountId={accountId}/>}
     {appLink&&<a className={button+(on?' bg-accent':'')} href={appLink} rel="noreferrer" referrerPolicy="no-referrer"><LocateFixed size={16} aria-hidden="true"/>{on?'ปิดแชร์ตำแหน่ง':'เปิดแชร์ตำแหน่ง'}</a>}
    </div>
    {kind==='PERSONAL'&&state?.kind!=='unavailable'&&state&&<p className="text-xs text-muted-foreground">{on?'เปิดแชร์ตำแหน่งอยู่':'ปิดแชร์ตำแหน่งอยู่'}</p>}

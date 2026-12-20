@@ -10,60 +10,91 @@ CREATE TABLE scc."Vehicle"(id uuid PRIMARY KEY,"garageId" uuid,status text);
 CREATE TABLE scc."VehicleOwnershipPeriod"(id uuid PRIMARY KEY,"vehicleId" uuid,"garageId" uuid,"startedAt" timestamptz,"endedAt" timestamptz,UNIQUE(id,"vehicleId","garageId"));
 CREATE TABLE scc."OdometerRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,"correctionOfId" uuid,"resetReason" text,UNIQUE(id,"vehicleId","periodId"));
 CREATE TABLE scc."Expense"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,status text,kind text,UNIQUE(id,"vehicleId","periodId"));
+CREATE TABLE scc."ServiceRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,status text,UNIQUE(id,"vehicleId","periodId"));
+CREATE TABLE scc."VehicleDocumentExpiry"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,status text,type text,UNIQUE(id,"vehicleId","periodId"));
+CREATE TABLE scc.b09_personal_drive_invitation(invitee_id uuid,vehicle_id uuid,period_id uuid,garage_id uuid,accepted_at timestamptz,revoked_at timestamptz,starts_at timestamptz,ends_at timestamptz,owner_id uuid);
+CREATE TABLE scc."FleetDriverAssignment"("userId" uuid,"vehicleId" uuid,"periodId" uuid,"garageId" uuid,"membershipId" uuid,"fleetUseId" uuid,"startedAt" timestamptz,"startsAt" timestamptz,"endsAt" timestamptz,"revokedAt" timestamptz);
+CREATE TABLE scc."FleetMembership"(id uuid,"garageId" uuid,"userId" uuid,role text,status text,"revokedAt" timestamptz);
+CREATE TABLE scc."FleetOrganization"("garageId" uuid,status text);
+CREATE FUNCTION scc.a17_use_current(uuid,uuid,uuid,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
 CREATE FUNCTION scc_auth_private.is_live_session(uuid,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT $2=md5('session')::uuid $$;
 CREATE FUNCTION scc.driver_invitation_link_owner(uuid,uuid,uuid,uuid) RETURNS boolean LANGUAGE sql AS $$
  SELECT $1=md5('owner')::uuid AND EXISTS (SELECT 1 FROM scc."Vehicle" v JOIN scc."VehicleOwnershipPeriod" p ON p."vehicleId"=v.id AND p."garageId"=v."garageId"
  WHERE v.id=$2 AND p.id=$3 AND p."garageId"=$4 AND p."endedAt" IS NULL AND v.status='ACTIVE')
+$$;
+CREATE TABLE scc_auth_private.test_storage(object_key text PRIMARY KEY);
+CREATE FUNCTION scc_auth_private.vehicle_handoff_object_state(text) RETURNS text LANGUAGE sql AS $$
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM scc_auth_private.test_storage s WHERE s.object_key=$1) THEN 'PRESENT' ELSE 'ABSENT' END
 $$;
 \ir ../../prisma/migrations/20261220_m51_vehicle_evidence_handoff_foundation/migration.sql
 INSERT INTO scc."AppUser" SELECT md5(x)::uuid,md5(x)::uuid,'ACTIVE' FROM unnest(ARRAY['owner','driver','accounting','outsider']) x;
 INSERT INTO scc."Vehicle" SELECT md5(x)::uuid,md5('garage')::uuid,'ACTIVE' FROM unnest(ARRAY['car-a','car-b']) x;
 INSERT INTO scc."VehicleOwnershipPeriod" SELECT md5('p-'||x)::uuid,md5(x)::uuid,md5('garage')::uuid,now()-interval '1 day',NULL FROM unnest(ARRAY['car-a','car-b']) x;
 INSERT INTO scc.vehicle_collaborator_grant(vehicle_id,period_id,garage_id,member_id,appointed_by,starts_at,ends_at,capabilities) VALUES
- (md5('car-a')::uuid,md5('p-car-a')::uuid,md5('garage')::uuid,md5('driver')::uuid,md5('owner')::uuid,now()-interval '1 hour',NULL,ARRAY['CAPTURE_SUBMIT']),
- (md5('car-a')::uuid,md5('p-car-a')::uuid,md5('garage')::uuid,md5('accounting')::uuid,md5('owner')::uuid,now()-interval '1 hour',NULL,ARRAY['CAPTURE_REVIEW','EXPENSE_APPEND','ODOMETER_APPEND','CAPTURE_HISTORY_READ']),
+ (md5('car-a')::uuid,md5('p-car-a')::uuid,md5('garage')::uuid,md5('driver')::uuid,md5('owner')::uuid,now()-interval '1 hour',NULL,ARRAY['DRIVE','CAPTURE_SUBMIT','ODOMETER_APPEND','SERVICE_APPEND']),
+ (md5('car-a')::uuid,md5('p-car-a')::uuid,md5('garage')::uuid,md5('accounting')::uuid,md5('owner')::uuid,now()-interval '1 hour',NULL,ARRAY['CAPTURE_REVIEW','ACCOUNTING_CONFIRM','EXPENSE_APPEND','ENERGY_APPEND','SERVICE_APPEND']),
  (md5('car-b')::uuid,md5('p-car-b')::uuid,md5('garage')::uuid,md5('accounting')::uuid,md5('owner')::uuid,now()-interval '1 hour',now()-interval '1 minute',ARRAY['CAPTURE_REVIEW']);
 DO $$
 DECLARE a uuid:=md5('car-a')::uuid; ap uuid:=md5('p-car-a')::uuid;b uuid:=md5('car-b')::uuid;bp uuid:=md5('p-car-b')::uuid;
- g uuid:=md5('garage')::uuid;d uuid:=md5('driver')::uuid;k uuid:=md5('accounting')::uuid;o uuid:=md5('outsider')::uuid;s uuid:=md5('session')::uuid;
- w uuid:=md5('work')::uuid;y uuid:=md5('second-photo')::uuid;ea uuid:=md5('expense-a')::uuid;eb uuid:=md5('expense-b')::uuid;
+ g uuid:=md5('garage')::uuid;d uuid:=md5('driver')::uuid;k uuid:=md5('accounting')::uuid;o uuid:=md5('outsider')::uuid;
+ own uuid:=md5('owner')::uuid;s uuid:=md5('session')::uuid;
+ tires uuid:=md5('tires-job')::uuid;fuel uuid:=md5('fuel-job')::uuid;tires2 uuid:=md5('tires-job-new')::uuid; direct uuid:=md5('direct-job')::uuid;
+ m uuid:=md5('meter')::uuid;bill1 uuid:=md5('bill1')::uuid;bill2 uuid:=md5('bill2')::uuid;
+ record_owner uuid:=md5('driver-service')::uuid;record_account uuid:=md5('accounting-service')::uuid;
+ mismatched uuid:=md5('accounting-other-car')::uuid;odo uuid:=md5('odo-direct')::uuid;
 BEGIN
- IF has_table_privilege('scc_app_login','scc.vehicle_collaborator_grant','SELECT')
- OR has_table_privilege('authenticated','scc.vehicle_evidence_handoff','SELECT')
- OR has_function_privilege('scc_app_login','scc.vehicle_collaborator_scope(uuid,uuid,uuid,uuid,text)','EXECUTE') THEN RAISE EXCEPTION 'private ACL'; END IF;
- IF (SELECT count(*) FROM scc.vehicle_collaborator_scope(d,s,a,ap,'CAPTURE_SUBMIT'))<>1
- OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(d,s,a,ap,'CAPTURE_REVIEW'))
- OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(d,s,a,ap,'EXPENSE_APPEND'))
- OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(k,s,a,ap,'DRIVE'))
- OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(k,s,a,ap,'GPS'))
- OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(k,s,a,ap,'EXPENSE_READ'))
- OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(k,s,b,bp,'CAPTURE_REVIEW'))
- OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(k,o,a,ap,'CAPTURE_REVIEW'))
- OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(o,s,a,ap,'CAPTURE_REVIEW'))
- OR (SELECT count(*) FROM scc.vehicle_collaborator_scope(k,s,a,ap,'EXPENSE_APPEND'))<>1 THEN
-  RAISE EXCEPTION 'capability separation'; END IF;
-
- INSERT INTO scc.vehicle_evidence_handoff(id,vehicle_id,period_id,garage_id,submitted_by,topic,object_key,size_bytes,checksum,state) VALUES
- (w,a,ap,g,d,'expense','vehicle-handoff/'||g||'/'||w||'.jpg',120,repeat('a',64),'PENDING'),
- (y,a,ap,g,d,'expense','vehicle-handoff/'||g||'/'||y||'.jpg',120,repeat('b',64),'PENDING');
- IF EXISTS(SELECT 1 FROM scc."Expense") THEN RAISE EXCEPTION 'pending evidence created expense'; END IF;
- INSERT INTO scc."Expense" VALUES(ea,a,ap,k,'ACTIVE','GENERAL'),(eb,b,bp,k,'ACTIVE','GENERAL');
- IF scc.vehicle_evidence_finish(d,s,a,ap,w,ea)<>'denied'
-  OR scc.vehicle_evidence_finish(k,s,a,ap,w,eb)<>'conflict'
-  OR scc.vehicle_evidence_finish(k,s,a,ap,w,ea)<>'ready'
-  OR scc.vehicle_evidence_finish(k,s,a,ap,w,ea)<>'ready'
-  OR scc.vehicle_evidence_finish(k,s,a,ap,y,ea)<>'conflict' THEN
-   RAISE EXCEPTION 'workflow scope, persistence or deduplication check failed'; END IF;
- IF (SELECT count(*) FROM scc.vehicle_evidence_handoff WHERE id=w AND state='RECORDED' AND expense_id=ea AND submitted_by=d AND recorded_by=k AND object_key='vehicle-handoff/'||g||'/'||w||'.jpg')<>1 THEN
-  RAISE EXCEPTION 'source evidence or actor history lost'; END IF;
- INSERT INTO scc."OdometerRecord" VALUES(md5('odo')::uuid,a,ap,k,NULL,NULL);
- INSERT INTO scc.vehicle_evidence_handoff(id,vehicle_id,period_id,garage_id,submitted_by,topic,object_key,size_bytes,checksum,state)
- VALUES(md5('meter-photo')::uuid,a,ap,g,d,'odometer','vehicle-handoff/'||g||'/'||md5('meter-photo')::uuid||'.jpg',120,repeat('c',64),'PENDING');
- IF scc.vehicle_evidence_finish(k,s,a,ap,md5('meter-photo')::uuid,md5('odo')::uuid)<>'ready' THEN
-  RAISE EXCEPTION 'odometer handoff not linked'; END IF;
- UPDATE scc.vehicle_collaborator_grant SET revoked_at=clock_timestamp() WHERE member_id=d AND vehicle_id=a;
- IF EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(d,s,a,ap,'CAPTURE_SUBMIT')) THEN RAISE EXCEPTION 'revoked driver still has access'; END IF;
+ IF has_table_privilege('authenticated','scc.vehicle_evidence_photo','SELECT') OR
+ has_function_privilege('scc_app_login','scc.vehicle_handoff_storage_ack(uuid,uuid,text)','EXECUTE') THEN RAISE EXCEPTION 'ACL'; END IF;
+ IF scc.vehicle_handoff_set_policy(d,s,a,ap,'ACCOUNTING')<>'denied' OR scc.vehicle_handoff_set_policy(own,s,a,ap,'ACCOUNTING')<>'ready' THEN RAISE EXCEPTION 'policy owner'; END IF;
+ IF scc.vehicle_handoff_open(d,s,a,ap,direct,'ODOMETER',false)<>'denied'
+ OR scc.vehicle_handoff_open(o,s,a,ap,tires,'TIRES',true)<>'denied'
+ OR scc.vehicle_handoff_open(d,s,b,bp,tires,'TIRES',true)<>'denied' THEN RAISE EXCEPTION 'scope'; END IF;
+ IF scc.vehicle_handoff_open(d,s,a,ap,tires,'TIRES',true)<>'ready'
+ OR scc.vehicle_handoff_open(d,s,a,ap,tires2,'TIRES',true)<>'conflict'
+ OR scc.vehicle_handoff_open(d,s,a,ap,fuel,'FUEL',true)<>'ready' THEN RAISE EXCEPTION 'typed workload lock'; END IF;
+ IF scc.vehicle_handoff_reserve_photo(d,s,a,ap,tires,m,'ODOMETER',100,repeat('a',64))<>'ready'
+ OR scc.vehicle_handoff_reserve_photo(d,s,a,ap,tires,md5('meter2')::uuid,'ODOMETER',100,repeat('b',64))<>'conflict'
+ OR scc.vehicle_handoff_reserve_photo(d,s,a,ap,tires,bill1,'BILL',100,repeat('b',64))<>'ready'
+ OR scc.vehicle_handoff_reserve_photo(d,s,a,ap,tires,bill2,'BILL',100,repeat('c',64))<>'ready'
+ OR scc.vehicle_handoff_reserve_photo(d,s,a,ap,tires,md5('duplicate')::uuid,'BILL',100,repeat('c',64))<>'conflict'
+ THEN RAISE EXCEPTION 'photo slots'; END IF;
+ INSERT INTO scc."ServiceRecord" VALUES(record_owner,a,ap,d,'ACTIVE'),(record_account,a,ap,k,'ACTIVE'),(mismatched,b,bp,k,'ACTIVE');
+ IF scc.vehicle_handoff_finish(d,s,a,ap,tires,record_owner)<>'denied'
+ OR scc.vehicle_handoff_finish(k,s,a,ap,tires,record_account)<>'conflict'
+ OR scc.vehicle_handoff_storage_ack(tires,m,'deleted')<>'conflict' THEN RAISE EXCEPTION 'early confirmation or deletion'; END IF;
+ INSERT INTO scc_auth_private.test_storage SELECT object_key FROM scc.vehicle_evidence_photo WHERE job_id=tires;
+ IF scc.vehicle_handoff_storage_ack(tires,m,'received')<>'ready'
+  OR scc.vehicle_handoff_storage_ack(tires,bill1,'received')<>'ready'
+  OR scc.vehicle_handoff_storage_ack(tires,bill2,'received')<>'ready' THEN RAISE EXCEPTION 'upload acknowledgement'; END IF;
+ IF scc.vehicle_handoff_set_policy(own,s,a,ap,'SELF')<>'ready'
+ OR scc.vehicle_handoff_finish(d,s,a,ap,tires,record_owner)<>'denied'
+ OR scc.vehicle_handoff_finish(k,s,a,ap,tires,mismatched)<>'conflict'
+ OR scc.vehicle_handoff_finish(k,s,a,ap,tires,record_account)<>'ready'
+ OR scc.vehicle_handoff_finish(k,s,a,ap,tires,record_account)<>'ready' THEN RAISE EXCEPTION 'accounting required and audit'; END IF;
+ IF scc.vehicle_handoff_storage_ack(tires,bill1,'deleted')<>'conflict'
+ OR scc.vehicle_handoff_open(d,s,a,ap,tires2,'TIRES',true)<>'conflict' THEN RAISE EXCEPTION 'keep lock while bytes present'; END IF;
+ DELETE FROM scc_auth_private.test_storage WHERE object_key=(SELECT object_key FROM scc.vehicle_evidence_photo WHERE id=m);
+ IF scc.vehicle_handoff_storage_ack(tires,m,'deleted')<>'ready'
+ OR scc.vehicle_handoff_open(d,s,a,ap,tires2,'TIRES',true)<>'conflict' THEN RAISE EXCEPTION 'keep lock on partial cleanup'; END IF;
+ DELETE FROM scc_auth_private.test_storage;
+ IF scc.vehicle_handoff_storage_ack(tires,bill1,'deleted')<>'ready'
+ OR scc.vehicle_handoff_storage_ack(tires,bill2,'deleted')<>'ready'
+ OR scc.vehicle_handoff_open(d,s,a,ap,tires2,'TIRES',true)<>'ready' THEN RAISE EXCEPTION 'unlock after full cleanup'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_handoff WHERE id=tires AND service_id=record_account AND recorded_by=k AND state='CLEARED')
+ OR NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_handoff WHERE id=fuel AND state='PENDING') THEN RAISE EXCEPTION 'canonical record/audit or unrelated job lost'; END IF;
+ IF scc.vehicle_handoff_open(d,s,a,ap,direct,'ODOMETER',false)<>'denied' THEN RAISE EXCEPTION 'linked accountant forbids direct'; END IF;
+ UPDATE scc.vehicle_collaborator_grant SET revoked_at=clock_timestamp() WHERE vehicle_id=a AND member_id=k;
+ IF scc.vehicle_handoff_open(d,s,a,ap,direct,'ODOMETER',false)<>'ready' THEN RAISE EXCEPTION 'sole driver without a photo'; END IF;
+ INSERT INTO scc."OdometerRecord" VALUES(odo,a,ap,d,NULL,NULL);
+ IF scc.vehicle_handoff_finish(d,s,a,ap,direct,odo)<>'ready' THEN RAISE EXCEPTION 'direct entry not accepted'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_handoff WHERE id=direct AND state='CLEARED' AND odometer_id=odo) THEN RAISE EXCEPTION 'direct entry retained lock'; END IF;
+ INSERT INTO scc.b09_personal_drive_invitation VALUES(o,a,ap,g,now(),NULL,now()-interval '1 hour','infinity'::timestamptz,own);
+ IF scc.vehicle_handoff_open(d,s,a,ap,md5('two drivers')::uuid,'ODOMETER',false)<>'denied' THEN RAISE EXCEPTION 'multiple drivers direct entry';
+ END IF;
+ UPDATE scc.vehicle_collaborator_grant SET revoked_at=clock_timestamp() WHERE vehicle_id=a AND member_id=d;
+ IF scc.vehicle_handoff_open(d,s,a,ap,md5('revoked')::uuid,'BRAKES',true)<>'denied' THEN RAISE EXCEPTION 'revoke'; END IF;
+ UPDATE scc.vehicle_collaborator_grant SET revoked_at=NULL WHERE vehicle_id=a AND member_id=k;
  UPDATE scc."VehicleOwnershipPeriod" SET "endedAt"=clock_timestamp() WHERE id=ap;
- IF EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(k,s,a,ap,'CAPTURE_HISTORY_READ')) THEN RAISE EXCEPTION 'transferred period exposed'; END IF;
+ IF EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(k,s,a,ap,'CAPTURE_REVIEW')) THEN RAISE EXCEPTION 'ownership transfer'; END IF;
 END $$;
-SELECT 'M51_HANDOFF_FOUNDATION_PASS';
+SELECT 'M51_TYPED_EVENT_HANDOFF_PASS';

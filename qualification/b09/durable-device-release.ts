@@ -1,0 +1,105 @@
+import {createHash} from 'node:crypto';
+import type {IncomingMessage,ServerResponse} from 'node:http';
+
+type EnrollmentScope={kind:"PERSONAL"|"COMPANY";vehicle:string;scope:string;period:string;fleetUse:string|null};
+type WebIdentity={verify(header:string|undefined):Promise<{kind:string;subject?:string;sessionId?:string}>};
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const hex=/^[0-9a-f]{64}$/;
+const secret=/^[A-Za-z0-9_-]{43}$/;
+const is=(x:unknown,re:RegExp):x is string=>typeof x==="string"&&re.test(x);
+const exact=(p:Record<string,unknown>,...keys:string[])=>Object.keys(p).length===keys.length&&keys.every(k=>Object.hasOwn(p,k));
+type Action='verify'|'rotate';
+export type DurableDeviceStore={
+ revoke(subject:string,session:string,device:string):Promise<boolean>;
+ credential(device:string,digest:string,action:Action,next:string|null):Promise<Date|null>;
+ enrollment?:{
+   issue(subject:string,session:string,scope:EnrollmentScope,attempt:string,proof:string):Promise<boolean>;
+   status(subject:string,session:string,attempt:string):Promise<string|null>;
+   claim(attempt:string,proof:string,device:string,digest:string):Promise<boolean>;
+ };
+};
+const token=/^sccad1\.([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/;
+const prefix='/api/b09/durable-device/';
+export async function handleDurableDevice(req:IncomingMessage,res:ServerResponse,store:DurableDeviceStore|undefined,
+ body:(req:IncomingMessage)=>Promise<Record<string,unknown>|null>,identity?:WebIdentity):Promise<boolean>{
+ const path=new URL(req.url??'/', 'http://localhost').pathname;
+ if(!path.startsWith(prefix))return false;
+ const send=(status:number,data:Record<string,unknown>)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));return true;};
+ if(!store)return send(404,{status:'unavailable'});
+ const action=path.slice(prefix.length);
+ if(req.method!=='POST')return send(404,{status:'invalid'});
+ if(action==='revoke'){
+  try{
+   const who=await identity?.verify(req.headers.authorization);
+   if(!who||who.kind==='unavailable')return send(503,{status:'unavailable'});
+   if(who.kind!=='verified'||!is(who.subject,uuid)||!is(who.sessionId,uuid))return send(401,{status:'denied'});
+   const p=await body(req);if(!p||!exact(p,'device')||!is(p.device,uuid))return send(400,{status:'invalid'});
+   return await store.revoke(who.subject,who.sessionId,p.device as string)?send(200,{status:'revoked'}):send(404,{status:'unavailable'});
+  }catch{return send(503,{status:'unavailable'});}
+ }
+ if(action==='issue'||action==='claim'||action==='enrollment-status'){
+  const enrollment=store.enrollment;if(!enrollment)return send(404,{status:'unavailable'});
+  try{
+   const p=await body(req);if(!p||!is(p.attempt,uuid))return send(400,{status:'invalid'});
+   if(action==='claim'){
+    if(!exact(p,'attempt','verifier','device','deviceDigest')||!is(p.verifier,secret)||!is(p.device,uuid)||!is(p.deviceDigest,hex))return send(400,{status:'invalid'});
+    const digest=createHash('sha256').update(p.verifier,'utf8').digest('hex');
+    return await enrollment.claim(p.attempt,digest,p.device,p.deviceDigest)?send(200,{status:'ready'}):send(403,{status:'denied'});
+   }
+   const who=await identity?.verify(req.headers.authorization);
+   if(!who||who.kind==='unavailable')return send(503,{status:'unavailable'});
+   if(who.kind!=='verified'||!is(who.subject,uuid)||!is(who.sessionId,uuid))return send(401,{status:'denied'});
+   if(action==='enrollment-status'){
+    if(!exact(p,'attempt'))return send(400,{status:'invalid'});
+    const status=await enrollment.status(who.subject,who.sessionId,p.attempt);
+    return status==='pending'||status==='linked'||status==='expired'?send(200,{status}):send(404,{status:'unavailable'});
+   }
+   if(!exact(p,'attempt','vehicle','scope','period','kind','fleetUse','challenge')||
+     !is(p.vehicle,uuid)||!is(p.scope,uuid)||!is(p.period,uuid)||!is(p.challenge,hex)||
+     (p.kind!=='PERSONAL'&&p.kind!=='COMPANY')||(p.fleetUse!==null&&!is(p.fleetUse,uuid))||
+     (p.kind==='PERSONAL'&&p.fleetUse!==null))return send(400,{status:'invalid'});
+   const scope:EnrollmentScope={kind:p.kind,vehicle:p.vehicle,scope:p.scope,period:p.period,fleetUse:p.fleetUse};
+   return await enrollment.issue(who.subject,who.sessionId,scope,p.attempt,p.challenge)?send(200,{status:'pending'}):send(403,{status:'denied'});
+  }catch{return send(503,{status:'unavailable'});}
+ }
+ if(action!=='verify'&&action!=='rotate')return send(404,{status:'invalid'});
+ const auth=req.headers.authorization;
+ const match=typeof auth==='string'&&auth.startsWith('Bearer ')?token.exec(auth.slice(7)):null;
+ if(!match)return send(401,{status:'denied'});
+ const payload=await body(req);
+ if(!payload||(action==='verify'?Object.keys(payload).length!==0:Object.keys(payload).length!==1||typeof payload.nextDigest!=='string'||!/^[a-f0-9]{64}$/.test(payload.nextDigest)))return send(400,{status:'invalid'});
+ try{
+   const digest=createHash('sha256').update(match[0],'utf8').digest('hex');
+   const expiry=await store.credential(match[1]!,digest,action,action==='rotate'?payload.nextDigest as string:null);
+   if(!expiry)return send(403,{status:'denied'});
+   return send(200,{status:'ready',validUntil:expiry.toISOString()});
+ }catch{return send(503,{status:'unavailable'});}
+}
+
+// Release adapter: no single test account, VIN, organization, host or attended time window.
+// Mount only behind a deployment-owned gate, with a role granted only these five routines.
+// This milestone cannot run alongside either previous location writer.
+type DeviceQuery=(statement:string,bind:Array<string|null>)=>Promise<{rows:Array<{result:unknown}>}>;
+export function createClosedGpsDurableDeviceStore(env:NodeJS.ProcessEnv,query:DeviceQuery):DurableDeviceStore|undefined{
+ if(env.SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED!=='true'||env.SCC_B01_ANDROID_ENABLED==='true'||
+    env.SCC_B09_OWNER_TRIAL_ENABLED==='true'||env.SCC_B09_ACCOUNT_ENROLL_ENABLED==='true')return;
+ const first=async(statement:string,args:Array<string|null>)=>(await query(statement,args)).rows[0]?.result;
+ return {
+   revoke:async(subject,session,device)=>await first('select scc.b09_durable_android_revoke($1::uuid,$2::uuid,$3::uuid) as result',[subject,session,device])===true,
+   async credential(device,digest,action,next){
+    const expiry=await first('select scc.b09_durable_android_credential_route($1::uuid,$2::text,$3::text,$4::text) as result',[device,digest,action,next]);
+    return expiry instanceof Date&&Number.isFinite(expiry.getTime())?expiry:null;
+   },
+   enrollment:{
+    issue:async(subject,session,scope,attempt,proof)=>
+      await first('select scc.b09_durable_android_issue_scope($1::uuid,$2::uuid,$3::uuid,$4::text,$5::uuid,$6::uuid,$7::uuid,$8::uuid,$9::text) as result',
+        [subject,session,scope.vehicle,scope.kind,scope.scope,scope.period,scope.fleetUse,attempt,proof])===true,
+    status:async(subject,session,attempt)=>{
+      const state=await first('select scc.b09_durable_android_enrollment_status($1::uuid,$2::uuid,$3::uuid) as result',[subject,session,attempt]);
+      return typeof state==='string'?state:null;
+    },
+    claim:async(attempt,proof,device,digest)=>
+      await first('select scc.b09_durable_android_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result',[attempt,proof,device,digest])===device
+   }
+ };
+}

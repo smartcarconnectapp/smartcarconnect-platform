@@ -102,7 +102,7 @@ test('verified session keeps account controls out of home and accessible in prof
  await page.setViewportSize({width:390,height:844});
  const verified=page.waitForResponse(r=>r.url().endsWith('/api/identity/session')&&r.status()===200);
  await page.goto('/');await verified;console.log('UX_DIRECT_ENTRY_PROGRESS: authenticated home');
- await expect(page.getByRole('heading',{name:'ยังไม่มีรถในโรงรถ'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'ยังไม่มีรถส่วนตัวของคุณ'})).toBeVisible();
  await expect(page.getByRole('button',{name:'เพิ่มรถ',exact:true})).toHaveCount(1);await expect(page.getByText(/ไม่ต้องกรอกทะเบียนหรือเลขตัวถัง/)).toBeVisible();await expect(page.getByRole('region',{name:'เริ่มใช้งานรถคันแรก'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'ออกจากระบบทุกอุปกรณ์'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'เข้าสู่ระบบด้วย Google'})).toHaveCount(0);
@@ -112,12 +112,12 @@ test('verified session keeps account controls out of home and accessible in prof
  await expect(page.getByRole('button',{name:'เชื่อมบัญชี LINE'})).toBeVisible();
  await expect(page.getByRole('button',{name:'ออกจากระบบทุกอุปกรณ์'})).toBeVisible();
  await expect(page.getByRole('button',{name:'ขอรับข้อมูลบัญชี'})).toBeVisible();
- await expect(page.getByRole('heading',{name:'ยังไม่มีรถในโรงรถ'})).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'ยังไม่มีรถส่วนตัวของคุณ'})).toHaveCount(0);
  await page.getByRole('button',{name:'กลับหน้าหลัก'}).click();
- await expect(page.getByRole('heading',{name:'ยังไม่มีรถในโรงรถ'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'ยังไม่มีรถส่วนตัวของคุณ'})).toBeVisible();
  await expect(page.getByRole('button',{name:'เชื่อมบัญชี LINE'})).toHaveCount(0);
  await page.reload();
- await expect(page.getByRole('heading',{name:'ยังไม่มีรถในโรงรถ'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'ยังไม่มีรถส่วนตัวของคุณ'})).toBeVisible();
  await page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true}).click();await page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true}).click();
  await expect(page.getByText('บัญชีที่เชื่อมต่อ: Facebook')).toBeVisible();
  await page.getByRole('button',{name:'กลับหน้าหลัก'}).click();

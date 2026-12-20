@@ -25,7 +25,7 @@ test('family recipient accepts invitation, sees scoped read-only care and loses 
  const family=page.getByRole('region',{name:'โรงรถครอบครัว'});
  await expect(family.getByRole('heading',{name:/โรงรถครอบครัว.*คำเชิญ 1/})).toBeVisible();
  await family.getByRole('button',{name:'ยอมรับคำเชิญ'}).click();
- await expect(page.getByRole('heading',{name:'ยังไม่มีรถในโรงรถ'})).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'ยังไม่มีรถส่วนตัวของคุณ'})).toHaveCount(0);
  await expect(family.getByRole('textbox',{name:'รหัสสมาชิกของฉัน'})).toHaveCount(0);
  await family.getByRole('button',{name:/รถครอบครัวทดสอบ.*ดูข้อมูลเท่านั้น/}).click();
  await expect(family.getByRole('region',{name:'บันทึกประจำวัน'}).getByRole('button')).toHaveCount(2);

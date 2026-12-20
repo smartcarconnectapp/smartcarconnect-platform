@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
-import {OwnerAndroidDownload} from './owner-android-download';
+import {assignedVehicleRefresh,OwnerAndroidDownload} from './owner-android-download';
 import {useNavigationGuard} from './navigation';
 
 export const driverLinksEnabled=import.meta.env.VITE_SCC_DRIVER_INVITATION_LINKS_ENABLED==='true';
@@ -79,7 +79,7 @@ export function DriverInvitationEntry({access}:{access:GarageAccess|null}){
  async function run(action='link-preview'){
   if(!access||!token||op.current)return;
   const c=new AbortController();op.current=c;setBusy(true);setError('');
-  try{const r=await send(access,{action,token},c.signal);if(!c.signal.aborted)setData(r);}
+  try{const r=await send(access,{action,token},c.signal);if(!c.signal.aborted){setData(r);if(r.state==='approved')window.dispatchEvent(new Event(assignedVehicleRefresh));}}
   catch(e){if(!c.signal.aborted){setData(null);setError(e instanceof Error?e.message:'เชื่อมต่อไม่สำเร็จ');}}
   finally{if(op.current===c){op.current=null;setBusy(false);}}
  }

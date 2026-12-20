@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {Download} from 'lucide-react';
+import {CarFront,ChevronDown,Download} from 'lucide-react';
 import type {VehicleLocationScope} from './vehicle-location-model';
 const filename='SmartCarConnect-Android-0.1.0-rc3.apk';
 const mime='application/vnd.android.package-archive';
@@ -7,28 +7,64 @@ type Scope=VehicleLocationScope|{kind:'PERSONAL_GUEST';vehicleId:string;periodId
 type Invitation={invitationId:string;vehicleId:string;periodId:string;vehicle:string};
 const downloadEnabled=()=>import.meta.env.VITE_SCC_OWNER_ANDROID_DOWNLOAD_ENABLED==='true'&&
   location.origin==='https://smartcarconnect.vercel.app'&&/Android/i.test(navigator.userAgent);
-export function InvitedAndroidDownloads({token}:{token:string}){
+const invitationId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export const assignedVehicleRefresh='scc:assigned-vehicle-refresh';
+const assignedEnabled=import.meta.env.VITE_SCC_DRIVER_INVITATION_LINKS_ENABLED==='true'||import.meta.env.VITE_SCC_OWNER_ANDROID_DOWNLOAD_ENABLED==='true';
+function assignedVehicles(value:unknown):Invitation[]{
+ if(!Array.isArray(value))return [];
+ const byVehicle=new Map<string,Invitation>();
+ for(const item of value.slice(0,100)){
+  if(!item||typeof item!=='object')continue;
+  const {invitationId:id,vehicleId,periodId,vehicle}=item as Partial<Invitation>;
+  if(!id||!vehicleId||!periodId||![id,vehicleId,periodId].every(s=>typeof s==='string'&&invitationId.test(s))||typeof vehicle!=='string'||!vehicle.trim())continue;
+  const key=vehicleId+':'+periodId;
+  if(!byVehicle.has(key))byVehicle.set(key,{invitationId:id,vehicleId,periodId,vehicle:vehicle.trim().slice(0,160)});
+ }
+ return [...byVehicle.values()];
+}
+export function InvitedDrivingVehicles({token}:{token:string}){
  const [items,setItems]=useState<Invitation[]>([]);
  useEffect(()=>{
   setItems([]);
-  if(!downloadEnabled())return;
-  const abort=new AbortController();
-  void fetch('/api/vehicles/android-app',{method:'POST',cache:'no-store',redirect:'error',
-   signal:AbortSignal.any([AbortSignal.timeout(8000),abort.signal]),
-   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'list-invited'})
-  }).then(async r=>{if(!r.ok)return;const result=await r.json();
-   if(!abort.signal.aborted&&result.status==='ready'&&Array.isArray(result.vehicles))setItems(result.vehicles);
-  }).catch(()=>undefined);
-  return()=>abort.abort();
+  if(!assignedEnabled)return;
+  let active:AbortController|null=null;
+  function refresh(){
+   if(active||document.visibilityState==='hidden'||!navigator.onLine)return;
+   const c=new AbortController();active=c;
+   const timeout=window.setTimeout(()=>{if(active===c){active=null;c.abort();setItems([]);}},8000);
+   void fetch('/api/vehicles/android-app',{method:'POST',cache:'no-store',redirect:'error',signal:c.signal,
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'list-invited'})
+   }).then(async r=>{if(c.signal.aborted)return;if(!r.ok){setItems([]);return;}const result=await r.json();
+    if(!c.signal.aborted)setItems(result.status==='ready'?assignedVehicles(result.vehicles):[]);
+   }).catch(()=>{if(!c.signal.aborted)setItems([]);})
+    .finally(()=>{window.clearTimeout(timeout);if(active===c)active=null;});
+  }
+  function reset(){const c=active;active=null;c?.abort();setItems([]);}
+  function visibility(){if(document.visibilityState==='hidden')reset();else refresh();}
+  refresh();
+  window.addEventListener(assignedVehicleRefresh,refresh);
+  window.addEventListener('online',refresh);
+  window.addEventListener('offline',reset);
+  document.addEventListener('visibilitychange',visibility);
+  return()=>{active?.abort();window.removeEventListener(assignedVehicleRefresh,refresh);window.removeEventListener('online',refresh);window.removeEventListener('offline',reset);document.removeEventListener('visibilitychange',visibility);};
  },[token]);
  if(!items.length)return null;
- return <section className="space-y-2" aria-label="รถที่ได้รับคำเชิญ">
-  <h2 className="font-semibold">รถที่ได้รับคำเชิญ</h2>
-  {items.map(i=><div key={i.invitationId} className="space-y-2 rounded-xl border border-border p-3"><p>{i.vehicle}</p>
-   <OwnerAndroidDownload token={token} scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}/>
-  </div>)}
+ return <section className="space-y-2" aria-label="รถที่ได้รับสิทธิ์ขับ">
+  <h2 className="text-xl font-bold">รถที่ได้รับสิทธิ์ขับ</h2>
+  {items.map(i=><details key={i.invitationId} className="rounded-xl border border-border bg-surface">
+   <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-3 py-2 [&::-webkit-details-marker]:hidden focus-visible:outline-2 focus-visible:outline-offset-2">
+    <CarFront className="shrink-0 text-action-ink" size={21} aria-hidden="true"/>
+    <span className="min-w-0 flex-1"><span className="block break-words font-semibold">{i.vehicle}</span><span className="text-sm text-muted-foreground">ได้รับสิทธิ์ขับรถ</span></span>
+    <ChevronDown className="shrink-0 text-action-ink" size={18} aria-hidden="true"/>
+   </summary>
+   <div className="space-y-2 border-t border-border p-3">
+    <p className="text-sm">คุณได้รับสิทธิ์ขับรถคันนี้ ไม่ได้เป็นเจ้าของรถ</p>
+    <OwnerAndroidDownload token={token} scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}/>
+   </div>
+  </details>)}
  </section>;
 }
+
 export function OwnerAndroidDownload({scope,token}:{scope:Scope;token:string}){
  const {kind,vehicleId,periodId,scopeId}=scope;
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(false);

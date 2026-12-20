@@ -39,8 +39,8 @@ export function B09PersonalDrivePanel({access,vehicle,onOpenInbox}:{access:Garag
  useEffect(()=>{setRows(null);setIssuer(null);setBusy(false);pending.current=null;void run();return()=>{const c=inFlight.current;inFlight.current=null;c?.abort();};},[access.token,vehicle?.vehicleId,vehicle?.periodId]);
  const visible=rows?.filter(row=>vehicle?row.direction==='outgoing'&&row.vehicleId===vehicle.vehicleId&&row.periodId===vehicle.periodId:row.direction==='incoming')??[];
  if(inviteTrial&&vehicle&&!canIssue)return null;
- if(onOpenInbox){if(!visible.length)return null;return <section aria-label="รถที่ได้รับคำเชิญ" className="space-y-2 rounded-xl border border-border bg-surface p-4">
-  <h2 className="font-semibold">รถที่ได้รับคำเชิญ</h2><ul className="space-y-1 text-sm">{visible.map(i=><li key={i.invitationId}>{i.vehicle} · {i.accepted?'ตอบรับแล้ว':'รอตอบรับ'}</li>)}</ul>
+ if(onOpenInbox){const inbox=driverLinksEnabled?visible.filter(i=>!i.accepted):visible;if(!inbox.length)return null;return <section aria-label="รถที่ได้รับคำเชิญ" className="space-y-2 rounded-xl border border-border bg-surface p-4">
+  <h2 className="font-semibold">รถที่ได้รับคำเชิญ</h2><ul className="space-y-1 text-sm">{inbox.map(i=><li key={i.invitationId}>{i.vehicle} · {i.accepted?'ตอบรับแล้ว':'รอตอบรับ'}</li>)}</ul>
   <Button type="button" onClick={onOpenInbox}>ดูคำเชิญขับรถ</Button>
  </section>;}
  return <section aria-label="สิทธิ์คนขับรถส่วนตัว" className="space-y-3 rounded-xl border border-border bg-surface p-4">

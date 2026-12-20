@@ -72,9 +72,23 @@ function Editor({access,vehicle,requestId}:Props){
   {status&&<p role="status">{status}</p>}{error&&<p role="alert">{error}</p>}
  </form>;
 }
+function usePilotOwnerAccess(access:GarageAccess,vehicle:Scope){
+ const pilot=import.meta.env.VITE_SCC_VEHICLE_EVIDENCE_PILOT_ONLY==='true';
+ const scopeKey=access.token+':'+vehicle.vehicleId+':'+vehicle.periodId;
+ const [checked,setChecked]=useState('');
+ useEffect(()=>{
+  if(!pilot||!evidencePermissionsEnabled)return;
+  const abort=new AbortController();
+  request(access,vehicle,'policy-read',{},abort.signal).then(()=>{if(!abort.signal.aborted)setChecked(scopeKey);})
+   .catch(()=>{if(!abort.signal.aborted)setChecked('');});
+  return()=>abort.abort();
+ },[pilot,scopeKey]);
+ return !pilot||checked===scopeKey;
+}
 export function HandoffOwnerSettings(props:Props){
  const [open,setOpen]=useState(false);
- if(!evidencePermissionsEnabled)return null;
+ const pilotAccess=usePilotOwnerAccess(props.access,props.vehicle);
+ if(!evidencePermissionsEnabled||!pilotAccess)return null;
  return <div className="space-y-2">
   <Button type="button" variant="secondary" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>
    {props.requestId?'สิทธิ์บันทึกและหลักฐาน':'ตั้งค่าการยืนยันหลักฐาน'}

@@ -73,8 +73,33 @@ export function parseHandoffOwner(b:Body|null){
  default:return null;
  }
 }
-export function createHandoffOwnerStore(q:Query,photosEnabled=false){
+export type HandoffPilot={vehicleId:string;periodId:string;subjects:ReadonlySet<string>;until:number};
+export function parseHandoffPilot(env:NodeJS.ProcessEnv):HandoffPilot|null|undefined{
+ const vehicleId=env.SCC_VEHICLE_EVIDENCE_PILOT_VEHICLE;
+ const periodId=env.SCC_VEHICLE_EVIDENCE_PILOT_PERIOD;
+ const roster=env.SCC_VEHICLE_EVIDENCE_PILOT_SUBJECTS;
+ const end=env.SCC_VEHICLE_EVIDENCE_PILOT_UNTIL;
+ const mode=env.SCC_VEHICLE_EVIDENCE_PILOT_ONLY;
+ if([mode,vehicleId,periodId,roster,end].every(v=>v===undefined))return undefined;
+ if(mode!=='true')return null;
+ if(!vehicleId||!periodId||!uuid(vehicleId)||!uuid(periodId)||!roster||!end||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(end))return null;
+ const list=roster.split(',').map(x=>x.trim().toLowerCase()),until=Date.parse(end);
+ const subjects=new Set(list);
+ if(!Number.isFinite(until)||new Date(until).toISOString()!==end.replace('Z','.000Z')||
+   until>Date.now()+4*60*60*1000||list.length<2||list.length>6||subjects.size!==list.length||list.some(x=>!uuid(x)))return null;
+ return {vehicleId:vehicleId.toLowerCase(),periodId:periodId.toLowerCase(),subjects,until};
+}
+export function createHandoffOwnerStore(q:Query,photosEnabled=false,pilot?:HandoffPilot|null){
  return async(subject:string,session:string,b:Body)=>{
+  const tokenAction=b.action==='account-preview'||b.action==='account-request';
+  if(pilot===null)return {status:'disabled'};
+  if(pilot){
+   if(Date.now()>=pilot.until||!pilot.subjects.has(subject.toLowerCase()))return {status:'denied'};
+   if(!tokenAction&&b.action!=='work-queue'&&
+     (typeof b.vehicleId!=='string'||b.vehicleId.toLowerCase()!==pilot.vehicleId||
+      typeof b.periodId!=='string'||b.periodId.toLowerCase()!==pilot.periodId))return {status:'denied'};
+   if(b.action==='work-queue'&&b.after!==undefined)return {status:'denied'};
+  }
   if(typeof b.action==='string'&&b.action.startsWith('photo-')){
    if(!photosEnabled)return {status:'disabled'};
    if(b.action==='photo-confirm'){
@@ -89,11 +114,17 @@ export function createHandoffOwnerStore(q:Query,photosEnabled=false){
   }
   if(b.action==='work-queue'){
    const {rows}=await q('SELECT scc.vehicle_handoff_queue($1::uuid,$2::uuid,$3::uuid) AS result',[subject,session,b.after??null]);
-   return rows[0]?.result as Body|undefined;
+   const result=rows[0]?.result as Body|undefined;
+   if(pilot&&result?.status==='ready'){
+    if(!Array.isArray(result.vehicles))return undefined;
+    return {...result,vehicles:result.vehicles.filter(v=>isObject(v)&&v.vehicleId===pilot.vehicleId&&v.periodId===pilot.periodId).slice(0,1)};
+   }
+   return result;
   }
   if(typeof b.action==='string'&&b.action.startsWith('account-')){
    const {rows}=await q('SELECT scc.vehicle_accountant_invite($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::text[]) AS result',
-    [subject,session,b.action.slice(8),b.vehicleId??null,b.periodId??null,b.requestId??b.token??null,b.capabilities??null]);
+    [subject,session,b.action.slice(8),tokenAction&&pilot?pilot.vehicleId:b.vehicleId??null,
+     tokenAction&&pilot?pilot.periodId:b.periodId??null,b.requestId??b.token??null,b.capabilities??null]);
    return rows[0]?.result as Body|undefined;
   }
   const {rows}=await q('SELECT scc.vehicle_handoff_owner_action($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::text,$6::uuid,$7::text[],$8::text) AS result',

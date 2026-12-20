@@ -1,3 +1,4 @@
+param([switch]$ScopedPilot)
 # Run from the repository root. Local loopback only; no hosted access.
 # Replays 56 migrations up to M50, intentionally excluding M45.
 $ErrorActionPreference='Stop'
@@ -26,7 +27,7 @@ try{
  Query -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
  Query -f 'prisma/tests/identity-provider-fixture.sql'
  Query -f 'scripts/a01-auth-provider-boundary.sql'
- $all=@(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory | Where-Object Name -NotMatch 'm45_' | Sort-Object Name)
+ $all=@(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory | Where-Object Name -NotMatch 'm(45|52)_' | Sort-Object Name)
  if($all.Count -ne 57){throw 'unexpected exact candidate migration count'}
  $parity=@'
 ALTER SCHEMA scc OWNER TO scc_migration_login;
@@ -85,6 +86,11 @@ SELECT 'M51_REPLAY_AND_ACL_PASS';
 '@
  $m51=$all[-1]
  Query -c $beforeFn -c 'SET ROLE scc_migration_login' -f (Join-Path $m51.FullName 'migration.sql') -c $afterFn
+ if($ScopedPilot){
+  $m52=(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory -Filter '*_m52_*')
+  Query -c 'SET ROLE scc_migration_login' -f (Join-Path $m52.FullName 'migration.sql')
+  Query -f 'qualification/personal-location/m52-accountant-pilot.test.sql'
+ }
  Query -f 'qualification/personal-location/m51-full-schema.test.sql'
  Query -f 'prisma/tests/personal-garage.sql'
  Query -f 'prisma/tests/personal-expenses.sql'

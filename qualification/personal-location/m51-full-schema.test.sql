@@ -4,18 +4,23 @@ BEGIN;
 INSERT INTO auth.users(id) VALUES (md5('m51-native-owner')::uuid),(md5('m51-native-driver')::uuid),(md5('m51-native-accountant')::uuid);
 INSERT INTO auth.sessions(id,user_id) SELECT md5(k||'-session')::uuid,md5(k)::uuid FROM unnest(ARRAY['m51-native-owner','m51-native-driver','m51-native-accountant']) k;
 SET LOCAL ROLE scc_app_login;
+DO $setup$ DECLARE o uuid:=md5('m51-native-owner')::uuid; os uuid:=md5('m51-native-owner-session')::uuid; BEGIN
+ IF scc.identity_admit(o,os)->>'status' IS DISTINCT FROM 'active'
+ OR scc.personal_garage(o,os,'create',md5('m51-native-car')::uuid,'{"nickname":"M51 locally isolated"}')->>'status' IS DISTINCT FROM 'ready'
+ THEN RAISE EXCEPTION 'fixture vehicle setup'; END IF;
+END $setup$;
 DO $test$
 DECLARE
  o uuid:=md5('m51-native-owner')::uuid; os uuid:=md5('m51-native-owner-session')::uuid;
  d uuid:=md5('m51-native-driver')::uuid; ds uuid:=md5('m51-native-driver-session')::uuid;
  a uuid:=md5('m51-native-accountant')::uuid; ars uuid:=md5('m51-native-accountant-session')::uuid;
- v uuid:=gen_random_uuid(); p uuid; tok uuid; req uuid; j uuid; photo uuid:=gen_random_uuid(); h uuid:=gen_random_uuid();
+ v uuid:=md5('m51-native-car')::uuid; p uuid; tok uuid; req uuid; j uuid; photo uuid:=gen_random_uuid(); h uuid:=gen_random_uuid();
  r jsonb; day date:=(clock_timestamp() AT TIME ZONE 'Asia/Bangkok')::date;
  t text; dat jsonb;
 BEGIN
  IF scc.identity_admit(o,os)->>'status' IS DISTINCT FROM 'active' OR scc.identity_admit(d,ds)->>'status' IS DISTINCT FROM 'active'
  OR scc.identity_admit(a,ars)->>'status' IS DISTINCT FROM 'active' THEN RAISE EXCEPTION 'identity setup'; END IF;
- r:=scc.personal_garage(o,os,'create',v,'{"nickname":"M51 locally isolated"}');
+ r:=scc.personal_garage(o,os,'list',NULL,NULL);
  p:=(r#>>'{vehicles,0,periodId}')::uuid;
  IF p IS NULL THEN RAISE EXCEPTION 'garage setup %',r; END IF;
  t:=to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');

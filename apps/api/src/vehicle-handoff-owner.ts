@@ -10,7 +10,31 @@ const uuid=(v:unknown)=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0
 const own=(b:Body,k:string)=>Object.hasOwn(b,k);
 const validCaps=(v:unknown):v is string[]=>Array.isArray(v)&&v.length<=allowed.size&&v.every(x=>allowed.has(x))&&new Set(v).size===v.length
  &&(!v.includes('ACCOUNTING_CONFIRM')||v.includes('CAPTURE_REVIEW'));
+const handoffEvents=new Set(['ODOMETER','FUEL','CHARGING','EXPENSE','OIL_CHANGE','TIMING_BELT','TIRES','BRAKES','SERVICE','TAX','INSURANCE']);
+const isObject=(v:unknown):v is Body=>!!v&&typeof v==='object'&&!Array.isArray(v);
+function queueResponse(r:Body){
+ if(!Array.isArray(r.vehicles)||r.vehicles.length>51)return null;
+ const vehicles=[];
+ for(const x of r.vehicles.slice(0,50)){
+  if(!isObject(x)||!uuid(x.vehicleId)||!uuid(x.periodId)||typeof x.label!=='string'||typeof x.canReview!=='boolean'||
+   typeof x.canSubmit!=='boolean'||(!x.canReview&&!x.canSubmit)||!Array.isArray(x.jobs)||x.jobs.length>11)return null;
+  const jobs=[];
+  for(const j of x.jobs){
+   if(!isObject(j)||!uuid(j.jobId)||typeof j.eventType!=='string'||!handoffEvents.has(j.eventType)||
+    (j.state!=='PENDING'&&j.state!=='CONFIRMED_PENDING_DELETE')||typeof j.createdAt!=='string'||!Number.isFinite(Date.parse(j.createdAt))||
+    (j.odometerPhotos!==0&&j.odometerPhotos!==1)||typeof j.billPhotos!=='number'||!Number.isInteger(j.billPhotos)||j.billPhotos<0||j.billPhotos>8)return null;
+   jobs.push({jobId:j.jobId,eventType:j.eventType,state:j.state,createdAt:j.createdAt,
+    odometerPhotos:j.state==='PENDING'?j.odometerPhotos:0,billPhotos:j.state==='PENDING'?j.billPhotos:0});
+  }
+  vehicles.push({vehicleId:x.vehicleId,periodId:x.periodId,label:x.label.slice(0,120),canReview:x.canReview,canSubmit:x.canSubmit,jobs});
+ }
+ return {status:'ready',vehicles,next:r.vehicles.length===51?vehicles[49].vehicleId:null};
+}
 export function parseHandoffOwner(b:Body|null){
+ if(b&&own(b,'action')&&b.action==='work-queue'){
+  const len=Object.keys(b).length;
+  return len===1||(len===2&&own(b,'after')&&uuid(b.after))?b:null;
+ }
  if(b&&own(b,'action')&&typeof b.action==='string'&&b.action.startsWith('account-')){
   const len=Object.keys(b).length;
   const a=b.action;
@@ -35,6 +59,10 @@ export function parseHandoffOwner(b:Body|null){
 }
 export function createHandoffOwnerStore(q:Query){
  return async(subject:string,session:string,b:Body)=>{
+  if(b.action==='work-queue'){
+   const {rows}=await q('SELECT scc.vehicle_handoff_queue($1::uuid,$2::uuid,$3::uuid) AS result',[subject,session,b.after??null]);
+   return rows[0]?.result as Body|undefined;
+  }
   if(typeof b.action==='string'&&b.action.startsWith('account-')){
    const {rows}=await q('SELECT scc.vehicle_accountant_invite($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::text[]) AS result',
     [subject,session,b.action.slice(8),b.vehicleId??null,b.periodId??null,b.requestId??b.token??null,b.capabilities??null]);
@@ -64,6 +92,10 @@ export async function handleHandoffOwner(req:IncomingMessage,res:ServerResponse,
   if(r?.status==='invalid')return reply(400,{status:'invalid'});
   if(r?.status==='conflict')return reply(409,{status:'conflict'});
   if(r?.status==='ready'){
+   if(b.action==='work-queue'){
+    const queue=queueResponse(r);
+    return queue?reply(200,queue):reply(503,{status:'unavailable'});
+   }
    if(b.action==='account-issue'&&uuid(r.token))return reply(200,{status:'ready',token:r.token});
    if((b.action==='account-preview'||b.action==='account-request')&&['new','pending','approved'].includes(String(r.state)))
     return reply(200,{status:'ready',state:r.state});

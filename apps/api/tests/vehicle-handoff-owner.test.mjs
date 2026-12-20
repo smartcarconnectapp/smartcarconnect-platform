@@ -56,3 +56,30 @@ test('accountant routes never call the existing driving or owner-permission func
    [subject,sessionId,'approve',vehicleId,periodId,requestId,null]]);
  }finally{server.close();await once(server,'close');}
 });
+
+test('work queue uses session scope and returns only whitelisted metadata',async()=>{
+ const calls=[];
+ const store=createHandoffOwnerStore(async(sql,args)=>{
+  assert.match(sql,/scc\.vehicle_handoff_queue\(/);calls.push(args);
+  return {rows:[{result:{status:'ready',vehicles:[{vehicleId,periodId,label:'Test car',canReview:true,canSubmit:false,plate:'private',jobs:[
+   {jobId:requestId,eventType:'TIRES',state:'PENDING',createdAt:'2026-12-20T10:00:00Z',odometerPhotos:1,billPhotos:2,objectKey:'private'}
+  ]}]}}]};
+ });
+ const server=createServer((req,res)=>{void handleHandoffOwner(req,res,
+  {verify:async value=>value==='Bearer test'?{kind:'verified',subject,sessionId}:{kind:'unauthorized'}},store,
+  async incoming=>{const parts=[];for await(const v of incoming)parts.push(v);return JSON.parse(Buffer.concat(parts));});});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ const post=(body,authorized=true)=>fetch('http://127.0.0.1:'+server.address().port+'/api/vehicles/evidence-permissions',
+  {method:'POST',headers:authorized?{Authorization:'Bearer test'}:{},body:JSON.stringify(body)});
+ try{
+  assert.equal((await post({action:'work-queue'},false)).status,401);
+  assert.equal((await post({action:'work-queue',vehicleId})).status,400);
+  assert.equal((await post({action:'work-queue',after:'not-a-uuid'})).status,400);
+  const res=await post({action:'work-queue'});
+  assert.equal(res.status,200);
+  assert.equal(res.headers.get('cache-control'),'private, no-store');
+  assert.deepEqual(await res.json(),{status:'ready',next:null,vehicles:[{vehicleId,periodId,label:'Test car',canReview:true,canSubmit:false,
+   jobs:[{jobId:requestId,eventType:'TIRES',state:'PENDING',createdAt:'2026-12-20T10:00:00Z',odometerPhotos:1,billPhotos:2}]}]});
+  assert.deepEqual(calls,[[subject,sessionId,null]]);
+ }finally{server.close();await once(server,'close');}
+});

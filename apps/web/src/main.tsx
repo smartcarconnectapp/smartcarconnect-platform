@@ -1,3 +1,4 @@
+import {EvidenceWorkQueue} from './evidence-work-queue';
 import {AccountantInviteEntry} from './accountant-invitation';
 import React,{useEffect,useState,useRef,useCallback} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -143,6 +144,7 @@ function App(){
   <QuickGuide open={guideOpen} hasGarageAccess={!!garageAccess&&!selectWorkspace} onClose={()=>setGuideOpen(false)} onAction={runGuideAction}/>
   <main id="main-content" tabIndex={-1} className="space-y-4 px-4 pt-5">
   <DriverInvitationEntry access={garageAccess}/>
+  {garageAccess&&<EvidenceWorkQueue key={garageAccess.accountId} access={garageAccess}/>}
   <AccountantInviteEntry key={garageAccess?.accountId??'anonymous'} access={garageAccess}/>
    {navNotice&&<ScreenStatus tone="error" className="sticky top-2 z-20">{navNotice}</ScreenStatus>}
    {updateBanner()}

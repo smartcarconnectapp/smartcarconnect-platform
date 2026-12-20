@@ -20,6 +20,7 @@ CREATE TABLE scc.vehicle_collaborator_grant (
 );
 CREATE UNIQUE INDEX vehicle_collaborator_grant_current
  ON scc.vehicle_collaborator_grant(vehicle_id,period_id,member_id) WHERE revoked_at IS NULL;
+CREATE INDEX vehicle_collaborator_member_queue ON scc.vehicle_collaborator_grant(member_id,vehicle_id) WHERE revoked_at IS NULL;
 ALTER TABLE scc.vehicle_collaborator_grant ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON scc.vehicle_collaborator_grant FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 
@@ -508,4 +509,61 @@ EXCEPTION WHEN unique_violation THEN RETURN '{"status":"conflict"}';
 END $invite$;
 REVOKE ALL ON FUNCTION scc.vehicle_accountant_invite(uuid,uuid,text,uuid,uuid,uuid,text[]) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 GRANT EXECUTE ON FUNCTION scc.vehicle_accountant_invite(uuid,uuid,text,uuid,uuid,uuid,text[]) TO scc_app_login;
+-- Work queue uses only active grants and the current ownership period. No file URLs,
+-- storage identifiers, plates, GPS, users, expenses, or completed history are returned.
+CREATE FUNCTION scc.vehicle_handoff_queue(p_subject uuid,p_session uuid,p_after uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $queue$
+DECLARE actor uuid; vehicles jsonb;
+BEGIN
+ IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN '{"status":"denied"}'; END IF;
+ SELECT u.id INTO actor FROM scc."AppUser" u WHERE u."authSubject"=p_subject AND u.status='ACTIVE' FOR SHARE;
+ IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
+ WITH scoped AS MATERIALIZED (
+  SELECT g.vehicle_id,g.period_id,g.garage_id,r.can_review,r.can_submit
+  FROM scc.vehicle_collaborator_grant g
+  CROSS JOIN LATERAL (
+   SELECT CASE WHEN 'CAPTURE_REVIEW'=ANY(g.capabilities) THEN EXISTS(
+    SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,g.vehicle_id,g.period_id,'CAPTURE_REVIEW') s WHERE s.grant_id=g.id
+   ) ELSE false END AS can_review,
+   CASE WHEN 'CAPTURE_SUBMIT'=ANY(g.capabilities) THEN EXISTS(
+    SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,g.vehicle_id,g.period_id,'CAPTURE_SUBMIT') s WHERE s.grant_id=g.id
+   ) ELSE false END AS can_submit
+   OFFSET 0
+  ) r
+  WHERE g.member_id=actor AND g.revoked_at IS NULL AND (p_after IS NULL OR g.vehicle_id>p_after)
+   AND (r.can_review OR r.can_submit)
+  ORDER BY g.vehicle_id LIMIT 51
+ )
+ SELECT coalesce(jsonb_agg(jsonb_build_object(
+  'vehicleId',s.vehicle_id,'periodId',s.period_id,
+  'label',left(coalesce(nullif(btrim(v.nickname),''),nullif(concat_ws(' ',
+   coalesce(nullif(btrim(v."enteredMake"),''),mk.name),coalesce(nullif(btrim(v."enteredModel"),''),vm.name)),''),'รถ'),120),
+  'canReview',s.can_review,'canSubmit',s.can_submit,'jobs',q.jobs
+ ) ORDER BY s.vehicle_id),'[]'::jsonb)
+ INTO vehicles
+ FROM scoped s
+ JOIN scc."Vehicle" v ON v.id=s.vehicle_id
+ LEFT JOIN scc."VehicleMake" mk ON mk.id=v."makeId"
+ LEFT JOIN scc."VehicleModel" vm ON vm.id=v."modelId"
+ CROSS JOIN LATERAL (
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+   'jobId',w.id,'eventType',w.event_type,'state',w.state,'createdAt',w.created_at,
+   'odometerPhotos',f.odometer,'billPhotos',f.bills
+  ) ORDER BY w.created_at,w.id),'[]'::jsonb) AS jobs
+  FROM scc.vehicle_evidence_handoff w
+  CROSS JOIN LATERAL (
+   SELECT count(*) FILTER (WHERE a.kind='ODOMETER') AS odometer,
+          count(*) FILTER (WHERE a.kind='BILL') AS bills
+   FROM scc.vehicle_evidence_photo a
+   WHERE a.job_id=w.id AND w.state='PENDING' AND a.received_at IS NOT NULL AND a.deleted_at IS NULL
+  ) f
+  WHERE w.vehicle_id=s.vehicle_id AND w.period_id=s.period_id AND w.garage_id=s.garage_id AND w.state<>'CLEARED'
+   AND ((s.can_submit AND w.submitted_by=actor)
+    OR (s.can_review AND (w.state='CONFIRMED_PENDING_DELETE' OR f.odometer+f.bills>0)))
+ ) q;
+ IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN '{"status":"denied"}'; END IF;
+ RETURN jsonb_build_object('status','ready','vehicles',vehicles);
+END $queue$;
+REVOKE ALL ON FUNCTION scc.vehicle_handoff_queue(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+GRANT EXECUTE ON FUNCTION scc.vehicle_handoff_queue(uuid,uuid,uuid) TO scc_app_login;
 COMMIT;

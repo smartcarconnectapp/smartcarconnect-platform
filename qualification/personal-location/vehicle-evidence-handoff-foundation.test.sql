@@ -8,6 +8,9 @@ CREATE SCHEMA scc_auth_private;
 CREATE TABLE scc."AppUser"(id uuid PRIMARY KEY,"authSubject" uuid UNIQUE,status text);
 ALTER TABLE scc."AppUser" ADD COLUMN "displayName" text;
 CREATE TABLE scc."Vehicle"(id uuid PRIMARY KEY,"garageId" uuid,status text);
+ALTER TABLE scc."Vehicle" ADD COLUMN nickname text, ADD COLUMN "enteredMake" text, ADD COLUMN "enteredModel" text, ADD COLUMN "makeId" uuid, ADD COLUMN "modelId" uuid;
+CREATE TABLE scc."VehicleMake"(id uuid PRIMARY KEY,name text);
+CREATE TABLE scc."VehicleModel"(id uuid PRIMARY KEY,name text);
 CREATE TABLE scc."VehicleOwnershipPeriod"(id uuid PRIMARY KEY,"vehicleId" uuid,"garageId" uuid,"startedAt" timestamptz,"endedAt" timestamptz,UNIQUE(id,"vehicleId","garageId"));
 CREATE TABLE scc."OdometerRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,"correctionOfId" uuid,"resetReason" text,UNIQUE(id,"vehicleId","periodId"));
 CREATE TABLE scc."Expense"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,status text,kind text,UNIQUE(id,"vehicleId","periodId"));
@@ -186,3 +189,50 @@ BEGIN
  IF scc.vehicle_accountant_invite(a,sess,'request',NULL,NULL,token,NULL)->>'status'<>'denied' THEN RAISE EXCEPTION 'expired link'; END IF;
 END $account$;
 SELECT 'M51_ACCOUNTANT_ONLY_INVITATION_PASS';
+
+DO $queue$
+DECLARE v uuid:=md5('car-b')::uuid; p uuid:=md5('p-car-b')::uuid; g uuid:=md5('garage')::uuid;
+ a uuid:=md5('outsider')::uuid; d uuid:=md5('driver')::uuid; k uuid:=md5('accounting')::uuid; o uuid:=md5('owner')::uuid;
+ sess uuid:=md5('session')::uuid; job uuid:=md5('queue-job')::uuid; draft uuid:=md5('queue-draft')::uuid;
+ q jsonb;
+BEGIN
+ IF NOT has_function_privilege('scc_app_login','scc.vehicle_handoff_queue(uuid,uuid,uuid)','EXECUTE')
+ OR has_function_privilege('authenticated','scc.vehicle_handoff_queue(uuid,uuid,uuid)','EXECUTE')
+ OR has_function_privilege('service_role','scc.vehicle_handoff_queue(uuid,uuid,uuid)','EXECUTE') THEN RAISE EXCEPTION 'queue ACL'; END IF;
+ IF scc.vehicle_handoff_queue(k,job,NULL)->>'status' IS DISTINCT FROM 'denied'
+  OR scc.vehicle_handoff_queue(a,sess,NULL)->'vehicles' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'queue actor/session'; END IF;
+ UPDATE scc."Vehicle" SET nickname='Fixture car B' WHERE id=v;
+ INSERT INTO scc.vehicle_collaborator_grant(vehicle_id,period_id,garage_id,member_id,appointed_by,starts_at,capabilities)
+ VALUES(v,p,g,a,o,now()-interval '1 hour',ARRAY['CAPTURE_REVIEW','ACCOUNTING_CONFIRM']);
+ q:=scc.vehicle_handoff_queue(a,sess,NULL);
+ IF jsonb_array_length(q->'vehicles')<>1 OR q#>>'{vehicles,0,label}' IS DISTINCT FROM 'Fixture car B'
+ OR q#>'{vehicles,0,jobs}' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'empty assigned vehicle'; END IF;
+ UPDATE scc.vehicle_collaborator_grant SET revoked_at=clock_timestamp() WHERE vehicle_id=v AND member_id=d AND revoked_at IS NULL;
+ INSERT INTO scc.vehicle_collaborator_grant(vehicle_id,period_id,garage_id,member_id,appointed_by,starts_at,capabilities)
+ VALUES(v,p,g,d,o,now()-interval '1 hour',ARRAY['CAPTURE_SUBMIT']);
+ INSERT INTO scc.vehicle_evidence_handoff(id,vehicle_id,period_id,garage_id,submitted_by,event_type,requires_accounting)
+ VALUES(job,v,p,g,d,'TIRES',true),(draft,v,p,g,o,'FUEL',true);
+ INSERT INTO scc.vehicle_evidence_photo(id,job_id,kind,object_key,size_bytes,checksum,received_at)
+ SELECT id,job,'ODOMETER','vehicle-handoff/'||job||'/'||id||'.jpg',100,repeat('a',64),now() FROM (SELECT gen_random_uuid() id) x;
+ q:=scc.vehicle_handoff_queue(a,sess,NULL);
+ IF jsonb_array_length(q#>'{vehicles,0,jobs}')<>1 OR q#>>'{vehicles,0,jobs,0,jobId}' IS DISTINCT FROM job::text
+ OR q#>>'{vehicles,0,jobs,0,odometerPhotos}' IS DISTINCT FROM '1'
+ OR q::text ~ 'vehicle-handoff/|checksum|submitted_by' THEN RAISE EXCEPTION 'review visibility and minimization'; END IF;
+ q:=scc.vehicle_handoff_queue(d,sess,NULL);
+ IF jsonb_array_length(q#>'{vehicles,0,jobs}')<>1 OR q#>>'{vehicles,0,jobs,0,jobId}' IS DISTINCT FROM job::text
+ OR q#>>'{vehicles,0,canReview}' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'driver views own jobs only'; END IF;
+ IF scc.vehicle_handoff_queue(a,sess,v)->'vehicles' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'cursor repeats vehicle'; END IF;
+ INSERT INTO scc."ServiceRecord" VALUES(draft,v,p,a,'ACTIVE');
+ UPDATE scc.vehicle_evidence_handoff SET state='CONFIRMED_PENDING_DELETE',service_id=draft,recorded_by=a,recorded_at=clock_timestamp() WHERE id=job;
+ q:=scc.vehicle_handoff_queue(a,sess,NULL);
+ IF q#>>'{vehicles,0,jobs,0,state}' IS DISTINCT FROM 'CONFIRMED_PENDING_DELETE'
+ OR q#>>'{vehicles,0,jobs,0,odometerPhotos}' IS DISTINCT FROM '0' THEN RAISE EXCEPTION 'cleanup state hides photo details'; END IF;
+ UPDATE scc.vehicle_evidence_handoff SET state='CLEARED',cleared_at=clock_timestamp() WHERE id=job;
+ IF scc.vehicle_handoff_queue(a,sess,NULL)#>'{vehicles,0,jobs}' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'cleared rows absent'; END IF;
+
+ UPDATE scc.vehicle_collaborator_grant SET revoked_at=clock_timestamp() WHERE vehicle_id=v AND member_id=a AND revoked_at IS NULL;
+ IF scc.vehicle_handoff_queue(a,sess,NULL)->'vehicles' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'queue revoke'; END IF;
+ UPDATE scc."VehicleOwnershipPeriod" SET "endedAt"=clock_timestamp() WHERE id=p;
+ IF scc.vehicle_handoff_queue(d,sess,NULL)->'vehicles' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'queue period closure'; END IF;
+END $queue$;
+SELECT 'M51_SCOPED_WORK_QUEUE_PASS';

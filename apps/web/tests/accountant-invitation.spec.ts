@@ -17,6 +17,15 @@ test('accountant invitation does not call the driving invitation path',async({pa
  await page.route('**/api/vehicles/driver-invitation-links',r=>{drivingCalls.push(r.request().url());return r.fulfill({status:500});});
  await page.route('**/api/vehicles/evidence-permissions',r=>{
   const data=r.request().postDataJSON();
+  if(data.action==='work-queue'){
+   expect(data).toEqual({action:'work-queue'});
+   return r.fulfill({json:{status:'ready',next:null,vehicles:approvals?[{
+    vehicleId:id,periodId:'00000000-0000-4000-8000-000000000003',label:'Mitsubishi Triton',canReview:true,canSubmit:false,
+    jobs:[{jobId:'00000000-0000-4000-8000-000000000004',eventType:'TIRES',state:'PENDING',
+     createdAt:'2026-12-20T10:00:00Z',odometerPhotos:1,billPhotos:2}],
+   }]:[]}});
+  }
+
   expect(data).toEqual({action:data.action,token});
   expect(r.request().headers().authorization).toMatch(/^Bearer /);
   expect(['account-preview','account-request']).toContain(data.action);
@@ -37,4 +46,12 @@ test('accountant invitation does not call the driving invitation path',async({pa
  await expect(invite).toHaveCount(0);
  await page.reload();
  await expect(invite).toHaveCount(0);
+ const queue=page.getByRole('region',{name:'คิวหลักฐานรถ'});
+ await expect(queue.getByRole('heading',{name:'Mitsubishi Triton'})).toBeVisible();
+ await expect(queue.getByText('เปลี่ยนยาง · รอตรวจหลักฐาน')).toBeVisible();
+ await expect(queue.getByText(/รูปเลขไมล์ 1 · รูปบิล 2/)).toBeVisible();
+ approvals=false;
+ await queue.getByRole('button',{name:'อัปเดตคิว'}).click();
+ await expect(queue).toHaveCount(0);
+
 });

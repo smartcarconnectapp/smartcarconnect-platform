@@ -38,3 +38,7 @@
 Owners can create a separate shareable accountant link for the current vehicle ownership period. The link expires after 24 hours, can be closed or replaced, and does not grant access by itself. A signed-in recipient requests access; the owner verifies the account suffix and approves one request, closing that link. The default grant allows reviewing and confirming temporary evidence. Record entry and history permissions are explicit owner choices after approval. The owner can revoke the accountant grant without editing a separate existing driver grant. This flow does not write driving admission, GPS, phone enrollment, or APK download permissions. It does not send messages automatically.
 
 The candidate provides invitation, approval, revocation and per-vehicle policy controls only. The accountant work queue, image storage, and canonical event write path still require integration before production publication.
+
+### คิวหลักฐานรถ (M51)
+
+ผู้ได้รับสิทธิ์ตรวจหลักฐานเปิดคิวจากหน้าแรกได้โดยไม่ต้องเปิดลิงก์เชิญซ้ำ และเห็นรถที่ยังไม่มีงานได้ด้วย ผู้ส่งหลักฐานเห็นเฉพาะรายการที่ส่งเอง คิวบัญชีจะเริ่มแสดงรายการเมื่อเซิร์ฟเวอร์รับภาพอย่างน้อยหนึ่งภาพ และแยกสถานะรอเคลียร์ภาพออกจากรอตรวจ ไม่เปิด JPEG หรือส่งพิกัด รหัสไฟล์ ค่าใช้จ่าย หรือข้อมูลผู้ส่งผ่าน API คิวนี้ การอัปโหลด เปิดรูป บันทึกเข้าประวัติ และยืนยันก่อนลบต้องใช้ช่องทางที่ตรวจสิทธิ์แยกต่างหาก

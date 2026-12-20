@@ -8,7 +8,7 @@ CREATE SCHEMA scc_auth_private;
 CREATE TABLE scc."AppUser"(id uuid PRIMARY KEY,"authSubject" uuid UNIQUE,status text);
 CREATE TABLE scc."Vehicle"(id uuid PRIMARY KEY,"garageId" uuid,status text);
 CREATE TABLE scc."VehicleOwnershipPeriod"(id uuid PRIMARY KEY,"vehicleId" uuid,"garageId" uuid,"startedAt" timestamptz,"endedAt" timestamptz,UNIQUE(id,"vehicleId","garageId"));
-CREATE TABLE scc."OdometerRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,status text,UNIQUE(id,"vehicleId","periodId"));
+CREATE TABLE scc."OdometerRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,"correctionOfId" uuid,"resetReason" text,UNIQUE(id,"vehicleId","periodId"));
 CREATE TABLE scc."Expense"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,status text,kind text,UNIQUE(id,"vehicleId","periodId"));
 CREATE FUNCTION scc_auth_private.is_live_session(uuid,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT $2=md5('session')::uuid $$;
 CREATE FUNCTION scc.driver_invitation_link_owner(uuid,uuid,uuid,uuid) RETURNS boolean LANGUAGE sql AS $$
@@ -21,7 +21,7 @@ INSERT INTO scc."Vehicle" SELECT md5(x)::uuid,md5('garage')::uuid,'ACTIVE' FROM 
 INSERT INTO scc."VehicleOwnershipPeriod" SELECT md5('p-'||x)::uuid,md5(x)::uuid,md5('garage')::uuid,now()-interval '1 day',NULL FROM unnest(ARRAY['car-a','car-b']) x;
 INSERT INTO scc.vehicle_collaborator_grant(vehicle_id,period_id,garage_id,member_id,appointed_by,starts_at,ends_at,capabilities) VALUES
  (md5('car-a')::uuid,md5('p-car-a')::uuid,md5('garage')::uuid,md5('driver')::uuid,md5('owner')::uuid,now()-interval '1 hour',NULL,ARRAY['CAPTURE_SUBMIT']),
- (md5('car-a')::uuid,md5('p-car-a')::uuid,md5('garage')::uuid,md5('accounting')::uuid,md5('owner')::uuid,now()-interval '1 hour',NULL,ARRAY['CAPTURE_REVIEW','EXPENSE_APPEND','CAPTURE_HISTORY_READ']),
+ (md5('car-a')::uuid,md5('p-car-a')::uuid,md5('garage')::uuid,md5('accounting')::uuid,md5('owner')::uuid,now()-interval '1 hour',NULL,ARRAY['CAPTURE_REVIEW','EXPENSE_APPEND','ODOMETER_APPEND','CAPTURE_HISTORY_READ']),
  (md5('car-b')::uuid,md5('p-car-b')::uuid,md5('garage')::uuid,md5('accounting')::uuid,md5('owner')::uuid,now()-interval '1 hour',now()-interval '1 minute',ARRAY['CAPTURE_REVIEW']);
 DO $$
 DECLARE a uuid:=md5('car-a')::uuid; ap uuid:=md5('p-car-a')::uuid;b uuid:=md5('car-b')::uuid;bp uuid:=md5('p-car-b')::uuid;
@@ -56,6 +56,11 @@ BEGIN
    RAISE EXCEPTION 'workflow scope, persistence or deduplication check failed'; END IF;
  IF (SELECT count(*) FROM scc.vehicle_evidence_handoff WHERE id=w AND state='RECORDED' AND expense_id=ea AND submitted_by=d AND recorded_by=k AND object_key='vehicle-handoff/'||g||'/'||w||'.jpg')<>1 THEN
   RAISE EXCEPTION 'source evidence or actor history lost'; END IF;
+ INSERT INTO scc."OdometerRecord" VALUES(md5('odo')::uuid,a,ap,k,NULL,NULL);
+ INSERT INTO scc.vehicle_evidence_handoff(id,vehicle_id,period_id,garage_id,submitted_by,topic,object_key,size_bytes,checksum,state)
+ VALUES(md5('meter-photo')::uuid,a,ap,g,d,'odometer','vehicle-handoff/'||g||'/'||md5('meter-photo')::uuid||'.jpg',120,repeat('c',64),'PENDING');
+ IF scc.vehicle_evidence_finish(k,s,a,ap,md5('meter-photo')::uuid,md5('odo')::uuid)<>'ready' THEN
+  RAISE EXCEPTION 'odometer handoff not linked'; END IF;
  UPDATE scc.vehicle_collaborator_grant SET revoked_at=clock_timestamp() WHERE member_id=d AND vehicle_id=a;
  IF EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(d,s,a,ap,'CAPTURE_SUBMIT')) THEN RAISE EXCEPTION 'revoked driver still has access'; END IF;
  UPDATE scc."VehicleOwnershipPeriod" SET "endedAt"=clock_timestamp() WHERE id=ap;

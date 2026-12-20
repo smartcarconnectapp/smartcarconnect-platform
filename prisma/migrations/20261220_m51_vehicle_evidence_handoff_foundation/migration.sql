@@ -98,7 +98,7 @@ BEGIN
  IF item.state<>'PENDING' THEN RETURN 'conflict'; END IF;
  IF item.topic='odometer' THEN
   PERFORM 1 FROM scc."OdometerRecord" r WHERE r.id=p_record AND r."vehicleId"=p_vehicle AND r."periodId"=p_period
-   AND r."recordedById"=who AND r.status='ACTIVE' FOR SHARE;
+   AND r."recordedById"=who AND r."correctionOfId" IS NULL AND r."resetReason" IS NULL FOR SHARE;
  ELSE
   PERFORM 1 FROM scc."Expense" r WHERE r.id=p_record AND r."vehicleId"=p_vehicle AND r."periodId"=p_period
    AND r."recordedById"=who AND r.status='ACTIVE' AND

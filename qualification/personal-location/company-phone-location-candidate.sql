@@ -1,14 +1,16 @@
 -- Isolated qualification candidate; do not apply to DEV or grant runtime execution.
 BEGIN;
-ALTER TABLE scc."PersonalLocationShare" ADD COLUMN "companyDriverAssignmentId" uuid REFERENCES scc."FleetDriverAssignment"(id) ON DELETE RESTRICT;
-CREATE FUNCTION scc.b09_company_phone_location(
- p_device uuid,p_digest text,p_action text,p_share uuid,p_vehicle uuid,p_period uuid,p_garage uuid,p_assignment uuid,p_payload jsonb
+ALTER TABLE scc."PersonalLocationShare" ADD COLUMN "companyDriverAssignmentId" uuid REFERENCES scc."FleetDriverAssignment"(id) ON DELETE RESTRICT,
+ ADD COLUMN "companyOwnerMembershipId" uuid REFERENCES scc."FleetMembership"(id) ON DELETE RESTRICT,
+ ADD CONSTRAINT company_location_one_authority CHECK (num_nonnulls("companyDriverAssignmentId","companyOwnerMembershipId")<=1);
+CREATE FUNCTION scc.b09_company_phone_location_with_authority(
+ p_device uuid,p_digest text,p_action text,p_share uuid,p_vehicle uuid,p_period uuid,p_garage uuid,p_assignment uuid,p_owner_membership uuid,p_payload jsonb
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
 DECLARE
  t timestamptz(3); d scc."DurableAndroidDevice"%ROWTYPE; s scc."PersonalLocationShare"%ROWTYPE; old scc."PersonalLocationPoint"%ROWTYPE;
  evt uuid; occurred timestamptz; lat numeric(9,6); lng numeric(9,6); acc numeric(10,2); expiry timestamptz; scope_expiry timestamptz;
 BEGIN
- IF p_action IS NULL OR p_action NOT IN ('start','stop','permit','ingest') OR p_device IS NULL OR p_share IS NULL OR p_vehicle IS NULL OR p_period IS NULL OR p_garage IS NULL OR p_assignment IS NULL
+ IF p_action IS NULL OR p_action NOT IN ('start','stop','permit','ingest') OR p_device IS NULL OR p_share IS NULL OR p_vehicle IS NULL OR p_period IS NULL OR p_garage IS NULL OR num_nonnulls(p_assignment,p_owner_membership)<>1
  OR p_digest IS NULL OR p_digest !~ '^[a-f0-9]{64}$' OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object'
  THEN RETURN '{"status":"invalid"}'; END IF;
  -- Write/Stop order is serialized on the same handset. Registry revocation takes this row lock too.
@@ -20,7 +22,7 @@ BEGIN
  t:=clock_timestamp();
  IF t>=d."expiresAt" THEN RETURN '{"status":"denied"}'; END IF;
  SELECT * INTO s FROM scc."PersonalLocationShare" WHERE id=p_share;
- IF FOUND AND (s."deviceId"<>p_device OR s."vehicleId"<>p_vehicle OR s."periodId"<>p_period OR s."garageId"<>p_garage OR s."userId"<>d."userId" OR s."companyDriverAssignmentId" IS DISTINCT FROM p_assignment) THEN
+ IF FOUND AND (s."deviceId"<>p_device OR s."vehicleId"<>p_vehicle OR s."periodId"<>p_period OR s."garageId"<>p_garage OR s."userId"<>d."userId" OR s."companyDriverAssignmentId" IS DISTINCT FROM p_assignment OR s."companyOwnerMembershipId" IS DISTINCT FROM p_owner_membership) THEN
    RETURN '{"status":"denied"}';
  END IF;
  IF p_action='stop' THEN
@@ -32,11 +34,12 @@ BEGIN
  -- Fleet mutation order is organization before assignment/membership.
  PERFORM 1 FROM scc."FleetOrganization" f WHERE f."garageId"=p_garage AND f.status='ACTIVE' FOR SHARE;
  IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
+ IF p_assignment IS NOT NULL THEN
  SELECT a."endsAt" INTO scope_expiry
  FROM scc."FleetDriverAssignment" a
  JOIN scc."FleetOrganization" f ON f."garageId"=a."garageId" AND f.status='ACTIVE'
  JOIN scc."FleetMembership" m ON m.id=a."membershipId" AND m."garageId"=a."garageId" AND m."userId"=a."userId"
-   AND m.role='DRIVER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL
+   AND m.role='DRIVER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL AND m."joinedAt"<=coalesce(s."startedAt",t)
  JOIN scc."AppUser" u ON u.id=a."userId" AND u.status='ACTIVE'
  JOIN scc."VehicleOwnershipPeriod" o ON o.id=a."periodId" AND o."vehicleId"=a."vehicleId" AND o."garageId"=a."garageId"
    AND o."endedAt" IS NULL AND o."startedAt"<=t
@@ -47,6 +50,16 @@ BEGIN
    AND a."periodId"=p_period AND a."revokedAt" IS NULL AND a."startsAt"<=t
    AND (a."endsAt" IS NULL OR t<a."endsAt")
  FOR SHARE OF a,f,m,u,o,v,g;
+ ELSE
+  PERFORM 1 FROM scc."FleetMembership" m
+  JOIN scc."AppUser" u ON u.id=m."userId" AND u.status='ACTIVE'
+  JOIN scc."Garage" g ON g.id=m."garageId" AND g.kind='ORGANIZATION'
+  JOIN scc."Vehicle" v ON v.id=p_vehicle AND v."garageId"=g.id AND v.status='ACTIVE'
+  JOIN scc."VehicleOwnershipPeriod" o ON o.id=p_period AND o."vehicleId"=v.id AND o."garageId"=g.id AND o."endedAt" IS NULL AND o."startedAt"<=t
+  WHERE m.id=p_owner_membership AND m."userId"=d."userId" AND m."garageId"=p_garage
+  AND m.role='OWNER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL AND m."joinedAt"<=coalesce(s."startedAt",t)
+  FOR SHARE OF m,u,g,v,o;
+ END IF;
  IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
  t:=clock_timestamp();
  IF t>=d."expiresAt" OR (scope_expiry IS NOT NULL AND t>=scope_expiry) THEN RETURN '{"status":"denied"}'; END IF;
@@ -59,8 +72,8 @@ BEGIN
       UPDATE scc."PersonalLocationShare" SET "stoppedAt"=t WHERE "stoppedAt" IS NULL AND "endsAt"<=t
        AND ("vehicleId"=p_vehicle OR "deviceId"=p_device);
       expiry:=least(d."expiresAt",scope_expiry,t+interval '8 hours');
-      INSERT INTO scc."PersonalLocationShare"(id,"vehicleId","periodId","garageId","userId","deviceId","startedAt","endsAt","companyDriverAssignmentId")
-      VALUES(p_share,p_vehicle,p_period,p_garage,d."userId",p_device,t,expiry,p_assignment) ON CONFLICT DO NOTHING;
+      INSERT INTO scc."PersonalLocationShare"(id,"vehicleId","periodId","garageId","userId","deviceId","startedAt","endsAt","companyDriverAssignmentId","companyOwnerMembershipId")
+      VALUES(p_share,p_vehicle,p_period,p_garage,d."userId",p_device,t,expiry,p_assignment,p_owner_membership) ON CONFLICT DO NOTHING;
       IF NOT FOUND THEN RETURN '{"status":"conflict"}'; END IF;
    END IF;
    RETURN jsonb_build_object('status','ready','sharingState','sharing','endsAt',to_char(expiry AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'serverNow',to_char(t AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
@@ -97,14 +110,13 @@ EXCEPTION WHEN datetime_field_overflow OR invalid_datetime_format OR invalid_tex
  RETURN '{"status":"invalid"}';
 END $fn$;
 
-ALTER FUNCTION scc.b09_company_phone_location(uuid,text,text,uuid,uuid,uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;
-REVOKE ALL ON FUNCTION scc.b09_company_phone_location(uuid,text,text,uuid,uuid,uuid,uuid,uuid,jsonb)
- FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+ALTER FUNCTION scc.b09_company_phone_location_with_authority(uuid,text,text,uuid,uuid,uuid,uuid,uuid,uuid,jsonb) OWNER TO scc_migration_login;
+REVOKE ALL ON FUNCTION scc.b09_company_phone_location_with_authority(uuid,text,text,uuid,uuid,uuid,uuid,uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 -- Authenticated driver gets own status only; never reads a point or falls back.
 CREATE FUNCTION scc.b09_company_driver_location_status(p_subject uuid,p_session uuid,p_vehicle uuid,p_period uuid,p_garage uuid,p_assignment uuid)
 RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $s$
  WITH allowed AS (
-  SELECT u.id user_id
+  SELECT u.id user_id,m."joinedAt" membership_joined
   FROM scc."AppUser" u
   JOIN scc."FleetDriverAssignment" a ON a."userId"=u.id AND a.id=p_assignment
   JOIN scc."FleetMembership" m ON m.id=a."membershipId" AND m."garageId"=a."garageId" AND m."userId"=a."userId"
@@ -121,7 +133,7 @@ RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $s$
      SELECT FROM scc."PersonalLocationShare" s
      JOIN scc."DurableAndroidDevice" d ON d.id=s."deviceId" AND d."userId"=s."userId"
       AND d."revokedAt" IS NULL AND d."expiresAt">statement_timestamp()
-     WHERE s."companyDriverAssignmentId"=p_assignment AND s."userId"=a.user_id
+     WHERE s."companyDriverAssignmentId"=p_assignment AND s."userId"=a.user_id AND s."startedAt">=a.membership_joined
       AND s."vehicleId"=p_vehicle AND s."periodId"=p_period AND s."garageId"=p_garage
       AND s."stoppedAt" IS NULL AND s."startedAt"<=statement_timestamp() AND s."endsAt">statement_timestamp()
    ) THEN 'sharing' ELSE 'stopped' END)

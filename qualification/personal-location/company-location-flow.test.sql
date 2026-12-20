@@ -21,7 +21,7 @@ DO $seed$ DECLARE i ids%ROWTYPE; t timestamptz:=clock_timestamp(); BEGIN
 END $seed$;
 DO $start$ DECLARE i ids%ROWTYPE; BEGIN
  SELECT * INTO i FROM ids;
- IF scc.b09_company_driver_issue_scope(i.os,i.ose,i.v,i.org,i.p,i.att,repeat('a',64)) IS DISTINCT FROM false OR
+ IF scc.b09_company_driver_issue_scope(i.os,i.dse,i.v,i.org,i.p,i.att,repeat('a',64)) IS DISTINCT FROM false OR
  scc.b09_company_driver_issue_scope(i.ds,i.dse,i.v,i.org,i.p,i.att,repeat('a',64)) IS DISTINCT FROM true OR
   scc.b09_durable_android_claim_route(i.att,repeat('a',64),i.device,repeat('b',64)) IS DISTINCT FROM i.device THEN RAISE EXCEPTION 'exact device enrollment failed'; END IF;
  IF scc.b09_company_phone_location_for_vehicle(i.device,repeat('b',64),'start',i.share,i.v,i.p,i.org,'{"consent":false,"permission":true}')->>'status' IS DISTINCT FROM 'denied' OR
@@ -64,5 +64,41 @@ DO $closed$ DECLARE i ids%ROWTYPE; j jsonb; BEGIN
  OR (SELECT count(*) FROM scc."PersonalLocationPoint" WHERE "shareId"=i.share)<>1
  THEN RAISE EXCEPTION 'revoke, stop, point hiding or idempotence failed'; END IF;
 END $closed$;
+DO $owner_share$ DECLARE i ids%ROWTYPE; att uuid:=gen_random_uuid(); handset uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); BEGIN
+ SELECT * INTO i FROM ids;
+ IF scc.b09_company_driver_location_for_vehicle(i.os,i.ose,i.v,i.p,i.org) IS DISTINCT FROM '{"status":"ready","view":"driver","sharingState":"stopped"}'::jsonb THEN RAISE EXCEPTION 'owner sees someone elses phone state';END IF;
+ IF scc.b09_company_driver_issue_scope(i.os,i.ose,i.v,i.org,gen_random_uuid(),att,repeat('d',64)) IS DISTINCT FROM false
+ OR scc.b09_company_driver_issue_scope(i.os,i.ose,i.v,i.org,i.p,att,repeat('d',64)) IS DISTINCT FROM true
+ OR scc.b09_durable_android_claim_route(att,repeat('d',64),handset,repeat('e',64)) IS DISTINCT FROM handset
+ THEN RAISE EXCEPTION 'owner exact account-device link failed'; END IF;
+ IF scc.b09_company_phone_location_for_vehicle(handset,repeat('e',64),'start',sh,i.v,i.p,i.org,'{"consent":false,"permission":true}')->>'status' IS DISTINCT FROM 'denied'
+ OR scc.b09_company_phone_location_for_vehicle(handset,repeat('e',64),'start',sh,i.v,i.p,i.org,'{"consent":true,"permission":true}')->>'status' IS DISTINCT FROM 'ready'
+ THEN RAISE EXCEPTION 'owner driving explicit consent failed'; END IF;
+ IF NOT EXISTS(SELECT FROM scc."PersonalLocationShare" s JOIN scc."FleetMembership" m ON m.id=s."companyOwnerMembershipId" AND m.role='OWNER' WHERE s.id=sh AND s."deviceId"=handset AND m."userId"=i.o AND s."companyDriverAssignmentId" IS NULL) THEN RAISE EXCEPTION 'owner share did not pin exact authority';END IF;
+END $owner_share$;
+DO $owner_map$ DECLARE i ids%ROWTYPE; s scc."PersonalLocationShare"%ROWTYPE; j jsonb; evt jsonb; BEGIN
+ SELECT * INTO i FROM ids;
+ SELECT * INTO STRICT s FROM scc."PersonalLocationShare" x WHERE x."userId"=i.o AND x."companyOwnerMembershipId" IS NOT NULL;
+ evt:=jsonb_build_object('eventId',gen_random_uuid(),'occurredAt',to_char((clock_timestamp() AT TIME ZONE 'UTC'),'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'latitude',3.141,'longitude',4.567,'accuracyMeters',15);
+ IF scc.b09_company_phone_location_for_vehicle(s."deviceId",repeat('e',64),'ingest',s.id,i.v,i.p,i.org,evt) IS DISTINCT FROM '{"status":"ready","replayed":false}'::jsonb THEN RAISE EXCEPTION 'owner share point denied';END IF;
+END $owner_map$;
+DO $owner_read$ DECLARE i ids%ROWTYPE; s scc."PersonalLocationShare"%ROWTYPE; j jsonb; BEGIN
+ SELECT * INTO i FROM ids;
+ SELECT * INTO STRICT s FROM scc."PersonalLocationShare" x WHERE x."userId"=i.o AND x."companyOwnerMembershipId" IS NOT NULL;
+ j:=scc.b09_company_owner_location(i.os,i.ose,i.v,i.p,i.org);
+ IF (j->>'sharingState',(j#>>'{latest,latitude}')::numeric) IS DISTINCT FROM ('sharing',3.141::numeric) THEN RAISE EXCEPTION 'owner driving own map missing';END IF;
+ UPDATE scc."FleetMembership" SET status='REVOKED',"revokedAt"=clock_timestamp(),"updatedAt"=clock_timestamp() WHERE id=s."companyOwnerMembershipId";
+END $owner_read$;
+DO $owner_revoke$ DECLARE i ids%ROWTYPE; s scc."PersonalLocationShare"%ROWTYPE; j jsonb; BEGIN
+ SELECT * INTO i FROM ids;
+ SELECT * INTO STRICT s FROM scc."PersonalLocationShare" x WHERE x."userId"=i.o AND x."companyOwnerMembershipId" IS NOT NULL;
+ IF scc.b09_company_owner_location(i.os,i.ose,i.v,i.p,i.org) IS DISTINCT FROM '{"status":"denied"}'::jsonb
+ OR scc.b09_company_phone_location_for_vehicle(s."deviceId",repeat('e',64),'permit',s.id,i.v,i.p,i.org,'{}')->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'revoked owner remained authorized';END IF;
+ UPDATE scc."FleetMembership" SET status='ACTIVE',"revokedAt"=NULL,"joinedAt"=clock_timestamp(),"updatedAt"=clock_timestamp() WHERE id=s."companyOwnerMembershipId";
+ j:=scc.b09_company_owner_location(i.os,i.ose,i.v,i.p,i.org);
+ IF (j->>'sharingState',j->'latest') IS DISTINCT FROM ('stopped','null'::jsonb)
+ OR scc.b09_company_phone_location_for_vehicle(s."deviceId",repeat('e',64),'permit',s.id,i.v,i.p,i.org,'{}')->>'status' IS DISTINCT FROM 'denied'
+ OR scc.b09_company_phone_location_for_vehicle(s."deviceId",repeat('e',64),'stop',s.id,i.v,i.p,i.org,'{}')->>'sharingState' IS DISTINCT FROM 'stopped' THEN RAISE EXCEPTION 'owner rejoin revived stopped authorization';END IF;
+END $owner_revoke$;
 ROLLBACK;
-SELECT 'PASS B09 company-only M44: consent, verified handset, receipt/idempotence, owner-only map, revoke, stop, closed grants' AS proof;
+SELECT 'PASS B09 company-only M44: exact assigned driver and owner driving, consent, receipt, own map, revoke/rejoin denies old share, Stop, no grants' AS proof;

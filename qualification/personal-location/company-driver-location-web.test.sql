@@ -23,7 +23,7 @@ DO $prepare$ DECLARE i ids%ROWTYPE; BEGIN
  SELECT * INTO i FROM ids;
  IF scc.b09_company_driver_location_for_vehicle(i.ds,i.dse,i.v,i.p,i.org) IS DISTINCT FROM '{"status":"ready","view":"driver","sharingState":"stopped"}'::jsonb OR
     scc.b09_company_driver_location_for_vehicle(i.ds,i.dse,i.v,i.p,i.g) IS DISTINCT FROM '{"status":"denied"}'::jsonb OR
-    scc.b09_company_driver_location_for_vehicle(i.os,i.ose,i.v,i.p,i.org) IS DISTINCT FROM '{"status":"denied"}'::jsonb OR
+    scc.b09_company_driver_location_for_vehicle(i.os,i.ose,i.v,i.p,i.org) IS DISTINCT FROM '{"status":"ready","view":"driver","sharingState":"stopped"}'::jsonb OR
     scc.b09_company_driver_location_for_vehicle(i.ds,i.ose,i.v,i.p,i.org) IS DISTINCT FROM '{"status":"denied"}'::jsonb OR
     scc.b09_company_driver_location_for_vehicle(i.ds,i.dse,i.v,gen_random_uuid(),i.org) IS DISTINCT FROM '{"status":"denied"}'::jsonb
  THEN RAISE EXCEPTION 'driver organization/session/ownership period scope mismatch'; END IF;
@@ -39,7 +39,7 @@ DO $status$ DECLARE i ids%ROWTYPE; BEGIN
  IF scc.b09_company_driver_location_for_vehicle(i.ds,i.dse,i.v,i.p,i.org) IS DISTINCT FROM '{"status":"ready","view":"driver","sharingState":"sharing"}'::jsonb THEN RAISE EXCEPTION 'point-free sharing status failed'; END IF;
  IF has_function_privilege('scc_app_login','scc.b09_company_driver_location_for_vehicle(uuid,uuid,uuid,uuid,uuid)','EXECUTE')
  OR has_function_privilege('authenticated','scc.b09_company_driver_location_for_vehicle(uuid,uuid,uuid,uuid,uuid)','EXECUTE')
- OR has_function_privilege('scc_app_login','scc.b09_company_phone_location(uuid,text,text,uuid,uuid,uuid,uuid,uuid,jsonb)','EXECUTE')
+ OR has_function_privilege('scc_app_login','scc.b09_company_phone_location_with_authority(uuid,text,text,uuid,uuid,uuid,uuid,uuid,uuid,jsonb)','EXECUTE')
  THEN RAISE EXCEPTION 'unexpected runtime grant'; END IF;
  UPDATE scc."FleetDriverAssignment" SET "revokedAt"=clock_timestamp(),"updatedAt"=clock_timestamp() WHERE id=i.a;
  IF scc.b09_company_driver_location_for_vehicle(i.ds,i.dse,i.v,i.p,i.org) IS DISTINCT FROM '{"status":"denied"}'::jsonb OR

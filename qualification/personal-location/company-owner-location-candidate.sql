@@ -21,14 +21,16 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS
   JOIN scc."PersonalLocationShare" s ON s."vehicleId"=p_vehicle AND s."periodId"=p_period
   JOIN scc."DurableAndroidDevice" d ON d.id=s."deviceId" AND d."userId"=s."userId"
    AND d."revokedAt" IS NULL AND d."enrolledAt"<=t.t AND t.t<d."expiresAt"
-  JOIN scc."FleetDriverAssignment" a ON a.id=s."companyDriverAssignmentId" AND a."userId"=s."userId"
+  LEFT JOIN scc."FleetDriverAssignment" a ON a.id=s."companyDriverAssignmentId" AND a."userId"=s."userId"
    AND a."vehicleId"=s."vehicleId" AND a."periodId"=s."periodId" AND a."garageId"=s."garageId"
    AND a."ownedPeriodGarageId"=s."garageId" AND a."fleetUseId" IS NULL AND a."revokedAt" IS NULL
    AND a."startsAt"<=t.t AND (a."endsAt" IS NULL OR t.t<a."endsAt")
-  JOIN scc."FleetMembership" m ON m.id=a."membershipId" AND m."garageId"=a."garageId" AND m."userId"=a."userId"
-   AND m.role='DRIVER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL
-  JOIN scc."AppUser" u ON u.id=a."userId" AND u.status='ACTIVE'
-  WHERE s."garageId"=z.garage_id AND s."startedAt"<=t.t AND t.t<s."endsAt" AND s."stoppedAt" IS NULL
+  LEFT JOIN scc."FleetMembership" m ON m.id=a."membershipId" AND m."garageId"=a."garageId" AND m."userId"=a."userId"
+   AND m.role='DRIVER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL AND m."joinedAt"<=s."startedAt"
+  LEFT JOIN scc."FleetMembership" om ON om.id=s."companyOwnerMembershipId" AND om."garageId"=s."garageId" AND om."userId"=s."userId"
+   AND om.role='OWNER' AND om.status='ACTIVE' AND om."revokedAt" IS NULL AND om."joinedAt"<=s."startedAt"
+  JOIN scc."AppUser" u ON u.id=s."userId" AND u.status='ACTIVE'
+  WHERE num_nonnulls(m.id,om.id)=1 AND s."garageId"=z.garage_id AND s."startedAt"<=t.t AND t.t<s."endsAt" AND s."stoppedAt" IS NULL
   LIMIT 2
  ), exact_live AS (SELECT * FROM live WHERE (SELECT count(*) FROM live)=1)
  SELECT CASE WHEN (SELECT count(*) FROM authorized)<>1 THEN '{"status":"denied"}'::jsonb

@@ -53,7 +53,10 @@ BEGIN
  OR scc.vehicle_handoff_open(d,s,b,bp,tires,'TIRES',true)<>'denied' THEN RAISE EXCEPTION 'scope'; END IF;
  IF scc.vehicle_handoff_open(d,s,a,ap,tires,'TIRES',true)<>'ready'
  OR scc.vehicle_handoff_open(d,s,a,ap,tires2,'TIRES',true)<>'conflict'
- OR scc.vehicle_handoff_open(d,s,a,ap,fuel,'FUEL',true)<>'ready' THEN RAISE EXCEPTION 'typed workload lock'; END IF;
+ OR scc.vehicle_handoff_open(d,s,a,ap,fuel,'FUEL',true)<>'ready'
+ OR scc.vehicle_handoff_open(d,s,a,ap,md5('oil-job')::uuid,'OIL_CHANGE',true)<>'ready'
+ OR scc.vehicle_handoff_open(d,s,a,ap,md5('brakes-job')::uuid,'BRAKES',true)<>'ready'
+ THEN RAISE EXCEPTION 'typed workload lock: tires must not block fuel, oil or brakes'; END IF;
  IF scc.vehicle_handoff_reserve_photo(d,s,a,ap,tires,m,'ODOMETER',100,repeat('a',64))<>'ready'
  OR scc.vehicle_handoff_reserve_photo(d,s,a,ap,tires,md5('meter2')::uuid,'ODOMETER',100,repeat('b',64))<>'conflict'
  OR scc.vehicle_handoff_reserve_photo(d,s,a,ap,tires,bill1,'BILL',100,repeat('b',64))<>'ready'
@@ -83,6 +86,9 @@ BEGIN
  OR scc.vehicle_handoff_storage_ack(tires,bill2,'deleted')<>'ready'
  OR scc.vehicle_handoff_open(d,s,a,ap,tires2,'TIRES',true)<>'ready' THEN RAISE EXCEPTION 'unlock after full cleanup'; END IF;
  IF EXISTS(SELECT 1 FROM scc.vehicle_evidence_photo WHERE job_id=tires) OR scc.vehicle_handoff_storage_ack(tires,bill2,'deleted')<>'ready' THEN RAISE EXCEPTION 'photo metadata cleared and retry idempotent'; END IF;
+ IF (SELECT count(*) FROM scc."ServiceRecord" WHERE "vehicleId"=a AND "periodId"=ap)<>2
+ OR EXISTS(SELECT 1 FROM scc."Expense" WHERE "vehicleId"=a AND "periodId"=ap)
+ THEN RAISE EXCEPTION 'cleanup replay must not create canonical records'; END IF;
  IF NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_handoff WHERE id=tires AND service_id=record_account AND recorded_by=k AND state='CLEARED')
  OR NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_handoff WHERE id=fuel AND state='PENDING') THEN RAISE EXCEPTION 'canonical record/audit or unrelated job lost'; END IF;
  IF scc.vehicle_handoff_open(d,s,a,ap,direct,'ODOMETER',false)<>'denied' THEN RAISE EXCEPTION 'linked accountant forbids direct'; END IF;

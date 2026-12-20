@@ -4,7 +4,7 @@ const TTL=120000;
 export const bridgeMarkerKey='scc:personal-device-link:v1';
 export const bridgePrefix='#phone-link?';
 export const releasePhoneOrigin='https://smartcarconnect.vercel.app';
-export type PendingDeviceLink={attempt:string;accountId:string;vehicle:string;scope:string;period:string;expires:number};
+export type PendingDeviceLink={attempt:string;accountId:string;vehicle:string;scope:string;period:string;expires:number;kind?:'COMPANY'};
 export function nativeEnrollmentLink(attempt:string) {
  return attemptPattern.test(attempt)?releasePhoneOrigin+'/gps/phone.html#connect='+attempt:null;
 }
@@ -15,7 +15,7 @@ export function decodeEnrollmentCallback(hash:string,storage:string|null,account
   const attempt=input.get('attempt'),challenge=input.get('challenge');
   if([...input.keys()].join(',')!=='attempt,challenge'||!attempt||!attemptPattern.test(attempt)||!challenge||!hex.test(challenge))return null;
   const m=JSON.parse(storage??'null') as PendingDeviceLink|null;
-  if(!m||m.attempt!==attempt||m.accountId!==accountId||!Number.isFinite(m.expires)||m.expires<=now||m.expires>now+TTL||
+  if(!m||(m.kind!==undefined&&m.kind!=='COMPANY')||m.attempt!==attempt||m.accountId!==accountId||!Number.isFinite(m.expires)||m.expires<=now||m.expires>now+TTL||
    ![m.accountId,m.vehicle,m.scope,m.period].every(v=>typeof v==='string'&&attemptPattern.test(v)))return null;
   return {m,challenge};
  }catch{return null;}

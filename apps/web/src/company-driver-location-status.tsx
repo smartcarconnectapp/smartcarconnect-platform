@@ -1,5 +1,9 @@
 import {useEffect,useState} from 'react';
 
+import {companyDriverPhoneLink} from './personal-phone-link';
+import {ConnectPersonalPhone} from './personal-device-enrollment';
+import {releasePhoneOrigin} from './device-enrollment-link';
+
 type Scope={vehicleId:string;periodId:string;scopeId:string};
 type DriverState='checking'|'sharing'|'stopped'|'unavailable';
 const label:Record<DriverState,string>={
@@ -8,7 +12,7 @@ const label:Record<DriverState,string>={
  stopped:'ไม่ได้แชร์ตำแหน่ง',
  unavailable:'ตรวจสถานะแชร์ตำแหน่งไม่ได้',
 };
-export function CompanyDriverLocationStatus({scope,token}:{scope:Scope;token:string}){
+export function CompanyDriverLocationStatus({scope,token,accountId}:{scope:Scope;token:string;accountId:string}){
  const {vehicleId,periodId,scopeId}=scope;
  const [state,setState]=useState<DriverState>('checking');
  useEffect(()=>{
@@ -37,5 +41,8 @@ export function CompanyDriverLocationStatus({scope,token}:{scope:Scope;token:str
   document.addEventListener('visibilitychange',visibility);window.addEventListener('online',refresh);window.addEventListener('offline',offline);
   return()=>{current=false;cancel();window.clearInterval(poll);document.removeEventListener('visibilitychange',visibility);window.removeEventListener('online',refresh);window.removeEventListener('offline',offline);};
  },[vehicleId,periodId,scopeId,token]);
- return <p role="status" className="text-sm" aria-live="polite">{label[state]}</p>;
+ const canOpen=import.meta.env.VITE_SCC_B09_COMPANY_PHONE_LOCATION_ENABLED==='true'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent);
+ const action=state==='stopped'?'start':'stop';
+ const link=canOpen&&state!=='checking'?companyDriverPhoneLink({kind:'COMPANY',vehicleId,periodId,scopeId},action):null;
+ return <div className="flex flex-wrap items-center gap-2"><p role="status" className="text-sm" aria-live="polite">{label[state]}</p>{state==='stopped'&&<ConnectPersonalPhone scope={{kind:'COMPANY',vehicleId,periodId,scopeId}} accountId={accountId}/>} {link&&<a href={link} rel="noreferrer" referrerPolicy="no-referrer" className="inline-flex min-h-11 items-center rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink">{action==='stop'?'หยุดแชร์ตำแหน่ง':'เริ่มแชร์ตำแหน่ง'}</a>}</div>;
 }

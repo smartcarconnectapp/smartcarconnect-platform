@@ -2,17 +2,20 @@ import {useEffect,useRef,useState} from 'react';
 import {bridgeMarkerKey,bridgePrefix,decodeEnrollmentCallback,nativeEnrollmentLink,releasePhoneOrigin} from './device-enrollment-link';
 import type {VehicleLocationScope} from './vehicle-location-model';
 
-const enabled=()=>import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true'&&location.origin===releasePhoneOrigin&&location.pathname==='/';
+const canonical=()=>location.origin===releasePhoneOrigin&&location.pathname==='/';
+const personalEnabled=()=>import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true'&&canonical();
+const companyEnabled=()=>import.meta.env.VITE_SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED==='true'&&canonical();
 const endpoint='/api/b09/durable-device/';
 export function ConnectPersonalPhone({scope,accountId}:{scope:VehicleLocationScope;accountId:string}){
  const [attempt,setAttempt]=useState(()=>crypto.randomUUID()),[problem,setProblem]=useState(false);
  const href=nativeEnrollmentLink(attempt);
- if(!enabled()||scope.kind!=='PERSONAL'||!/Android/i.test(navigator.userAgent)||!href)return null;
+ const company=scope.kind==='COMPANY';
+ if(!(company?companyEnabled():personalEnabled())||(company&&scope.fleetUseId)||!/Android/i.test(navigator.userAgent)||!href)return null;
  return <span className="inline-flex flex-col gap-1">
   <a className="rounded-lg border border-border px-3 py-2 text-sm text-action-ink" href={href} referrerPolicy="no-referrer" rel="noreferrer"
     onClick={e=>{
       if(e.button!==0||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey){e.preventDefault();return;}
-      try{localStorage.setItem(bridgeMarkerKey,JSON.stringify({attempt,accountId,vehicle:scope.vehicleId,scope:scope.scopeId,period:scope.periodId,expires:Date.now()+120000}));setProblem(false);
+      try{localStorage.setItem(bridgeMarkerKey,JSON.stringify({attempt,accountId,vehicle:scope.vehicleId,scope:scope.scopeId,period:scope.periodId,expires:Date.now()+120000,...(company?{kind:'COMPANY'}:{})}));setProblem(false);
        window.setTimeout(()=>setAttempt(crypto.randomUUID()),400);}
       catch{e.preventDefault();setProblem(true);}
     }}>เชื่อมโทรศัพท์</a>
@@ -23,7 +26,7 @@ export function usePersonalPhoneEnrollmentReturn(accountId:string|null,token:str
  const [message,setMessage]=useState('');
  const latestToken=useRef(token);latestToken.current=token;const authenticated=!!token;
  useEffect(()=>{
-  if(!accountId||!authenticated||!enabled())return;
+  if(!accountId||!authenticated||!(personalEnabled()||companyEnabled()))return;
   let ctrl:AbortController|null=null;
   let ownedAttempt:string|null=null;
   const clear=(attempt:string)=>{try{if(JSON.parse(localStorage.getItem(bridgeMarkerKey)??'null')?.attempt===attempt)localStorage.removeItem(bridgeMarkerKey);}catch{}};
@@ -32,7 +35,7 @@ export function usePersonalPhoneEnrollmentReturn(accountId:string|null,token:str
    history.replaceState(history.state,'',location.pathname+location.search);
    let callback:ReturnType<typeof decodeEnrollmentCallback>=null;
    try{callback=decodeEnrollmentCallback(h,localStorage.getItem(bridgeMarkerKey),accountId,Date.now());}catch{}
-   if(!callback){setMessage('คำขอเชื่อมโทรศัพท์หมดอายุหรือไม่ตรงกับบัญชีนี้');return;}
+   if(!callback||!(callback.m.kind==='COMPANY'?companyEnabled():personalEnabled())){setMessage('คำขอเชื่อมโทรศัพท์หมดอายุหรือไม่ตรงกับบัญชีนี้');return;}
    ctrl?.abort();const c=new AbortController();ctrl=c;
    const {m,challenge}=callback;
    ownedAttempt=m.attempt;
@@ -45,7 +48,7 @@ export function usePersonalPhoneEnrollmentReturn(accountId:string|null,token:str
    void(async()=>{
      try {
       setMessage('กำลังเชื่อมโทรศัพท์กับบัญชีเดิม');
-      const start=await post('issue',{attempt:m.attempt,vehicle:m.vehicle,scope:m.scope,period:m.period,kind:'PERSONAL',fleetUse:null,challenge});
+      const start=await post('issue',{attempt:m.attempt,vehicle:m.vehicle,scope:m.scope,period:m.period,kind:m.kind??'PERSONAL',fleetUse:null,challenge});
       if(!start.ok||start.data.status!=='pending')throw Error();
       while(!c.signal.aborted&&Date.now()<m.expires){
        const result=await post('enrollment-status',{attempt:m.attempt});

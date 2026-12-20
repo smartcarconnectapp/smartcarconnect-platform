@@ -7,8 +7,8 @@ const ranged=(x:unknown,min:number,max:number):x is number=>typeof x==='number'&
 const record=(x:unknown):Body|null=>x&&typeof x==='object'&&!Array.isArray(x)?x as Body:null;
 type VehicleScope={vehicleId:string;periodId:string;scopeId:string};
 export type OwnerVehicleLocation= (subject:string,session:string,scope:VehicleScope)=>Promise<unknown>;
-export function createOwnerVehicleLocationStore(query:(sql:string,args:unknown[])=>Promise<{rows:{result?:unknown}[]}>,personalGps=false):OwnerVehicleLocation {
- return async (subject,session,s)=> (await query(personalGps?'SELECT scc.b09_owner_location_with_personal($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result':'SELECT scc.b02_owner_vehicle_location($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result',
+export function createOwnerVehicleLocationStore(query:(sql:string,args:unknown[])=>Promise<{rows:{result?:unknown}[]}>,personalGps=false,kind:'existing'|'company'='existing'):OwnerVehicleLocation {
+ return async (subject,session,s)=> (await query(kind==='company'?'SELECT scc.b09_company_owner_location($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result':personalGps?'SELECT scc.b09_owner_location_with_personal($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result':'SELECT scc.b02_owner_vehicle_location($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result',
    [subject,session,s.vehicleId,s.periodId,s.scopeId])).rows[0]?.result;
 }
 const fields=['vehicleId','periodId','scopeId'] as const;
@@ -30,8 +30,8 @@ function safeResult(data:unknown,input:VehicleScope) {
    latest:q?{occurredAt:q.occurredAt,receivedAt:q.receivedAt,latitude:q.latitude,longitude:q.longitude,accuracyMeters:q.accuracyMeters}:null} as const;
 }
 export async function handleOwnerVehicleLocation(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,
- store:OwnerVehicleLocation|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>) {
- const path='/api/vehicles/owner-location';
+ store:OwnerVehicleLocation|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:'existing'|'company'='existing') {
+ const path=kind==='company'?'/api/vehicles/company-owner-location':'/api/vehicles/owner-location';
  if(req.url?.split('?')[0]!==path)return false;
  res.setHeader('Content-Type','application/json; charset=utf-8');
  res.setHeader('Cache-Control','private, no-store');
@@ -47,6 +47,7 @@ export async function handleOwnerVehicleLocation(req:IncomingMessage,res:ServerR
    if(!p||Object.keys(p).length!==fields.length||fields.some(k=>typeof p[k]!=='string'||!uuid.test(p[k] as string)))return send(400,{status:'invalid'});
    const scope={vehicleId:p.vehicleId as string,periodId:p.periodId as string,scopeId:p.scopeId as string};
    const r=safeResult(await store(a.subject,a.sessionId,scope),scope);
+   if(kind==='company'&&r.status==='ready'&&r.scope.kind!=='COMPANY')return send(503,{status:'unavailable'});
    return send(r.status==='ready'?200:r.status==='denied'?403:503,r);
  }catch{return send(503,{status:'unavailable'});}
 }

@@ -41,3 +41,19 @@ test('account revoke uses verified subject and current session; denied and missi
  assert.match(calls[1].sql,/b09_durable_android_revoke/);
  assert.deepEqual(calls[1].args,[id(1),id(2),id(3)]);
 });
+
+test('company driver enrollment opts in independently and keeps mixed fleet use outside this route',async()=>{
+ const calls=[],query=async(sql,args)=>{calls.push({sql,args});return {rows:[{result:true}]};};
+ const env={SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED:'true'};
+ const closed=createClosedGpsDurableDeviceStore(env,query);
+ const open=createClosedGpsDurableDeviceStore({...env,SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED:'true'},query);
+ const who={kind:'verified',subject:id(1),sessionId:id(2)};
+ const body={attempt:id(3),vehicle:id(4),scope:id(5),period:id(6),kind:'COMPANY',fleetUse:null,challenge:'a'.repeat(64)};
+ assert.equal((await run(closed,'issue',body,who)).status,400);
+ assert.equal((await run(open,'issue',{...body,fleetUse:id(8)},who)).status,400);
+ assert.equal(calls.length,0);
+ assert.equal((await run(open,'issue',body,who)).status,200);
+ assert.equal(calls.length,1);
+ assert.match(calls[0].sql,/b09_company_driver_issue_scope/);
+ assert.deepEqual(calls[0].args,[id(1),id(2),id(4),id(5),id(6),id(3),'a'.repeat(64)]);
+});

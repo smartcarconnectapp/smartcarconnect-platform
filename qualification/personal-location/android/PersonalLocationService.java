@@ -8,6 +8,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.location.Location;
@@ -27,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Host app calls begin only from an explicit on-screen consent action. No boot/background restart. */
 public final class PersonalLocationService extends Service {
     private static final String CHANNEL="scc_personal_location", STOP="app.smartcarconnect.releasebridge.STOP_PERSONAL";
+    private static final String COMPANY_CHANNEL="scc_company_location";
     private static final String PREFS="scc_personal_stop_v1", PENDING="pendingStop";
     private static final int NOTE=945, DELIVERY_NOTE=947;
     private static final String DELIVERY_CHANNEL="scc_personal_delivery_health";
@@ -34,48 +36,93 @@ public final class PersonalLocationService extends Service {
     private static volatile boolean active;
     private static volatile String activeScope,confirmedScope;
     private volatile boolean cancelled;
+    private String workChannel=CHANNEL;
     private volatile Thread worker;
     private volatile ProtectedTransport wire;
     private static final String[] SCOPE={"shareId","vehicleId","periodId","scopeId"};
 
-    public static boolean beginAfterUserConsent(Activity a,String vehicleId,String periodId,String scopeId){
-        if(active||a.isFinishing()||!PersonalLocationLease.uuid(vehicleId)||!PersonalLocationLease.uuid(periodId)||!PersonalLocationLease.uuid(scopeId)||
+    static boolean beginAfterUserConsent(Activity a,PhoneLocationKind kind,String vehicleId,String periodId,String scopeId){
+        if(kind==null||active||a.isFinishing()||!PersonalLocationLease.uuid(vehicleId)||!PersonalLocationLease.uuid(periodId)||!PersonalLocationLease.uuid(scopeId)||
            !a.hasWindowFocus()||a.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED||
            (Build.VERSION.SDK_INT>=33&&a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED))
            return false;
         try {
-            a.startForegroundService(new Intent(a,PersonalLocationService.class).putExtra("shareId",UUID.randomUUID().toString())
-                .putExtra("vehicleId",vehicleId).putExtra("periodId",periodId).putExtra("scopeId",scopeId));
+            Intent start=new Intent(a,PersonalLocationService.class).putExtra("shareId",UUID.randomUUID().toString())
+                .putExtra("vehicleId",vehicleId).putExtra("periodId",periodId).putExtra("scopeId",scopeId);
+            if(kind==PhoneLocationKind.COMPANY)start.putExtra(PhoneLocationKind.JOURNAL_FIELD,kind.name());
+            a.startForegroundService(start);
             return true;
         }catch(RuntimeException e){return false;}
     }
     public static boolean isSharing(){return active;}
-    public static boolean isSharingFor(String vehicle,String period,String garage){return active&&(vehicle+":"+period+":"+garage).equals(activeScope);}
-    public static boolean confirmedFor(String vehicle,String period,String garage){return active&&(vehicle+":"+period+":"+garage).equals(confirmedScope);}
-    public static void stopFromApp(Activity a){a.stopService(new Intent(a,PersonalLocationService.class));}
+    static boolean isSharingFor(PhoneLocationKind kind,String vehicle,String period,String scope){return active&&kind.scopeKey(vehicle,period,scope).equals(activeScope);}
+    static boolean confirmedFor(PhoneLocationKind kind,String vehicle,String period,String scope){return active&&kind.scopeKey(vehicle,period,scope).equals(confirmedScope);}
+    static boolean stopFromApp(Activity a,PhoneLocationKind kind,String vehicle,String period,String scope){
+        if(!isSharingFor(kind,vehicle,period,scope))return false;
+        return a.stopService(new Intent(a,PersonalLocationService.class));
+    }
+    enum StopRecovery { NO_MATCH, PENDING, CONFIRMED }
+    private static boolean matchesPendingStop(JSONObject journal,PhoneLocationKind kind,String vehicle,String period,String scope){
+        return PhoneLocationKind.matchesStopJournal(kind,journal.has(PhoneLocationKind.JOURNAL_FIELD),
+            journal.opt(PhoneLocationKind.JOURNAL_FIELD),journal.optString("shareId"),vehicle,period,scope,
+            journal.optString("vehicleId"),journal.optString("periodId"),journal.optString("scopeId"));
+    }
+    static boolean hasPendingStopFor(Context context,PhoneLocationKind kind,String vehicle,String period,String scope){
+        try{
+            String raw=context.getSharedPreferences(PREFS,MODE_PRIVATE).getString(PENDING,null);
+            return raw!=null&&matchesPendingStop(new JSONObject(raw),kind,vehicle,period,scope);
+        }catch(Exception malformed){return false;}
+    }
+    /** Only called from an explicit Stop confirmation. No foreground service, GPS, Start, or permit. */
+    static StopRecovery recoverPendingStop(Context context,PhoneLocationKind kind,String vehicle,String period,String scope){
+        synchronized(ProtectedDeviceVault.ACCESS_LOCK){
+            if(active)return StopRecovery.PENDING;
+            var prefs=context.getSharedPreferences(PREFS,MODE_PRIVATE);
+            ProtectedTransport http=new ProtectedTransport();
+            try{
+                String saved=prefs.getString(PENDING,null);
+                if(saved==null)return StopRecovery.NO_MATCH;
+                JSONObject journal=new JSONObject(saved);
+                if(!matchesPendingStop(journal,kind,vehicle,period,scope))return StopRecovery.NO_MATCH;
+                String token=new ProtectedDeviceVault(context).readDurable(),prefix=DurableDeviceRenewal.prefix(token);
+                if(prefix==null||!prefix.equals(journal.optString("devicePrefix")))return StopRecovery.PENDING;
+                ProtectedTransport.Reply reply=http.phoneGps(kind,token,action(journal,"stop"));
+                if(!PhoneLocationKind.confirmedStop(reply.code,reply.data.optString("status"),reply.data.optString("sharingState")))
+                    return StopRecovery.PENDING; // denial or no network isn't an acknowledgement
+                if(!saved.equals(prefs.getString(PENDING,null))||!prefs.edit().remove(PENDING).commit())return StopRecovery.PENDING;
+                return StopRecovery.CONFIRMED;
+            }catch(Exception unavailable){return StopRecovery.PENDING;}
+            finally{http.close();}
+        }
+    }
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int startId){
         if(i==null||STOP.equals(i.getAction())){cancel();stopSelf();return START_NOT_STICKY;}
         if(active)return START_NOT_STICKY;
         JSONObject selection=new JSONObject();
+        final PhoneLocationKind kind;
         try{
+            kind=PhoneLocationKind.fromJournal(i.hasExtra(PhoneLocationKind.JOURNAL_FIELD),i.getStringExtra(PhoneLocationKind.JOURNAL_FIELD));
+            if(kind==PhoneLocationKind.COMPANY)selection.put(PhoneLocationKind.JOURNAL_FIELD,kind.name());
             for(String key:SCOPE){String v=i.getStringExtra(key);if(!PersonalLocationLease.uuid(v)){stopSelf();return START_NOT_STICKY;}selection.put(key,v);}
         }catch(Exception bad){stopSelf();return START_NOT_STICKY;}
         NotificationManager nm=getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL,"แชร์ตำแหน่งรถส่วนตัว",NotificationManager.IMPORTANCE_LOW));
-        NotificationChannel channel=nm.getNotificationChannel(CHANNEL);
+        workChannel=kind==PhoneLocationKind.COMPANY?COMPANY_CHANNEL:CHANNEL;
+        String channelLabel=kind==PhoneLocationKind.COMPANY?"แชร์ตำแหน่งรถบริษัท":"แชร์ตำแหน่งรถส่วนตัว";
+        nm.createNotificationChannel(new NotificationChannel(workChannel,channelLabel,NotificationManager.IMPORTANCE_LOW));
+        NotificationChannel channel=nm.getNotificationChannel(workChannel);
         if(!nm.areNotificationsEnabled()||channel==null||channel.getImportance()==NotificationManager.IMPORTANCE_NONE||!permission()){stopSelf();return START_NOT_STICKY;}
         try{startForeground(NOTE,notice("กำลังตรวจสิทธิ์ก่อนแชร์ตำแหน่ง"),ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);}
         catch(RuntimeException bad){stopSelf();return START_NOT_STICKY;}
-        activeScope=selection.optString("vehicleId")+":"+selection.optString("periodId")+":"+selection.optString("scopeId");
+        activeScope=kind.scopeKey(selection.optString("vehicleId"),selection.optString("periodId"),selection.optString("scopeId"));
         active=true;
-        worker=new Thread(()->run(selection),"scc-personal-location");worker.start();
+        worker=new Thread(()->run(kind,selection),"scc-phone-location");worker.start();
         return START_NOT_STICKY;
     }
     private boolean permission(){return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
     private Notification notice(String msg){
         PendingIntent stop=PendingIntent.getService(this,946,new Intent(this,PersonalLocationService.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this,CHANNEL).setContentTitle("SmartCarConnect").setContentText(msg)
+        return new Notification.Builder(this,workChannel).setContentTitle("SmartCarConnect").setContentText(msg)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(new Notification.Action.Builder(null,"หยุดแชร์",stop).build()).build();
     }
@@ -99,14 +146,15 @@ public final class PersonalLocationService extends Service {
     }
     private boolean reconcile(ProtectedTransport t,String token,JSONObject s)throws Exception{
         if(!s.optString("devicePrefix").equals(DurableDeviceRenewal.prefix(token)))return false;
-        ProtectedTransport.Reply r=t.personalGps(token,action(s,"stop"));
+        PhoneLocationKind priorKind=PhoneLocationKind.fromJournal(s.has(PhoneLocationKind.JOURNAL_FIELD),s.opt(PhoneLocationKind.JOURNAL_FIELD));
+        ProtectedTransport.Reply r=t.phoneGps(priorKind,token,action(s,"stop"));
         // Valid handset credential was attached; server denies a no-longer-authorized share, or confirms Stop.
         return (r.ok()&&"stopped".equals(r.data.optString("sharingState")))||(r.code==403&&"denied".equals(r.data.optString("status")));
     }
     private static long left(ProtectedTransport.Reply r){
         return PersonalLocationLease.remaining(r.code,r.data.optString("sharingState"),r.data.optString("endsAt"),r.data.optString("serverNow"));
     }
-    private void run(JSONObject selected){
+    private void run(PhoneLocationKind kind,JSONObject selected){
         var prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
         boolean pendingThisRun=false;
         PowerManager.WakeLock wake=null;
@@ -127,7 +175,7 @@ public final class PersonalLocationService extends Service {
             if(cancelled||!permission()||!prefs.edit().putString(PENDING,selected.toString()).commit())return;
             pendingThisRun=true;
             long sent=SystemClock.elapsedRealtime();
-            long remaining=left(http.personalGps(token,action(selected,"start").put("consent",true).put("permission",true)));
+            long remaining=left(http.phoneGps(kind,token,action(selected,"start").put("consent",true).put("permission",true)));
             if(remaining<=0)return;
             confirmedScope=activeScope;
             long deadline=sent+remaining,next=SystemClock.elapsedRealtime();
@@ -142,7 +190,7 @@ public final class PersonalLocationService extends Service {
                 if(cancelled||!permission()||SystemClock.elapsedRealtime()>=deadline)break;
                 boolean accepted=false; long began=SystemClock.elapsedRealtime(); token=credential(); if(token==null)break;
                 try{
-                    ProtectedTransport.Reply permit=http.personalGps(token,action(selected,"permit"));
+                    ProtectedTransport.Reply permit=http.phoneGps(kind,token,action(selected,"permit"));
                     if(left(permit)==0){
                         if(permit.retry()){deliveryWarning(health);next=Math.max(next+INTERVAL,began+INTERVAL);continue;}
                         break;
@@ -154,7 +202,7 @@ public final class PersonalLocationService extends Service {
                         JSONObject packet=action(selected,"ingest").put("eventId",UUID.randomUUID().toString())
                             .put("occurredAt",PersonalLocationLease.timestamp(fix.getTime())).put("latitude",fix.getLatitude())
                             .put("longitude",fix.getLongitude()).put("accuracyMeters",fix.getAccuracy());
-                        ProtectedTransport.Reply receipt=http.personalGps(token,packet);
+                        ProtectedTransport.Reply receipt=http.phoneGps(kind,token,packet);
                         if(receipt.code==401||receipt.code==403)break;
                         accepted=receipt.ok()&&"ready".equals(receipt.data.optString("status"))&&receipt.data.opt("replayed") instanceof Boolean;
                     }

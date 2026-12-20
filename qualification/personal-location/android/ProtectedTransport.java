@@ -20,8 +20,8 @@ final class ProtectedTransport {
     Reply claimDurableEnrollment(String body)throws Exception{
         return request("/api/b09/durable-device/claim",null,body);
     }
-    Reply personalGps(String bearer,JSONObject body)throws Exception{
-        return request("/api/vehicles/personal-phone-location",bearer,body.toString());
+    Reply phoneGps(PhoneLocationKind kind,String bearer,JSONObject body)throws Exception{
+        return request(kind.endpoint,bearer,body.toString());
     }
     DurableDeviceRenewal.Wire durableDeviceWire(){
         return new DurableDeviceRenewal.Wire(){

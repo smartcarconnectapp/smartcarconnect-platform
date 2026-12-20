@@ -12,3 +12,9 @@ test('callback is bound to original account, attempt, and expiry',()=>{
  assert.equal(decodeEnrollmentCallback(h,JSON.stringify(m),a(2),10000).m.vehicle,a(4));
  for(const args of [[h,JSON.stringify(m),a(9),10000],[h,JSON.stringify(m),a(2),110000],[h,JSON.stringify({...m,attempt:a(9)}),a(2),10000],[h+'&token=x',JSON.stringify(m),a(2),10000]])assert.equal(decodeEnrollmentCallback(...args),null);
 });
+
+test('same account phone callback carries only the typed company marker when selected locally',()=>{
+ assert.equal(decodeEnrollmentCallback(h,JSON.stringify({...m,kind:'COMPANY'}),a(2),10000).m.kind,'COMPANY');
+ assert.equal(decodeEnrollmentCallback(h,JSON.stringify({...m,kind:'PERSONAL'}),a(2),10000),null);
+ assert.equal(decodeEnrollmentCallback(h+'&kind=COMPANY',JSON.stringify(m),a(2),10000),null);
+});

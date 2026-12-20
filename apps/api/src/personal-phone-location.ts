@@ -11,12 +11,12 @@ const keys=['shareId','vehicleId','periodId','scopeId'] as const;
 const iso=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v));
 const fields={start:['consent','permission'],stop:[],permit:[],ingest:['eventId','occurredAt','latitude','longitude','accuracyMeters']} as const;
 const codes={ready:200,denied:403,invalid:400,conflict:409,rate_limited:429} as const;
-export function createPersonalPhoneLocationStore(query:(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>):PersonalPhoneLocationStore {
- return async(device,digest,action,s,payload)=>(await query('SELECT scc.b09_personal_phone_location($1::uuid,$2::text,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result',
+export function createPersonalPhoneLocationStore(query:(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>,kind:'personal'|'company'='personal'):PersonalPhoneLocationStore {
+ return async(device,digest,action,s,payload)=>(await query(kind==='company'?'SELECT scc.b09_company_phone_location_for_vehicle($1::uuid,$2::text,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result':'SELECT scc.b09_personal_phone_location($1::uuid,$2::text,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result',
   [device,digest,action,s.shareId,s.vehicleId,s.periodId,s.scopeId,JSON.stringify(payload)])).rows[0]?.result;
 }
-export async function handlePersonalPhoneLocation(req:IncomingMessage,res:ServerResponse,store:PersonalPhoneLocationStore|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>){
- const path='/api/vehicles/personal-phone-location';
+export async function handlePersonalPhoneLocation(req:IncomingMessage,res:ServerResponse,store:PersonalPhoneLocationStore|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:'personal'|'company'='personal'){
+ const path=kind==='company'?'/api/vehicles/company-phone-location':'/api/vehicles/personal-phone-location';
  if(req.url?.split('?')[0]!==path)return false;
  res.setHeader('Content-Type','application/json; charset=utf-8');
  res.setHeader('Cache-Control','private, no-store');

@@ -1,12 +1,15 @@
 package app.smartcarconnect.releasebridge;
 import java.net.URI;
+import java.util.HashMap;
+import java.util.Map;
 
 /** Vehicle selection only. Never put the account or handset credential in a link. */
 final class PersonalPhoneLink {
     static final String ROOT="https://smartcarconnect.vercel.app";
     static final String PATH="/gps/phone.html";
     final String vehicle,period,garage,action;
-    private PersonalPhoneLink(String v,String p,String g,String a){vehicle=v;period=p;garage=g;action=a;}
+    final PhoneLocationKind kind;
+    private PersonalPhoneLink(String v,String p,String g,String a,PhoneLocationKind k){vehicle=v;period=p;garage=g;action=a;kind=k;}
     static String enrollmentAttempt(String input){
         if(input==null||input.length()>190)return null;
         String prefix=ROOT+PATH+"#connect=";
@@ -21,11 +24,28 @@ final class PersonalPhoneLink {
             if(!"https".equals(u.getScheme())||!"smartcarconnect.vercel.app".equals(u.getRawAuthority())||
                !PATH.equals(u.getRawPath())||u.getRawQuery()!=null||u.getRawFragment()==null)return null;
             String[] f=u.getRawFragment().split("&",-1);
+            if(f.length==5)return company(f);
             if((f.length!=3&&f.length!=4)||!f[0].startsWith("vehicleId=")||!f[1].startsWith("periodId=")||!f[2].startsWith("scopeId="))return null;
             String v=f[0].substring(10),p=f[1].substring(9),g=f[2].substring(8);
             if(!PersonalLocationLease.uuid(v)||!PersonalLocationLease.uuid(p)||!PersonalLocationLease.uuid(g))return null;
             String a=f.length==3?"choose":"action=start".equals(f[3])?"start":"action=stop".equals(f[3])?"stop":null;
-            return a==null?null:new PersonalPhoneLink(v,p,g,a);
+            return a==null?null:new PersonalPhoneLink(v,p,g,a,PhoneLocationKind.PERSONAL);
         }catch(IllegalArgumentException malformed){return null;}
+    }
+
+    private static PersonalPhoneLink company(String[] fields){
+        Map<String,String> values=new HashMap<>();
+        for(String field:fields){
+            int separator=field.indexOf('=');
+            if(separator<=0||field.indexOf('=',separator+1)>=0)return null;
+            String key=field.substring(0,separator);
+            if(!("vehicleId".equals(key)||"periodId".equals(key)||"scopeId".equals(key)||
+                 "kind".equals(key)||"action".equals(key)))return null;
+            if(values.putIfAbsent(key,field.substring(separator+1))!=null)return null;
+        }
+        String action=values.get("action"),vehicle=values.get("vehicleId"),period=values.get("periodId"),scope=values.get("scopeId");
+        if(!"COMPANY".equals(values.get("kind"))||!("start".equals(action)||"stop".equals(action))||
+            !PersonalLocationLease.uuid(vehicle)||!PersonalLocationLease.uuid(period)||!PersonalLocationLease.uuid(scope))return null;
+        return new PersonalPhoneLink(vehicle,period,scope,action,PhoneLocationKind.COMPANY);
     }
 }

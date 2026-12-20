@@ -14,6 +14,7 @@ export type DurableDeviceStore={
  revoke(subject:string,session:string,device:string):Promise<boolean>;
  credential(device:string,digest:string,action:Action,next:string|null):Promise<Date|null>;
  enrollment?:{
+   companyScoped?:boolean;
    issue(subject:string,session:string,scope:EnrollmentScope,attempt:string,proof:string):Promise<boolean>;
    status(subject:string,session:string,attempt:string):Promise<string|null>;
    claim(attempt:string,proof:string,device:string,digest:string):Promise<boolean>;
@@ -63,8 +64,7 @@ export async function handleDurableDevice(req:IncomingMessage,res:ServerResponse
    }
    if(!exact(p,'attempt','vehicle','scope','period','kind','fleetUse','challenge')||
      !is(p.vehicle,uuid)||!is(p.scope,uuid)||!is(p.period,uuid)||!is(p.challenge,hex)||
-     p.kind!=='PERSONAL'||p.fleetUse!==null||
-     (p.kind==='PERSONAL'&&p.fleetUse!==null))return send(400,{status:'invalid'});
+     (p.kind!=='PERSONAL'&&(p.kind!=='COMPANY'||enrollment.companyScoped!==true))||p.fleetUse!==null)return send(400,{status:'invalid'});
    const scope:EnrollmentScope={kind:p.kind,vehicle:p.vehicle,scope:p.scope,period:p.period,fleetUse:p.fleetUse};
    return await enrollment.issue(who.subject,who.sessionId,scope,p.attempt,p.challenge)?send(200,{status:'pending'}):send(403,{status:'denied'});
   }catch{return send(503,{status:'unavailable'});}
@@ -99,7 +99,10 @@ export function createClosedGpsDurableDeviceStore(env:NodeJS.ProcessEnv,query:De
     return expiry instanceof Date&&Number.isFinite(expiry.getTime())?expiry:null;
    },
    enrollment:{
-    issue:async(subject,session,scope,attempt,proof)=>
+    companyScoped:env.SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED==='true',
+    issue:async(subject,session,scope,attempt,proof)=>scope.kind==='COMPANY'?
+      env.SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED==='true'&&await first('select scc.b09_company_driver_issue_scope($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::text) as result',
+        [subject,session,scope.vehicle,scope.scope,scope.period,attempt,proof])===true:
       await first('select scc.b09_durable_android_issue_scope($1::uuid,$2::uuid,$3::uuid,$4::text,$5::uuid,$6::uuid,$7::uuid,$8::uuid,$9::text) as result',
         [subject,session,scope.vehicle,scope.kind,scope.scope,scope.period,scope.fleetUse,attempt,proof])===true,
     status:async(subject,session,attempt)=>{

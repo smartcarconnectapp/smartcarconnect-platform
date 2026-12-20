@@ -1,0 +1,104 @@
+# Run from the repository root. Local loopback only; no hosted access.
+# Replays 56 migrations up to M50, intentionally excluding M45.
+$ErrorActionPreference='Stop'
+$pg=Join-Path $env:LOCALAPPDATA 'SCC138-PG17-649bf233\pgsql'
+$base=Join-Path $env:TEMP ('SCC-M51-ExactSchema-'+[Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $base | Out-Null
+$cluster=Join-Path $base 'cluster'
+$pw=Join-Path $base 'test.key'
+$previousPg=@(Get-ChildItem Env: | Where-Object Name -like 'PG*')
+try{
+ foreach($e in $previousPg){Remove-Item -LiteralPath ('Env:'+$e.Name)}
+ $secret=[Guid]::NewGuid().ToString('N')
+ [IO.File]::WriteAllText($pw,$secret)
+ & "$pg\bin\initdb.exe" -D $cluster -L "$pg\share" -U scc --auth=scram-sha-256 --encoding=UTF8 --locale=C "--pwfile=$pw" | Out-Null
+ if($LASTEXITCODE -ne 0){throw 'init failed'}
+ Remove-Item -LiteralPath $pw
+ $sock=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+ $sock.Start();$port=$sock.LocalEndpoint.Port;$sock.Stop()
+ $pc=Start-Process -FilePath "$pg\bin\pg_ctl.exe" -ArgumentList @('-D',('"'+$cluster+'"'),'-l',('"'+(Join-Path $base 'server.log')+'"'),'-o',('"-h 127.0.0.1 -p '+$port+'"'),'-w','start') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $base 'ctl.out') -RedirectStandardError (Join-Path $base 'ctl.err') -PassThru
+ if(-not $pc.WaitForExit(45000) -or $pc.ExitCode -ne 0){throw 'isolated start failed'}
+ $env:PGPASSWORD=$secret; $env:PGSSLMODE='disable'; $env:PGCLIENTENCODING='UTF8'
+ $conn=@('-X','-q','-w','-v','ON_ERROR_STOP=1','-h','127.0.0.1','-p',"$port",'-U','scc')
+ function Query { & "$pg\bin\psql.exe" @conn -d scc @args; if($LASTEXITCODE -ne 0){throw "SQL failed: $($args[0])"} }
+ & "$pg\bin\psql.exe" @conn -d postgres -c 'CREATE DATABASE scc;'
+ if($LASTEXITCODE -ne 0){throw 'database creation failed'}
+ Query -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
+ Query -f 'prisma/tests/identity-provider-fixture.sql'
+ Query -f 'scripts/a01-auth-provider-boundary.sql'
+ $all=@(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory | Where-Object Name -NotMatch 'm45_' | Sort-Object Name)
+ if($all.Count -ne 57){throw 'unexpected exact candidate migration count'}
+ $parity=@'
+ALTER SCHEMA scc OWNER TO scc_migration_login;
+DO $parity$ DECLARE q record; BEGIN
+ FOR q IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' LOOP
+  EXECUTE format('ALTER TABLE scc.%I OWNER TO scc_migration_login',q.relname);
+ END LOOP;
+ FOR q IN SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='scc' AND t.typtype='e' LOOP
+  EXECUTE format('ALTER TYPE scc.%I OWNER TO scc_migration_login',q.typname);
+ END LOOP;
+ FOR q IN SELECT p.oid::regprocedure AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.prokind='f' LOOP
+  EXECUTE format('ALTER FUNCTION %s OWNER TO scc_migration_login',q.signature);
+ END LOOP;
+END $parity$;
+'@
+ foreach($m in $all | Where-Object Name -NotMatch '_m(44|46|47|48|49|50|51)_'){
+  & "$pg\bin\psql.exe" @conn -d scc -f (Join-Path $m.FullName 'migration.sql') | Out-Null
+  if($LASTEXITCODE -ne 0){throw ('baseline failed: '+$m.Name)}
+ }
+ Query -c $parity
+ foreach($m in $all | Where-Object Name -Match '_m(44|46|47|48|49|50)_'){
+  Query -c 'SET ROLE scc_migration_login' -f (Join-Path $m.FullName 'migration.sql')
+  Write-Output ('REPLAYED '+$m.Name)
+ }
+ $beforeFn=@'
+CREATE TEMP VIEW stable_shape AS
+SELECT 'table|'||c.oid||'|'||to_jsonb(c)::text AS item FROM pg_class c WHERE c.relnamespace='scc'::regnamespace AND c.relkind='r'
+UNION ALL SELECT 'constraints|'||c.oid||'|'||pg_get_constraintdef(c.oid) FROM pg_constraint c WHERE c.connamespace='scc'::regnamespace
+UNION ALL SELECT 'function|'||p.oid||'|'||coalesce(p.proacl::text,'')||'|'||pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.pronamespace='scc'::regnamespace AND p.prokind='f';
+CREATE TEMP TABLE before_shape AS TABLE stable_shape;
+'@
+ $afterFn=@'
+RESET ROLE;
+DO $$ BEGIN
+ IF EXISTS (TABLE before_shape EXCEPT TABLE stable_shape) THEN RAISE EXCEPTION 'existing tables, constraints or database routines changed'; END IF;
+ IF (SELECT count(*) FROM pg_class c WHERE c.relnamespace='scc'::regnamespace AND relkind='r' AND oid NOT IN (SELECT split_part(item,'|',2)::oid FROM before_shape WHERE item LIKE 'table|%'))<>7 THEN
+  RAISE EXCEPTION 'unexpected number of new tables';
+ END IF;
+ IF EXISTS (SELECT 1 FROM pg_class c CROSS JOIN unnest(ARRAY['anon','authenticated','service_role','scc_app_login']) r
+  WHERE c.relnamespace='scc'::regnamespace AND c.relkind='r' AND c.oid NOT IN (SELECT split_part(item,'|',2)::oid FROM before_shape WHERE item LIKE 'table|%')
+  AND (NOT c.relrowsecurity OR has_table_privilege(r,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(r,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))) THEN
+  RAISE EXCEPTION 'new private table grants incorrect';
+ END IF;
+ IF (SELECT array_agg(p.proname::text ORDER BY p.proname::text) FROM pg_proc p WHERE p.pronamespace='scc'::regnamespace
+  AND p.oid NOT IN (SELECT split_part(item,'|',2)::oid FROM before_shape WHERE item LIKE 'function|%')
+  AND has_function_privilege('scc_app_login',p.oid,'EXECUTE'))
+  IS DISTINCT FROM ARRAY['vehicle_accountant_invite','vehicle_handoff_confirm','vehicle_handoff_owner_action','vehicle_handoff_photo_action','vehicle_handoff_queue'] THEN
+  RAISE EXCEPTION 'unexpected callable functions';
+ END IF;
+ IF EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN unnest(ARRAY['anon','authenticated','service_role']) r WHERE p.pronamespace='scc'::regnamespace
+  AND p.oid NOT IN (SELECT split_part(item,'|',2)::oid FROM before_shape WHERE item LIKE 'function|%') AND has_function_privilege(r,p.oid,'EXECUTE')) THEN
+  RAISE EXCEPTION 'public role can execute new function';
+ END IF;
+END $$;
+SELECT 'M51_REPLAY_AND_ACL_PASS';
+'@
+ $m51=$all[-1]
+ Query -c $beforeFn -c 'SET ROLE scc_migration_login' -f (Join-Path $m51.FullName 'migration.sql') -c $afterFn
+ Query -f 'qualification/personal-location/m51-full-schema.test.sql'
+ Query -f 'prisma/tests/personal-garage.sql'
+ Query -f 'prisma/tests/personal-expenses.sql'
+ Write-Output 'M51_EXISTING_WRITER_REGRESSIONS_PASS'
+}finally{
+ if(Test-Path -LiteralPath (Join-Path $cluster 'postmaster.pid')){
+  & "$pg\bin\pg_ctl.exe" -D $cluster -w -m fast stop | Out-Null
+  if($LASTEXITCODE -ne 0){throw 'isolated cleanup failed'}
+ }
+ if(Test-Path -LiteralPath $base){
+  $resolved=(Resolve-Path -LiteralPath $base).Path
+  if($resolved -cne $base -or -not $resolved.StartsWith((Join-Path ((Resolve-Path -LiteralPath $env:TEMP).Path) 'SCC-M51-ExactSchema-'),[StringComparison]::OrdinalIgnoreCase)){throw 'isolated cleanup path unexpected'}
+  Remove-Item -LiteralPath $resolved -Recurse -Force
+ }
+ Get-ChildItem Env: | Where-Object Name -like 'PG*' | ForEach-Object {Remove-Item -LiteralPath ('Env:'+$_.Name)}
+ foreach($e in $previousPg){[Environment]::SetEnvironmentVariable($e.Name,$e.Value,'Process')}
+}

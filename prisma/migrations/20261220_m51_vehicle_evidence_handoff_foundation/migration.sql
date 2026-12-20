@@ -597,14 +597,6 @@ CREATE TABLE scc.vehicle_evidence_blob (
 ALTER TABLE scc.vehicle_evidence_blob ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON scc.vehicle_evidence_blob FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 
-CREATE FUNCTION scc_auth_private.vehicle_handoff_blob_state(p_key text)
-RETURNS text LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $blob$
- SELECT CASE WHEN EXISTS(SELECT 1 FROM scc.vehicle_evidence_photo p
- JOIN scc.vehicle_evidence_blob b ON b.photo_id=p.id WHERE p.object_key=p_key)
- THEN 'PRESENT' ELSE 'ABSENT' END
-$blob$;
-REVOKE ALL ON FUNCTION scc_auth_private.vehicle_handoff_blob_state(text) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
-
 CREATE FUNCTION scc.vehicle_handoff_photo_action(p_subject uuid,p_session uuid,p_vehicle uuid,p_period uuid,p_job uuid,
  p_action text,p_event text,p_photo uuid,p_kind text,p_bytes bytea)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $photos$

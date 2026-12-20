@@ -1,0 +1,57 @@
+import type {IncomingMessage,ServerResponse} from 'node:http';
+import type {Identity} from './identity.js';
+
+export const handoffCapabilities=['CAPTURE_SUBMIT','CAPTURE_REVIEW','ODOMETER_APPEND','ENERGY_APPEND','EXPENSE_READ',
+ 'EXPENSE_APPEND','CAPTURE_HISTORY_READ','ACCOUNTING_CONFIRM','SERVICE_APPEND','DOCUMENT_APPEND'] as const;
+const allowed:ReadonlySet<unknown>=new Set(handoffCapabilities);
+type Body=Record<string,unknown>;
+type Query=(sql:string,args:unknown[])=>Promise<{rows:{result?:unknown}[]}>;
+const uuid=(v:unknown)=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
+const own=(b:Body,k:string)=>Object.hasOwn(b,k);
+const validCaps=(v:unknown):v is string[]=>Array.isArray(v)&&v.length<=allowed.size&&v.every(x=>allowed.has(x))&&new Set(v).size===v.length
+ &&(!v.includes('ACCOUNTING_CONFIRM')||v.includes('CAPTURE_REVIEW'));
+export function parseHandoffOwner(b:Body|null){
+ if(!b||!uuid(b.vehicleId)||!uuid(b.periodId)||!['action','vehicleId','periodId'].every(k=>own(b,k)))return null;
+ const len=Object.keys(b).length;
+ switch(b.action){
+ case 'policy-read': return len===3?b:null;
+ case 'policy-set': return len===4&&own(b,'mode')&&(b.mode==='SELF'||b.mode==='ACCOUNTING')?b:null;
+ case 'member-read': return len===4&&own(b,'requestId')&&uuid(b.requestId)?b:null;
+ case 'member-set': return len===5&&own(b,'requestId')&&uuid(b.requestId)&&own(b,'capabilities')&&validCaps(b.capabilities)?b:null;
+ default:return null;
+ }
+}
+export function createHandoffOwnerStore(q:Query){
+ return async(subject:string,session:string,b:Body)=>{
+  const {rows}=await q('SELECT scc.vehicle_handoff_owner_action($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::text,$6::uuid,$7::text[],$8::text) AS result',
+   [subject,session,b.vehicleId,b.periodId,b.action,b.requestId??null,b.capabilities??null,b.mode??null]);
+  return rows[0]?.result as Body|undefined;
+ };
+}
+export type HandoffOwnerStore=ReturnType<typeof createHandoffOwnerStore>;
+export async function handleHandoffOwner(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,
+ store:HandoffOwnerStore|undefined,read:(req:IncomingMessage)=>Promise<Body|null>){
+ const path='/api/vehicles/evidence-permissions';
+ if(req.url?.split('?')[0]!==path)return false;
+ const reply=(status:number,b:Body)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(b));return true;};
+ if(!store||req.url!==path)return reply(404,{status:'unavailable'});
+ if(req.method!=='POST')return reply(405,{status:'invalid'});
+ try{
+  const identityResult=await identity?.verify(req.headers.authorization);
+  if(!identityResult||identityResult.kind==='unavailable')return reply(503,{status:'unavailable'});
+  if(identityResult.kind!=='verified')return reply(401,{status:'denied'});
+  const b=parseHandoffOwner(await read(req));
+  if(!b)return reply(400,{status:'invalid'});
+  const r=await store(identityResult.subject,identityResult.sessionId,b);
+  if(r?.status==='denied')return reply(403,{status:'denied'});
+  if(r?.status==='invalid')return reply(400,{status:'invalid'});
+  if(r?.status==='conflict')return reply(409,{status:'conflict'});
+  if(r?.status==='ready'){
+   if(b.action==='member-read'&&validCaps(r.capabilities))return reply(200,{status:'ready',capabilities:r.capabilities});
+   if(b.action==='policy-read'&&(r.mode===null||r.mode==='SELF'||r.mode==='ACCOUNTING')&&typeof r.accountantAssigned==='boolean')
+    return reply(200,{status:'ready',mode:r.mode,accountantAssigned:r.accountantAssigned});
+   if(b.action==='member-set'||b.action==='policy-set')return reply(200,{status:'ready'});
+  }
+  return reply(503,{status:'unavailable'});
+ }catch{return reply(503,{status:'unavailable'});}
+}

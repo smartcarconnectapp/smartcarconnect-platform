@@ -1,11 +1,12 @@
 -- Candidate only. Private, vehicle/ownership-period scoped grants for handoff workflows.
--- Does not create invitations, expose a function to the app, or modify any existing rights.
+-- Does not create invitations or modify existing driving rights. Only the owner management action is granted to the API login.
 BEGIN;
 CREATE TABLE scc.vehicle_collaborator_grant (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  vehicle_id uuid NOT NULL, period_id uuid NOT NULL, garage_id uuid NOT NULL,
  member_id uuid NOT NULL REFERENCES scc."AppUser"(id) ON DELETE RESTRICT,
  appointed_by uuid NOT NULL REFERENCES scc."AppUser"(id) ON DELETE RESTRICT,
+ source_drive_id uuid REFERENCES scc.b09_personal_drive_invitation(id) ON DELETE RESTRICT,
  starts_at timestamptz NOT NULL, ends_at timestamptz, revoked_at timestamptz,
  capabilities text[] NOT NULL DEFAULT '{}' CHECK (
   array_position(capabilities,NULL) IS NULL AND cardinality(capabilities)>0 AND cardinality(capabilities)<=11
@@ -21,6 +22,15 @@ CREATE UNIQUE INDEX vehicle_collaborator_grant_current
  ON scc.vehicle_collaborator_grant(vehicle_id,period_id,member_id) WHERE revoked_at IS NULL;
 ALTER TABLE scc.vehicle_collaborator_grant ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON scc.vehicle_collaborator_grant FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+
+CREATE FUNCTION scc.vehicle_handoff_source_current(p_id uuid,p_member uuid,p_vehicle uuid,p_period uuid,p_garage uuid)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $source$
+ SELECT p_id IS NULL OR EXISTS(SELECT 1 FROM scc.b09_personal_drive_invitation i
+ WHERE i.id=p_id AND i.invitee_id=p_member AND i.vehicle_id=p_vehicle AND i.period_id=p_period AND i.garage_id=p_garage
+ AND i.accepted_at IS NOT NULL AND i.revoked_at IS NULL AND i.starts_at<=clock_timestamp() AND i.ends_at>clock_timestamp()
+ AND scc.driver_invitation_link_owner(i.owner_id,p_vehicle,p_period,p_garage) FOR SHARE OF i);
+$source$;
+REVOKE ALL ON FUNCTION scc.vehicle_handoff_source_current(uuid,uuid,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 
 -- Internal resolver for the authenticated actor, not a lookup for a browser-supplied account.
 -- Lock vehicle/period consistent with record writers, and lock the grant so a concurrent revoke cannot
@@ -44,6 +54,7 @@ BEGIN
  t:=clock_timestamp();
  IF selected.starts_at>t OR (selected.ends_at IS NOT NULL AND selected.ends_at<=t)
   OR NOT (p_capability=ANY(selected.capabilities))
+  OR NOT scc.vehicle_handoff_source_current(selected.source_drive_id,actor,p_vehicle,p_period,selected.garage_id)
   OR NOT scc.driver_invitation_link_owner(selected.appointed_by,selected.vehicle_id,selected.period_id,selected.garage_id)
   OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN; END IF;
  RETURN QUERY SELECT actor,selected.id,selected.garage_id,selected.period_id;
@@ -163,7 +174,7 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalo
  SELECT EXISTS(SELECT 1 FROM scc.vehicle_collaborator_grant g JOIN scc."AppUser" u ON u.id=g.member_id AND u.status='ACTIVE'
  WHERE g.vehicle_id=p_vehicle AND g.period_id=p_period AND g.revoked_at IS NULL AND g.starts_at<=clock_timestamp()
   AND (g.ends_at IS NULL OR g.ends_at>clock_timestamp()) AND 'ACCOUNTING_CONFIRM'=ANY(g.capabilities)
-  AND 'CAPTURE_REVIEW'=ANY(g.capabilities) AND scc.driver_invitation_link_owner(g.appointed_by,g.vehicle_id,g.period_id,g.garage_id));
+  AND 'CAPTURE_REVIEW'=ANY(g.capabilities) AND scc.vehicle_handoff_source_current(g.source_drive_id,g.member_id,g.vehicle_id,g.period_id,g.garage_id) AND scc.driver_invitation_link_owner(g.appointed_by,g.vehicle_id,g.period_id,g.garage_id));
 $acct$;
 REVOKE ALL ON FUNCTION scc.vehicle_handoff_has_accountant(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 
@@ -284,6 +295,7 @@ BEGIN
  IF p_step IS NULL OR p_step NOT IN ('received','deleted') THEN RETURN 'invalid'; END IF;
  SELECT * INTO item FROM scc.vehicle_evidence_handoff WHERE id=p_job FOR UPDATE;
  IF NOT FOUND THEN RETURN 'denied'; END IF;
+ IF item.state='CLEARED' AND p_step='deleted' THEN RETURN 'ready'; END IF;
  SELECT * INTO photo FROM scc.vehicle_evidence_photo WHERE id=p_photo AND job_id=p_job FOR UPDATE;
  IF NOT FOUND THEN RETURN 'denied'; END IF;
  IF to_regprocedure('scc_auth_private.vehicle_handoff_object_state(text)') IS NULL THEN RETURN 'unavailable'; END IF;
@@ -295,6 +307,7 @@ BEGIN
   IF item.state NOT IN ('CONFIRMED_PENDING_DELETE','CLEARED') OR state_at_storage IS DISTINCT FROM 'ABSENT' THEN RETURN 'conflict'; END IF;
   UPDATE scc.vehicle_evidence_photo SET deleted_at=coalesce(deleted_at,clock_timestamp()) WHERE id=p_photo;
   IF NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_photo WHERE job_id=p_job AND deleted_at IS NULL) THEN
+   DELETE FROM scc.vehicle_evidence_photo WHERE job_id=p_job;
    UPDATE scc.vehicle_evidence_handoff SET state='CLEARED',cleared_at=coalesce(cleared_at,clock_timestamp()) WHERE id=p_job;
   END IF;
  END IF;
@@ -306,4 +319,71 @@ REVOKE ALL ON FUNCTION scc.vehicle_handoff_set_policy(uuid,uuid,uuid,uuid,text),
  scc.vehicle_handoff_reserve_photo(uuid,uuid,uuid,uuid,uuid,uuid,text,integer,text),
  scc.vehicle_handoff_finish(uuid,uuid,uuid,uuid,uuid,uuid),
  scc.vehicle_handoff_storage_ack(uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+-- Scope amendments for an already approved driver, using the invitation request as the authority.
+-- This narrow owner API cannot create driving, GPS, or organization permissions.
+CREATE FUNCTION scc.vehicle_handoff_owner_action(p_subject uuid,p_session uuid,p_vehicle uuid,p_period uuid,p_action text,p_request uuid,p_caps text[],p_mode text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $manage$
+DECLARE own uuid; garage uuid; driving scc.b09_personal_drive_invitation%ROWTYPE; t timestamptz; result_mode text; caps text[];
+BEGIN
+ IF p_action IS NULL OR p_action NOT IN ('policy-read','policy-set','member-read','member-set')
+  OR (p_action LIKE 'policy-%' AND (p_request IS NOT NULL OR p_caps IS NOT NULL))
+  OR (p_action<>'policy-set' AND p_mode IS NOT NULL)
+  OR (p_action='policy-set' AND (p_mode IS NULL OR p_mode NOT IN ('SELF','ACCOUNTING')))
+  OR (p_action LIKE 'member-%' AND p_request IS NULL)
+  OR (p_action='member-read' AND p_caps IS NOT NULL)
+  OR (p_action='member-set' AND (p_caps IS NULL OR array_position(p_caps,NULL) IS NOT NULL OR cardinality(p_caps)>10 OR
+    NOT p_caps <@ ARRAY['CAPTURE_SUBMIT','CAPTURE_REVIEW','ODOMETER_APPEND','ENERGY_APPEND','EXPENSE_READ',
+    'EXPENSE_APPEND','CAPTURE_HISTORY_READ','ACCOUNTING_CONFIRM','SERVICE_APPEND','DOCUMENT_APPEND'] OR
+    cardinality(p_caps)<>(SELECT count(DISTINCT cap) FROM unnest(p_caps) AS cap) OR
+    ('ACCOUNTING_CONFIRM'=ANY(p_caps) AND NOT ('CAPTURE_REVIEW'=ANY(p_caps)))))
+ THEN RETURN '{"status":"invalid"}'; END IF;
+ IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN '{"status":"denied"}'; END IF;
+ SELECT u.id INTO own FROM scc."AppUser" u WHERE u."authSubject"=p_subject AND u.status='ACTIVE' FOR SHARE;
+ IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
+ SELECT v."garageId" INTO garage FROM scc."Vehicle" v WHERE v.id=p_vehicle AND v.status='ACTIVE' FOR UPDATE;
+ IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
+ PERFORM 1 FROM scc."VehicleOwnershipPeriod" p WHERE p.id=p_period AND p."vehicleId"=p_vehicle
+   AND p."garageId"=garage AND p."endedAt" IS NULL AND p."startedAt"<=clock_timestamp() FOR SHARE;
+ IF NOT FOUND OR NOT coalesce(scc.driver_invitation_link_owner(own,p_vehicle,p_period,garage),false)
+  OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN '{"status":"denied"}'; END IF;
+ IF p_action='policy-set' THEN
+  RETURN jsonb_build_object('status',scc.vehicle_handoff_set_policy(p_subject,p_session,p_vehicle,p_period,p_mode));
+ ELSIF p_action='policy-read' THEN
+  SELECT p.mode INTO result_mode FROM scc.vehicle_handoff_policy p WHERE p.vehicle_id=p_vehicle AND p.period_id=p_period;
+  RETURN jsonb_build_object('status','ready','mode',result_mode,'accountantAssigned',scc.vehicle_handoff_has_accountant(p_vehicle,p_period));
+ END IF;
+ t:=clock_timestamp();
+ SELECT i.* INTO driving FROM scc.driver_invitation_link_request q
+ JOIN scc.driver_invitation_link l ON l.id=q.link_id
+ JOIN scc.b09_personal_drive_invitation i ON i.id=q.invitation_id AND i.invitee_id=q.requester_id AND i.owner_id=l.owner_id
+ JOIN scc."AppUser" u ON u.id=i.invitee_id AND u.status='ACTIVE'
+ WHERE q.id=p_request AND l.vehicle_id=p_vehicle AND l.period_id=p_period AND l.garage_id=garage
+  AND i.vehicle_id=p_vehicle AND i.period_id=p_period AND i.garage_id=garage AND i.invitee_id<>own
+  AND i.revoked_at IS NULL AND i.accepted_at IS NOT NULL AND i.starts_at<=t AND i.ends_at>t
+  AND scc.driver_invitation_link_owner(i.owner_id,p_vehicle,p_period,garage) FOR SHARE OF i;
+ IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
+ IF p_action='member-read' THEN
+  SELECT g.capabilities INTO caps FROM scc.vehicle_collaborator_grant g WHERE g.vehicle_id=p_vehicle AND g.period_id=p_period
+   AND g.member_id=driving.invitee_id AND g.revoked_at IS NULL AND g.source_drive_id=driving.id AND
+   g.starts_at<=t AND (g.ends_at IS NULL OR g.ends_at>t);
+  RETURN jsonb_build_object('status','ready','capabilities',coalesce(caps,'{}'::text[]));
+ END IF;
+ -- Preserve an older independent grant rather than silently overwriting a different grant source.
+ IF EXISTS(SELECT 1 FROM scc.vehicle_collaborator_grant g WHERE g.vehicle_id=p_vehicle AND g.period_id=p_period
+  AND g.member_id=driving.invitee_id AND g.revoked_at IS NULL AND g.source_drive_id IS NULL)
+ THEN RETURN '{"status":"conflict"}'; END IF;
+ UPDATE scc.vehicle_collaborator_grant SET revoked_at=t WHERE vehicle_id=p_vehicle AND period_id=p_period
+  AND member_id=driving.invitee_id AND revoked_at IS NULL AND source_drive_id IS NOT NULL;
+ IF cardinality(p_caps)>0 THEN
+  INSERT INTO scc.vehicle_collaborator_grant(vehicle_id,period_id,garage_id,member_id,appointed_by,starts_at,ends_at,capabilities,source_drive_id)
+  VALUES(p_vehicle,p_period,garage,driving.invitee_id,own,t,CASE WHEN isfinite(driving.ends_at) THEN driving.ends_at ELSE NULL END,p_caps,driving.id);
+  IF 'ACCOUNTING_CONFIRM'=ANY(p_caps) THEN
+   UPDATE scc.vehicle_evidence_handoff SET requires_accounting=true
+   WHERE vehicle_id=p_vehicle AND period_id=p_period AND state='PENDING';
+  END IF;
+ END IF;
+ RETURN '{"status":"ready"}';
+END $manage$;
+REVOKE ALL ON FUNCTION scc.vehicle_handoff_owner_action(uuid,uuid,uuid,uuid,text,uuid,text[],text) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+GRANT EXECUTE ON FUNCTION scc.vehicle_handoff_owner_action(uuid,uuid,uuid,uuid,text,uuid,text[],text) TO scc_app_login;
 COMMIT;

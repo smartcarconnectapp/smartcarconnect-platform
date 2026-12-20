@@ -12,7 +12,9 @@ CREATE TABLE scc."OdometerRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId
 CREATE TABLE scc."Expense"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,status text,kind text,UNIQUE(id,"vehicleId","periodId"));
 CREATE TABLE scc."ServiceRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,status text,UNIQUE(id,"vehicleId","periodId"));
 CREATE TABLE scc."VehicleDocumentExpiry"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,status text,type text,UNIQUE(id,"vehicleId","periodId"));
-CREATE TABLE scc.b09_personal_drive_invitation(invitee_id uuid,vehicle_id uuid,period_id uuid,garage_id uuid,accepted_at timestamptz,revoked_at timestamptz,starts_at timestamptz,ends_at timestamptz,owner_id uuid);
+CREATE TABLE scc.b09_personal_drive_invitation(invitee_id uuid,vehicle_id uuid,period_id uuid,garage_id uuid,accepted_at timestamptz,revoked_at timestamptz,starts_at timestamptz,ends_at timestamptz,owner_id uuid,id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+CREATE TABLE scc.driver_invitation_link(id uuid PRIMARY KEY, owner_id uuid, vehicle_id uuid, period_id uuid, garage_id uuid);
+CREATE TABLE scc.driver_invitation_link_request(id uuid PRIMARY KEY, link_id uuid, requester_id uuid, invitation_id uuid);
 CREATE TABLE scc."FleetDriverAssignment"("userId" uuid,"vehicleId" uuid,"periodId" uuid,"garageId" uuid,"membershipId" uuid,"fleetUseId" uuid,"startedAt" timestamptz,"startsAt" timestamptz,"endsAt" timestamptz,"revokedAt" timestamptz);
 CREATE TABLE scc."FleetMembership"(id uuid,"garageId" uuid,"userId" uuid,role text,status text,"revokedAt" timestamptz);
 CREATE TABLE scc."FleetOrganization"("garageId" uuid,status text);
@@ -80,6 +82,7 @@ BEGIN
  IF scc.vehicle_handoff_storage_ack(tires,bill1,'deleted')<>'ready'
  OR scc.vehicle_handoff_storage_ack(tires,bill2,'deleted')<>'ready'
  OR scc.vehicle_handoff_open(d,s,a,ap,tires2,'TIRES',true)<>'ready' THEN RAISE EXCEPTION 'unlock after full cleanup'; END IF;
+ IF EXISTS(SELECT 1 FROM scc.vehicle_evidence_photo WHERE job_id=tires) OR scc.vehicle_handoff_storage_ack(tires,bill2,'deleted')<>'ready' THEN RAISE EXCEPTION 'photo metadata cleared and retry idempotent'; END IF;
  IF NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_handoff WHERE id=tires AND service_id=record_account AND recorded_by=k AND state='CLEARED')
  OR NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_handoff WHERE id=fuel AND state='PENDING') THEN RAISE EXCEPTION 'canonical record/audit or unrelated job lost'; END IF;
  IF scc.vehicle_handoff_open(d,s,a,ap,direct,'ODOMETER',false)<>'denied' THEN RAISE EXCEPTION 'linked accountant forbids direct'; END IF;
@@ -88,7 +91,7 @@ BEGIN
  INSERT INTO scc."OdometerRecord" VALUES(odo,a,ap,d,NULL,NULL);
  IF scc.vehicle_handoff_finish(d,s,a,ap,direct,odo)<>'ready' THEN RAISE EXCEPTION 'direct entry not accepted'; END IF;
  IF NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_handoff WHERE id=direct AND state='CLEARED' AND odometer_id=odo) THEN RAISE EXCEPTION 'direct entry retained lock'; END IF;
- INSERT INTO scc.b09_personal_drive_invitation VALUES(o,a,ap,g,now(),NULL,now()-interval '1 hour','infinity'::timestamptz,own);
+ INSERT INTO scc.b09_personal_drive_invitation VALUES(o,a,ap,g,now(),NULL,now()-interval '1 hour','infinity'::timestamptz,own,DEFAULT);
  IF scc.vehicle_handoff_open(d,s,a,ap,md5('two drivers')::uuid,'ODOMETER',false)<>'denied' THEN RAISE EXCEPTION 'multiple drivers direct entry';
  END IF;
  UPDATE scc.vehicle_collaborator_grant SET revoked_at=clock_timestamp() WHERE vehicle_id=a AND member_id=d;
@@ -98,3 +101,33 @@ BEGIN
  IF EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(k,s,a,ap,'CAPTURE_REVIEW')) THEN RAISE EXCEPTION 'ownership transfer'; END IF;
 END $$;
 SELECT 'M51_TYPED_EVENT_HANDOFF_PASS';
+
+DO $manage$
+DECLARE a uuid:=md5('car-b')::uuid; ap uuid:=md5('p-car-b')::uuid; old uuid:=md5('p-car-a')::uuid;
+ g uuid:=md5('garage')::uuid;d uuid:=md5('driver')::uuid; own uuid:=md5('owner')::uuid;s uuid:=md5('session')::uuid;
+ request uuid:=md5('manage-request')::uuid; link uuid:=md5('manage-link')::uuid; driving uuid:=md5('manage-drive')::uuid;
+BEGIN
+ INSERT INTO scc.driver_invitation_link VALUES(link,own,a,ap,g);
+ INSERT INTO scc.b09_personal_drive_invitation VALUES(d,a,ap,g,now(),NULL,now()-interval '1 hour','infinity'::timestamptz,own,driving);
+ INSERT INTO scc.driver_invitation_link_request VALUES(request,link,d,driving);
+ IF NOT has_function_privilege('scc_app_login','scc.vehicle_handoff_owner_action(uuid,uuid,uuid,uuid,text,uuid,text[],text)','EXECUTE')
+ OR has_function_privilege('authenticated','scc.vehicle_handoff_owner_action(uuid,uuid,uuid,uuid,text,uuid,text[],text)','EXECUTE') THEN RAISE EXCEPTION 'management ACL'; END IF;
+ IF scc.vehicle_handoff_owner_action(d,s,a,ap,'member-set',request,ARRAY['CAPTURE_SUBMIT'],NULL)->>'status'<>'denied'
+ OR scc.vehicle_handoff_owner_action(own,request,a,ap,'member-set',request,ARRAY['CAPTURE_SUBMIT'],NULL)->>'status'<>'denied'
+ OR scc.vehicle_handoff_owner_action(own,s,a,old,'member-set',request,ARRAY['CAPTURE_SUBMIT'],NULL)->>'status'<>'denied'
+ OR scc.vehicle_handoff_owner_action(own,s,a,ap,'member-set',request,ARRAY['DRIVE'],NULL)->>'status'<>'invalid'
+ OR scc.vehicle_handoff_owner_action(own,s,a,ap,'member-set',request,ARRAY['ACCOUNTING_CONFIRM'],NULL)->>'status'<>'invalid'
+ THEN RAISE EXCEPTION 'management scope denied'; END IF;
+ IF scc.vehicle_handoff_owner_action(own,s,a,ap,'policy-set',NULL,NULL,'SELF')->>'status'<>'ready'
+ OR scc.vehicle_handoff_owner_action(own,s,a,ap,'member-set',request,ARRAY['CAPTURE_SUBMIT'],NULL)->>'status'<>'ready'
+ OR scc.vehicle_handoff_owner_action(own,s,a,ap,'member-read',request,NULL,NULL)->'capabilities'<>'["CAPTURE_SUBMIT"]'::jsonb
+ OR NOT EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(d,s,a,ap,'CAPTURE_SUBMIT'))
+ OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(d,s,a,ap,'EXPENSE_APPEND')) THEN RAISE EXCEPTION 'exact capability'; END IF;
+ IF scc.vehicle_handoff_owner_action(own,s,a,ap,'member-set',request,ARRAY[]::text[],NULL)->>'status'<>'ready'
+ OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(d,s,a,ap,'CAPTURE_SUBMIT'))
+ OR NOT EXISTS(SELECT 1 FROM scc.b09_personal_drive_invitation WHERE id=driving AND revoked_at IS NULL) THEN RAISE EXCEPTION 'remove without driving change'; END IF;
+ IF scc.vehicle_handoff_owner_action(own,s,a,ap,'member-set',request,ARRAY['CAPTURE_REVIEW','ACCOUNTING_CONFIRM'],NULL)->>'status'<>'ready' THEN RAISE EXCEPTION 'review rights'; END IF;
+ UPDATE scc.b09_personal_drive_invitation SET revoked_at=clock_timestamp() WHERE id=driving;
+ IF EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(d,s,a,ap,'CAPTURE_REVIEW')) OR scc.vehicle_handoff_has_accountant(a,ap) THEN RAISE EXCEPTION 'source revoke'; END IF;
+END $manage$;
+SELECT 'M51_OWNER_SCOPED_MANAGEMENT_PASS';

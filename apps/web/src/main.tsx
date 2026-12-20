@@ -18,6 +18,7 @@ import {registerPwa} from './pwa';
 import {hasOwnerDraft} from './owner-draft-recovery';
 import {InstallApp} from './install-app';
 import {B01Pairing,readB01PairSetup} from './b01-pairing';
+import {DriverInvitationEntry} from './driver-invitation-links';
 import './style.css';
 const FleetWorkspace=React.lazy(()=>import('./fleet-workspace').then(m=>({default:m.FleetWorkspace})));
 const PartnerWorkspace=React.lazy(()=>import('./partner-ecosystem').then(m=>({default:m.PartnerWorkspace})));
@@ -140,6 +141,7 @@ function App(){
   <header className="scc-home-header flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-4"><div className="flex min-w-0 items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><CarFront size={23}/></div><div className="scc-home-brand-copy"><p className="scc-home-brand-title text-lg font-bold tracking-tight">SmartCarConnect</p><p className="scc-home-brand-subtitle text-xs text-muted-foreground">พื้นที่ทดสอบส่วนตัว · DEV</p></div></div><div className="flex shrink-0 items-center gap-2"><button type="button" aria-label="ⓘ วิธีใช้งาน" aria-haspopup="dialog" onClick={()=>setGuideOpen(true)} className="quick-guide-trigger inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-accent px-3 text-sm font-semibold text-action-ink ring-1 ring-border focus-visible:outline-2 focus-visible:outline-offset-2"><CircleHelp size={18}/><span className="quick-guide-trigger-label">วิธีใช้งาน</span></button><button type="button" aria-label="เพิ่มเติม" disabled={resolving||!!garageAccess&&(!activeEntry||activeEntry.state==='checking')} aria-pressed={moreOpen||profileOpen} onClick={()=>{if(!garageAccess||selectWorkspace){navigate(!profileOpen);return;}if(moreOpen){if(canLeave()){navigate(false,true);front.refresh();}return;}if(canLeave()){clearWorkLocation();setHomeRevision(n=>n+1);setCareContext(null);setProfileOpen(false);setSavedOpen(false);setMoreOpen(true);window.scrollTo(0,0);}}} className="grid size-11 place-items-center rounded-full bg-accent text-action-ink ring-1 ring-border focus-visible:outline-2 focus-visible:outline-offset-2"><Ellipsis size={24}/></button></div></header>
   <QuickGuide open={guideOpen} hasGarageAccess={!!garageAccess&&!selectWorkspace} onClose={()=>setGuideOpen(false)} onAction={runGuideAction}/>
   <main id="main-content" tabIndex={-1} className="space-y-4 px-4 pt-5">
+  <DriverInvitationEntry access={garageAccess}/>
    {navNotice&&<ScreenStatus tone="error" className="sticky top-2 z-20">{navNotice}</ScreenStatus>}
    {updateBanner()}
    {profileOpen?<ScreenHeader title="โปรไฟล์ของฉัน" backLabel="กลับหน้าหลัก" onBack={()=>navigate(false)}/>:null}

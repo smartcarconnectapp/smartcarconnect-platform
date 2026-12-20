@@ -1,0 +1,101 @@
+import {useEffect,useRef,useState} from 'react';
+import {Button} from './components/ui/button';
+import type {GarageAccess} from './identity';
+import {OwnerAndroidDownload} from './owner-android-download';
+import {useNavigationGuard} from './navigation';
+
+export const driverLinksEnabled=import.meta.env.VITE_SCC_DRIVER_INVITATION_LINKS_ENABLED==='true';
+const tokenPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const storageKey='scc.driver-invite.v1';
+const hashPrefix='#scc-drive-invite=';
+let pendingToken:string|null=null;
+if(driverLinksEnabled&&window.location.pathname==='/'&&window.location.hash.startsWith(hashPrefix)){
+ const token=window.location.hash.slice(hashPrefix.length);
+ history.replaceState(history.state,'',window.location.pathname+window.location.search);
+ if(tokenPattern.test(token)){
+  pendingToken=token.toLowerCase();
+  try{sessionStorage.setItem(storageKey,JSON.stringify({token:pendingToken,until:Date.now()+86400000}));}catch{/* browser may disallow storage */}
+ }
+} else if(driverLinksEnabled&&window.location.pathname==='/'){
+ try{const saved=JSON.parse(sessionStorage.getItem(storageKey)??'null');if(saved?.until>Date.now()&&tokenPattern.test(saved.token))pendingToken=saved.token;}catch{/* malformed or unavailable storage */}
+}
+const label='rounded-xl border border-border bg-surface px-3 py-2';
+type Scope={vehicleId:string;periodId:string};
+type Request={requestId:string;name:string;suffix:string;state:'pending'|'approved'};
+type Reply={open?:boolean;requests?:Request[];token?:string;state?:'new'|'pending'|'approved';days?:number;invitationId?:string;vehicleId?:string;periodId?:string;endsAt?:string};
+class LinkError extends Error{constructor(readonly status:number){super(status===403?'ลิงก์ไม่พร้อมใช้งาน หรือบัญชีนี้ไม่มีสิทธิ์':status===409?'มีรายการเดิมที่ยังใช้งานอยู่ กรุณาตรวจสอบอีกครั้ง':'เชื่อมต่อไม่สำเร็จ กรุณาลองอีกครั้ง');}}
+async function send(access:GarageAccess,body:Record<string,unknown>,signal:AbortSignal){
+ const r=await fetch('/api/vehicles/driver-invitation-links',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+access.token},body:JSON.stringify(body),cache:'no-store',signal});
+ if(!r.ok)throw new LinkError(r.status);
+ const j=await r.json();if(j.status!=='ready')throw new LinkError(503);
+ return j as Reply;
+}
+export function DriverInvitationOwner({access,vehicle}:{access:GarageAccess;vehicle:Scope}){
+ const [result,setResult]=useState<Reply|null>(null),[url,setUrl]=useState(''),[days,setDays]=useState(1),[message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const op=useRef<AbortController|null>(null);useNavigationGuard(busy);
+ async function run(action='link-list',extra:Record<string,unknown>={}){
+  if(op.current)return;const c=new AbortController();op.current=c;setBusy(true);setMessage('');setError('');
+  try{
+   const data=await send(access,{action,...vehicle,...extra},c.signal);
+   if(c.signal.aborted)return;
+   if(action==='link-create'&&data.token){setUrl(window.location.origin+'/'+hashPrefix+data.token);setMessage('ลิงก์พร้อมแชร์');}
+   if(action==='link-close'||action==='link-approve')setUrl('');
+   if(action==='link-approve')setMessage('ยืนยันสิทธิ์คนขับแล้ว');
+   if(action==='link-revoke')setMessage('ยกเลิกสิทธิ์คนขับแล้ว');
+   const status=action==='link-list'?data:await send(access,{action:'link-list',...vehicle},c.signal);
+   if(!c.signal.aborted){setResult(status);if(!status.open)setUrl('');}
+  }catch(e){if(!c.signal.aborted){if(e instanceof LinkError&&e.status===403){setResult(null);setUrl('');}else setError(e instanceof Error?e.message:'เชื่อมต่อไม่สำเร็จ');}}
+  finally{if(op.current===c){op.current=null;setBusy(false);}}
+ }
+ useEffect(()=>{setResult(null);setUrl('');if(driverLinksEnabled)void run();return()=>{const c=op.current;op.current=null;c?.abort();};},[access.token,vehicle.vehicleId,vehicle.periodId]);
+ async function share(){
+  try{if(navigator.share){await navigator.share({title:'คำเชิญเป็นคนขับรถ SmartCarConnect',url});return;}await navigator.clipboard.writeText(url);setMessage('คัดลอกลิงก์แล้ว ส่งทาง LINE ได้เลย');}
+  catch(e){if(!(e instanceof DOMException&&e.name==='AbortError'))setMessage('เลือกและคัดลอกลิงก์จากช่องด้านล่างได้เลย');}
+ }
+ if(!driverLinksEnabled||(!result&&!error))return null;
+ return <section className="space-y-2 rounded-xl border border-border bg-surface p-3" aria-label="เชิญคนขับ">
+  <h3 className="font-semibold">เชิญคนขับ</h3>
+  {result&&!result.open&&<form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();void run('link-create',{days});}}>
+   <label className="grid gap-1 text-sm">ให้สิทธิ์ขับรถหลังยืนยัน<select className={label} value={days} onChange={e=>setDays(Number(e.target.value))}>{[1,3,7,14,30].map(d=><option key={d} value={d}>{d} วัน</option>)}</select></label>
+   <Button type="submit" disabled={busy}>สร้างลิงก์คำเชิญ</Button>
+  </form>}
+  {result?.open&&<><p className="text-sm">ลิงก์รับคำขอได้ 24 ชม. และให้สิทธิ์ได้หนึ่งบัญชีเมื่อคุณยืนยัน</p>
+   {url&&<><Button type="button" onClick={()=>void share()}>แชร์ลิงก์</Button><input className={label+' w-full'} aria-label="ลิงก์สำหรับแชร์" value={url} readOnly onFocus={e=>e.target.select()}/></>}
+   <Button type="button" disabled={busy} onClick={()=>{if(window.confirm('ปิดลิงก์และยกเลิกคำขอที่ยังไม่อนุมัติ?'))void run('link-close');}}>ปิดลิงก์</Button>
+  </>}
+  {result?.requests?.map(r=><article key={r.requestId} className="space-y-2 rounded-xl border border-border p-2">
+   <p className="break-words">{r.name} · บัญชีลงท้าย {r.suffix}</p>
+   {r.state==='pending'?<Button type="button" disabled={busy} onClick={()=>{if(window.confirm('ยืนยันว่าเป็นพนักงานที่คุณส่งลิงก์ให้? หากไม่แน่ใจ ให้ตรวจสอบรหัสบัญชี 8 ตัวท้ายกับพนักงานก่อน'))void run('link-approve',{requestId:r.requestId});}}>ยืนยันคนขับ</Button>
+   :<Button type="button" disabled={busy} onClick={()=>{if(window.confirm('ยกเลิกสิทธิ์ขับรถของบัญชีนี้?'))void run('link-revoke',{requestId:r.requestId});}}>ยกเลิกสิทธิ์</Button>}
+  </article>)}
+  <Button type="button" disabled={busy} onClick={()=>void run()}>ตรวจคำขอล่าสุด</Button>
+  {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
+ </section>;
+}
+export function DriverInvitationEntry({access}:{access:GarageAccess|null}){
+ const [token,setToken]=useState(pendingToken),[data,setData]=useState<Reply|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const op=useRef<AbortController|null>(null);
+ function dismiss(){op.current?.abort();op.current=null;pendingToken=null;setToken(null);setData(null);setError('');try{sessionStorage.removeItem(storageKey);}catch{/* unavailable storage */}}
+ async function run(action='link-preview'){
+  if(!access||!token||op.current)return;
+  const c=new AbortController();op.current=c;setBusy(true);setError('');
+  try{const r=await send(access,{action,token},c.signal);if(!c.signal.aborted)setData(r);}
+  catch(e){if(!c.signal.aborted){setData(null);setError(e instanceof Error?e.message:'เชื่อมต่อไม่สำเร็จ');}}
+  finally{if(op.current===c){op.current=null;setBusy(false);}}
+ }
+ useEffect(()=>{setData(null);setError('');setBusy(false);if(token&&access)void run();return()=>{const c=op.current;op.current=null;c?.abort();};},[token,access?.token,access?.accountId]);
+ if(!driverLinksEnabled||!token)return null;
+ return <section className="space-y-2 rounded-xl border border-border bg-surface p-4" aria-label="คำเชิญขับรถ">
+  <h2 className="font-semibold">คำเชิญขับรถ</h2>
+  {!access&&<p>ลงชื่อเข้าใช้ SmartCarConnect ด้วยบัญชีของคุณเพื่อเปิดคำเชิญ ถ้าล็อกอินใน LINE ไม่ได้ ให้เปิดลิงก์นี้ใน Chrome หรือ Safari</p>}
+  {access&&!data&&busy&&<p role="status">กำลังตรวจคำเชิญ</p>}
+  {access&&data?.state==='new'&&<><p>ขอสิทธิ์ขับรถ {data.days} วัน เมื่อเจ้าของยืนยัน เจ้าของรถจะเห็นชื่อบัญชีของคุณ การขอสิทธิ์ไม่เปิดการแชร์ตำแหน่ง</p><Button type="button" disabled={busy} onClick={()=>void run('link-request')}>ขอสิทธิ์ขับรถ</Button></>}
+  {access&&data?.state==='pending'&&<><p role="status">ส่งคำขอแล้ว รอเจ้าของรถยืนยัน · บัญชีของคุณลงท้าย {access.accountId.slice(-8)}</p><Button type="button" disabled={busy} onClick={()=>void run()}>ตรวจสถานะ</Button></>}
+  {access&&data?.state==='approved'&&data.invitationId&&data.vehicleId&&data.periodId&&<>
+   <p role="status">ได้รับสิทธิ์ขับรถแล้ว ถึง {new Date(data.endsAt??'').toLocaleString('th-TH',{timeZone:'Asia/Bangkok'})}</p>
+   <OwnerAndroidDownload token={access.token} scope={{kind:'PERSONAL_GUEST',scopeId:data.invitationId,vehicleId:data.vehicleId,periodId:data.periodId}}/>
+  </>}
+  {error&&<><p role="alert">{error}</p><Button type="button" disabled={busy} onClick={()=>void run()}>ลองใหม่</Button></>}
+  <Button type="button" disabled={busy} onClick={dismiss}>ปิดคำเชิญ</Button>
+ </section>;
+}

@@ -1,5 +1,6 @@
 import {PersonalPhonePilot} from './personal-device-enrollment';
 import {B09PersonalDrivePanel,personalDriveEnabled} from './b09-personal-drive';
+import {DriverInvitationOwner,driverLinksEnabled} from './driver-invitation-links';
 import {OwnerVehicleLocation} from './owner-vehicle-location';
 import {InvitedAndroidDownloads,OwnerAndroidDownload} from './owner-android-download';
 import {PendingCapturePanel,type CaptureTargetKind,type CaptureWork} from './pending-capture';
@@ -180,7 +181,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
    {(work==='plan'||work==='tax'||work==='insurance')&&<MaintenancePanel key={work} ownedPeriodId={selected.periodId} onOpenCare={onOpenCare} mode={work} refreshRevision={usageRevision+expenseRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
 {work==='notifications'&&PERSONAL_NOTICES&&<NotificationPanel key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} periodId={selected.periodId} vehicleName={carTitle(selected)}/>}
    {work==='connections'&&<><VehicleConnections key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id}/>
-    {personalDriveEnabled&&snapshot?.garageId&&<B09PersonalDrivePanel key={access.accountId+':drive:'+selected.id+':'+selected.periodId} access={access} vehicle={{vehicleId:selected.id,periodId:selected.periodId,scopeId:snapshot.garageId}}/>}</>}
+    {driverLinksEnabled&&<DriverInvitationOwner key={selected.id+":"+selected.periodId} access={access} vehicle={{vehicleId:selected.id,periodId:selected.periodId}}/>}{personalDriveEnabled&&snapshot?.garageId&&<B09PersonalDrivePanel key={access.accountId+':drive:'+selected.id+':'+selected.periodId} access={access} vehicle={{vehicleId:selected.id,periodId:selected.periodId,scopeId:snapshot.garageId}}/>}</>}
    {work==='timeline'&&<VehicleTimeline key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} periodId={selected.periodId} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
    {work==='received'&&<ReceivedVehicleHistory key={selected.id+':'+selected.periodId} access={access} vehicleId={selected.id}/>}
    {work==='products'&&<CuratedOffers key={selected.id} access={access} vehicleId={selected.id}/>}

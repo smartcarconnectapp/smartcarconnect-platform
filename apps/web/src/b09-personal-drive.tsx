@@ -4,6 +4,7 @@ import type {GarageAccess} from './identity';
 import {CompanyDriverLocationStatus} from './company-driver-location-status';
 import {useNavigationGuard} from './navigation';
 import {OwnerAndroidDownload} from './owner-android-download';
+import {driverLinksEnabled} from './driver-invitation-links';
 const inviteTrial=import.meta.env.VITE_SCC_ANDROID_EMPLOYEE_INVITATIONS_ENABLED==='true';
 export const personalDriveEnabled=inviteTrial||import.meta.env.VITE_SCC_B09_PERSONAL_DRIVE_ENABLED==='true';
 type OwnerVehicle={vehicleId:string;periodId:string;scopeId:string};
@@ -45,8 +46,8 @@ export function B09PersonalDrivePanel({access,vehicle,onOpenInbox}:{access:Garag
  return <section aria-label="สิทธิ์คนขับรถส่วนตัว" className="space-y-3 rounded-xl border border-border bg-surface p-4">
   <h2 className="font-semibold">{vehicle?'คนขับรถคันนี้':'คำเชิญขับรถ'}</h2>
   <p className="text-xs text-muted-foreground">คำเชิญมีผลเฉพาะรถและช่วงเวลาที่ระบุ ไม่เปิดการแชร์ตำแหน่งหรือให้สิทธิ์ดูพิกัด</p>
-  {!vehicle&&<label className="block text-sm">รหัสบัญชีสำหรับรับคำเชิญ<input className={input} readOnly value={access.accountId} onFocus={e=>e.target.select()}/></label>}
-  {canIssue&&vehicle&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();const name=recipient.trim();if(!uuid.test(name)||name===access.accountId||busy)return;
+  {!vehicle&&!driverLinksEnabled&&<label className="block text-sm">รหัสบัญชีสำหรับรับคำเชิญ<input className={input} readOnly value={access.accountId} onFocus={e=>e.target.select()}/></label>}
+  {canIssue&&vehicle&&!driverLinksEnabled&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();const name=recipient.trim();if(!uuid.test(name)||name===access.accountId||busy)return;
    if(pending.current?.recipient!==name||pending.current.days!==days){pending.current={recipient:name,days,id:crypto.randomUUID(),
     endsAt:new Date(Date.now()+Number(days)*86400000).toISOString()};}
    const request=pending.current;void run({action:'issue',invitationId:request.id,inviteeId:name,endsAt:request.endsAt,...vehicle},()=>{pending.current=null;setRecipient('');});}}>

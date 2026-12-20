@@ -566,4 +566,89 @@ BEGIN
 END $queue$;
 REVOKE ALL ON FUNCTION scc.vehicle_handoff_queue(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 GRANT EXECUTE ON FUNCTION scc.vehicle_handoff_queue(uuid,uuid,uuid) TO scc_app_login;
+-- Temporary bytes travel only through the API. Keep them in the same transaction as
+-- the reservation so a failed upload cannot leave a reserved slot or late write.
+CREATE TABLE scc.vehicle_evidence_blob (
+ photo_id uuid PRIMARY KEY REFERENCES scc.vehicle_evidence_photo(id) ON DELETE RESTRICT,
+ content bytea NOT NULL CHECK(octet_length(content) BETWEEN 16 AND 524288)
+);
+ALTER TABLE scc.vehicle_evidence_blob ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON scc.vehicle_evidence_blob FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+
+CREATE FUNCTION scc_auth_private.vehicle_handoff_blob_state(p_key text)
+RETURNS text LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $blob$
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM scc.vehicle_evidence_photo p
+ JOIN scc.vehicle_evidence_blob b ON b.photo_id=p.id WHERE p.object_key=p_key)
+ THEN 'PRESENT' ELSE 'ABSENT' END
+$blob$;
+REVOKE ALL ON FUNCTION scc_auth_private.vehicle_handoff_blob_state(text) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+
+CREATE FUNCTION scc.vehicle_handoff_photo_action(p_subject uuid,p_session uuid,p_vehicle uuid,p_period uuid,p_job uuid,
+ p_action text,p_event text,p_photo uuid,p_kind text,p_bytes bytea)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $photos$
+DECLARE who uuid; item scc.vehicle_evidence_handoff%ROWTYPE; dig text; sz integer; result text; response jsonb; added boolean;
+BEGIN
+ IF p_vehicle IS NULL OR p_period IS NULL OR p_job IS NULL OR p_action IS NULL
+  OR p_action NOT IN ('upload','list','view')
+  OR (p_action='upload' AND (p_event IS NULL OR p_photo IS NULL OR p_kind IS NULL OR p_kind NOT IN ('ODOMETER','BILL') OR p_bytes IS NULL))
+  OR (p_action<>'upload' AND (p_event IS NOT NULL OR p_kind IS NOT NULL OR p_bytes IS NOT NULL))
+  OR (p_action='list' AND p_photo IS NOT NULL) OR (p_action='view' AND p_photo IS NULL)
+ THEN RETURN '{"status":"invalid"}'; END IF;
+ IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN '{"status":"denied"}'; END IF;
+ IF p_action='upload' THEN
+  SELECT actor_id INTO who FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,'CAPTURE_SUBMIT');
+  IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
+  sz:=octet_length(p_bytes);
+  IF sz NOT BETWEEN 16 AND 524288 THEN RETURN '{"status":"invalid"}'; END IF;
+  IF substring(p_bytes FROM 1 FOR 2)<>decode('ffd8','hex') OR substring(p_bytes FROM sz-1 FOR 2)<>decode('ffd9','hex')
+  THEN RETURN '{"status":"invalid"}'; END IF;
+  dig:=encode(sha256(p_bytes),'hex');
+  PERFORM pg_advisory_xact_lock(hashtextextended('scc-vehicle-evidence-photo:'||p_vehicle::text,0));
+  SELECT * INTO item FROM scc.vehicle_evidence_handoff WHERE id=p_job;
+  IF FOUND THEN
+   IF item.vehicle_id<>p_vehicle OR item.period_id<>p_period OR item.submitted_by<>who THEN RETURN '{"status":"denied"}'; END IF;
+   IF item.event_type<>p_event OR item.state<>'PENDING' THEN RETURN '{"status":"conflict"}'; END IF;
+   IF EXISTS(SELECT 1 FROM scc.vehicle_evidence_photo p JOIN scc.vehicle_evidence_blob b ON b.photo_id=p.id
+    WHERE p.id=p_photo AND p.job_id=p_job AND p.kind=p_kind AND p.checksum=dig AND p.received_at IS NOT NULL)
+   THEN RETURN '{"status":"ready"}'; END IF;
+  END IF;
+  IF (SELECT coalesce(sum(p.size_bytes),0) FROM scc.vehicle_evidence_handoff w JOIN scc.vehicle_evidence_photo p ON p.job_id=w.id
+      JOIN scc.vehicle_evidence_blob b ON b.photo_id=p.id WHERE w.vehicle_id=p_vehicle)+sz>8388608
+  THEN RETURN '{"status":"limit"}'; END IF;
+  result:=scc.vehicle_handoff_open(p_subject,p_session,p_vehicle,p_period,p_job,p_event,true);
+  IF result<>'ready' THEN RETURN jsonb_build_object('status',result); END IF;
+  -- If this is a new job, never keep the draft when reservation fails.
+  added:=item.id IS NULL;
+  result:=scc.vehicle_handoff_reserve_photo(p_subject,p_session,p_vehicle,p_period,p_job,p_photo,p_kind,sz,dig);
+  IF result<>'ready' THEN
+   IF added THEN DELETE FROM scc.vehicle_evidence_handoff WHERE id=p_job; END IF;
+   RETURN jsonb_build_object('status',result);
+  END IF;
+  INSERT INTO scc.vehicle_evidence_blob(photo_id,content) VALUES(p_photo,p_bytes) ON CONFLICT DO NOTHING;
+  IF NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_blob WHERE photo_id=p_photo AND content=p_bytes) THEN RAISE EXCEPTION 'photo consistency'; END IF;
+  UPDATE scc.vehicle_evidence_photo SET received_at=coalesce(received_at,clock_timestamp()) WHERE id=p_photo AND job_id=p_job;
+  RETURN '{"status":"ready"}';
+ END IF;
+ SELECT actor_id INTO who FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,'CAPTURE_REVIEW');
+ IF NOT FOUND THEN
+  SELECT actor_id INTO who FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,'CAPTURE_SUBMIT');
+  IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_handoff w WHERE w.id=p_job AND w.vehicle_id=p_vehicle
+   AND w.period_id=p_period AND w.submitted_by=who) THEN RETURN '{"status":"denied"}'; END IF;
+ END IF;
+ SELECT * INTO item FROM scc.vehicle_evidence_handoff w WHERE w.id=p_job AND w.vehicle_id=p_vehicle AND w.period_id=p_period FOR SHARE;
+ IF NOT FOUND OR item.state<>'PENDING' OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false)
+ THEN RETURN '{"status":"denied"}'; END IF;
+ IF p_action='list' THEN
+  SELECT coalesce(jsonb_agg(jsonb_build_object('photoId',p.id,'kind',p.kind) ORDER BY p.kind DESC,p.created_at,p.id),'[]'::jsonb) INTO response
+   FROM scc.vehicle_evidence_photo p JOIN scc.vehicle_evidence_blob b ON b.photo_id=p.id
+   WHERE p.job_id=p_job AND p.received_at IS NOT NULL AND p.deleted_at IS NULL;
+  RETURN jsonb_build_object('status','ready','photos',response);
+ END IF;
+ SELECT jsonb_build_object('status','ready','image',replace(encode(b.content,'base64'),chr(10),''))
+ INTO response FROM scc.vehicle_evidence_photo p JOIN scc.vehicle_evidence_blob b ON b.photo_id=p.id
+ WHERE p.job_id=p_job AND p.id=p_photo AND p.received_at IS NOT NULL AND p.deleted_at IS NULL;
+ RETURN coalesce(response,'{"status":"denied"}'::jsonb);
+END $photos$;
+REVOKE ALL ON FUNCTION scc.vehicle_handoff_photo_action(uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,bytea) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+GRANT EXECUTE ON FUNCTION scc.vehicle_handoff_photo_action(uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,bytea) TO scc_app_login;
 COMMIT;

@@ -190,6 +190,49 @@ BEGIN
 END $account$;
 SELECT 'M51_ACCOUNTANT_ONLY_INVITATION_PASS';
 
+
+-- Run before the queue test closes car B's ownership.
+DO $photos$
+DECLARE v uuid:=md5('car-b')::uuid; p uuid:=md5('p-car-b')::uuid; g uuid:=md5('garage')::uuid;
+ a uuid:=md5('outsider')::uuid; d uuid:=md5('driver')::uuid; k uuid:=md5('accounting')::uuid; o uuid:=md5('owner')::uuid;
+ sess uuid:=md5('session')::uuid; j uuid:=md5('photos-job')::uuid; nojob uuid:=md5('photos-newjob')::uuid;
+ pic uuid:=md5('photo-odo')::uuid; bill uuid:=md5('photo-bill')::uuid; second uuid:=md5('photo-bill-2')::uuid;
+ img bytea:=decode('ffd8'||repeat('01',20)||'ffd9','hex'); img2 bytea:=decode('ffd8'||repeat('02',20)||'ffd9','hex');
+ q jsonb;
+BEGIN
+ IF has_table_privilege('scc_app_login','scc.vehicle_evidence_blob','SELECT')
+ OR has_function_privilege('authenticated','scc.vehicle_handoff_photo_action(uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,bytea)','EXECUTE')
+ OR NOT has_function_privilege('scc_app_login','scc.vehicle_handoff_photo_action(uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,bytea)','EXECUTE')
+ THEN RAISE EXCEPTION 'photo ACL'; END IF;
+ UPDATE scc.vehicle_collaborator_grant SET revoked_at=clock_timestamp() WHERE vehicle_id=v AND member_id=d AND revoked_at IS NULL;
+ INSERT INTO scc.vehicle_collaborator_grant(vehicle_id,period_id,garage_id,member_id,appointed_by,starts_at,capabilities)
+ VALUES(v,p,g,d,o,now()-interval '1 hour',ARRAY['CAPTURE_SUBMIT']),
+       (v,p,g,a,o,now()-interval '1 hour',ARRAY['CAPTURE_REVIEW','ACCOUNTING_CONFIRM']);
+ IF scc.vehicle_handoff_photo_action(a,sess,v,p,j,'upload','TAX',pic,'ODOMETER',img)->>'status' IS DISTINCT FROM 'denied'
+ OR scc.vehicle_handoff_photo_action(d,sess,v,p,j,'upload','TAX',pic,'ODOMETER',decode(repeat('01',25),'hex'))->>'status' IS DISTINCT FROM 'invalid'
+ THEN RAISE EXCEPTION 'photo auth or invalid upload'; END IF;
+ IF scc.vehicle_handoff_photo_action(d,sess,v,p,j,'upload','TAX',pic,'ODOMETER',img)->>'status' IS DISTINCT FROM 'ready'
+ OR scc.vehicle_handoff_photo_action(d,sess,v,p,j,'upload','TAX',pic,'ODOMETER',img)->>'status' IS DISTINCT FROM 'ready'
+ OR scc.vehicle_handoff_photo_action(d,sess,v,p,j,'upload','TAX',bill,'ODOMETER',img2)->>'status' IS DISTINCT FROM 'conflict'
+ OR scc.vehicle_handoff_photo_action(d,sess,v,p,j,'upload','TAX',bill,'BILL',img2)->>'status' IS DISTINCT FROM 'ready'
+ OR scc.vehicle_handoff_photo_action(d,sess,v,p,j,'upload','TAX',second,'BILL',decode('ffd8'||repeat('03',20)||'ffd9','hex'))->>'status' IS DISTINCT FROM 'ready'
+ OR scc.vehicle_handoff_photo_action(d,sess,v,p,nojob,'upload','INSURANCE',pic,'ODOMETER',img)->>'status' IS DISTINCT FROM 'conflict'
+ OR EXISTS(SELECT 1 FROM scc.vehicle_evidence_handoff WHERE id=nojob)
+ THEN RAISE EXCEPTION 'image retry, one odometer, many bills, or atomic rollback'; END IF;
+ q:=scc.vehicle_handoff_photo_action(a,sess,v,p,j,'list',NULL,NULL,NULL,NULL);
+ IF jsonb_array_length(q->'photos') IS DISTINCT FROM 3 OR q::text ~ 'vehicle-handoff/|checksum' THEN RAISE EXCEPTION 'photo metadata'; END IF;
+ IF scc.vehicle_handoff_photo_action(k,sess,v,p,j,'view',NULL,pic,NULL,NULL)->>'status' IS DISTINCT FROM 'denied'
+ OR scc.vehicle_handoff_photo_action(a,sess,v,p,nojob,'view',NULL,pic,NULL,NULL)->>'status' IS DISTINCT FROM 'denied'
+ OR scc.vehicle_handoff_photo_action(a,sess,v,p,j,'view',NULL,pic,NULL,NULL)->>'image' IS DISTINCT FROM encode(img,'base64')
+ THEN RAISE EXCEPTION 'photo read scope'; END IF;
+ UPDATE scc.vehicle_collaborator_grant SET revoked_at=clock_timestamp() WHERE vehicle_id=v AND member_id IN(a,d) AND revoked_at IS NULL;
+ IF scc.vehicle_handoff_photo_action(a,sess,v,p,j,'view',NULL,pic,NULL,NULL)->>'status' IS DISTINCT FROM 'denied'
+ THEN RAISE EXCEPTION 'photo revocation'; END IF;
+ DELETE FROM scc.vehicle_evidence_blob WHERE photo_id IN(pic,bill,second);
+ DELETE FROM scc.vehicle_evidence_photo WHERE job_id=j;
+ DELETE FROM scc.vehicle_evidence_handoff WHERE id=j;
+END $photos$;
+SELECT 'M51_PRIVATE_PHOTO_TRANSPORT_PASS';
 DO $queue$
 DECLARE v uuid:=md5('car-b')::uuid; p uuid:=md5('p-car-b')::uuid; g uuid:=md5('garage')::uuid;
  a uuid:=md5('outsider')::uuid; d uuid:=md5('driver')::uuid; k uuid:=md5('accounting')::uuid; o uuid:=md5('owner')::uuid;

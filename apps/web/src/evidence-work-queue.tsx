@@ -1,3 +1,4 @@
+import {HandoffPhotoSubmit,HandoffPhotoReview,evidencePhotosEnabled} from './evidence-handoff-photos';
 import {useEffect,useRef,useState} from 'react';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
@@ -51,11 +52,15 @@ export function EvidenceWorkQueue({access}:{access:GarageAccess}){
   {queue?.vehicles.map(car=><article key={car.vehicleId} className="space-y-2 rounded-xl border border-border p-3">
    <h3 className="font-medium">{car.label}</h3>
    <p className="text-sm">{car.canReview?'ตรวจหลักฐานได้':'ดูรายการที่คุณส่ง'}</p>
+   {evidencePhotosEnabled&&car.canSubmit&&<HandoffPhotoSubmit key={access.token} access={access} scope={{vehicleId:car.vehicleId,periodId:car.periodId}}
+     events={events} jobs={car.jobs} onChange={()=>setRevision(n=>n+1)}/>}
    {car.jobs.length===0?<p className="text-sm">ยังไม่มีรายการในคิว</p>:<ul className="divide-y divide-border">
     {car.jobs.map(job=><li className="py-2" key={job.jobId}>
      <p>{events[job.eventType]} · {job.state==='CONFIRMED_PENDING_DELETE'?'รอเคลียร์ภาพ':job.odometerPhotos+job.billPhotos?'รอตรวจหลักฐาน':'รอรับภาพ'}</p>
      <p className="text-sm">{date.format(new Date(job.createdAt))}
       {job.state==='PENDING'&&' · รูปเลขไมล์ '+job.odometerPhotos+' · รูปบิล '+job.billPhotos}</p>
+     {evidencePhotosEnabled&&job.state==='PENDING'&&job.odometerPhotos+job.billPhotos>0&&
+      <HandoffPhotoReview key={access.token} access={access} scope={{vehicleId:car.vehicleId,periodId:car.periodId}} jobId={job.jobId}/>}
     </li>)}
    </ul>}
   </article>)}

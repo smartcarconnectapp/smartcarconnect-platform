@@ -1,4 +1,5 @@
 import type {IncomingMessage,ServerResponse} from 'node:http';
+import {stripHandoffPhoto} from './vehicle-handoff-photo.js';
 import type {Identity} from './identity.js';
 
 export const handoffCapabilities=['CAPTURE_SUBMIT','CAPTURE_REVIEW','ODOMETER_APPEND','ENERGY_APPEND','EXPENSE_READ',
@@ -31,6 +32,17 @@ function queueResponse(r:Body){
  return {status:'ready',vehicles,next:r.vehicles.length===51?vehicles[49].vehicleId:null};
 }
 export function parseHandoffOwner(b:Body|null){
+ if(b&&own(b,'action')&&typeof b.action==='string'&&['photo-upload','photo-list','photo-view'].includes(b.action)){
+  const len=Object.keys(b).length;
+  if(!['vehicleId','periodId','jobId'].every(k=>own(b,k)&&uuid(b[k])))return null;
+  if(b.action==='photo-list')return len===4?b:null;
+  if(!own(b,'photoId')||!uuid(b.photoId))return null;
+  if(b.action==='photo-view')return len===5?b:null;
+  if(len!==8||!['eventType','kind','image'].every(k=>own(b,k))||typeof b.eventType!=='string'||!handoffEvents.has(b.eventType)||
+    (b.kind!=='ODOMETER'&&b.kind!=='BILL'))return null;
+  const bytes=stripHandoffPhoto(b.image);
+  return bytes?{...b,image:bytes}:null;
+ }
  if(b&&own(b,'action')&&b.action==='work-queue'){
   const len=Object.keys(b).length;
   return len===1||(len===2&&own(b,'after')&&uuid(b.after))?b:null;
@@ -57,8 +69,14 @@ export function parseHandoffOwner(b:Body|null){
  default:return null;
  }
 }
-export function createHandoffOwnerStore(q:Query){
+export function createHandoffOwnerStore(q:Query,photosEnabled=false){
  return async(subject:string,session:string,b:Body)=>{
+  if(typeof b.action==='string'&&b.action.startsWith('photo-')){
+   if(!photosEnabled)return {status:'disabled'};
+   const {rows}=await q('SELECT scc.vehicle_handoff_photo_action($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::text,$8::uuid,$9::text,$10::bytea) AS result',
+    [subject,session,b.vehicleId,b.periodId,b.jobId,b.action.slice(6),b.eventType??null,b.photoId??null,b.kind??null,b.image??null]);
+   return rows[0]?.result as Body|undefined;
+  }
   if(b.action==='work-queue'){
    const {rows}=await q('SELECT scc.vehicle_handoff_queue($1::uuid,$2::uuid,$3::uuid) AS result',[subject,session,b.after??null]);
    return rows[0]?.result as Body|undefined;
@@ -76,8 +94,9 @@ export function createHandoffOwnerStore(q:Query){
 export type HandoffOwnerStore=ReturnType<typeof createHandoffOwnerStore>;
 export async function handleHandoffOwner(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,
  store:HandoffOwnerStore|undefined,read:(req:IncomingMessage)=>Promise<Body|null>){
- const path='/api/vehicles/evidence-permissions';
- if(req.url?.split('?')[0]!==path)return false;
+ const path=req.url?.split('?')[0];
+ const photoRoute=path==='/api/vehicles/evidence-photos';
+ if(!photoRoute&&path!=='/api/vehicles/evidence-permissions')return false;
  const reply=(status:number,b:Body)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(b));return true;};
  if(!store||req.url!==path)return reply(404,{status:'unavailable'});
  if(req.method!=='POST')return reply(405,{status:'invalid'});
@@ -86,12 +105,18 @@ export async function handleHandoffOwner(req:IncomingMessage,res:ServerResponse,
   if(!identityResult||identityResult.kind==='unavailable')return reply(503,{status:'unavailable'});
   if(identityResult.kind!=='verified')return reply(401,{status:'denied'});
   const b=parseHandoffOwner(await read(req));
-  if(!b)return reply(400,{status:'invalid'});
+  if(!b||photoRoute!==(typeof b.action==='string'&&b.action.startsWith('photo-')))return reply(400,{status:'invalid'});
   const r=await store(identityResult.subject,identityResult.sessionId,b);
+  if(r?.status==='disabled')return reply(404,{status:'unavailable'});
+  if(r?.status==='limit')return reply(409,{status:'limit'});
   if(r?.status==='denied')return reply(403,{status:'denied'});
   if(r?.status==='invalid')return reply(400,{status:'invalid'});
   if(r?.status==='conflict')return reply(409,{status:'conflict'});
   if(r?.status==='ready'){
+   if(b.action==='photo-upload')return reply(200,{status:'ready'});
+   if(b.action==='photo-list'&&Array.isArray(r.photos)&&r.photos.length<=9&&r.photos.every(x=>isObject(x)&&uuid(x.photoId)&&(x.kind==='BILL'||x.kind==='ODOMETER')))
+    return reply(200,{status:'ready',photos:r.photos.map(x=>({photoId:x.photoId,kind:x.kind}))});
+   if(b.action==='photo-view'){const bytes=stripHandoffPhoto(r.image);if(bytes)return reply(200,{status:'ready',image:bytes.toString('base64')});}
    if(b.action==='work-queue'){
     const queue=queueResponse(r);
     return queue?reply(200,queue):reply(503,{status:'unavailable'});

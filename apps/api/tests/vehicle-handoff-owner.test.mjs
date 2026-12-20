@@ -83,3 +83,33 @@ test('work queue uses session scope and returns only whitelisted metadata',async
   assert.deepEqual(calls,[[subject,sessionId,null]]);
  }finally{server.close();await once(server,'close');}
 });
+
+test('evidence photo gate and dedicated endpoint keep image traffic separate',async()=>{
+ const jpeg=Buffer.from('ffd8ffe1000645584946ffc0000b080001000101011100ffda0008010100003f0000ffd9','hex');
+ const cleaned=Buffer.from('ffd8ffc0000b080001000101011100ffda0008010100003f0000ffd9','hex');
+ const {stripHandoffPhoto,readHandoffPhotoBody}=await import('../dist/vehicle-handoff-photo.js');
+ assert.deepEqual(stripHandoffPhoto(jpeg.toString('base64')),cleaned);
+ assert.equal(stripHandoffPhoto(Buffer.concat([jpeg,Buffer.from('ffd9','hex')]).toString('base64')),null);
+ let enabled=false;const calls=[];
+ const query=async(sql,args)=>{
+  assert.match(sql,/scc\.vehicle_handoff_photo_action\(/);calls.push(args);
+  return {rows:[{result:args[5]==='view'?{status:'ready',image:jpeg.toString('base64'),secret:'private'}:{status:'ready',objectKey:'private'}}]};
+ };
+ const server=createServer((req,res)=>{void handleHandoffOwner(req,res,
+  {verify:async value=>value==='Bearer test'?{kind:'verified',subject,sessionId}:{kind:'unauthorized'}},
+  createHandoffOwnerStore(query,enabled),readHandoffPhotoBody);});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ const photoId=id(8), jobId=id(9), scope={vehicleId,periodId,jobId};
+ const post=(body,path='evidence-photos')=>fetch('http://127.0.0.1:'+server.address().port+'/api/vehicles/'+path,
+  {method:'POST',headers:{Authorization:'Bearer test','Content-Type':'application/json'},body:JSON.stringify(body)});
+ try{
+  assert.equal((await post({...scope,action:'photo-list'})).status,404);enabled=true;
+  assert.equal((await post({...scope,action:'photo-list'},'evidence-permissions')).status,400);
+  const upload=await post({...scope,action:'photo-upload',photoId,eventType:'FUEL',kind:'ODOMETER',image:jpeg.toString('base64')});
+  assert.equal(upload.status,200);assert.deepEqual(await upload.json(),{status:'ready'});
+  assert.deepEqual(calls[0],[subject,sessionId,vehicleId,periodId,jobId,'upload','FUEL',photoId,'ODOMETER',cleaned]);
+  const view=await post({...scope,action:'photo-view',photoId});
+  assert.equal(view.headers.get('cache-control'),'private, no-store');
+  assert.deepEqual(await view.json(),{status:'ready',image:cleaned.toString('base64')});
+ }finally{server.close();await once(server,'close');}
+});

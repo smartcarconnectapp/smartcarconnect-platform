@@ -20,7 +20,7 @@ test('accountant invitation does not call the driving invitation path',async({pa
   if(data.action==='work-queue'){
    expect(data).toEqual({action:'work-queue'});
    return r.fulfill({json:{status:'ready',next:null,vehicles:approvals?[{
-    vehicleId:id,periodId:'00000000-0000-4000-8000-000000000003',label:'Mitsubishi Triton',canReview:true,canSubmit:false,
+    vehicleId:id,periodId:'00000000-0000-4000-8000-000000000003',label:'Mitsubishi Triton',canReview:true,canSubmit:true,
     jobs:[{jobId:'00000000-0000-4000-8000-000000000004',eventType:'TIRES',state:'PENDING',
      createdAt:'2026-12-20T10:00:00Z',odometerPhotos:1,billPhotos:2}],
    }]:[]}});
@@ -50,6 +50,38 @@ test('accountant invitation does not call the driving invitation path',async({pa
  await expect(queue.getByRole('heading',{name:'Mitsubishi Triton'})).toBeVisible();
  await expect(queue.getByText('เปลี่ยนยาง · รอตรวจหลักฐาน')).toBeVisible();
  await expect(queue.getByText(/รูปเลขไมล์ 1 · รูปบิล 2/)).toBeVisible();
+
+ if(process.env.VITE_SCC_VEHICLE_EVIDENCE_PHOTOS_ENABLED==='true'){
+  const body=await page.evaluate(()=>{
+   const c=document.createElement('canvas');c.width=16;c.height=16;
+   const ctx=c.getContext('2d')!;ctx.fillStyle='blue';ctx.fillRect(0,0,16,16);
+   return c.toDataURL('image/png').split(',')[1];
+  });
+  let uploaded='';let viewed=false;
+  await page.route('**/api/vehicles/evidence-photos',r=>{
+   const data=r.request().postDataJSON();
+   expect(data.vehicleId).toBe(id);
+   expect(r.request().headers().authorization).toMatch(/^Bearer /);
+   if(data.action==='photo-upload'){
+    expect(data.kind).toBe('ODOMETER');
+    expect(data.eventType).toBe('FUEL');
+    expect(data.image).toMatch(/^\/9j\//);
+    uploaded=data.image;return r.fulfill({json:{status:'ready'}});
+   }
+   if(data.action==='photo-list')return r.fulfill({json:{status:'ready',photos:[{kind:'ODOMETER',photoId:id}]}});
+   expect(data.action).toBe('photo-view');expect(data.photoId).toBe(id);viewed=true;
+   return r.fulfill({json:{status:'ready',image:uploaded}});
+  });
+  await queue.getByText('ส่งรูปหลักฐาน',{exact:true}).click();
+  await queue.getByLabel('เลือกรูปหลักฐาน').setInputFiles({mimeType:'image/png',name:'test.png',buffer:Buffer.from(body,'base64')});
+  const sent=page.waitForResponse(r=>r.url().endsWith('/api/vehicles/evidence-photos')&&r.request().postDataJSON().action==='photo-upload');
+  await queue.getByRole('button',{name:'ส่งรูป',exact:true}).click();await sent;
+  await queue.getByRole('button',{name:'ดูรูปหลักฐาน'}).click();
+  await queue.getByRole('button',{name:'เลขไมล์',exact:true}).click();
+  await expect(queue.getByRole('img',{name:'รูปหลักฐานชั่วคราว'})).toBeVisible();expect(viewed).toBe(true);
+  await queue.getByRole('button',{name:'ปิดรูปหลักฐาน'}).click();
+  await expect(queue.getByRole('img',{name:'รูปหลักฐานชั่วคราว'})).toHaveCount(0);
+ }
  approvals=false;
  await queue.getByRole('button',{name:'อัปเดตคิว'}).click();
  await expect(queue).toHaveCount(0);

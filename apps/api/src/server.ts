@@ -1,3 +1,4 @@
+import {readHandoffPhotoBody} from './vehicle-handoff-photo.js';
 import {handleHandoffOwner,type HandoffOwnerStore} from './vehicle-handoff-owner.js';
 import {blockedCompanyIntake,projectCompanyIntake} from './b09-company-intake-gate.js';
 import {handleDriverInvitationLinks,handleB09PersonalDrive,type B09PersonalDrive} from './b09-personal-drive.js';
@@ -60,7 +61,7 @@ export function createApi(db:{handoffOwner?:HandoffOwnerStore;ownerAndroidApk?:B
   if(await handleB04(req,res,identity,db.b04,readCuratedBody))return;
   if(await handleB03(req,res,identity,db.b03,readCuratedBody))return;
   if(await handleB02(req,res,identity,db.b02,readCuratedBody))return;
-  if(await handleHandoffOwner(req,res,identity,db.handoffOwner,readCuratedBody))return;
+  if(await handleHandoffOwner(req,res,identity,db.handoffOwner,req.url==='/api/vehicles/evidence-photos'?readHandoffPhotoBody:readCuratedBody))return;
   if(await handleDriverInvitationLinks(req,res,identity,db.driverInvitationLinks,readCuratedBody))return;
   if(await handleB09PersonalDrive(req,res,identity,db.b09PersonalDrive,readCuratedBody))return;
   if(await handleB01(req,res,identity,db.b01,readCuratedBody))return;

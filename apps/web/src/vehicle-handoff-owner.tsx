@@ -4,7 +4,7 @@ import type {GarageAccess} from './identity';
 import {Button} from './components/ui/button';
 
 export const evidencePermissionsEnabled=import.meta.env.VITE_SCC_VEHICLE_EVIDENCE_PERMISSIONS_ENABLED==='true';
-const capabilities=[
+export const capabilities=[
  ['CAPTURE_SUBMIT','ส่งรูปหลักฐาน'],['CAPTURE_REVIEW','เปิดดูรูปหลักฐานที่รอตรวจ'],
  ['ACCOUNTING_CONFIRM','ยืนยันในฐานะบัญชี'],['ODOMETER_APPEND','บันทึกเลขไมล์'],
  ['ENERGY_APPEND','บันทึกการเติมน้ำมันหรือชาร์จ'],['EXPENSE_READ','ดูค่าใช้จ่าย'],['EXPENSE_APPEND','บันทึกค่าใช้จ่าย'],

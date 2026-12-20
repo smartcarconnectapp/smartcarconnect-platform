@@ -32,3 +32,9 @@
 - หนึ่งเหตุการณ์มีภาพเลขไมล์ได้ไม่เกินหนึ่งและมีภาพบิลหลายใบ ห้ามถ่ายทับภาพเลขไมล์หรือส่งไฟล์เดิมซ้ำ ใช้ชนิดงานแยกสำหรับเติมน้ำมัน ชาร์จไฟ เปลี่ยนน้ำมันเครื่อง สายพานไทม์มิง ยาง เบรก และงานอื่น
 - ใช้เลขไมล์จากรายการหลักของรถแล้วเชื่อมกับเหตุการณ์จริง ไม่สร้างสำเนารถ ไม่สามารถลบรูปก่อนบันทึกและยืนยันสำเร็จ หลังยืนยันให้ลบทุกภาพและปลดล็อกเมื่อที่เก็บไฟล์ยืนยันว่าหายครบ หากลบไม่สำเร็จให้คงสถานะรอเคลียร์พร้อมทำซ้ำได้ เก็บประวัติรายการและคนที่ยืนยัน ไม่เก็บเนื้อหาภาพที่ลบแล้ว
 - M51 เป็น Candidate ภายใน ยังไม่เปิด API ไม่สร้างที่เก็บไฟล์ในระบบจริง ไม่ย้ายสิทธิ์หรือเปลี่ยนข้อมูลเดิม จุดเชื่อมไปยังระบบบันทึกจริงต้องเป็นธุรกรรมเดียวกับการยืนยัน และการตรวจว่าภาพอยู่/ลบแล้วต้องมาจากที่เก็บไฟล์ ไม่ใช่ค่าที่ส่งจากมือถือ
+
+### Accountant-only invitation
+
+Owners can create a separate shareable accountant link for the current vehicle ownership period. The link expires after 24 hours, can be closed or replaced, and does not grant access by itself. A signed-in recipient requests access; the owner verifies the account suffix and approves one request, closing that link. The default grant allows reviewing and confirming temporary evidence. Record entry and history permissions are explicit owner choices after approval. The owner can revoke the accountant grant without editing a separate existing driver grant. This flow does not write driving admission, GPS, phone enrollment, or APK download permissions. It does not send messages automatically.
+
+The candidate provides invitation, approval, revocation and per-vehicle policy controls only. The accountant work queue, image storage, and canonical event write path still require integration before production publication.

@@ -6,6 +6,7 @@ CREATE ROLE scc_app_login;
 CREATE SCHEMA scc;
 CREATE SCHEMA scc_auth_private;
 CREATE TABLE scc."AppUser"(id uuid PRIMARY KEY,"authSubject" uuid UNIQUE,status text);
+ALTER TABLE scc."AppUser" ADD COLUMN "displayName" text;
 CREATE TABLE scc."Vehicle"(id uuid PRIMARY KEY,"garageId" uuid,status text);
 CREATE TABLE scc."VehicleOwnershipPeriod"(id uuid PRIMARY KEY,"vehicleId" uuid,"garageId" uuid,"startedAt" timestamptz,"endedAt" timestamptz,UNIQUE(id,"vehicleId","garageId"));
 CREATE TABLE scc."OdometerRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,"correctionOfId" uuid,"resetReason" text,UNIQUE(id,"vehicleId","periodId"));
@@ -137,3 +138,51 @@ BEGIN
  IF EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(d,s,a,ap,'CAPTURE_REVIEW')) OR scc.vehicle_handoff_has_accountant(a,ap) THEN RAISE EXCEPTION 'source revoke'; END IF;
 END $manage$;
 SELECT 'M51_OWNER_SCOPED_MANAGEMENT_PASS';
+
+DO $account$
+DECLARE v uuid:=md5('car-b')::uuid; p uuid:=md5('p-car-b')::uuid; wrong uuid:=md5('p-car-a')::uuid;
+ o uuid:=md5('owner')::uuid; a uuid:=md5('outsider')::uuid; d uuid:=md5('driver')::uuid; sess uuid:=md5('session')::uuid;
+ token uuid; old_token uuid; req uuid; missing uuid:=md5('missing-session')::uuid; before_count int;
+BEGIN
+ IF has_table_privilege('authenticated','scc.vehicle_accountant_link','SELECT')
+ OR has_function_privilege('authenticated','scc.vehicle_accountant_invite(uuid,uuid,text,uuid,uuid,uuid,text[])','EXECUTE')
+ OR NOT has_function_privilege('scc_app_login','scc.vehicle_accountant_invite(uuid,uuid,text,uuid,uuid,uuid,text[])','EXECUTE')
+ THEN RAISE EXCEPTION 'accountant ACL'; END IF;
+ SELECT count(*) INTO before_count FROM scc.b09_personal_drive_invitation;
+ IF scc.vehicle_accountant_invite(a,sess,'issue',v,p,NULL,NULL)->>'status'<>'denied'
+ OR scc.vehicle_accountant_invite(o,missing,'issue',v,p,NULL,NULL)->>'status'<>'denied'
+ OR scc.vehicle_accountant_invite(o,sess,'issue',v,wrong,NULL,NULL)->>'status'<>'denied' THEN RAISE EXCEPTION 'unauthorized issue'; END IF;
+ old_token:=(scc.vehicle_accountant_invite(o,sess,'issue',v,p,NULL,NULL)->>'token')::uuid;
+ token:=(scc.vehicle_accountant_invite(o,sess,'issue',v,p,NULL,NULL)->>'token')::uuid;
+ IF token IS NULL OR old_token IS NULL OR token=old_token OR scc.vehicle_accountant_invite(a,sess,'request',NULL,NULL,old_token,NULL)->>'status'<>'denied'
+ OR scc.vehicle_accountant_invite(o,sess,'request',NULL,NULL,token,NULL)->>'status'<>'denied'
+ OR scc.vehicle_accountant_invite(a,sess,'preview',NULL,NULL,token,NULL)->>'state'<>'new'
+ THEN RAISE EXCEPTION 'link rotation or preview'; END IF;
+ IF scc.vehicle_accountant_invite(a,sess,'request',NULL,NULL,token,NULL)->>'state'<>'pending'
+ OR scc.vehicle_accountant_invite(a,sess,'request',NULL,NULL,token,NULL)->>'state'<>'pending'
+ OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(a,sess,v,p,'CAPTURE_REVIEW')) THEN RAISE EXCEPTION 'request auto-grant or retry'; END IF;
+ SELECT (x->>'requestId')::uuid INTO req FROM jsonb_array_elements(scc.vehicle_accountant_invite(o,sess,'list',v,p,NULL,NULL)->'requests') x;
+ IF req IS NULL OR scc.vehicle_accountant_invite(d,sess,'approve',v,p,req,NULL)->>'status'<>'denied'
+ OR scc.vehicle_accountant_invite(o,sess,'approve',v,wrong,req,NULL)->>'status'<>'denied'
+ OR scc.vehicle_accountant_invite(o,sess,'approve',v,p,req,NULL)->>'status'<>'ready'
+ OR scc.vehicle_accountant_invite(o,sess,'approve',v,p,req,NULL)->>'status'<>'ready' THEN RAISE EXCEPTION 'owner-approved exact vehicle only'; END IF;
+ IF scc.vehicle_accountant_invite(a,sess,'preview',NULL,NULL,token,NULL)->>'state'<>'approved'
+ OR scc.vehicle_accountant_invite(d,sess,'request',NULL,NULL,token,NULL)->>'status'<>'denied'
+ OR NOT scc.vehicle_handoff_has_accountant(v,p)
+ OR NOT EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(a,sess,v,p,'CAPTURE_REVIEW'))
+ OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(a,sess,v,p,'EXPENSE_APPEND'))
+ OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(a,sess,v,p,'DRIVE'))
+ OR before_count<>(SELECT count(*) FROM scc.b09_personal_drive_invitation)
+ THEN RAISE EXCEPTION 'accountant role boundary'; END IF;
+ IF scc.vehicle_accountant_invite(o,sess,'access-set',v,p,req,ARRAY['CAPTURE_REVIEW','ACCOUNTING_CONFIRM','DRIVE'])->>'status'<>'invalid'
+ OR scc.vehicle_accountant_invite(o,sess,'access-set',v,p,req,ARRAY['CAPTURE_REVIEW','ACCOUNTING_CONFIRM','EXPENSE_APPEND'])->>'status'<>'ready'
+ OR NOT EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(a,sess,v,p,'EXPENSE_APPEND')) THEN RAISE EXCEPTION 'owner makes recording explicit'; END IF;
+ IF scc.vehicle_accountant_invite(o,sess,'revoke',v,p,req,NULL)->>'status'<>'ready'
+ OR scc.vehicle_accountant_invite(a,sess,'preview',NULL,NULL,token,NULL)->>'status'<>'denied'
+ OR EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(a,sess,v,p,'CAPTURE_REVIEW'))
+ OR before_count<>(SELECT count(*) FROM scc.b09_personal_drive_invitation) THEN RAISE EXCEPTION 'revoke independent role'; END IF;
+ token:=(scc.vehicle_accountant_invite(o,sess,'issue',v,p,NULL,NULL)->>'token')::uuid;
+ UPDATE scc.vehicle_accountant_link SET created_at=clock_timestamp()-interval '25 hours',expires_at=clock_timestamp()-interval '2 hours' WHERE token_hash=sha256(convert_to(token::text,'UTF8'));
+ IF scc.vehicle_accountant_invite(a,sess,'request',NULL,NULL,token,NULL)->>'status'<>'denied' THEN RAISE EXCEPTION 'expired link'; END IF;
+END $account$;
+SELECT 'M51_ACCOUNTANT_ONLY_INVITATION_PASS';

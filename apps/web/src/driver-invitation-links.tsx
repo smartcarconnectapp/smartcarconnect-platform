@@ -1,3 +1,4 @@
+import {AccountantInviteOwner} from './accountant-invitation';
 import {HandoffOwnerSettings} from './vehicle-handoff-owner';
 import {useEffect,useRef,useState} from 'react';
 import {Button} from './components/ui/button';
@@ -64,7 +65,7 @@ export function DriverInvitationOwner({access,vehicle}:{access:GarageAccess;vehi
    {url&&<><Button type="button" onClick={()=>void share()}>แชร์ลิงก์</Button><input className={label+' w-full'} aria-label="ลิงก์สำหรับแชร์" value={url} readOnly onFocus={e=>e.target.select()}/></>}
    <Button type="button" disabled={busy} onClick={()=>{if(window.confirm('ปิดลิงก์และยกเลิกคำขอที่ยังไม่อนุมัติ?'))void run('link-close');}}>ปิดลิงก์</Button>
   </>}
-  {result&&<HandoffOwnerSettings access={access} vehicle={vehicle}/>}
+  {result&&<><HandoffOwnerSettings access={access} vehicle={vehicle}/><AccountantInviteOwner access={access} vehicle={vehicle}/></>}
   {result?.requests?.map(r=><article key={r.requestId} className="space-y-2 rounded-xl border border-border p-2">
    <p className="break-words">{r.name} · บัญชีลงท้าย {r.suffix}</p><p className="text-sm">{r.days===null?'ไม่กำหนดวันหมดอายุ':r.days===undefined?'':r.days+' วัน'}</p>
    {r.state==='pending'?<Button type="button" disabled={busy} onClick={()=>{if(window.confirm('ยืนยันว่าเป็นพนักงานที่คุณส่งลิงก์ให้? หากไม่แน่ใจ ให้ตรวจสอบรหัสบัญชี 8 ตัวท้ายกับพนักงานก่อน'))void run('link-approve',{requestId:r.requestId});}}>ยืนยันคนขับ</Button>

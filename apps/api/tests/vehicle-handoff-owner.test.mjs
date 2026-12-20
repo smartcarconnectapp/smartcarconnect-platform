@@ -32,3 +32,27 @@ test('owner permissions are disabled by default, require identity, and only acce
    [subject,sessionId,vehicleId,periodId,'member-set',requestId,[],null]]);
  }finally{server.close();await once(server,'close');}
 });
+
+test('accountant routes never call the existing driving or owner-permission functions',async()=>{
+ const token=id(6), calls=[];
+ const store=createHandoffOwnerStore(async(sql,args)=>{
+  assert.match(sql,/scc\.vehicle_accountant_invite\(/);calls.push(args);
+  return {rows:[{result:args[2]==='request'?{status:'ready',state:'pending',hidden:'private'}:{status:'ready'}}]};
+ });
+ const server=createServer((req,res)=>{void handleHandoffOwner(req,res,
+  {verify:async()=>({kind:'verified',subject,sessionId})},store,async incoming=>{const parts=[];for await(const v of incoming)parts.push(v);return JSON.parse(Buffer.concat(parts));});});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ const post=body=>fetch('http://127.0.0.1:'+server.address().port+'/api/vehicles/evidence-permissions',
+  {method:'POST',body:JSON.stringify(body)});
+ try{
+  const request=await post({action:'account-request',token});
+  assert.equal(request.status,200);
+  assert.deepEqual(await request.json(),{status:'ready',state:'pending'});
+  assert.equal((await post({action:'account-request',token,vehicleId})).status,400);
+  assert.equal((await post({action:'account-approve',vehicleId,periodId,requestId})).status,200);
+  for(const unsafe of ['DRIVE','CAPTURE_SUBMIT'])assert.equal((await post({action:'account-access-set',vehicleId,periodId,requestId,
+   capabilities:['CAPTURE_REVIEW','ACCOUNTING_CONFIRM',unsafe]})).status,400);
+  assert.deepEqual(calls,[[subject,sessionId,'request',null,null,token,null],
+   [subject,sessionId,'approve',vehicleId,periodId,requestId,null]]);
+ }finally{server.close();await once(server,'close');}
+});

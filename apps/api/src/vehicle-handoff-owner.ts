@@ -11,6 +11,18 @@ const own=(b:Body,k:string)=>Object.hasOwn(b,k);
 const validCaps=(v:unknown):v is string[]=>Array.isArray(v)&&v.length<=allowed.size&&v.every(x=>allowed.has(x))&&new Set(v).size===v.length
  &&(!v.includes('ACCOUNTING_CONFIRM')||v.includes('CAPTURE_REVIEW'));
 export function parseHandoffOwner(b:Body|null){
+ if(b&&own(b,'action')&&typeof b.action==='string'&&b.action.startsWith('account-')){
+  const len=Object.keys(b).length;
+  const a=b.action;
+  if(a==='account-preview'||a==='account-request')return len===2&&own(b,'token')&&uuid(b.token)?b:null;
+  if(!own(b,'vehicleId')||!uuid(b.vehicleId)||!own(b,'periodId')||!uuid(b.periodId))return null;
+  if(['account-issue','account-close','account-list'].includes(a))return len===3?b:null;
+  if(!own(b,'requestId')||!uuid(b.requestId))return null;
+  if(a==='account-approve'||a==='account-revoke')return len===4?b:null;
+  if(a==='account-access-set')return len===5&&own(b,'capabilities')&&validCaps(b.capabilities)&&
+   b.capabilities.includes('ACCOUNTING_CONFIRM')&&!b.capabilities.includes('CAPTURE_SUBMIT')?b:null;
+  return null;
+ }
  if(!b||!uuid(b.vehicleId)||!uuid(b.periodId)||!['action','vehicleId','periodId'].every(k=>own(b,k)))return null;
  const len=Object.keys(b).length;
  switch(b.action){
@@ -23,6 +35,11 @@ export function parseHandoffOwner(b:Body|null){
 }
 export function createHandoffOwnerStore(q:Query){
  return async(subject:string,session:string,b:Body)=>{
+  if(typeof b.action==='string'&&b.action.startsWith('account-')){
+   const {rows}=await q('SELECT scc.vehicle_accountant_invite($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::text[]) AS result',
+    [subject,session,b.action.slice(8),b.vehicleId??null,b.periodId??null,b.requestId??b.token??null,b.capabilities??null]);
+   return rows[0]?.result as Body|undefined;
+  }
   const {rows}=await q('SELECT scc.vehicle_handoff_owner_action($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::text,$6::uuid,$7::text[],$8::text) AS result',
    [subject,session,b.vehicleId,b.periodId,b.action,b.requestId??null,b.capabilities??null,b.mode??null]);
   return rows[0]?.result as Body|undefined;
@@ -47,6 +64,16 @@ export async function handleHandoffOwner(req:IncomingMessage,res:ServerResponse,
   if(r?.status==='invalid')return reply(400,{status:'invalid'});
   if(r?.status==='conflict')return reply(409,{status:'conflict'});
   if(r?.status==='ready'){
+   if(b.action==='account-issue'&&uuid(r.token))return reply(200,{status:'ready',token:r.token});
+   if((b.action==='account-preview'||b.action==='account-request')&&['new','pending','approved'].includes(String(r.state)))
+    return reply(200,{status:'ready',state:r.state});
+   if(b.action==='account-list'&&Array.isArray(r.requests)&&typeof r.open==='boolean'){
+    const requests=r.requests.slice(0,50).flatMap((x:Body|null)=>x&&uuid(x.requestId)&&typeof x.name==='string'&&
+      typeof x.suffix==='string'&&/^[a-f0-9]{8}$/i.test(x.suffix)&&['pending','approved'].includes(String(x.state))&&validCaps(x.capabilities)?
+     [{requestId:x.requestId,name:x.name.slice(0,120),suffix:x.suffix,state:x.state,capabilities:x.capabilities}]:[]);
+    return reply(200,{status:'ready',open:r.open,requests});
+   }
+   if(['account-close','account-approve','account-revoke','account-access-set'].includes(String(b.action)))return reply(200,{status:'ready'});
    if(b.action==='member-read'&&validCaps(r.capabilities))return reply(200,{status:'ready',capabilities:r.capabilities});
    if(b.action==='policy-read'&&(r.mode===null||r.mode==='SELF'||r.mode==='ACCOUNTING')&&typeof r.accountantAssigned==='boolean')
     return reply(200,{status:'ready',mode:r.mode,accountantAssigned:r.accountantAssigned});

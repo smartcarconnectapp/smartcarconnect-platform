@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {blockedCompanyIntake,projectCompanyIntake} from '../../apps/api/src/b09-company-intake-gate.ts';
+assert.equal(blockedCompanyIntake(false,{action:'claim',companyId:'company'}),true);
+assert.equal(blockedCompanyIntake(false,{action:'claim',periodId:null}),true);
+assert.equal(blockedCompanyIntake(false,{action:'claim',vehicleId:'personal'}),false);
+assert.equal(blockedCompanyIntake(true,{action:'claim',companyId:'company',periodId:'period'}),false);
+const result={status:'ready',intakes:[{id:'legacy'}],companyVehicles:[{id:'company-car'}],companyVehiclesHasMore:false};
+assert.deepEqual(projectCompanyIntake(false,'inbox',result),{status:'ready',intakes:[{id:'legacy'}]});
+assert.equal(projectCompanyIntake(true,'inbox',result),result);
+assert.equal(projectCompanyIntake(false,'claim',result),result);
+console.log('SCC20Y_COMPANY_INTAKE_DEFAULT_CLOSED_PASS');

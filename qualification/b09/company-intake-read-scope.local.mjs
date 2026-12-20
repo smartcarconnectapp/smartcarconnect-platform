@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {toggleIntakeReadScope} from '../../apps/web/src/partner-intake-read-scope.ts';
+const company=['BASIC','ODOMETER','SERVICE','COMPLIANCE'];
+assert.deepEqual(toggleIntakeReadScope(undefined,['BASIC'],company,'SERVICE',true),['BASIC','SERVICE']);
+assert.deepEqual(toggleIntakeReadScope(undefined,['BASIC'],company,'BASIC',false),[]);
+assert.deepEqual(toggleIntakeReadScope(['BASIC','FUEL','GPS'],['BASIC'],company,'COMPLIANCE',true),['BASIC','COMPLIANCE']);
+assert.deepEqual(toggleIntakeReadScope(undefined,['BASIC'],company,'FUEL',true),['BASIC']);
+const personal=[...company,'FUEL'];
+assert.deepEqual(toggleIntakeReadScope(undefined,personal,personal,'SERVICE',false),['BASIC','ODOMETER','COMPLIANCE','FUEL']);
+console.log('SCC20Y_COMPANY_SCOPE_CHECKBOX_REGRESSION_PASS');

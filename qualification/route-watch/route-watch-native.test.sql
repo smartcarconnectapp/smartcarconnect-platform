@@ -1,5 +1,6 @@
 \set ON_ERROR_STOP on
 BEGIN;
+ALTER TABLE scc."PersonalLocationPoint" ENABLE TRIGGER route_watch_after_accepted_fix;
 DO $fixture$
 DECLARE
  t timestamptz(3):=clock_timestamp(); subj uuid:=gen_random_uuid(); sid uuid:=gen_random_uuid(); usr uuid:=gen_random_uuid();

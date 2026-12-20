@@ -1,5 +1,6 @@
-param([ValidateSet("Clean","Legacy","Drift")][string]$Baseline="Clean")
+param([ValidateSet("Clean","Legacy","Drift")][string]$Baseline="Clean",[switch]$CompanyStatusOnly)
 $ErrorActionPreference='Stop'
+if($CompanyStatusOnly -and $Baseline -ne 'Clean'){throw 'Company status fixture requires a clean isolated baseline'}
 $root=(Get-Location).Path
 if($env:SCC_B01_PG_HOME){$pg=(Resolve-Path -LiteralPath $env:SCC_B01_PG_HOME).Path}else{$pg=Join-Path $env:LOCALAPPDATA 'SCC138-PG17-649bf233\pgsql'}
 $base=Join-Path $env:LOCALAPPDATA ('SCC-B02-Native-'+[Guid]::NewGuid().ToString('N'))
@@ -143,6 +144,15 @@ SELECT md5(string_agg(row_to_json(m)::text,E'\n' ORDER BY migration_name))
    Write-Output 'PASS M44 exact legacy overlay adopted; existing device and consumed challenge unchanged'
  }
  Write-Output 'PASS M44 restricted upgrade: 50 -> 51; historical ledger unchanged; restricted login closed'
+ if($CompanyStatusOnly){
+  foreach($path in @('company-phone-location-candidate.sql','company-driver-location-web-candidate.sql')) {
+   & "$pg\bin\psql.exe" @conn -d scc -c 'SET ROLE scc_migration_login;' -f ("qualification/personal-location/"+$path)
+   if($LASTEXITCODE -ne 0){throw "isolated company SQL failed: $path"}
+  }
+  & "$pg\bin\psql.exe" @conn -d scc -f qualification/personal-location/company-driver-location-web.test.sql
+  if($LASTEXITCODE -ne 0){throw 'isolated company driver proof failed'}
+   return
+ }
  & "$pg\bin\psql.exe" @conn -d scc -f qualification/b02/owner-vehicle-location-native.test.sql
  if($LASTEXITCODE -ne 0){throw 'B02 native assertions failed'}
  & "$pg\bin\psql.exe" @conn -d scc -f qualification/personal-location/personal-location-native.test.sql

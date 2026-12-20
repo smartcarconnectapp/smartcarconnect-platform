@@ -94,7 +94,9 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     return {status:r?.status==='denied'?'denied':'unavailable'};
    }catch{return {status:'unavailable'};}
   },fleet:async(subject:string,session:string,payload:unknown):Promise<TransferResult>=>{
-   try{const action=(payload as {action?:unknown}|null)?.action;const statement=action==='listOwnerVehicleUses'||action==='listVehicleUses'||action==='linkVehicle'||action==='unlinkVehicle'?'SELECT scc.a17_mixed_vehicle_use($1::uuid,$2::uuid,$3::jsonb) AS result':'SELECT scc.a17_fleet($1::uuid,$2::uuid,$3::jsonb) AS result';const args=[subject,session,JSON.stringify(payload)];let r=(await pool.query(statement,args)).rows[0]?.result;
+   try{const action=(payload as {action?:unknown}|null)?.action;const companyAccess=typeof action==='string'&&['company-staff-set','company-staff-read','company-staff-check','company-driver-issue','company-driver-accept','company-driver-close','company-driver-mine','company-driver-list','company-driver-check'].includes(action);
+   if(companyAccess&&env.SCC_COMPANY_ACCESS_GRANTS_ENABLED!=='true')return {status:'denied'};
+   const statement=companyAccess?'SELECT scc.company_access_action($1::uuid,$2::uuid,$3::jsonb) AS result':action==='listOwnerVehicleUses'||action==='listVehicleUses'||action==='linkVehicle'||action==='unlinkVehicle'?'SELECT scc.a17_mixed_vehicle_use($1::uuid,$2::uuid,$3::jsonb) AS result':'SELECT scc.a17_fleet($1::uuid,$2::uuid,$3::jsonb) AS result';const args=[subject,session,JSON.stringify(payload)];let r=(await pool.query(statement,args)).rows[0]?.result;
    // A concurrent identical registration can commit between the native replay lookup and conflict check.
    // Re-evaluate that same request once through the original authenticated function; a true conflict remains a conflict.
    if(action==='register'&&r?.status==='conflict')r=(await pool.query(statement,args)).rows[0]?.result;

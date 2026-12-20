@@ -1,4 +1,4 @@
-param([switch]$ScopedPilot)
+param([switch]$ScopedPilot,[switch]$CompanyAccess)
 # Run from the repository root. Local loopback only; no hosted access.
 # Replays 56 migrations up to M50, intentionally excluding M45.
 $ErrorActionPreference='Stop'
@@ -18,7 +18,12 @@ try{
  $sock=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
  $sock.Start();$port=$sock.LocalEndpoint.Port;$sock.Stop()
  $pc=Start-Process -FilePath "$pg\bin\pg_ctl.exe" -ArgumentList @('-D',('"'+$cluster+'"'),'-l',('"'+(Join-Path $base 'server.log')+'"'),'-o',('"-h 127.0.0.1 -p '+$port+'"'),'-w','start') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $base 'ctl.out') -RedirectStandardError (Join-Path $base 'ctl.err') -PassThru
- if(-not $pc.WaitForExit(45000) -or $pc.ExitCode -ne 0){throw 'isolated start failed'}
+ if(-not $pc.WaitForExit(45000)){throw 'isolated start timed out'}
+ & "$pg\bin\pg_ctl.exe" -D $cluster status | Out-Null
+ if($LASTEXITCODE -ne 0){
+  foreach($entry in @('ctl.err','server.log')) { $log=Join-Path $base $entry; if(Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 12 } }
+  throw 'isolated start failed'
+ }
  $env:PGPASSWORD=$secret; $env:PGSSLMODE='disable'; $env:PGCLIENTENCODING='UTF8'
  $conn=@('-X','-q','-w','-v','ON_ERROR_STOP=1','-h','127.0.0.1','-p',"$port",'-U','scc')
  function Query { & "$pg\bin\psql.exe" @conn -d scc @args; if($LASTEXITCODE -ne 0){throw "SQL failed: $($args[0])"} }
@@ -27,7 +32,7 @@ try{
  Query -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
  Query -f 'prisma/tests/identity-provider-fixture.sql'
  Query -f 'scripts/a01-auth-provider-boundary.sql'
- $all=@(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory | Where-Object Name -NotMatch 'm(45|52)_' | Sort-Object Name)
+ $all=@(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory | Where-Object Name -NotMatch 'm(45|52|53)_' | Sort-Object Name)
  if($all.Count -ne 57){throw 'unexpected exact candidate migration count'}
  $parity=@'
 ALTER SCHEMA scc OWNER TO scc_migration_login;
@@ -86,10 +91,15 @@ SELECT 'M51_REPLAY_AND_ACL_PASS';
 '@
  $m51=$all[-1]
  Query -c $beforeFn -c 'SET ROLE scc_migration_login' -f (Join-Path $m51.FullName 'migration.sql') -c $afterFn
- if($ScopedPilot){
+ if($ScopedPilot -or $CompanyAccess){
   $m52=(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory -Filter '*_m52_*')
   Query -c 'SET ROLE scc_migration_login' -f (Join-Path $m52.FullName 'migration.sql')
   Query -f 'qualification/personal-location/m52-accountant-pilot.test.sql'
+ }
+ if($CompanyAccess){
+  $m53=(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory -Filter '*_m53_*')
+  Query -c 'SET ROLE scc_migration_login' -f (Join-Path $m53.FullName 'migration.sql')
+  Query -f 'qualification/personal-location/m53-company-access.test.sql'
  }
  Query -f 'qualification/personal-location/m51-full-schema.test.sql'
  Query -f 'prisma/tests/personal-garage.sql'

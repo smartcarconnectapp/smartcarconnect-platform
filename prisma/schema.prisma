@@ -182,6 +182,9 @@ enum RequestState {
 }
 // D01
 model AppUser {
+  companyStaffEdits CompanyStaffCapability[] @relation("M53CompanyStaffEditor")
+  companyDrivingInvitesReceived CompanyVehicleDriverGrant[] @relation("M53CompanyDriverRecipient")
+  companyDrivingInvitesIssued CompanyVehicleDriverGrant[] @relation("M53CompanyDriverIssuer")
   id String @id @default(uuid()) @db.Uuid
   authSubject String? @unique @db.Uuid
   displayName String?
@@ -382,6 +385,7 @@ model VehicleVariant {
 }
 // D02
 model Vehicle {
+  companyDrivingInvites CompanyVehicleDriverGrant[]
   id String @id @default(uuid()) @db.Uuid
   garageId String @db.Uuid
   makeId String? @db.Uuid
@@ -479,6 +483,7 @@ model VehicleMembership {
 }
 // D15
 model VehicleOwnershipPeriod {
+  companyDrivingInvites CompanyVehicleDriverGrant[]
   id String @id @default(uuid()) @db.Uuid
   vehicleId String @db.Uuid
   garageId String @db.Uuid
@@ -2714,6 +2719,7 @@ model InsurancePayoutAllocation {
 
 // fleet extension
 model FleetOrganization {
+  companyDrivingInvites CompanyVehicleDriverGrant[]
   id String @id @default(uuid()) @db.Uuid
   garageId String @db.Uuid
   garageKind GarageKind @default(ORGANIZATION)
@@ -2732,6 +2738,7 @@ model FleetOrganization {
 
 // fleet extension
 model FleetMembership {
+  companyStaffCapability CompanyStaffCapability?
   id String @id @default(uuid()) @db.Uuid
   garageId String @db.Uuid
   userId String @db.Uuid
@@ -3484,5 +3491,41 @@ model HardwareTrackingWindow {
   observations TelemetryObservation[] @relation("B00_TelemetryObservation_hardwareWindow")
   @@unique([id, bindingId, sourceId, garageId, sourceKind, vehicleId, periodId, policyId], map: "b00_hardwarewindow_scope_key")
   @@index([sourceId, startsAt], map: "b00_hardwarewindow_source_time_idx")
+  @@schema("scc")
+}
+
+
+model CompanyStaffCapability {
+  membershipId String @id @map("membership_id") @db.Uuid
+  membershipInvitationId String? @map("membership_invitation_id") @db.Uuid
+  membershipJoinedAt DateTime @map("membership_joined_at") @db.Timestamptz(3)
+  capabilities String[]
+  updatedBy String @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(dbgenerated("statement_timestamp()")) @map("updated_at") @db.Timestamptz(3)
+  membership FleetMembership @relation(fields: [membershipId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "company_staff_capability_membership_id_fkey")
+  editor AppUser @relation("M53CompanyStaffEditor", fields: [updatedBy], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "company_staff_capability_updated_by_fkey")
+  @@map("company_staff_capability")
+  @@schema("scc")
+}
+
+model CompanyVehicleDriverGrant {
+  id String @id @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  vehicleId String @map("vehicle_id") @db.Uuid
+  periodId String @map("period_id") @db.Uuid
+  recipientId String @map("recipient_id") @db.Uuid
+  issuedBy String @map("issued_by") @db.Uuid
+  issuedAt DateTime @map("issued_at") @db.Timestamptz(3)
+  inviteUntil DateTime @map("invite_until") @db.Timestamptz(3)
+  endsAt DateTime? @map("ends_at") @db.Timestamptz(3)
+  acceptedAt DateTime? @map("accepted_at") @db.Timestamptz(3)
+  closedAt DateTime? @map("closed_at") @db.Timestamptz(3)
+  organization FleetOrganization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "company_vehicle_driver_grant_organization_id_fkey")
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "company_vehicle_driver_grant_vehicle_id_fkey")
+  period VehicleOwnershipPeriod @relation(fields: [periodId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "company_vehicle_driver_grant_period_id_fkey")
+  recipient AppUser @relation("M53CompanyDriverRecipient", fields: [recipientId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "company_vehicle_driver_grant_recipient_id_fkey")
+  issuer AppUser @relation("M53CompanyDriverIssuer", fields: [issuedBy], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "company_vehicle_driver_grant_issued_by_fkey")
+  @@index([recipientId, issuedAt(sort: Desc), id], map: "company_driver_recipient_idx")
+  @@map("company_vehicle_driver_grant")
   @@schema("scc")
 }

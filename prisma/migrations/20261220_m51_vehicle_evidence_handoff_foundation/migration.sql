@@ -79,4 +79,38 @@ CREATE UNIQUE INDEX vehicle_evidence_handoff_odometer_once ON scc.vehicle_eviden
 CREATE UNIQUE INDEX vehicle_evidence_handoff_expense_once ON scc.vehicle_evidence_handoff(expense_id) WHERE expense_id IS NOT NULL;
 ALTER TABLE scc.vehicle_evidence_handoff ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON scc.vehicle_evidence_handoff FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+-- Called from the canonical record transaction only, after the record writer has accepted the values.
+-- It cannot write ledger amounts or instrument readings. A missing/pending image never changes totals.
+CREATE FUNCTION scc.vehicle_evidence_finish(p_subject uuid,p_session uuid,p_vehicle uuid,p_period uuid,p_evidence uuid,p_record uuid)
+RETURNS text LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE who uuid; item scc.vehicle_evidence_handoff%ROWTYPE; needed text;
+BEGIN
+ SELECT s.actor_id INTO who FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,'CAPTURE_REVIEW') s;
+ IF NOT FOUND THEN RETURN 'denied'; END IF;
+ SELECT * INTO item FROM scc.vehicle_evidence_handoff w WHERE w.id=p_evidence AND w.vehicle_id=p_vehicle AND w.period_id=p_period FOR UPDATE;
+ IF NOT FOUND THEN RETURN 'denied'; END IF;
+ needed:=CASE item.topic WHEN 'odometer' THEN 'ODOMETER_APPEND' WHEN 'energy' THEN 'ENERGY_APPEND' ELSE 'EXPENSE_APPEND' END;
+ IF NOT EXISTS (SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,needed))
+ THEN RETURN 'denied'; END IF;
+ IF item.state='RECORDED' THEN
+  RETURN CASE WHEN item.recorded_by=who AND p_record=coalesce(item.odometer_id,item.expense_id) THEN 'ready' ELSE 'conflict' END;
+ END IF;
+ IF item.state<>'PENDING' THEN RETURN 'conflict'; END IF;
+ IF item.topic='odometer' THEN
+  PERFORM 1 FROM scc."OdometerRecord" r WHERE r.id=p_record AND r."vehicleId"=p_vehicle AND r."periodId"=p_period
+   AND r."recordedById"=who AND r.status='ACTIVE' FOR SHARE;
+ ELSE
+  PERFORM 1 FROM scc."Expense" r WHERE r.id=p_record AND r."vehicleId"=p_vehicle AND r."periodId"=p_period
+   AND r."recordedById"=who AND r.status='ACTIVE' AND
+    ((item.topic='energy' AND r.kind IN ('FUEL','CHARGING')) OR (item.topic='expense' AND r.kind='GENERAL')) FOR SHARE;
+ END IF;
+ IF NOT FOUND THEN RETURN 'conflict'; END IF;
+ UPDATE scc.vehicle_evidence_handoff SET state='RECORDED',recorded_at=clock_timestamp(),recorded_by=who,
+  odometer_id=CASE WHEN item.topic='odometer' THEN p_record END,
+  expense_id=CASE WHEN item.topic<>'odometer' THEN p_record END WHERE id=item.id;
+ RETURN 'ready';
+EXCEPTION WHEN unique_violation THEN RETURN 'conflict';
+END $$;
+REVOKE ALL ON FUNCTION scc.vehicle_evidence_finish(uuid,uuid,uuid,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+
 COMMIT;

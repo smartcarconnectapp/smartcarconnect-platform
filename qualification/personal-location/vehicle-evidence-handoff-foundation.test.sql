@@ -8,8 +8,8 @@ CREATE SCHEMA scc_auth_private;
 CREATE TABLE scc."AppUser"(id uuid PRIMARY KEY,"authSubject" uuid UNIQUE,status text);
 CREATE TABLE scc."Vehicle"(id uuid PRIMARY KEY,"garageId" uuid,status text);
 CREATE TABLE scc."VehicleOwnershipPeriod"(id uuid PRIMARY KEY,"vehicleId" uuid,"garageId" uuid,"startedAt" timestamptz,"endedAt" timestamptz,UNIQUE(id,"vehicleId","garageId"));
-CREATE TABLE scc."OdometerRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,UNIQUE(id,"vehicleId","periodId"));
-CREATE TABLE scc."Expense"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,UNIQUE(id,"vehicleId","periodId"));
+CREATE TABLE scc."OdometerRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,status text,UNIQUE(id,"vehicleId","periodId"));
+CREATE TABLE scc."Expense"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"recordedById" uuid,status text,kind text,UNIQUE(id,"vehicleId","periodId"));
 CREATE FUNCTION scc_auth_private.is_live_session(uuid,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT $2=md5('session')::uuid $$;
 CREATE FUNCTION scc.driver_invitation_link_owner(uuid,uuid,uuid,uuid) RETURNS boolean LANGUAGE sql AS $$
  SELECT $1=md5('owner')::uuid AND EXISTS (SELECT 1 FROM scc."Vehicle" v JOIN scc."VehicleOwnershipPeriod" p ON p."vehicleId"=v.id AND p."garageId"=v."garageId"
@@ -47,16 +47,13 @@ BEGIN
  (w,a,ap,g,d,'expense','vehicle-handoff/'||g||'/'||w||'.jpg',120,repeat('a',64),'PENDING'),
  (y,a,ap,g,d,'expense','vehicle-handoff/'||g||'/'||y||'.jpg',120,repeat('b',64),'PENDING');
  IF EXISTS(SELECT 1 FROM scc."Expense") THEN RAISE EXCEPTION 'pending evidence created expense'; END IF;
- INSERT INTO scc."Expense" VALUES(ea,a,ap),(eb,b,bp);
- BEGIN
-  UPDATE scc.vehicle_evidence_handoff SET state='RECORDED',recorded_at=clock_timestamp(),recorded_by=k,expense_id=eb WHERE id=w;
-  RAISE EXCEPTION 'cross-vehicle evidence linked';
- EXCEPTION WHEN foreign_key_violation THEN NULL; END;
- UPDATE scc.vehicle_evidence_handoff SET state='RECORDED',recorded_at=clock_timestamp(),recorded_by=k,expense_id=ea WHERE id=w;
- BEGIN
-  UPDATE scc.vehicle_evidence_handoff SET state='RECORDED',recorded_at=clock_timestamp(),recorded_by=k,expense_id=ea WHERE id=y;
-  RAISE EXCEPTION 'linked same accounting record twice';
- EXCEPTION WHEN unique_violation THEN NULL; END;
+ INSERT INTO scc."Expense" VALUES(ea,a,ap,k,'ACTIVE','GENERAL'),(eb,b,bp,k,'ACTIVE','GENERAL');
+ IF scc.vehicle_evidence_finish(d,s,a,ap,w,ea)<>'denied'
+  OR scc.vehicle_evidence_finish(k,s,a,ap,w,eb)<>'conflict'
+  OR scc.vehicle_evidence_finish(k,s,a,ap,w,ea)<>'ready'
+  OR scc.vehicle_evidence_finish(k,s,a,ap,w,ea)<>'ready'
+  OR scc.vehicle_evidence_finish(k,s,a,ap,y,ea)<>'conflict' THEN
+   RAISE EXCEPTION 'workflow scope, persistence or deduplication check failed'; END IF;
  IF (SELECT count(*) FROM scc.vehicle_evidence_handoff WHERE id=w AND state='RECORDED' AND expense_id=ea AND submitted_by=d AND recorded_by=k AND object_key='vehicle-handoff/'||g||'/'||w||'.jpg')<>1 THEN
   RAISE EXCEPTION 'source evidence or actor history lost'; END IF;
  UPDATE scc.vehicle_collaborator_grant SET revoked_at=clock_timestamp() WHERE member_id=d AND vehicle_id=a;

@@ -3,6 +3,9 @@ import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
 import {CompanyDriverLocationStatus} from './company-driver-location-status';
 import {useNavigationGuard} from './navigation';
+import {OwnerAndroidDownload} from './owner-android-download';
+const inviteTrial=import.meta.env.VITE_SCC_ANDROID_EMPLOYEE_INVITATIONS_ENABLED==='true';
+export const personalDriveEnabled=inviteTrial||import.meta.env.VITE_SCC_B09_PERSONAL_DRIVE_ENABLED==='true';
 type OwnerVehicle={vehicleId:string;periodId:string;scopeId:string};
 type Invitation={invitationId:string;vehicleId:string;periodId:string;vehicle:string;direction:'incoming'|'outgoing';accepted:boolean;startsAt:string;endsAt:string;recipientSuffix?:string};
 const durations=[['1','1 วัน'],['3','3 วัน'],['7','7 วัน'],['14','14 วัน'],['30','30 วัน']];
@@ -12,6 +15,8 @@ const input='w-full rounded-xl border border-border bg-surface px-3 py-2';
 export function B09PersonalDrivePanel({access,vehicle,onOpenInbox}:{access:GarageAccess;vehicle?:OwnerVehicle;onOpenInbox?:()=>void}){
  const [rows,setRows]=useState<Invitation[]|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [recipient,setRecipient]=useState(''),[days,setDays]=useState('1');
+ const [issuer,setIssuer]=useState<OwnerVehicle|null>(null);
+ const canIssue=!!vehicle&&(!inviteTrial||!!issuer&&issuer.vehicleId===vehicle.vehicleId&&issuer.periodId===vehicle.periodId&&issuer.scopeId===vehicle.scopeId);
  const pending=useRef<{recipient:string;days:string;endsAt:string;id:string}|null>(null);
  const inFlight=useRef<AbortController|null>(null);
  useNavigationGuard(busy);
@@ -26,12 +31,13 @@ export function B09PersonalDrivePanel({access,vehicle,onOpenInbox}:{access:Garag
   try{
    if(body){await send(body,c.signal);if(!c.signal.aborted){done?.();setNotice(body.action==='issue'?'บันทึกคำเชิญแล้ว ผู้รับตอบรับใน SmartCarConnect ได้':body.action==='accept'?'ตอบรับสิทธิ์ขับรถแล้ว':'เพิกถอนสิทธิ์แล้ว');}}
    const result=await send({action:'list'},c.signal);
-   if(!c.signal.aborted){if(!Array.isArray(result.invitations))throw Error('ยังอ่านคำเชิญไม่ได้');setRows(result.invitations);}
-  }catch(e){if(!c.signal.aborted){setRows(null);setError(e instanceof Error?e.message:'ยังยืนยันผลไม่ได้');}}
+   if(!c.signal.aborted){if(!Array.isArray(result.invitations))throw Error('ยังอ่านคำเชิญไม่ได้');setRows(result.invitations);setIssuer(result.issuerScope??null);}
+  }catch(e){if(!c.signal.aborted){setRows(null);setIssuer(null);setError(e instanceof Error?e.message:'ยังยืนยันผลไม่ได้');}}
   finally{if(inFlight.current===c){inFlight.current=null;if(!c.signal.aborted)setBusy(false);}}
  }
- useEffect(()=>{setRows(null);setBusy(false);pending.current=null;void run();return()=>{const c=inFlight.current;inFlight.current=null;c?.abort();};},[access.token,vehicle?.vehicleId,vehicle?.periodId]);
+ useEffect(()=>{setRows(null);setIssuer(null);setBusy(false);pending.current=null;void run();return()=>{const c=inFlight.current;inFlight.current=null;c?.abort();};},[access.token,vehicle?.vehicleId,vehicle?.periodId]);
  const visible=rows?.filter(row=>vehicle?row.direction==='outgoing'&&row.vehicleId===vehicle.vehicleId&&row.periodId===vehicle.periodId:row.direction==='incoming')??[];
+ if(inviteTrial&&vehicle&&!canIssue)return null;
  if(onOpenInbox){if(!visible.length)return null;return <section aria-label="รถที่ได้รับคำเชิญ" className="space-y-2 rounded-xl border border-border bg-surface p-4">
   <h2 className="font-semibold">รถที่ได้รับคำเชิญ</h2><ul className="space-y-1 text-sm">{visible.map(i=><li key={i.invitationId}>{i.vehicle} · {i.accepted?'ตอบรับแล้ว':'รอตอบรับ'}</li>)}</ul>
   <Button type="button" onClick={onOpenInbox}>ดูคำเชิญขับรถ</Button>
@@ -40,7 +46,7 @@ export function B09PersonalDrivePanel({access,vehicle,onOpenInbox}:{access:Garag
   <h2 className="font-semibold">{vehicle?'คนขับรถคันนี้':'คำเชิญขับรถ'}</h2>
   <p className="text-xs text-muted-foreground">คำเชิญมีผลเฉพาะรถและช่วงเวลาที่ระบุ ไม่เปิดการแชร์ตำแหน่งหรือให้สิทธิ์ดูพิกัด</p>
   {!vehicle&&<label className="block text-sm">รหัสบัญชีสำหรับรับคำเชิญ<input className={input} readOnly value={access.accountId} onFocus={e=>e.target.select()}/></label>}
-  {vehicle&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();const name=recipient.trim();if(!uuid.test(name)||name===access.accountId||busy)return;
+  {canIssue&&vehicle&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();const name=recipient.trim();if(!uuid.test(name)||name===access.accountId||busy)return;
    if(pending.current?.recipient!==name||pending.current.days!==days){pending.current={recipient:name,days,id:crypto.randomUUID(),
     endsAt:new Date(Date.now()+Number(days)*86400000).toISOString()};}
    const request=pending.current;void run({action:'issue',invitationId:request.id,inviteeId:name,endsAt:request.endsAt,...vehicle},()=>{pending.current=null;setRecipient('');});}}>
@@ -54,6 +60,7 @@ export function B09PersonalDrivePanel({access,vehicle,onOpenInbox}:{access:Garag
    <p className="font-medium">{i.vehicle}{i.recipientSuffix&&' · บัญชีลงท้าย '+i.recipientSuffix}</p>
    <p className="text-sm">{!i.accepted?'รอตอบรับ':Date.parse(i.startsAt)>Date.now()?'ตอบรับแล้ว · ยังไม่ถึงเวลา':'ตอบรับแล้ว'} · ถึง {time(i.endsAt)}</p>
    {!vehicle&&i.direction==='incoming'&&i.accepted&&Date.parse(i.startsAt)<=Date.now()&&Date.parse(i.endsAt)>Date.now()&&[i.invitationId,i.vehicleId,i.periodId].every(x=>uuid.test(x))&&import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true'&&<CompanyDriverLocationStatus key={access.accountId+':'+i.invitationId+':'+i.periodId} scope={{scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}} accountId={access.accountId} token={access.token} kind="PERSONAL_GUEST"/>}
+   {!vehicle&&i.accepted&&Date.parse(i.startsAt)<=Date.now()&&Date.parse(i.endsAt)>Date.now()&&<OwnerAndroidDownload token={access.token} scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}/>}
    {!vehicle&&!i.accepted&&<Button type="button" disabled={busy} onClick={()=>void run({action:'accept',invitationId:i.invitationId})}>ตอบรับคำเชิญ</Button>}
    <Button type="button" disabled={busy} onClick={()=>{if(window.confirm(vehicle?'เพิกถอนสิทธิ์สำหรับรถคันนี้?':'ยกเลิกคำเชิญหรือสิทธิ์ขับรถคันนี้?'))void run({action:'revoke',invitationId:i.invitationId});}}>{vehicle?'เพิกถอนสิทธิ์':i.accepted?'ยกเลิกสิทธิ์ขับ':'ไม่รับคำเชิญ'}</Button>
   </article>)}

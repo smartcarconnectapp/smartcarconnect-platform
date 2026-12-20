@@ -12,6 +12,16 @@ export function createB09PersonalDrive(q:Query){
  };
 }
 export type B09PersonalDrive=ReturnType<typeof createB09PersonalDrive>;
+/** Separate production gate; wider dev mutations are never used in a scoped trial. */
+export function createEmployeeInvitationTrial(env:NodeJS.ProcessEnv,q:Query):B09PersonalDrive|undefined{
+ if(!['dev','production'].includes(env.SCC_ENV??'')||env.SCC_ANDROID_EMPLOYEE_INVITATIONS_ENABLED!=='true'||env.SCC_B09_PERSONAL_DRIVE_ENABLED==='true')return;
+ return async(subject,session,action,b)=>{
+  if(!['list','issue','accept','revoke'].includes(action))return {status:'denied'};
+  const {rows}=await q('SELECT scc.android_employee_invitation_action($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::timestamptz,$9::uuid) AS result',
+   [subject,session,action,b.invitationId??null,b.vehicleId??null,b.scopeId??null,b.inviteeId??null,b.endsAt??null,b.periodId??null]);
+  return rows[0]?.result as Body|undefined;
+ };
+}
 function safeInvitations(value:unknown){
  if(!Array.isArray(value))return null;
  return (value as unknown[]).slice(0,100).flatMap(x=>{
@@ -48,7 +58,13 @@ export async function handleB09PersonalDrive(req:IncomingMessage,res:ServerRespo
   if(r?.status==='conflict')return reply(409,{status:'conflict'});
   if(r?.status==='invalid')return reply(400,{status:'invalid'});
   if(r?.status!=='ready')return reply(503,{status:'unavailable'});
-  if(a==='list'){const invitations=safeInvitations(r.invitations);return invitations?reply(200,{status:'ready',invitations}):reply(503,{status:'unavailable'});}
+  if(a==='list'){
+   const invitations=safeInvitations(r.invitations);
+   const scope=r.issuerScope as Body|null|undefined;
+   const issuerScope=scope&&uuid(scope.vehicleId)&&uuid(scope.periodId)&&uuid(scope.scopeId)?
+    {vehicleId:scope.vehicleId,periodId:scope.periodId,scopeId:scope.scopeId}:null;
+   return invitations?reply(200,{status:'ready',invitations,...(Object.hasOwn(r,'issuerScope')?{issuerScope}:{})}):reply(503,{status:'unavailable'});
+  }
   if(r.invitationId!==payload.invitationId)return reply(503,{status:'unavailable'});
   return reply(200,{status:'ready',invitationId:r.invitationId});
  }catch{return reply(503,{status:'unavailable'});}

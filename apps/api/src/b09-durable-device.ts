@@ -14,6 +14,7 @@ export type DurableDeviceStore={
  revoke(subject:string,session:string,device:string):Promise<boolean>;
  credential(device:string,digest:string,action:Action,next:string|null):Promise<Date|null>;
  enrollment?:{
+   pilotAvailable?(subject:string,scope:EnrollmentScope):boolean;
    companyScoped?:boolean;
    personalGuestScoped?:boolean;
    issue(subject:string,session:string,scope:EnrollmentScope,attempt:string,proof:string):Promise<boolean>;
@@ -44,6 +45,17 @@ export async function handleDurableDevice(req:IncomingMessage,res:ServerResponse
    }
    if(!p||!exact(p,'device')||!is(p.device,uuid))return send(400,{status:'invalid'});
    return await store.revoke(who.subject,who.sessionId,p.device as string)?send(200,{status:'revoked'}):send(404,{status:'unavailable'});
+  }catch{return send(503,{status:'unavailable'});}
+ }
+ if(action==='pilot-available'){
+  if(!store.enrollment?.pilotAvailable)return send(404,{status:'unavailable'});
+  try{
+   const who=await identity?.verify(req.headers.authorization);
+   if(who?.kind!=='verified'||!is(who.subject,uuid)||!is(who.sessionId,uuid))return send(401,{status:'denied'});
+   const p=await body(req);
+   if(!p||!exact(p,'vehicle','scope','period')||!is(p.vehicle,uuid)||!is(p.scope,uuid)||!is(p.period,uuid))return send(400,{status:'invalid'});
+   return store.enrollment.pilotAvailable(who.subject,{kind:'PERSONAL',vehicle:p.vehicle,scope:p.scope,period:p.period,fleetUse:null})
+     ?send(200,{status:'ready'}):send(404,{status:'unavailable'});
   }catch{return send(503,{status:'unavailable'});}
  }
  if(action==='issue'||action==='claim'||action==='enrollment-status'){
@@ -91,9 +103,14 @@ type DeviceQuery=(statement:string,bind:Array<string|null>)=>Promise<{rows:Array
 export function createClosedGpsDurableDeviceStore(env:NodeJS.ProcessEnv,query:DeviceQuery):DurableDeviceStore|undefined{
  if(env.SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED!=='true'||env.SCC_B01_ANDROID_ENABLED==='true'||
     env.SCC_B09_OWNER_TRIAL_ENABLED==='true'||env.SCC_B09_ACCOUNT_ENROLL_ENABLED==='true')return;
+ const piloting=env.SCC_DURABLE_ANDROID_PERSONAL_PILOT!==undefined;
+ const pilot=piloting?parsePersonalPilot(env.SCC_DURABLE_ANDROID_PERSONAL_PILOT??''):null;
+ if(piloting&&(!pilot||['SCC_PERSONAL_PHONE_LOCATION_ENABLED','SCC_OWNER_VEHICLE_LOCATION_ENABLED',
+    'SCC_B09_COMPANY_PHONE_LOCATION_ENABLED','SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED',
+    'SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED','SCC_B09_PERSONAL_GUEST_ENROLLMENT_ENABLED'].some(k=>env[k]==='true')))return;
  const guestScoped=env.SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true'&&env.SCC_B09_PERSONAL_GUEST_ENROLLMENT_ENABLED==='true';
  const first=async(statement:string,args:Array<string|null>)=>(await query(statement,args)).rows[0]?.result;
- return {
+ const store:DurableDeviceStore={
    list:async(subject,session)=>{const items=await first('select scc.b09_durable_android_list($1::uuid,$2::uuid) as result',[subject,session]);return Array.isArray(items)?items:null;},
    revoke:async(subject,session,device)=>await first('select scc.b09_durable_android_revoke($1::uuid,$2::uuid,$3::uuid) as result',[subject,session,device])===true,
    async credential(device,digest,action,next){
@@ -114,5 +131,53 @@ export function createClosedGpsDurableDeviceStore(env:NodeJS.ProcessEnv,query:De
     claim:async(attempt,proof,device,digest)=>
       await first(guestScoped?'select scc.b09_guest_aware_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result':'select scc.b09_durable_android_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result',[attempt,proof,device,digest])===device
    }
+ };
+ return pilot?restrictToPersonalPilot(store,pilot):store;
+}
+type PersonalPilot={subject:string;vehicle:string;scope:string;period:string;expires:number};
+function parsePersonalPilot(raw:string):PersonalPilot|null{
+ try{
+  const p=JSON.parse(raw) as Record<string,unknown>;
+  if(!p||typeof p!=='object'||!exact(p,'subject','vehicle','scope','period','validUntil')||
+    !is(p.subject,uuid)||!is(p.vehicle,uuid)||!is(p.scope,uuid)||!is(p.period,uuid)||typeof p.validUntil!=='string')return null;
+  const expires=Date.parse(p.validUntil),now=Date.now();
+  if(!Number.isFinite(expires)||new Date(expires).toISOString()!==p.validUntil||expires<=now||expires>now+90*60_000)return null;
+  return {subject:p.subject,vehicle:p.vehicle,scope:p.scope,period:p.period,expires};
+ }catch{return null;}
+}
+function restrictToPersonalPilot(store:DurableDeviceStore,p:PersonalPilot):DurableDeviceStore{
+ const real=store.enrollment!;
+ let pending:{attempt:string;expires:number}|null=null, device:string|null=null, busy=false;
+ const active=()=>Date.now()<p.expires;
+ const owner=(subject:string)=>active()&&subject===p.subject;
+ const allowed=(subject:string,s:EnrollmentScope)=>owner(subject)&&s.kind==='PERSONAL'&&s.fleetUse===null&&
+    s.vehicle===p.vehicle&&s.scope===p.scope&&s.period===p.period;
+ const issued=(attempt:string)=>active()&&pending?.attempt===attempt&&Date.now()<pending.expires;
+ return {
+  list:async(subject,session)=>owner(subject)?store.list(subject,session):null,
+  revoke:async(subject,session,id)=>owner(subject)&&id===device&&await store.revoke(subject,session,id),
+  credential:async(id,digest,action,next)=>active()&&device===id?store.credential(id,digest,action,next):null,
+  enrollment:{
+   pilotAvailable:allowed,
+   async issue(subject,session,s,attempt,proof){
+    if(!allowed(subject,s)||busy||device)return false;
+    busy=true;
+    try{
+     if(!await real.issue(subject,session,s,attempt,proof))return false;
+     pending={attempt,expires:Math.min(p.expires,Date.now()+120_000)};
+     return true;
+    }finally{busy=false;}
+   },
+   async status(subject,session,attempt){return owner(subject)&&issued(attempt)?real.status(subject,session,attempt):null;},
+   async claim(attempt,idProof,id,digest){
+    if(!issued(attempt)||busy||device)return false;
+    busy=true;
+    try{
+     if(!await real.claim(attempt,idProof,id,digest))return false;
+     device=id;
+     return true;
+    }finally{busy=false;}
+   }
+  }
  };
 }

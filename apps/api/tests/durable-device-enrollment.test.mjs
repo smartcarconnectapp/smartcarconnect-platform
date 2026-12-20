@@ -57,3 +57,33 @@ test('company driver enrollment opts in independently and keeps mixed fleet use 
  assert.match(calls[0].sql,/b09_company_driver_issue_scope/);
  assert.deepEqual(calls[0].args,[id(1),id(2),id(4),id(5),id(6),id(3),'a'.repeat(64)]);
 });
+
+test('one personal pilot requires an exact owner, car and ownership period; denies unissued claims and additional devices',async()=>{
+ const calls=[];
+ const subject=id(1),sessionId=id(2),vehicle=id(4),scope=id(5),period=id(6),attempt=id(3),device=id(7);
+ const env={SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED:'true',SCC_DURABLE_ANDROID_PERSONAL_PILOT:JSON.stringify({subject,vehicle,scope,period,validUntil:new Date(Date.now()+600_000).toISOString()})};
+ const query=async(sql,args)=>{calls.push({sql,args});return {rows:[{result:sql.includes('claim_route')?device:sql.includes('enrollment_status')?'linked':true}]}};
+ const p=createClosedGpsDurableDeviceStore(env,query);
+ assert.ok(p);
+ const who={kind:'verified',subject,sessionId};
+ const body={vehicle,scope,period};
+ const issue={attempt,...body,kind:'PERSONAL',fleetUse:null,challenge:'a'.repeat(64)};
+ const claim={attempt,verifier:'a'.repeat(43),device,deviceDigest:'b'.repeat(64)};
+ assert.equal((await run(p,'pilot-available',body,{kind:'rejected'})).status,401);
+ assert.equal((await run(p,'pilot-available',body,who)).status,200);
+ assert.equal((await run(p,'pilot-available',{...body,vehicle:id(8)},who)).status,404);
+ assert.equal((await run(p,'issue',issue,{...who,subject:id(8)})).status,403);
+ assert.equal((await run(p,'issue',{...issue,period:id(8)},who)).status,403);
+ assert.equal((await run(p,'claim',claim,null)).status,403);
+ assert.equal(calls.length,0);
+ assert.equal((await run(p,'issue',issue,who)).status,200);
+ assert.equal((await run(p,'claim',{...claim,attempt:id(9)},null)).status,403);
+ assert.equal((await run(p,'claim',claim,null)).status,200);
+ assert.equal((await run(p,'claim',claim,null)).status,403);
+ assert.equal((await run(p,'issue',{...issue,attempt:id(9)},who)).status,403);
+ assert.equal((await run(p,'enrollment-status',{attempt},who)).json.status,'linked');
+ assert.equal(calls.length,3);
+ assert.equal(createClosedGpsDurableDeviceStore({...env,SCC_PERSONAL_PHONE_LOCATION_ENABLED:'true'},query),undefined);
+ assert.equal(createClosedGpsDurableDeviceStore({...env,SCC_DURABLE_ANDROID_PERSONAL_PILOT:'{}'},query),undefined);
+ assert.equal(createClosedGpsDurableDeviceStore({...env,SCC_DURABLE_ANDROID_PERSONAL_PILOT:JSON.stringify({subject,vehicle,scope,period,validUntil:new Date(Date.now()-1_000).toISOString()})},query),undefined);
+});

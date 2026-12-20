@@ -24,6 +24,20 @@ export function ConnectPersonalPhone({scope,accountId}:{scope:ConnectionScope;ac
   {problem&&<span role="status">ยังเตรียมการเชื่อมโทรศัพท์ไม่ได้</span>}
  </span>;
 }
+export function PersonalPhonePilot({scope,token,accountId}:{scope:VehicleLocationScope;token:string;accountId:string}){
+ const {vehicleId,scopeId,periodId}=scope;
+ const eligible=scope.kind==='PERSONAL'&&personalEnabled()&&/Android/i.test(navigator.userAgent);
+ const [allowedToken,setAllowedToken]=useState<string|null>(null);
+ useEffect(()=>{
+  if(!eligible)return;
+  const c=new AbortController();
+  void fetch(endpoint+'pilot-available',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({vehicle:vehicleId,scope:scopeId,period:periodId}),cache:'no-store',signal:AbortSignal.any([c.signal,AbortSignal.timeout(7000)])})
+   .then(r=>{if(!c.signal.aborted)setAllowedToken(r.ok?token:null);}).catch(()=>{});
+  return()=>c.abort();
+ },[token,eligible,vehicleId,scopeId,periodId]);
+ return eligible&&allowedToken===token?<ConnectPersonalPhone scope={scope} accountId={accountId}/>:null;
+}
 export function usePersonalPhoneEnrollmentReturn(accountId:string|null,token:string|null){
  const [message,setMessage]=useState('');
  const latestToken=useRef(token);latestToken.current=token;const authenticated=!!token;

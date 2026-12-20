@@ -96,6 +96,7 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
   },fleet:async(subject:string,session:string,payload:unknown):Promise<TransferResult>=>{
    try{const action=(payload as {action?:unknown}|null)?.action;const companyAccess=typeof action==='string'&&['company-staff-set','company-staff-read','company-staff-check','company-driver-issue','company-driver-accept','company-driver-close','company-driver-mine','company-driver-list','company-driver-check'].includes(action);
    if(companyAccess&&env.SCC_COMPANY_ACCESS_GRANTS_ENABLED!=='true')return {status:'denied'};
+   if(env.SCC_COMPANY_ACCESS_GRANTS_ENABLED==='true'&&(action==='assign'||(action==='invite'&&(payload as {role?:unknown}).role==='DRIVER')))return {status:'denied'};
    const statement=companyAccess?'SELECT scc.company_access_action($1::uuid,$2::uuid,$3::jsonb) AS result':action==='listOwnerVehicleUses'||action==='listVehicleUses'||action==='linkVehicle'||action==='unlinkVehicle'?'SELECT scc.a17_mixed_vehicle_use($1::uuid,$2::uuid,$3::jsonb) AS result':'SELECT scc.a17_fleet($1::uuid,$2::uuid,$3::jsonb) AS result';const args=[subject,session,JSON.stringify(payload)];let r=(await pool.query(statement,args)).rows[0]?.result;
    // A concurrent identical registration can commit between the native replay lookup and conflict check.
    // Re-evaluate that same request once through the original authenticated function; a true conflict remains a conflict.
@@ -157,7 +158,7 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
    }catch{return {status:'unavailable'};}
   },personalExpenses:async(subject:string,session:string,vehicle:string,details:unknown):Promise<ExpenseResult>=>{
-   try{const {rows}=await pool.query('SELECT scc.personal_expenses($1::uuid,$2::uuid,$3::uuid,$4::jsonb) AS result',[subject,session,vehicle,JSON.stringify(details)]);
+   try{const {rows}=await pool.query(env.SCC_COMPANY_ACCESS_GRANTS_ENABLED==='true'&&env.SCC_COMPANY_LEDGER_PERMISSIONS_ENABLED==='true'?'SELECT scc.company_scoped_expenses($1::uuid,$2::uuid,$3::uuid,$4::jsonb) AS result':'SELECT scc.personal_expenses($1::uuid,$2::uuid,$3::uuid,$4::jsonb) AS result',[subject,session,vehicle,JSON.stringify(details)]);
     const r=rows[0]?.result;
     if(r?.status==='ready'&&r.vehicleId===vehicle.toLowerCase()&&Array.isArray(r.entries)&&Array.isArray(r.totals)&&Array.isArray(r.categories)&&Array.isArray(r.byCategory)&&Array.isArray(r.byVehicle))return r as ExpenseResult;
     if(r?.status!=='denied'&&r?.status!=='invalid')console.warn('A04 expense database result unavailable',{stage:'result_shape'});

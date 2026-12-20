@@ -56,6 +56,26 @@ BEGIN
  OR (scc.company_access_action(b,sb,staffq||jsonb_build_object('vehicleId','30000000-0000-4000-8000-000000000534','periodId',pi))->>'status') IS DISTINCT FROM 'denied'
  OR (scc.company_access_action(b,sc,staffq)->>'status') IS DISTINCT FROM 'denied'
  OR (scc.company_access_action(b,sb,checkq)->>'status') IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'staff capability isolation';END IF;
+ DECLARE expense jsonb; writeq jsonb; eid uuid:=gen_random_uuid(); month_now text:=to_char(clock_timestamp() AT TIME ZONE 'Asia/Bangkok','YYYY-MM');
+ BEGIN
+  expense:=jsonb_build_object('action','list','scope','vehicle','period',month_now);
+  writeq:=expense||jsonb_build_object('action','record','requestId',eid,'category','OTHER','amount','123.45','occurredAt',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
+  IF (scc.company_scoped_expenses(b,sb,v,expense)->>'canRead') IS DISTINCT FROM 'true'
+  OR (scc.company_scoped_expenses(b,sb,v,writeq)->>'status') IS DISTINCT FROM 'denied'
+  OR (scc.company_scoped_expenses(b,sb,v,expense||'{"scope":"all"}')->>'status') IS DISTINCT FROM 'denied'
+  OR (scc.company_scoped_expenses(b,sb,other,expense)->>'status') IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'M54 read-only isolation';END IF;
+  IF (scc.company_access_action(a,sa,grantq||'{"capabilities":["EXPENSE_APPEND"]}')->>'status') IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'M54 set append';END IF;
+  IF (scc.company_scoped_expenses(b,sb,v,writeq||'{"odometerKm":"3000"}')->>'status') IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'M54 odometer escape';END IF;
+  r:=scc.company_scoped_expenses(b,sb,v,writeq);
+  IF r->>'status' IS DISTINCT FROM 'ready' OR r->'entries' IS DISTINCT FROM '[]'::jsonb OR r->>'canRead' IS DISTINCT FROM 'false' OR r->>'canAppend' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'M54 append-only result %',r;END IF;
+  IF (scc.company_scoped_expenses(b,sb,v,writeq)->>'replayed') IS DISTINCT FROM 'true'
+   OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(scc.personal_expenses(a,sa,v,expense)->'entries') x WHERE x->>'id'=eid::text)
+   THEN RAISE EXCEPTION 'M54 expense not both canonical and idempotent';END IF;
+  IF (scc.company_access_action(a,sa,grantq||'{"capabilities":[]}')->>'status') IS DISTINCT FROM 'ready'
+   OR (scc.company_scoped_expenses(b,sb,v,writeq)->>'status') IS DISTINCT FROM 'denied'
+   OR (scc.company_scoped_expenses(b,sb,v,expense)->>'status') IS DISTINCT FROM 'denied'
+   OR (scc.company_access_action(a,sa,grantq)->>'status') IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'M54 immediate permission revoke';END IF;
+ END;
  invite:=checkq||jsonb_build_object('action','company-driver-issue','recipientCode',bcode,'invitationId',ref);
  q:=jsonb_build_object('action','company-driver-accept','organizationId',o,'invitationId',ref);
  IF (scc.company_access_action(b,sb,invite)->>'status') IS DISTINCT FROM 'denied'

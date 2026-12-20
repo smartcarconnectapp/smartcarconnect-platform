@@ -11,7 +11,7 @@
 
 - The existing company membership control separates staff invitations from legacy driver membership and explains the distinction on acceptance. It uses the existing authenticated invitation endpoint, with no car specified for staff.
 - Existing per-car driver assignment and all security policies are unchanged. The legacy driver path remains available to existing operators. The existing M51/M52 acceptance scope is not expanded.
-- The server presently enforces the existing FINANCE and FLEET_MANAGER role presets. The subsequent M53 foundation implements owner-editable staff grants and an independent per-vehicle invitation lifecycle on the server; it is not yet used by the existing product screens or activity writers.
+- The server presently enforces the existing FINANCE and FLEET_MANAGER role presets. The subsequent M53 foundation implements owner-editable staff grants and an independent per-vehicle invitation lifecycle on the server; the owner and recipient screens use it behind paired flags. M54 connects expense read and append to these permissions; other activity writers are not connected yet.
 
 ## M53 backend foundation
 
@@ -26,3 +26,9 @@
 - Per-vehicle invitations must bind to the named car/current period through request, confirmation, assignment, and revocation; a transfer must invalidate prior authority. Do not grant access merely by opening a link or by accepting a company membership.
 - Before production publication, verify same-account separation, cross-company denial, two independent cars for one driver, private-car denial, and immediate revocation using exact candidate tests. Do not expand the production M52 pilot or enable unrelated features.
 
+## Screen and ledger integration checkpoint
+
+- The gated web UI uses the normal account session to edit company staff capabilities, issue a targeted invitation from an owned company car, and individually accept, reject or close an invitation from the inbox. The legacy assignment list remains available for ending older grants. The old create/assign route is disabled while the new invitation gate is on.
+- M54 keeps existing expense categories, amount validation, idempotency and canonical records. Staff expense checks run in the same transaction as the read/write. Append-only users receive no ledger entries, totals or export and cannot submit odometer readings through this path. Staff cannot request an all-vehicle ledger or a personal vehicle by this route.
+- The default-off flags are SCC_COMPANY_ACCESS_GRANTS_ENABLED and SCC_COMPANY_LEDGER_PERMISSIONS_ENABLED on the API, and the corresponding VITE_SCC_COMPANY_ACCESS_GRANTS_ENABLED and VITE_SCC_COMPANY_LEDGER_PERMISSIONS_ENABLED on the web. These switches are not permission to deploy migrations. Do not enable this incomplete bundle on Production.
+- Still to integrate: company evidence review/confirmation, and activity recording under the independent company-driver grant. Neither a staff membership nor a new driver grant enables location collection.

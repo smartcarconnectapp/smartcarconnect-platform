@@ -7,6 +7,7 @@ import {B03History} from './b03-history';
 import {B02Visibility} from './b02-visibility';
 import {CompanyDriverLocationStatus} from './company-driver-location-status';
 import {OwnerVehicleLocation} from './owner-vehicle-location';
+import {OwnerAndroidDownload} from './owner-android-download';
 import {B01OwnerEnrollment} from './b01-owner-enrollment';
 
 import {useContext,useEffect,useRef,useState} from 'react';
@@ -111,6 +112,7 @@ function Company({access,workspace,onInvalid,frontOffice=false,onOpenOwnedVehicl
  {!frontOffice&&(!v.fleetUseId||v.vehicleOwner)&&workspace.role==='OWNER'&&(opened!==v.id||openedMode!=='connections')&&<Button disabled={busy} onClick={()=>{if(canLeave()){setOpenedMode('connections');setOpened(v.id);}}}>ผู้ให้บริการรถบริษัท</Button>}
  {import.meta.env.VITE_SCC_B06_REVIEW_ENABLED==='true'&&workspace.role==='DRIVER'&&!v.fleetUseId&&<B06FairReview key={access.accountId+':driver-review:'+workspace.id+':'+v.id+':'+v.periodId} token={access.token} owner={false} scope={{organizationId:workspace.id,vehicleId:v.id,periodId:v.periodId}}/>}
  {(workspace.role==='DRIVER'||workspace.role==='OWNER')&&selectedCar===v.id&&!v.fleetUseId&&import.meta.env.VITE_SCC_B09_COMPANY_DRIVER_STATUS_ENABLED==='true'&&<CompanyDriverLocationStatus key={access.accountId+':'+workspace.id+':'+v.id+':'+v.periodId} token={access.token} accountId={access.accountId} scope={{scopeId:workspace.id,vehicleId:v.id,periodId:v.periodId}}/>}
+ {selectedCar===v.id&&(workspace.role==='DRIVER'||(workspace.role==='OWNER'&&(!v.fleetUseId||v.vehicleOwner===true)))&&<OwnerAndroidDownload key={access.accountId+':apk:'+workspace.id+':'+v.id+':'+v.periodId} token={access.token} scope={{kind:'COMPANY',scopeId:workspace.id,vehicleId:v.id,periodId:v.periodId}}/>}
  {workspace.role==='OWNER'&&selectedCar===v.id&&!v.fleetUseId&&(import.meta.env.VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true'||import.meta.env.VITE_SCC_B09_COMPANY_OWNER_LOCATION_ENABLED==='true')&&<OwnerVehicleLocation key={access.accountId+':'+workspace.id+':'+v.id+':'+v.periodId} token={access.token} accountId={access.accountId} scope={{kind:'COMPANY',scopeId:workspace.id,vehicleId:v.id,periodId:v.periodId}}/>}
  {(!v.fleetUseId||v.vehicleOwner)&&opened===v.id&&openedMode==='connections'&&workspace.role==='OWNER'&&<><Button onClick={()=>{if(canLeave())setOpened(null);}}>ปิดผู้ให้บริการ</Button><VehicleConnections key={access.accountId+':'+v.id+':'+v.periodId} access={access} vehicleId={v.id}/></>}
  {opened===v.id&&openedMode==='service'&&workspace.role==='OWNER'&&<><Button onClick={()=>{if(canLeave())setOpened(null);}}>ปิดประวัติซ่อม</Button><ServicePanel access={access} vehicleId={v.id} vehicleName={carLabel(v)} refreshRevision={0} fleetUseId={v.fleetUseId} onSaved={()=>{}}/></>}

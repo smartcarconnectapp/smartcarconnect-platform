@@ -1,6 +1,7 @@
 import {PersonalPhonePilot} from './personal-device-enrollment';
 import {B09PersonalDrivePanel} from './b09-personal-drive';
 import {OwnerVehicleLocation} from './owner-vehicle-location';
+import {InvitedAndroidDownloads,OwnerAndroidDownload} from './owner-android-download';
 import {PendingCapturePanel,type CaptureTargetKind,type CaptureWork} from './pending-capture';
 import {ActivityWorkspaceMenu} from './activity-workspace-menu';
 import {FamilyPanel} from './family';
@@ -135,6 +136,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
       {personal.length===0&&<div className="rounded-2xl bg-accent p-5 space-y-3"><CarFront size={36} className="text-action-ink"/><h3 className="font-semibold">ยังไม่มีรถในโรงรถ</h3><p className="text-sm text-muted-foreground">เพิ่มรถด้วยข้อมูลที่คุณทราบ ไม่ต้องกรอกทะเบียนหรือเลขตัวถัง หากไม่พบรุ่นรถสามารถกรอกเองได้</p><Button className="w-full" disabled={busy} onClick={create}><Plus size={17}/> เพิ่มรถ</Button><p className="text-xs text-muted-foreground">หรือสำรวจเมนูเพิ่มเติมและบันทึกลิงก์สินค้าก่อนได้</p></div>}
       {firstCreated&&personal.length===1&&personal[0].id===firstCreated.id&&personal[0].periodId===firstCreated.periodId&&snapshot.selectedVehicleId===firstCreated.id&&<section aria-label="เริ่มใช้งานรถคันแรก" className="space-y-3 rounded-2xl border border-border bg-accent p-4"><h3 className="font-semibold">เพิ่มรถคันแรกแล้ว</h3><p className="text-sm">เริ่มบันทึกข้อมูลจริงที่คุณมี หรือกลับมาใช้งานภายหลังก็ได้</p><div className="grid grid-cols-1 gap-2 sm:grid-cols-2"><Button type="button" disabled={busy} onClick={()=>void choose(personal[0],'odometer')}><Gauge size={18}/> เริ่มบันทึกเลขไมล์</Button><Button type="button" disabled={busy} onClick={()=>void choose(personal[0],'expense')} className="bg-surface text-action-ink ring-1 ring-border"><Wallet size={18}/> เริ่มบันทึกค่าใช้จ่าย</Button></div><button type="button" className="min-h-11 text-sm text-action-ink underline" onClick={()=>setFirstCreated(null)}>ไว้ภายหลัง</button></section>}
       {import.meta.env.VITE_SCC_B09_PERSONAL_DRIVE_ENABLED==='true'&&<B09PersonalDrivePanel key={access.accountId+':guest-home'} access={access} onOpenInbox={()=>openMore('personal-drive')}/>}
+      <InvitedAndroidDownloads key={access.accountId+':invited-apk'} token={access.token}/>
       {personal.map(v=>renderOwnedCard(v.id))}
      </div>;
 
@@ -165,6 +167,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
     return <MaintenancePanel mode={w} refreshRevision={usageRevision+expenseRevision} onSaved={id=>{setExpenseRevision(n=>n+1);notify('compliance',id);}} {...props}/>;
    }}/>
    {!captureReview&&<>
+   {!work&&snapshot?.garageId&&<OwnerAndroidDownload key={access.accountId+':apk:'+selected.id+':'+selected.periodId} token={access.token} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}
    {!work&&snapshot?.garageId&&(import.meta.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED==='true'||import.meta.env.VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true'||import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true')&&<OwnerVehicleLocation pilot={import.meta.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED==='true'} key={access.accountId+':'+selected.id+':'+selected.periodId} token={access.token} accountId={access.accountId} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}
    {!work&&snapshot?.garageId&&!(import.meta.env.VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true'||import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true')&&<PersonalPhonePilot key={access.accountId+':'+selected.id+':'+selected.periodId} token={access.token} accountId={access.accountId} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}
    {!work&&<SmartVehicleDashboard key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} periodId={selected.periodId} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}

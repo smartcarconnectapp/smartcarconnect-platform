@@ -1,4 +1,5 @@
 import type { PersonalPhoneLocationStore } from './personal-phone-location.js';
+import type { DurableDeviceStore } from './b09-durable-device.js';
 import type { OwnerVehicleLocation } from './owner-vehicle-location.js';
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const fields=['subject','device','vehicleId','periodId','scopeId','validUntil'] as const;
@@ -19,6 +20,21 @@ export function parsePersonalGpsPilot(env:NodeJS.ProcessEnv,now=Date.now()):Pilo
   if(!Number.isFinite(expires)||new Date(expires).toISOString()!==p.validUntil||expires<=now||expires>now+25*60_000)return null;
   return {subject:p.subject,device:p.device,vehicleId:p.vehicleId,periodId:p.periodId,scopeId:p.scopeId,expires};
  }catch{return null;}
+}
+export function personalGpsPilotCredentialStore(p:Pilot,verify:(device:string,digest:string)=>Promise<unknown>,clock=Date.now):DurableDeviceStore{
+ return {
+  credentialOnly:true,
+  list:async()=>null,
+  revoke:async()=>false,
+  async credential(device,digest,action,next){
+   if(device!==p.device||action!=='verify'||next!==null||clock()>=p.expires)return null;
+   const expiry=await verify(device,digest);
+   const t=clock();
+   // Return the actual credential expiry; the pilot cutoff is enforced separately by the route.
+   // Capping this value would falsely trigger the Android credential-rotation threshold.
+   return t<p.expires&&expiry instanceof Date&&Number.isFinite(expiry.getTime())&&expiry.getTime()>t?expiry:null;
+  }
+ };
 }
 export function personalGpsPilotStores(p:Pilot,writer:PersonalPhoneLocationStore,reader:OwnerVehicleLocation,clock=Date.now){
  const exact=(q:Pick<Pilot,'vehicleId'|'periodId'|'scopeId'>)=>q.vehicleId===p.vehicleId&&q.periodId===p.periodId&&q.scopeId===p.scopeId;

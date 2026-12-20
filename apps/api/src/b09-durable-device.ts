@@ -10,6 +10,8 @@ const is=(x:unknown,re:RegExp):x is string=>typeof x==="string"&&re.test(x);
 const exact=(p:Record<string,unknown>,...keys:string[])=>Object.keys(p).length===keys.length&&keys.every(k=>Object.hasOwn(p,k));
 type Action='verify'|'rotate';
 export type DurableDeviceStore={
+ /** A GPS pilot may only verify its already-linked handset. */
+ credentialOnly?:true;
  list(subject:string,session:string):Promise<unknown[]|null>;
  revoke(subject:string,session:string,device:string):Promise<boolean>;
  credential(device:string,digest:string,action:Action,next:string|null):Promise<Date|null>;
@@ -31,6 +33,7 @@ export async function handleDurableDevice(req:IncomingMessage,res:ServerResponse
  const send=(status:number,data:Record<string,unknown>)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));return true;};
  if(!store||req.url!==path)return send(404,{status:'unavailable'});
  const action=path.slice(prefix.length);
+ if(store.credentialOnly&&action!=='verify')return send(404,{status:'unavailable'});
  if(req.method!=='POST')return send(404,{status:'invalid'});
  if(action==='revoke'||action==='devices'){
   try{

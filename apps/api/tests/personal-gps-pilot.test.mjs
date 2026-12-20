@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {parsePersonalGpsPilot,personalGpsPilotStores} from '../dist/personal-gps-pilot.js';
+import {createServer} from 'node:http';
+import {handleDurableDevice} from '../dist/b09-durable-device.js';
+import {parsePersonalGpsPilot,personalGpsPilotStores,personalGpsPilotCredentialStore} from '../dist/personal-gps-pilot.js';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const t=Date.parse('2030-01-01T00:00:00.000Z');
 const scope={vehicleId:id(3),periodId:id(4),scopeId:id(5)};
@@ -40,4 +42,41 @@ test('GPS writer and owner reader require the exact existing handset, account, c
  now+=120_000;
  assert.deepEqual(await write(id(2),'candidate-digest','stop',selection,{}),denied);
  assert.equal(writes,3);assert.equal(reads,1);
+});
+
+test('pilot verifies only the linked handset without triggering credential rotation',async()=>{
+ const pilot=parsePersonalGpsPilot(setting(),t);
+ const expiry=new Date(t+30*86400_000);
+ let now=t,checks=0;
+ const store=personalGpsPilotCredentialStore(pilot,async()=>{checks++;return expiry;},()=>now);
+ assert.equal(await store.credential(id(99),'digest','verify',null),null);
+ assert.equal(await store.credential(id(2),'digest','rotate','next'),null);
+ assert.equal(checks,0);
+ assert.equal(await store.credential(id(2),'digest','verify',null),expiry);
+ now=t+600_000;
+ assert.equal(await store.credential(id(2),'digest','verify',null),null);
+ assert.equal(checks,1);
+ now=t;
+ const delayed=personalGpsPilotCredentialStore(pilot,async()=>{now=pilot.expires;return expiry;},()=>now);
+ assert.equal(await delayed.credential(id(2),'digest','verify',null),null);
+});
+test('pilot device HTTP surface keeps enrollment, rotation, list and revoke closed',async(tst)=>{
+ const pilot=parsePersonalGpsPilot(setting(),t);
+ let now=t,checks=0;
+ const expiry=new Date(t+30*86400_000);
+ const store=personalGpsPilotCredentialStore(pilot,async()=>{checks++;return expiry;},()=>now);
+ const server=createServer((req,res)=>void handleDurableDevice(req,res,store,async()=>({})));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));tst.after(()=>server.close());
+ const root='http://127.0.0.1:'+server.address().port+'/api/b09/durable-device/';
+ const req=(action,device)=>fetch(root+action,{method:'POST',headers:device?{Authorization:'Bearer sccad1.'+device+'.'+'A'.repeat(43)}:{}});
+ for(const action of ['pilot-available','issue','claim','enrollment-status','rotate','devices','revoke'])assert.equal((await req(action,id(2))).status,404,action);
+ assert.equal((await req('verify')).status,401);
+ assert.equal((await req('verify',id(99))).status,403);
+ assert.equal(checks,0);
+ const verified=await req('verify',id(2));
+ assert.equal(verified.status,200);
+ assert.deepEqual(await verified.json(),{status:'ready',validUntil:expiry.toISOString()});
+ now=pilot.expires;
+ assert.equal((await req('verify',id(2))).status,403);
+ assert.equal(checks,1);
 });

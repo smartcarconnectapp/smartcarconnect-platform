@@ -1023,6 +1023,7 @@ model Warranty {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   serviceRecord ServiceRecord? @relation("Warranty_serviceRecordId", fields: [serviceRecordId], references: [id], onDelete: Restrict)
   serviceLine ServiceLine? @relation("Warranty_serviceLineId", fields: [serviceLineId], references: [id], onDelete: Restrict)
+  a07Reminders Reminder[] @relation("Reminder_warrantyId")
   @@index([endsOn])
   @@schema("scc")
 }
@@ -1201,6 +1202,8 @@ model NotificationPreference {
   category String
   channel NotificationChannel
   enabled Boolean @default(false)
+  daysBefore Int[] @default([30, 15, 7, 1])
+  revision Int @default(0)
   quietStart String?
   quietEnd String?
   createdAt DateTime @default(now()) @db.Timestamptz(3)
@@ -1216,6 +1219,7 @@ model Reminder {
   periodId String? @db.Uuid
   scheduleId String? @db.Uuid
   expiryId String? @db.Uuid
+  warrantyId String? @db.Uuid
   recipientId String @db.Uuid
   dueAt DateTime @db.Timestamptz(3)
   state ReminderState @default(PENDING)
@@ -1226,6 +1230,7 @@ model Reminder {
   period VehicleOwnershipPeriod? @relation("Reminder_periodId", fields: [periodId], references: [id], onDelete: Restrict)
   schedule VehicleMaintenanceSchedule? @relation("Reminder_scheduleId", fields: [scheduleId], references: [id], onDelete: Restrict)
   expiry VehicleDocumentExpiry? @relation("Reminder_expiryId", fields: [expiryId], references: [id], onDelete: Restrict)
+  warranty Warranty? @relation("Reminder_warrantyId", fields: [warrantyId], references: [id], onDelete: Restrict)
   recipient AppUser @relation("Reminder_recipientId", fields: [recipientId], references: [id], onDelete: Restrict)
   notificationDeliveryViaReminder NotificationDelivery[] @relation("NotificationDelivery_reminderId")
   @@index([recipientId, state, dueAt])

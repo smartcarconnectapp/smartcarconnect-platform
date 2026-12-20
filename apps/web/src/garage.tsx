@@ -10,7 +10,8 @@ import {FleetWorkspace} from './fleet-workspace';
 import {LifecycleHistory} from './lifecycle-history';
 import {VehicleTransferPanel,ReceivedVehicleHistory} from './vehicle-transfer';
 import {useContext,useEffect,useRef,useState} from 'react';
-import {CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck,ChartNoAxesCombined} from 'lucide-react';
+import {NotificationPanel} from './notifications';
+import {Bell,CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck,ChartNoAxesCombined} from 'lucide-react';
 import {NavigationContext,useNavigationGuard,readWorkLocation,rememberWorkLocation,clearWorkLocation} from './navigation';
 import {Button} from './components/ui/button';
 import {clearOwnerDraft} from './owner-draft-recovery';
@@ -33,7 +34,8 @@ type Catalog={makes:{id:string;name:string}[];models:{id:string;makeId:string;na
 type Snapshot={status:'ready';garageId:string|null;selectedVehicleId:string|null;vehicles:Vehicle[];catalog?:Catalog;privateAvailable?:boolean};
 const empty:Details={nickname:'',make:'',model:'',variant:'',engine:'',transmission:'',drivetrain:'',makeId:'',modelId:'',variantId:'',vehicleType:'',modelYear:''};
 const noCatalog:Catalog={makes:[],models:[],variants:[]};
-const workMenu=[{id:'odometer',label:'เลขไมล์',Icon:Gauge},{id:'energy',label:'เติมน้ำมัน / ชาร์จไฟ',Icon:Fuel},{id:'expense',label:'ค่าใช้จ่าย',Icon:Wallet},{id:'analytics',label:'วิเคราะห์ค่าใช้จ่าย',Icon:ChartNoAxesCombined},{id:'service',label:'ซ่อมบำรุง',Icon:Wrench},{id:'plan',label:'แผนดูแลรถ',Icon:CalendarCheck},{id:'tax',label:'ภาษีและ พ.ร.บ.',Icon:FileCheck},{id:'insurance',label:'ประกันภัย',Icon:ShieldCheck},{id:'details',label:'ข้อมูลรถ',Icon:CarFront},{id:'products',label:'สินค้าและอะไหล่',Icon:Wrench},{id:'timeline',label:'ประวัติรถทั้งหมด',Icon:CalendarCheck},{id:'received',label:'ประวัติที่ได้รับ',Icon:FileCheck},{id:'connections',label:'ผู้ที่เชื่อมโยงกับรถ',Icon:ShieldCheck}] as const;
+const PERSONAL_NOTICES=import.meta.env.VITE_SCC_A07_IN_APP_ENABLED==='true';
+const workMenu=[{id:'notifications',label:'แจ้งเตือน',Icon:Bell},{id:'odometer',label:'เลขไมล์',Icon:Gauge},{id:'energy',label:'เติมน้ำมัน / ชาร์จไฟ',Icon:Fuel},{id:'expense',label:'ค่าใช้จ่าย',Icon:Wallet},{id:'analytics',label:'วิเคราะห์ค่าใช้จ่าย',Icon:ChartNoAxesCombined},{id:'service',label:'ซ่อมบำรุง',Icon:Wrench},{id:'plan',label:'แผนดูแลรถ',Icon:CalendarCheck},{id:'tax',label:'ภาษีและ พ.ร.บ.',Icon:FileCheck},{id:'insurance',label:'ประกันภัย',Icon:ShieldCheck},{id:'details',label:'ข้อมูลรถ',Icon:CarFront},{id:'products',label:'สินค้าและอะไหล่',Icon:Wrench},{id:'timeline',label:'ประวัติรถทั้งหมด',Icon:CalendarCheck},{id:'received',label:'ประวัติที่ได้รับ',Icon:FileCheck},{id:'connections',label:'ผู้ที่เชื่อมโยงกับรถ',Icon:ShieldCheck}] as const;
 type Work=typeof workMenu[number]['id'];
 type MorePage='menu'|'history'|'transfer'|'fleet'|'partner'|'intake'|'archive'|'legacy-sharing'|'personal-drive';
 const knownFuel=(v:Vehicle)=>{const engine=v.engine??'';return /(?:ดีเซล|\bdiesel\b)/i.test(engine)?'ดีเซล':/(?:เบนซิน|\bgasoline\b|\bpetrol\b)/i.test(engine)?'เบนซิน':null;};
@@ -65,7 +67,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
    if(action==='list'){
     const remembered=moreMode?null:readWorkLocation(access.accountId);
     const match=remembered&&data.vehicles.find(v=>v.id===remembered.vehicleId&&v.periodId===remembered.periodId&&v.id===data.selectedVehicleId&&v.status==='ACTIVE');
-    if(match&&remembered&&(remembered.work===null||workMenu.some(w=>w.id===remembered.work))){setChosen(match.id);setWork(remembered.work as Work|null);}
+    if(match&&remembered&&(remembered.work===null||workMenu.some(w=>w.id===remembered.work&&(w.id!=='notifications'||PERSONAL_NOTICES)))){setChosen(match.id);setWork(remembered.work as Work|null);}
     else{clearOwnerDraft();clearWorkLocation();setChosen(null);setWork(null);}
    }
    if(action==='create'&&snapshot?.vehicles.length===0){const created=data.vehicles.find(v=>v.id===id&&v.status==='ACTIVE'&&v.id===data.selectedVehicleId&&!!v.periodId);if(created)setFirstCreated({id:created.id,periodId:created.periodId});}
@@ -164,14 +166,15 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
    {!captureReview&&<>
    {!work&&snapshot?.garageId&&import.meta.env.VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true'&&<OwnerVehicleLocation key={access.accountId+':'+selected.id+':'+selected.periodId} token={access.token} accountId={access.accountId} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}
    {!work&&<SmartVehicleDashboard key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} periodId={selected.periodId} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
-   {!work&&<ActivityWorkspaceMenu actions={workMenu} latestActualKm={latestActualKm} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
+   {!work&&<ActivityWorkspaceMenu actions={workMenu.filter(w=>w.id!=='notifications'||PERSONAL_NOTICES)} latestActualKm={latestActualKm} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
 
    {(work==='odometer'||work==='energy')&&<UsagePanel key={work} ownedPeriodId={selected.periodId} mode={work} refreshRevision={usageRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='analytics'&&<AnalyticsPanel key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='expense'&&<ExpensePanel ownedPeriodId={selected.periodId} onSaved={()=>setServiceRevision(n=>n+1)} refreshRevision={expenseRevision} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='service'&&<ServicePanel refreshRevision={serviceRevision} onSaved={()=>{setExpenseRevision(n=>n+1);setUsageRevision(n=>n+1);}} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {(work==='plan'||work==='tax'||work==='insurance')&&<MaintenancePanel key={work} ownedPeriodId={selected.periodId} onOpenCare={onOpenCare} mode={work} refreshRevision={usageRevision+expenseRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
-{work==='connections'&&<><VehicleConnections key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id}/>
+{work==='notifications'&&PERSONAL_NOTICES&&<NotificationPanel key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} periodId={selected.periodId} vehicleName={carTitle(selected)}/>}
+   {work==='connections'&&<><VehicleConnections key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id}/>
     {import.meta.env.VITE_SCC_B09_PERSONAL_DRIVE_ENABLED==='true'&&snapshot?.garageId&&<B09PersonalDrivePanel key={access.accountId+':drive:'+selected.id+':'+selected.periodId} access={access} vehicle={{vehicleId:selected.id,periodId:selected.periodId,scopeId:snapshot.garageId}}/>}</>}
    {work==='timeline'&&<VehicleTimeline key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} periodId={selected.periodId} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
    {work==='received'&&<ReceivedVehicleHistory key={selected.id+':'+selected.periodId} access={access} vehicleId={selected.id}/>}

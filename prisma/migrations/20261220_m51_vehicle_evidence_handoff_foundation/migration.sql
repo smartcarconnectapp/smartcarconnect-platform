@@ -642,7 +642,17 @@ BEGIN
   SELECT coalesce(jsonb_agg(jsonb_build_object('photoId',p.id,'kind',p.kind) ORDER BY p.kind DESC,p.created_at,p.id),'[]'::jsonb) INTO response
    FROM scc.vehicle_evidence_photo p JOIN scc.vehicle_evidence_blob b ON b.photo_id=p.id
    WHERE p.job_id=p_job AND p.received_at IS NOT NULL AND p.deleted_at IS NULL;
-  RETURN jsonb_build_object('status','ready','photos',response);
+  RETURN jsonb_build_object('status','ready','photos',response,
+   'canOdometer',EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,'ODOMETER_APPEND')),
+   'canConfirm', EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,
+   CASE item.event_type WHEN 'ODOMETER' THEN 'ODOMETER_APPEND' WHEN 'FUEL' THEN 'ENERGY_APPEND' WHEN 'CHARGING' THEN 'ENERGY_APPEND'
+    WHEN 'EXPENSE' THEN 'EXPENSE_APPEND' WHEN 'TAX' THEN NULL WHEN 'INSURANCE' THEN NULL ELSE 'SERVICE_APPEND' END))
+   AND CASE WHEN item.requires_accounting OR scc.vehicle_handoff_has_accountant(p_vehicle,p_period)
+    OR EXISTS(SELECT 1 FROM scc.vehicle_handoff_policy p WHERE p.vehicle_id=p_vehicle AND p.period_id=p_period AND p.mode='ACCOUNTING')
+    THEN EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,'CAPTURE_REVIEW'))
+     AND EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,'ACCOUNTING_CONFIRM'))
+    ELSE item.submitted_by=who AND scc.vehicle_handoff_sole_driver(p_vehicle,p_period,who) END);
+
  END IF;
  SELECT jsonb_build_object('status','ready','image',replace(encode(b.content,'base64'),chr(10),''))
  INTO response FROM scc.vehicle_evidence_photo p JOIN scc.vehicle_evidence_blob b ON b.photo_id=p.id
@@ -651,4 +661,149 @@ BEGIN
 END $photos$;
 REVOKE ALL ON FUNCTION scc.vehicle_handoff_photo_action(uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,bytea) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 GRANT EXECUTE ON FUNCTION scc.vehicle_handoff_photo_action(uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,bytea) TO scc_app_login;
+-- One write transaction per event: canonical rows first, then close the exact
+-- reviewed photo set. If any step fails, the canonical rows and photos are unchanged.
+ALTER TABLE scc.vehicle_evidence_handoff ADD COLUMN confirmation_digest text CHECK(confirmation_digest~'^[0-9a-f]{64}$');
+
+CREATE FUNCTION scc.vehicle_handoff_confirm(p_subject uuid,p_session uuid,p_vehicle uuid,p_period uuid,p_job uuid,p_data jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $confirm$
+DECLARE who uuid; item scc.vehicle_evidence_handoff%ROWTYPE; cap text; ev text; dig text; supplied uuid[]; actual uuid[];
+ when_at timestamptz; started timestamptz; km integer; odo uuid; writer record; category uuid;
+ money numeric; qty numeric; exp_kind scc."ExpenseKind"; note text; work_label text; prior_km integer; following_km integer;
+ answer text; direct boolean;
+BEGIN
+ IF p_vehicle IS NULL OR p_period IS NULL OR p_job IS NULL OR p_data IS NULL OR jsonb_typeof(p_data)<>'object'
+  OR pg_column_size(p_data)>6144 THEN RETURN '{"status":"invalid"}'; END IF;
+ IF EXISTS(SELECT 1 FROM jsonb_each(p_data) AS j(key,value)
+   WHERE (key='photos' AND jsonb_typeof(value)<>'array') OR (key<>'photos' AND
+    (key NOT IN ('occurredAt','odometerKm','amount','quantity','note','category','directEvent') OR jsonb_typeof(value)<>'string'
+      OR length(value#>>'{}')>300 OR (value#>>'{}')~'[[:cntrl:]]')))
+ THEN RETURN '{"status":"invalid"}'; END IF;
+ IF coalesce(p_data->>'occurredAt','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$'
+  OR NOT (p_data ? 'photos') OR jsonb_array_length(p_data->'photos')>9
+  OR EXISTS(SELECT 1 FROM jsonb_array_elements(p_data->'photos') AS j(value)
+    WHERE jsonb_typeof(value)<>'string' OR (value#>>'{}')!~'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
+ THEN RETURN '{"status":"invalid"}'; END IF;
+ SELECT coalesce(array_agg(v::uuid ORDER BY v::uuid),'{}'::uuid[]) INTO supplied FROM jsonb_array_elements_text(p_data->'photos') v;
+ IF NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN '{"status":"denied"}'; END IF;
+ SELECT u.id INTO who FROM scc."AppUser" u WHERE u."authSubject"=p_subject AND u.status='ACTIVE' FOR SHARE;
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM scc.vehicle_collaborator_grant g
+   WHERE g.member_id=who AND g.vehicle_id=p_vehicle AND g.period_id=p_period AND g.revoked_at IS NULL)
+ THEN RETURN '{"status":"denied"}'; END IF;
+ -- Serialize with the existing personal/fleet canonical writers (vehicle lock first).
+ SELECT p."startedAt" INTO started FROM scc."Vehicle" v JOIN scc."VehicleOwnershipPeriod" p
+   ON p."vehicleId"=v.id AND p."garageId"=v."garageId"
+   WHERE v.id=p_vehicle AND v.status='ACTIVE' AND p.id=p_period AND p."endedAt" IS NULL
+   FOR UPDATE OF v FOR SHARE OF p;
+ IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
+ SELECT * INTO item FROM scc.vehicle_evidence_handoff w WHERE w.id=p_job AND w.vehicle_id=p_vehicle AND w.period_id=p_period FOR UPDATE;
+ direct:=p_data ? 'directEvent';
+ IF item.id IS NULL AND NOT direct THEN RETURN '{"status":"denied"}'; END IF;
+ ev:=coalesce(item.event_type,p_data->>'directEvent');
+ IF direct AND (ev IS DISTINCT FROM p_data->>'directEvent' OR cardinality(supplied)<>0) THEN RETURN '{"status":"invalid"}'; END IF;
+ cap:=CASE ev WHEN 'ODOMETER' THEN 'ODOMETER_APPEND' WHEN 'FUEL' THEN 'ENERGY_APPEND' WHEN 'CHARGING' THEN 'ENERGY_APPEND'
+  WHEN 'EXPENSE' THEN 'EXPENSE_APPEND' WHEN 'OIL_CHANGE' THEN 'SERVICE_APPEND' WHEN 'TIMING_BELT' THEN 'SERVICE_APPEND'
+  WHEN 'TIRES' THEN 'SERVICE_APPEND' WHEN 'BRAKES' THEN 'SERVICE_APPEND' WHEN 'SERVICE' THEN 'SERVICE_APPEND' END;
+ IF cap IS NULL THEN RETURN '{"status":"unsupported"}'; END IF;
+ SELECT * INTO writer FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,cap);
+ IF NOT FOUND THEN RETURN '{"status":"denied"}'; END IF;
+ IF item.id IS NOT NULL AND (item.requires_accounting OR scc.vehicle_handoff_has_accountant(p_vehicle,p_period)
+  OR EXISTS(SELECT 1 FROM scc.vehicle_handoff_policy p WHERE p.vehicle_id=p_vehicle AND p.period_id=p_period AND p.mode='ACCOUNTING')) THEN
+  IF direct OR NOT EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,'CAPTURE_REVIEW'))
+   OR NOT EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,'ACCOUNTING_CONFIRM'))
+  THEN RETURN '{"status":"denied"}'; END IF;
+ ELSE
+  IF (item.id IS NOT NULL AND item.submitted_by<>who) OR NOT scc.vehicle_handoff_sole_driver(p_vehicle,p_period,who)
+  THEN RETURN '{"status":"denied"}'; END IF;
+ END IF;
+ dig:=encode(sha256(convert_to(((p_data-'photos')||jsonb_build_object('photos',supplied))::text,'UTF8')),'hex');
+ IF item.id IS NOT NULL AND item.state<>'PENDING' THEN
+  IF item.state='CLEARED' AND item.recorded_by=who AND item.confirmation_digest=dig THEN
+   RETURN jsonb_build_object('status','ready','recordId',coalesce(item.odometer_id,item.expense_id,item.service_id),'replayed',true);
+  END IF;
+  RETURN '{"status":"conflict"}';
+ END IF;
+ IF item.id IS NOT NULL AND direct THEN RETURN '{"status":"conflict"}'; END IF;
+ SELECT coalesce(array_agg(p.id ORDER BY p.id),'{}'::uuid[]) INTO actual FROM scc.vehicle_evidence_photo p
+  JOIN scc.vehicle_evidence_blob b ON b.photo_id=p.id WHERE p.job_id=p_job AND p.received_at IS NOT NULL AND p.deleted_at IS NULL;
+ IF actual IS DISTINCT FROM supplied OR (NOT direct AND cardinality(actual)=0)
+  OR (SELECT count(*) FROM scc.vehicle_evidence_photo p WHERE p.job_id=p_job)<>cardinality(actual)
+ THEN RETURN '{"status":"conflict"}'; END IF;
+ when_at:=(p_data->>'occurredAt')::timestamptz;
+ IF when_at<started OR when_at>clock_timestamp()+interval '1 minute' THEN RETURN '{"status":"invalid"}'; END IF;
+ IF p_data ? 'odometerKm' THEN
+  IF (p_data->>'odometerKm')!~'^[0-9]{1,9}$' THEN RETURN '{"status":"invalid"}'; END IF;
+  IF cap<>'ODOMETER_APPEND' AND NOT EXISTS(SELECT 1 FROM scc.vehicle_collaborator_scope(p_subject,p_session,p_vehicle,p_period,'ODOMETER_APPEND'))
+  THEN RETURN '{"status":"denied"}'; END IF;
+  km:=(p_data->>'odometerKm')::integer;
+  -- Respect the actual chronology, including meter resets and approved corrections.
+  SELECT o."valueKm" INTO prior_km FROM scc."OdometerRecord" o
+   WHERE o."vehicleId"=p_vehicle AND o."periodId"=p_period AND o."occurredAt"<=when_at
+    AND o.source<>'CALCULATED' AND o."verificationStatus"<>'REJECTED'
+    AND NOT EXISTS(SELECT 1 FROM scc."OdometerRecord" c WHERE c."correctionOfId"=o.id)
+   ORDER BY o."occurredAt" DESC,o.id DESC LIMIT 1;
+  SELECT CASE WHEN o."resetReason" IS NULL THEN o."valueKm" END INTO following_km FROM scc."OdometerRecord" o
+   WHERE o."vehicleId"=p_vehicle AND o."periodId"=p_period AND o."occurredAt">=when_at
+    AND o.source<>'CALCULATED' AND o."verificationStatus"<>'REJECTED'
+    AND NOT EXISTS(SELECT 1 FROM scc."OdometerRecord" c WHERE c."correctionOfId"=o.id)
+   ORDER BY o."occurredAt",o.id LIMIT 1;
+  IF km<prior_km OR km>following_km THEN RETURN '{"status":"odometer_conflict"}'; END IF;
+ ELSIF ev='ODOMETER' OR EXISTS(SELECT 1 FROM scc.vehicle_evidence_photo p WHERE p.job_id=p_job AND p.kind='ODOMETER')
+ THEN RETURN '{"status":"invalid"}'; END IF;
+ note:=nullif(btrim(p_data->>'note'),'');
+ IF cap IN ('ENERGY_APPEND','EXPENSE_APPEND') THEN
+  IF coalesce(p_data->>'amount','')!~'^[0-9]{1,10}([.][0-9]{1,2})?$' THEN RETURN '{"status":"invalid"}'; END IF;
+  money:=(p_data->>'amount')::numeric;
+  IF money<=0 OR (cap<>'ENERGY_APPEND' AND p_data ? 'quantity') OR (cap='ENERGY_APPEND' AND p_data ? 'category')
+  THEN RETURN '{"status":"invalid"}'; END IF;
+  IF p_data ? 'quantity' THEN
+   IF (p_data->>'quantity')!~'^[0-9]{1,8}([.][0-9]{1,4})?$' THEN RETURN '{"status":"invalid"}'; END IF;
+   qty:=(p_data->>'quantity')::numeric; IF qty<=0 THEN RETURN '{"status":"invalid"}'; END IF;
+  END IF;
+  IF cap='EXPENSE_APPEND' AND coalesce(p_data->>'category','') NOT IN
+   ('MAINTENANCE','REPAIR_PARTS','LABOR','TOLL','PARKING','CAR_WASH','ACCESSORIES','OTHER')
+  THEN RETURN '{"status":"invalid"}'; END IF;
+  SELECT id INTO category FROM scc."ExpenseCategory" WHERE code=CASE WHEN ev='EXPENSE' THEN p_data->>'category' ELSE ev END AND status='ACTIVE';
+  IF NOT FOUND THEN RETURN '{"status":"unavailable"}'; END IF;
+  exp_kind:=(CASE WHEN ev='EXPENSE' THEN 'GENERAL' ELSE ev END)::scc."ExpenseKind";
+ ELSIF p_data ?| ARRAY['amount','quantity','category'] OR (ev='ODOMETER' AND note IS NOT NULL) THEN RETURN '{"status":"invalid"}'; END IF;
+ IF direct THEN
+  answer:=scc.vehicle_handoff_open(p_subject,p_session,p_vehicle,p_period,p_job,ev,false);
+  IF answer<>'ready' THEN RETURN jsonb_build_object('status',answer); END IF;
+ END IF;
+ IF km IS NOT NULL THEN
+  odo:=p_job;
+  INSERT INTO scc."OdometerRecord"(id,"vehicleId","periodId","occurredAt","valueKm",source,"recordedById","idempotencyKey","updatedAt")
+   VALUES(odo,p_vehicle,p_period,when_at,km,'MANUAL',who,'m51:'||p_job::text,clock_timestamp());
+ END IF;
+ IF cap='SERVICE_APPEND' THEN
+  work_label:=CASE ev WHEN 'OIL_CHANGE' THEN 'เปลี่ยนถ่ายน้ำมันเครื่อง' WHEN 'TIMING_BELT' THEN 'เปลี่ยนสายพานไทม์มิง'
+   WHEN 'TIRES' THEN 'เปลี่ยนยาง' WHEN 'BRAKES' THEN 'งานเบรก' ELSE 'ซ่อมบำรุง' END;
+  INSERT INTO scc."ServiceRecord"(id,"vehicleId","periodId","performedAt","workType","odometerRecordId",summary,"recordedById","idempotencyKey","updatedAt")
+   VALUES(p_job,p_vehicle,p_period,when_at,work_label,odo,note,who,'m51:'||p_job::text,clock_timestamp());
+ ELSIF cap IN ('EXPENSE_APPEND','ENERGY_APPEND') THEN
+  INSERT INTO scc."Expense"(id,"vehicleId","periodId","occurredAt","categoryId",amount,currency,kind,note,"recordedById","odometerRecordId","idempotencyKey","updatedAt")
+   VALUES(p_job,p_vehicle,p_period,when_at,category,money,'THB',exp_kind,note,who,odo,'m51:'||p_job::text,clock_timestamp());
+  IF ev='FUEL' THEN INSERT INTO scc."FuelRecord"(id,"vehicleId","periodId","expenseId","odometerRecordId",litres,"quantitySource","updatedAt")
+    VALUES(gen_random_uuid(),p_vehicle,p_period,p_job,odo,qty,CASE WHEN qty IS NOT NULL THEN 'MANUAL'::scc."ObservationSource" END,clock_timestamp());
+  ELSIF ev='CHARGING' THEN INSERT INTO scc."ChargingRecord"(id,"vehicleId","periodId","expenseId","odometerRecordId","kWh","quantitySource","updatedAt")
+    VALUES(gen_random_uuid(),p_vehicle,p_period,p_job,odo,qty,CASE WHEN qty IS NOT NULL THEN 'MANUAL'::scc."ObservationSource" END,clock_timestamp());
+  END IF;
+  SET CONSTRAINTS scc.expense_detail_required IMMEDIATE;
+  SET CONSTRAINTS scc.expense_detail_required DEFERRED;
+ END IF;
+ answer:=scc.vehicle_handoff_finish(p_subject,p_session,p_vehicle,p_period,p_job,p_job);
+ IF answer IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'handoff write rejected' USING ERRCODE='P5101'; END IF;
+ DELETE FROM scc.vehicle_evidence_blob b WHERE b.photo_id=ANY(actual);
+ DELETE FROM scc.vehicle_evidence_photo p WHERE p.job_id=p_job;
+ UPDATE scc.vehicle_evidence_handoff SET state='CLEARED',cleared_at=coalesce(cleared_at,clock_timestamp()),confirmation_digest=dig
+  WHERE id=p_job AND state IN ('CONFIRMED_PENDING_DELETE','CLEARED');
+ IF NOT FOUND THEN RAISE EXCEPTION 'handoff close rejected' USING ERRCODE='P5101'; END IF;
+ RETURN jsonb_build_object('status','ready','recordId',p_job,'replayed',false);
+EXCEPTION
+ WHEN SQLSTATE 'P5101' OR unique_violation THEN RETURN '{"status":"conflict"}';
+ WHEN invalid_datetime_format OR datetime_field_overflow OR numeric_value_out_of_range OR check_violation OR foreign_key_violation THEN RETURN '{"status":"invalid"}';
+END $confirm$;
+REVOKE ALL ON FUNCTION scc.vehicle_handoff_confirm(uuid,uuid,uuid,uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+GRANT EXECUTE ON FUNCTION scc.vehicle_handoff_confirm(uuid,uuid,uuid,uuid,uuid,jsonb) TO scc_app_login;
 COMMIT;

@@ -16,6 +16,7 @@ export function EvidenceWorkQueue({access}:{access:GarageAccess}){
  const [queue,setQueue]=useState<Queue|null>(null),[cursor,setCursor]=useState<string|null>(null);
  const [error,setError]=useState(false),[revision,setRevision]=useState(0),[waiting,setWaiting]=useState(false);
  const hasScope=useRef(false);
+ const [recorded,setRecorded]=useState(false);
  useEffect(()=>{
   if(!evidencePermissionsEnabled)return;
   let current:AbortController|undefined;
@@ -45,10 +46,11 @@ export function EvidenceWorkQueue({access}:{access:GarageAccess}){
   const interval=window.setInterval(()=>{if(hasScope.current&&!document.hidden)void reload();},30000);
   return()=>{current?.abort();document.removeEventListener('visibilitychange',visibility);window.clearInterval(interval);};
  },[access.token,cursor,revision]);
- if(!evidencePermissionsEnabled||(!queue?.vehicles.length&&!cursor&&!(error&&hasScope.current)))return null;
+ if(!evidencePermissionsEnabled||(!queue?.vehicles.length&&!cursor&&!(error&&hasScope.current)&&!recorded))return null;
  return <section aria-label="คิวหลักฐานรถ" className="space-y-3 rounded-xl border border-border bg-surface p-4">
   <h2 className="font-semibold">คิวหลักฐานรถ</h2>
   <p className="text-sm">แสดงเฉพาะรถที่คุณได้รับสิทธิ์</p>
+  {recorded&&<p role="status">บันทึกเข้าประวัติรถและล้างรูปชั่วคราวแล้ว</p>}
   {queue?.vehicles.map(car=><article key={car.vehicleId} className="space-y-2 rounded-xl border border-border p-3">
    <h3 className="font-medium">{car.label}</h3>
    <p className="text-sm">{car.canReview?'ตรวจหลักฐานได้':'ดูรายการที่คุณส่ง'}</p>
@@ -60,7 +62,7 @@ export function EvidenceWorkQueue({access}:{access:GarageAccess}){
      <p className="text-sm">{date.format(new Date(job.createdAt))}
       {job.state==='PENDING'&&' · รูปเลขไมล์ '+job.odometerPhotos+' · รูปบิล '+job.billPhotos}</p>
      {evidencePhotosEnabled&&job.state==='PENDING'&&job.odometerPhotos+job.billPhotos>0&&
-      <HandoffPhotoReview key={access.token} access={access} scope={{vehicleId:car.vehicleId,periodId:car.periodId}} jobId={job.jobId}/>}
+      <HandoffPhotoReview key={access.token} access={access} scope={{vehicleId:car.vehicleId,periodId:car.periodId}} jobId={job.jobId} eventType={job.eventType} onRecorded={()=>{setRecorded(true);setRevision(n=>n+1);}}/>}
     </li>)}
    </ul>}
   </article>)}

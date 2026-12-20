@@ -57,7 +57,7 @@ test('accountant invitation does not call the driving invitation path',async({pa
    const ctx=c.getContext('2d')!;ctx.fillStyle='blue';ctx.fillRect(0,0,16,16);
    return c.toDataURL('image/png').split(',')[1];
   });
-  let uploaded='';let viewed=false;
+  let uploaded='';let viewed=false;let confirmed=false;
   await page.route('**/api/vehicles/evidence-photos',r=>{
    const data=r.request().postDataJSON();
    expect(data.vehicleId).toBe(id);
@@ -68,7 +68,11 @@ test('accountant invitation does not call the driving invitation path',async({pa
     expect(data.image).toMatch(/^\/9j\//);
     uploaded=data.image;return r.fulfill({json:{status:'ready'}});
    }
-   if(data.action==='photo-list')return r.fulfill({json:{status:'ready',photos:[{kind:'ODOMETER',photoId:id}]}});
+   if(data.action==='photo-list')return r.fulfill({json:{status:'ready',canConfirm:true,canOdometer:true,photos:[{kind:'ODOMETER',photoId:id}]}});
+   if(data.action==='photo-confirm'){
+    expect(data.entry.photos).toEqual([id]);expect(data.entry.odometerKm).toBe('145000');
+    confirmed=true;return r.fulfill({json:{status:'ready',recordId:id,replayed:false}});
+   }
    expect(data.action).toBe('photo-view');expect(data.photoId).toBe(id);viewed=true;
    return r.fulfill({json:{status:'ready',image:uploaded}});
   });
@@ -81,9 +85,17 @@ test('accountant invitation does not call the driving invitation path',async({pa
   await expect(queue.getByRole('img',{name:'รูปหลักฐานชั่วคราว'})).toBeVisible();expect(viewed).toBe(true);
   await queue.getByRole('button',{name:'ปิดรูปหลักฐาน'}).click();
   await expect(queue.getByRole('img',{name:'รูปหลักฐานชั่วคราว'})).toHaveCount(0);
+  await queue.getByRole('button',{name:'ดูรูปหลักฐาน'}).click();
+  const confirm=queue.getByRole('button',{name:'ยืนยันบันทึกและล้างรูป'});
+  await expect(confirm).toBeDisabled();
+  await queue.getByLabel('เลขไมล์ (กม.)').fill('145000');
+  await queue.getByRole('checkbox',{name:'ตรวจข้อมูลแล้ว ล้างรูปได้หลังบันทึกสำเร็จ'}).check();
+  await confirm.click();
+  await expect(queue.getByText('บันทึกเข้าประวัติรถและล้างรูปชั่วคราวแล้ว')).toBeVisible();
+  expect(confirmed).toBe(true);
  }
  approvals=false;
  await queue.getByRole('button',{name:'อัปเดตคิว'}).click();
- await expect(queue).toHaveCount(0);
+ await expect(queue.getByRole('heading',{name:'Mitsubishi Triton'})).toHaveCount(0);
 
 });

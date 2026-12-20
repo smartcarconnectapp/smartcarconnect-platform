@@ -32,6 +32,28 @@ CREATE TABLE scc_auth_private.test_storage(object_key text PRIMARY KEY);
 CREATE FUNCTION scc_auth_private.vehicle_handoff_object_state(text) RETURNS text LANGUAGE sql AS $$
  SELECT CASE WHEN EXISTS(SELECT 1 FROM scc_auth_private.test_storage s WHERE s.object_key=$1) THEN 'PRESENT' ELSE 'ABSENT' END
 $$;
+
+CREATE TYPE scc."ExpenseKind" AS ENUM('GENERAL','FUEL','CHARGING','SERVICE','COMPLIANCE');
+CREATE TYPE scc."ObservationSource" AS ENUM('MANUAL','CALCULATED');
+ALTER TABLE scc."OdometerRecord" ADD COLUMN "occurredAt" timestamptz, ADD COLUMN "valueKm" integer, ADD COLUMN source scc."ObservationSource" DEFAULT 'MANUAL',
+ ADD COLUMN "verificationStatus" text DEFAULT 'UNVERIFIED', ADD COLUMN "idempotencyKey" text, ADD COLUMN "updatedAt" timestamptz;
+ALTER TABLE scc."ServiceRecord" ADD COLUMN "performedAt" timestamptz, ADD COLUMN "workType" text,
+ ADD COLUMN "odometerRecordId" uuid, ADD COLUMN summary text, ADD COLUMN "idempotencyKey" text, ADD COLUMN "updatedAt" timestamptz;
+ALTER TABLE scc."ServiceRecord" ALTER COLUMN status SET DEFAULT 'ACTIVE';
+ALTER TABLE scc."Expense" ALTER COLUMN kind TYPE scc."ExpenseKind" USING kind::scc."ExpenseKind", ALTER COLUMN status SET DEFAULT 'ACTIVE';
+ALTER TABLE scc."Expense" ADD COLUMN "occurredAt" timestamptz, ADD COLUMN "categoryId" uuid, ADD COLUMN amount numeric, ADD COLUMN currency text,
+ ADD COLUMN note text, ADD COLUMN "odometerRecordId" uuid, ADD COLUMN "idempotencyKey" text, ADD COLUMN "updatedAt" timestamptz;
+CREATE TABLE scc."ExpenseCategory"(id uuid PRIMARY KEY,code text UNIQUE,status text);
+CREATE TABLE scc."FuelRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"expenseId" uuid UNIQUE,"odometerRecordId" uuid,litres numeric,"quantitySource" scc."ObservationSource","updatedAt" timestamptz);
+CREATE TABLE scc."ChargingRecord"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"expenseId" uuid UNIQUE,"odometerRecordId" uuid,"kWh" numeric,"quantitySource" scc."ObservationSource","updatedAt" timestamptz);
+CREATE FUNCTION scc.fixture_expense_detail() RETURNS trigger LANGUAGE plpgsql AS $test$
+BEGIN
+ IF (NEW.kind='FUEL' AND NOT EXISTS(SELECT 1 FROM scc."FuelRecord" WHERE "expenseId"=NEW.id))
+  OR (NEW.kind='CHARGING' AND NOT EXISTS(SELECT 1 FROM scc."ChargingRecord" WHERE "expenseId"=NEW.id))
+ THEN RAISE EXCEPTION 'canonical detail required'; END IF;
+ RETURN NEW;
+END $test$;
+CREATE CONSTRAINT TRIGGER expense_detail_required AFTER INSERT OR UPDATE ON scc."Expense" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION scc.fixture_expense_detail();
 \ir ../../prisma/migrations/20261220_m51_vehicle_evidence_handoff_foundation/migration.sql
 INSERT INTO scc."AppUser" SELECT md5(x)::uuid,md5(x)::uuid,'ACTIVE' FROM unnest(ARRAY['owner','driver','accounting','outsider']) x;
 INSERT INTO scc."Vehicle" SELECT md5(x)::uuid,md5('garage')::uuid,'ACTIVE' FROM unnest(ARRAY['car-a','car-b']) x;
@@ -233,6 +255,57 @@ BEGIN
  DELETE FROM scc.vehicle_evidence_handoff WHERE id=j;
 END $photos$;
 SELECT 'M51_PRIVATE_PHOTO_TRANSPORT_PASS';
+
+DO $confirm_test$
+DECLARE v uuid:=md5('car-b')::uuid; p uuid:=md5('p-car-b')::uuid; g uuid:=md5('garage')::uuid;
+ a uuid:=md5('outsider')::uuid; d uuid:=md5('driver')::uuid; o uuid:=md5('owner')::uuid; s uuid:=md5('session')::uuid;
+ j uuid:=md5('confirm-tires')::uuid; oil uuid:=md5('confirm-oil')::uuid; fuel uuid:=md5('confirm-fuel')::uuid; direct uuid:=md5('confirm-direct')::uuid;
+ pic uuid:=md5('confirm-photo')::uuid; receipt uuid:=md5('confirm-receipt')::uuid; fuelpic uuid:=md5('confirm-fuel-photo')::uuid;
+ recent uuid:=md5('confirm-recent')::uuid;
+ img bytea:=decode('ffd8'||repeat('01',20)||'ffd9','hex'); img2 bytea:=decode('ffd8'||repeat('02',20)||'ffd9','hex');
+ moment text:=to_char((clock_timestamp()-interval '3 hour') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"');
+ data jsonb; result jsonb;
+BEGIN
+ IF has_function_privilege('authenticated','scc.vehicle_handoff_confirm(uuid,uuid,uuid,uuid,uuid,jsonb)','EXECUTE') THEN RAISE EXCEPTION 'confirm ACL'; END IF;
+ INSERT INTO scc.vehicle_collaborator_grant(vehicle_id,period_id,garage_id,member_id,appointed_by,starts_at,capabilities)
+ VALUES(v,p,g,d,o,now()-interval '1 hour',ARRAY['DRIVE','CAPTURE_SUBMIT','SERVICE_APPEND','ODOMETER_APPEND']),
+       (v,p,g,a,o,now()-interval '1 hour',ARRAY['CAPTURE_REVIEW','ACCOUNTING_CONFIRM','SERVICE_APPEND','ODOMETER_APPEND','ENERGY_APPEND']);
+ INSERT INTO scc."OdometerRecord"(id,"vehicleId","periodId","recordedById","occurredAt","valueKm") VALUES(recent,v,p,o,now()-interval '1 hour',6000);
+ INSERT INTO scc."ExpenseCategory" VALUES(gen_random_uuid(),'FUEL','ACTIVE');
+ IF scc.vehicle_handoff_photo_action(d,s,v,p,j,'upload','TIRES',pic,'ODOMETER',img)->>'status' IS DISTINCT FROM 'ready'
+  OR scc.vehicle_handoff_photo_action(d,s,v,p,j,'upload','TIRES',receipt,'BILL',img2)->>'status' IS DISTINCT FROM 'ready'
+  OR scc.vehicle_handoff_photo_action(d,s,v,p,fuel,'upload','FUEL',fuelpic,'BILL',img)->>'status' IS DISTINCT FROM 'ready'
+ THEN RAISE EXCEPTION 'confirm fixture upload'; END IF;
+ data:=jsonb_build_object('occurredAt',moment,'odometerKm','5900','photos',jsonb_build_array(pic,receipt));
+ IF scc.vehicle_handoff_confirm(d,s,v,p,j,data)->>'status' IS DISTINCT FROM 'denied'
+ OR scc.vehicle_handoff_confirm(a,s,v,p,j,data||jsonb_build_object('photos',jsonb_build_array(pic)))->>'status' IS DISTINCT FROM 'conflict'
+ OR scc.vehicle_handoff_confirm(a,s,v,p,j,data||'{"odometerKm":"6100"}')->>'status' IS DISTINCT FROM 'odometer_conflict'
+ OR EXISTS(SELECT 1 FROM scc."ServiceRecord" WHERE id=j)
+ OR (SELECT count(*) FROM scc.vehicle_evidence_blob WHERE photo_id IN(pic,receipt))<>2 THEN RAISE EXCEPTION 'denied, newer odometer or stale evidence must preserve photos'; END IF;
+ result:=scc.vehicle_handoff_confirm(a,s,v,p,j,data);
+ IF result->>'replayed' IS DISTINCT FROM 'false'
+ OR scc.vehicle_handoff_confirm(a,s,v,p,j,data||jsonb_build_object('photos',jsonb_build_array(receipt,pic)))->>'replayed' IS DISTINCT FROM 'true'
+ OR scc.vehicle_handoff_confirm(a,s,v,p,j,data||'{"odometerKm":"5800"}')->>'status' IS DISTINCT FROM 'conflict'
+ OR EXISTS(SELECT 1 FROM scc.vehicle_evidence_photo WHERE job_id=j)
+ OR EXISTS(SELECT 1 FROM scc.vehicle_evidence_blob WHERE photo_id IN(pic,receipt))
+ OR NOT EXISTS(SELECT 1 FROM scc."ServiceRecord" WHERE id=j AND "odometerRecordId"=j AND "recordedById"=a AND "workType"='เปลี่ยนยาง')
+ OR (SELECT id FROM scc."OdometerRecord" WHERE "vehicleId"=v ORDER BY "occurredAt" DESC NULLS LAST LIMIT 1) IS DISTINCT FROM recent
+ THEN RAISE EXCEPTION 'exact canonical write, replay, image cleanup, or odometer chronology %',result; END IF;
+ result:=scc.vehicle_handoff_confirm(a,s,v,p,fuel,jsonb_build_object('occurredAt',moment,'amount','900','quantity','30','photos',jsonb_build_array(fuelpic)));
+ IF result->>'status' IS DISTINCT FROM 'ready' OR NOT EXISTS(SELECT 1 FROM scc."FuelRecord" WHERE "expenseId"=fuel AND litres=30)
+ OR NOT EXISTS(SELECT 1 FROM scc."Expense" WHERE id=fuel AND amount=900 AND kind='FUEL')
+ THEN RAISE EXCEPTION 'canonical energy and expense %',result; END IF;
+ IF scc.vehicle_handoff_open(d,s,v,p,oil,'TIRES',true) IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'release same event after clearing'; END IF;
+ DELETE FROM scc.vehicle_evidence_handoff WHERE id=oil;
+ data:=jsonb_build_object('occurredAt',moment,'odometerKm','5900','photos','[]'::jsonb,'directEvent','OIL_CHANGE');
+ IF scc.vehicle_handoff_confirm(d,s,v,p,direct,data)->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'accountant requires photo review'; END IF;
+ UPDATE scc.vehicle_collaborator_grant SET revoked_at=clock_timestamp() WHERE vehicle_id=v AND member_id=a AND revoked_at IS NULL;
+ result:=scc.vehicle_handoff_confirm(d,s,v,p,direct,data);
+ IF result->>'status' IS DISTINCT FROM 'ready' OR NOT EXISTS(SELECT 1 FROM scc.vehicle_evidence_handoff WHERE id=direct AND state='CLEARED')
+ THEN RAISE EXCEPTION 'sole driver direct %',result; END IF;
+ UPDATE scc.vehicle_collaborator_grant SET revoked_at=clock_timestamp() WHERE vehicle_id=v AND member_id=d AND revoked_at IS NULL;
+END $confirm_test$;
+SELECT 'M51_CANONICAL_CONFIRM_AND_CLEAR_PASS';
 DO $queue$
 DECLARE v uuid:=md5('car-b')::uuid; p uuid:=md5('p-car-b')::uuid; g uuid:=md5('garage')::uuid;
  a uuid:=md5('outsider')::uuid; d uuid:=md5('driver')::uuid; k uuid:=md5('accounting')::uuid; o uuid:=md5('owner')::uuid;

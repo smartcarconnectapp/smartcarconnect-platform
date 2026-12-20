@@ -9,6 +9,8 @@ test('link request and approval have distinct inputs, never a client-supplied in
  assert.equal(validDriverInvitationLink('link-approve',{action:'link-approve',vehicleId:id,periodId:id,requestId:id,gps:true}),false);
  assert.equal(validDriverInvitationLink('link-create',{action:'link-create',vehicleId:id,periodId:id,days:365}),false);
  assert.equal(validDriverInvitationLink('link-create',{action:'link-create',vehicleId:id,periodId:id,days:7}),true);
+ assert.equal(validDriverInvitationLink('link-create',{action:'link-create',vehicleId:id,periodId:id,days:null}),true);
+ assert.equal(validDriverInvitationLink('link-create',{action:'link-create',vehicleId:id,periodId:id,days:0}),false);
 });
 test('production rollout is off by default and scope mode is assigned server-side',async()=>{
  let args;const q=async(sql,a)=>{assert.match(sql,/scc\.driver_invitation_link_action/);args=a;return {rows:[{result:{status:'ready'}}]};};

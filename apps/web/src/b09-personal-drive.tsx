@@ -8,7 +8,7 @@ import {driverLinksEnabled} from './driver-invitation-links';
 const inviteTrial=import.meta.env.VITE_SCC_ANDROID_EMPLOYEE_INVITATIONS_ENABLED==='true';
 export const personalDriveEnabled=inviteTrial||import.meta.env.VITE_SCC_B09_PERSONAL_DRIVE_ENABLED==='true';
 type OwnerVehicle={vehicleId:string;periodId:string;scopeId:string};
-type Invitation={invitationId:string;vehicleId:string;periodId:string;vehicle:string;direction:'incoming'|'outgoing';accepted:boolean;startsAt:string;endsAt:string;recipientSuffix?:string};
+type Invitation={invitationId:string;vehicleId:string;periodId:string;vehicle:string;direction:'incoming'|'outgoing';accepted:boolean;startsAt:string;endsAt:string|null;recipientSuffix?:string};
 const durations=[['1','1 วัน'],['3','3 วัน'],['7','7 วัน'],['14','14 วัน'],['30','30 วัน']];
 const time=(s:string)=>new Date(s).toLocaleString('th-TH',{timeZone:'Asia/Bangkok'});
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -59,9 +59,9 @@ export function B09PersonalDrivePanel({access,vehicle,onOpenInbox}:{access:Garag
   {!busy&&rows&&visible.length===0&&<p className="text-sm">{vehicle?'ยังไม่มีคำเชิญสำหรับรถคันนี้':'ยังไม่มีคำเชิญขับรถ'}</p>}
   {visible.map(i=><article key={i.invitationId} className="space-y-2 rounded-xl border border-border p-3">
    <p className="font-medium">{i.vehicle}{i.recipientSuffix&&' · บัญชีลงท้าย '+i.recipientSuffix}</p>
-   <p className="text-sm">{!i.accepted?'รอตอบรับ':Date.parse(i.startsAt)>Date.now()?'ตอบรับแล้ว · ยังไม่ถึงเวลา':'ตอบรับแล้ว'} · ถึง {time(i.endsAt)}</p>
-   {!vehicle&&i.direction==='incoming'&&i.accepted&&Date.parse(i.startsAt)<=Date.now()&&Date.parse(i.endsAt)>Date.now()&&[i.invitationId,i.vehicleId,i.periodId].every(x=>uuid.test(x))&&import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true'&&<CompanyDriverLocationStatus key={access.accountId+':'+i.invitationId+':'+i.periodId} scope={{scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}} accountId={access.accountId} token={access.token} kind="PERSONAL_GUEST"/>}
-   {!vehicle&&i.accepted&&Date.parse(i.startsAt)<=Date.now()&&Date.parse(i.endsAt)>Date.now()&&<OwnerAndroidDownload token={access.token} scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}/>}
+   <p className="text-sm">{!i.accepted?'รอตอบรับ':Date.parse(i.startsAt)>Date.now()?'ตอบรับแล้ว · ยังไม่ถึงเวลา':'ตอบรับแล้ว'} · {i.endsAt===null?'ไม่กำหนดวันหมดอายุ':'ถึง '+time(i.endsAt)}</p>
+   {!vehicle&&i.direction==='incoming'&&i.accepted&&Date.parse(i.startsAt)<=Date.now()&&i.endsAt!==null&&Date.parse(i.endsAt)>Date.now()&&[i.invitationId,i.vehicleId,i.periodId].every(x=>uuid.test(x))&&import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true'&&<CompanyDriverLocationStatus key={access.accountId+':'+i.invitationId+':'+i.periodId} scope={{scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}} accountId={access.accountId} token={access.token} kind="PERSONAL_GUEST"/>}
+   {!vehicle&&i.accepted&&Date.parse(i.startsAt)<=Date.now()&&(i.endsAt===null||Date.parse(i.endsAt)>Date.now())&&<OwnerAndroidDownload token={access.token} scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}/>}
    {!vehicle&&!i.accepted&&<Button type="button" disabled={busy} onClick={()=>void run({action:'accept',invitationId:i.invitationId})}>ตอบรับคำเชิญ</Button>}
    <Button type="button" disabled={busy} onClick={()=>{if(window.confirm(vehicle?'เพิกถอนสิทธิ์สำหรับรถคันนี้?':'ยกเลิกคำเชิญหรือสิทธิ์ขับรถคันนี้?'))void run({action:'revoke',invitationId:i.invitationId});}}>{vehicle?'เพิกถอนสิทธิ์':i.accepted?'ยกเลิกสิทธิ์ขับ':'ไม่รับคำเชิญ'}</Button>
   </article>)}

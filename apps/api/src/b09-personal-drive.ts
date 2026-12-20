@@ -29,9 +29,9 @@ function safeInvitations(value:unknown){
   const r=x as Body;
   if(!uuid(r.invitationId)||!uuid(r.vehicleId)||!uuid(r.periodId)||typeof r.vehicle!=='string'
    ||(r.direction!=='incoming'&&r.direction!=='outgoing')||typeof r.accepted!=='boolean'
-   ||typeof r.startsAt!=='string'||typeof r.endsAt!=='string'||!(Date.parse(r.startsAt)<Date.parse(r.endsAt)))return [];
+   ||typeof r.startsAt!=='string'||typeof r.endsAt!=='string'||!(Number.isFinite(Date.parse(r.startsAt))&&(r.endsAt==='infinity'||Date.parse(r.startsAt)<Date.parse(r.endsAt))))return [];
   return [{invitationId:r.invitationId,vehicleId:r.vehicleId,periodId:r.periodId,vehicle:r.vehicle.slice(0,160),
-   direction:r.direction,accepted:r.accepted,startsAt:r.startsAt,endsAt:r.endsAt,
+   direction:r.direction,accepted:r.accepted,startsAt:r.startsAt,endsAt:r.endsAt==='infinity'?null:r.endsAt,
    ...(r.direction==='outgoing'&&typeof r.recipientSuffix==='string'&&/^[0-9a-f]{8}$/i.test(r.recipientSuffix)?{recipientSuffix:r.recipientSuffix}:{})}];
  });
 }
@@ -80,12 +80,13 @@ export function createDriverInvitationLinks(mode:unknown,q:Query):B09PersonalDri
   return rows[0]?.result as Body|undefined;
  };
 }
+const validLinkDays=(days:unknown)=>days===null||typeof days==='number'&&[1,3,7,14,30].includes(days);
 export function validDriverInvitationLink(a:unknown,b:Body){
  if(!linkActions.some(x=>x===a))return false;
  const n=Object.keys(b).length;
  if(a==='link-preview'||a==='link-request')return n===2&&uuid(b.token);
  if(!uuid(b.vehicleId)||!uuid(b.periodId))return false;
- if(a==='link-create')return n===4&&typeof b.days==='number'&&[1,3,7,14,30].includes(b.days);
+ if(a==='link-create')return n===4&&validLinkDays(b.days);
  if(a==='link-approve'||a==='link-revoke')return n===4&&uuid(b.requestId);
  return n===3;
 }
@@ -113,13 +114,13 @@ export async function handleDriverInvitationLinks(req:IncomingMessage,res:Server
    if(!Array.isArray(r.requests)||typeof r.open!=='boolean')return reply(503,{status:'unavailable'});
    const requests=(r.requests as Body[]).filter(x=>x&&uuid(x.requestId)&&typeof x.name==='string'&&typeof x.suffix==='string'
     &&/^[0-9a-f]{8}$/i.test(x.suffix)&&(x.state==='pending'||x.state==='approved'))
-    .slice(0,50).map(x=>({requestId:x.requestId,name:String(x.name).slice(0,120),suffix:x.suffix,state:x.state}));
+    .slice(0,50).map(x=>({requestId:x.requestId,name:String(x.name).slice(0,120),suffix:x.suffix,state:x.state,days:validLinkDays(x.days)?x.days:undefined}));
    return reply(200,{...ok,open:r.open,requests});
   }
   if(a==='link-preview'||a==='link-request'){
-   if(r.state==='approved'&&uuid(r.invitationId)&&uuid(r.vehicleId)&&uuid(r.periodId)&&typeof r.endsAt==='string'&&Number.isFinite(Date.parse(r.endsAt)))
+   if(r.state==='approved'&&uuid(r.invitationId)&&uuid(r.vehicleId)&&uuid(r.periodId)&&(r.endsAt===null||typeof r.endsAt==='string'&&Number.isFinite(Date.parse(r.endsAt))))
     return reply(200,{...ok,state:r.state,invitationId:r.invitationId,vehicleId:r.vehicleId,periodId:r.periodId,endsAt:r.endsAt});
-   if((r.state==='new'||r.state==='pending')&&typeof r.days==='number'&&[1,3,7,14,30].includes(r.days))
+   if((r.state==='new'||r.state==='pending')&&validLinkDays(r.days))
     return reply(200,{...ok,state:r.state,days:r.days});
    return reply(503,{status:'unavailable'});
   }

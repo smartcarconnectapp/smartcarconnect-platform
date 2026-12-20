@@ -4,6 +4,7 @@ import {CarFront,ChevronRight,ArrowLeft} from 'lucide-react';
 import {useNavigationGuard} from './navigation';
 import type {GarageAccess} from './identity';
 import {ProviderIntakes,ProviderFactEntry} from './partner-intake';
+import {groupCustomerVehicles} from './customer-vehicle-groups';
 import {PendingCapturePanel} from './pending-capture';
 import {NavigationContext} from './navigation';
 const categories=[['BASIC','ข้อมูลพื้นฐานรถ'],['ODOMETER','เลขไมล์'],['SERVICE','ซ่อมบำรุงและอะไหล่'],['FUEL','เติมน้ำมัน / ชาร์จไฟ'],['COMPLIANCE','ภาษี พ.ร.บ. ประกันภัย']] as const;
@@ -94,8 +95,10 @@ export function PartnerWorkspace({access,initialProviderId,frontOffice=false}:{a
  async function loadPortfolio(id:string,after?:string,criteria=applied){setReady(false);setLinks([]);setNext(null);setActiveLink(null);if(!id)return;const j=await request('workspace',{action:'portfolio',providerId:id,after:after??null,...criteria});if(j&&Array.isArray(j.links)){setLinks(j.links);setNext(typeof j.next==='string'?j.next:null);setReady(true);}}
  useEffect(()=>{void loadWorkspaces();},[access.token]);
  async function modify(p:Record<string,unknown>){const j=await request('links',p);if(j){await loadPortfolio(selected);return true;}return false;}
- return <section aria-label="สถานบริการ" className="space-y-3 rounded-2xl border border-border bg-surface p-4">
- <h2 className="text-lg font-semibold">สถานบริการและผู้ดูแลรถ</h2><p className="text-sm text-muted-foreground">สำหรับอู่ ร้านยาง สำนักงานประกัน และผู้ประกอบการอื่น ๆ ใช้เฉพาะข้อมูลที่เจ้าของรถอนุญาต</p>
+ const visibleLinks=links.filter(l=>!frontOffice||!activeLink||l.id===activeLink);
+ const customerGroups=frontOffice&&!activeLink?groupCustomerVehicles(visibleLinks):[{label:null,items:visibleLinks}];
+ return <section aria-label={frontOffice?'รถลูกค้า':'สถานบริการ'} className="space-y-3 rounded-2xl border border-border bg-surface p-4">
+ <h2 className="text-lg font-semibold">{frontOffice?'รถลูกค้า':'สถานบริการและผู้ดูแลรถ'}</h2><p className="text-sm text-muted-foreground">สำหรับอู่ ร้านยาง สำนักงานประกัน และผู้ประกอบการอื่น ๆ ใช้เฉพาะข้อมูลที่เจ้าของรถอนุญาต</p>
  {error&&<p role="alert">{error}</p>}
  {!frontOffice&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();void request('workspace',{action:'register',providerId:registerId.current,name}).then(async j=>{if(j){setName('');registerId.current=crypto.randomUUID();await loadWorkspaces();}});}}><label className="block">ชื่อสถานบริการ<input className={field} required value={name} maxLength={120} onChange={e=>{setName(e.target.value);registerId.current=crypto.randomUUID();}}/></label><Button disabled={busy} type="submit">สร้างสถานบริการ</Button></form>}
  {!frontOffice&&<label className="block">เลือกสถานบริการ<select className={field} disabled={busy} value={selected} onChange={e=>{const id=e.target.value;setSelected(id);setVehicle('');inviteId.current=crypto.randomUUID();void loadPortfolio(id);}}><option value="">เลือก</option>{workspaces.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>}
@@ -104,7 +107,7 @@ export function PartnerWorkspace({access,initialProviderId,frontOffice=false}:{a
  <form className="space-y-2" onSubmit={e=>{e.preventDefault();void modify({action:'invite',providerId:selected,vehicleId:vehicle.trim(),linkId:inviteId.current}).then(ok=>{if(ok){setVehicle('');inviteId.current=crypto.randomUUID();}});}}><label className="block">รหัสรถที่เจ้าของส่งให้<input className={field} required maxLength={36} value={vehicle} onChange={e=>{setVehicle(e.target.value);inviteId.current=crypto.randomUUID();}}/></label><Button disabled={busy}>ขอเชื่อมโยงรถ</Button></form>
  <ProviderIntakes key={selected} access={access} providerId={selected}/></details>
  <form className="space-y-2 rounded-xl border border-border p-3" onSubmit={e=>{e.preventDefault();if(!canLeave())return;setApplied({...filters});void loadPortfolio(selected,undefined,filters);}}>
- <h3 className="font-semibold">รถในความดูแล</h3>
+ <h3 className="font-semibold">ค้นหารถลูกค้า</h3>
  <label className="block text-sm">ค้นหายี่ห้อ รุ่น ปีรถ หรือกลุ่มลูกค้า<input className={field} value={filters.query} maxLength={120} onChange={e=>setFilters(x=>({...x,query:e.target.value}))}/></label>
  <label className="block text-sm">กลุ่มลูกค้า<input className={field} value={filters.group} maxLength={120} onChange={e=>setFilters(x=>({...x,group:e.target.value}))}/></label>
  <label className="block text-sm">สถานะความสัมพันธ์<select className={field} value={filters.state} onChange={e=>setFilters(x=>({...x,state:e.target.value}))}><option value="ALL">ทั้งหมด</option><option value="ACTIVE">เชื่อมโยงแล้ว</option><option value="PENDING">รอตอบรับ</option></select></label>
@@ -113,14 +116,16 @@ export function PartnerWorkspace({access,initialProviderId,frontOffice=false}:{a
  <Button type="submit" disabled={busy}>ค้นหาและกรองรถทั้งหมด</Button><p className="text-xs">ค้นหาจากรถที่คุณมีสิทธิ์เท่านั้น ข้อมูลที่เจ้าของปิดจะไม่ใช้เป็นเงื่อนไขค้นหา</p></form>
  <Button disabled={busy} onClick={()=>{if(canLeave())void loadPortfolio(selected);}}>ตรวจสอบล่าสุด</Button></>}{frontOffice&&activeLink&&<Button className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(canLeave())setActiveLink(null);}}><ArrowLeft size={18}/> กลับรายการรถในความดูแล</Button>}
  {ready&&links.length===0&&<p>ยังไม่มีรถหรือคำเชิญ</p>}
- {links.filter(l=>!frontOffice||!activeLink||l.id===activeLink).map(l=><article key={l.id} className="space-y-2 rounded-xl border border-border p-3">{frontOffice&&!activeLink?<button type="button" className="flex w-full items-center gap-3 text-left" onClick={()=>{if(canLeave())setActiveLink(l.id);}}><CarFront size={22}/><span className="min-w-0 flex-1 break-words font-semibold">{l.basic?[l.basic.make,l.basic.model,l.basic.year].filter(Boolean).join(' ')||'รถที่เชื่อมโยง':'รถที่เชื่อมโยง / คำขอ'}<span className="block text-xs font-normal text-muted-foreground">{stateLabel(l.state)}</span></span><ChevronRight size={18}/></button>:<><p className="font-semibold">{l.basic?[l.basic.make,l.basic.model,l.basic.year].filter(Boolean).join(' ')||'รถที่เชื่อมโยง':'รถที่เชื่อมโยง / คำขอ'}</p><p>{stateLabel(l.state)}</p><Scope selected={l.categories}/>
+ {customerGroups.map(group=><section key={group.label===null?'ungrouped':'customer:'+group.label} className="space-y-2">
+ {frontOffice&&!activeLink&&<h3 className="font-semibold break-words">{group.label??'ยังไม่ระบุชื่อลูกค้า'}</h3>}
+ {group.items.map(l=><article key={l.id} className="space-y-2 rounded-xl border border-border p-3">{frontOffice&&!activeLink?<button type="button" className="flex w-full items-center gap-3 text-left" onClick={()=>{if(canLeave())setActiveLink(l.id);}}><CarFront size={22}/><span className="min-w-0 flex-1 break-words font-semibold">{l.basic?[l.basic.make,l.basic.model,l.basic.year].filter(Boolean).join(' ')||'รถที่เชื่อมโยง':'รถที่เชื่อมโยง / คำขอ'}<span className="block text-xs font-normal text-muted-foreground">{stateLabel(l.state)}</span></span><ChevronRight size={18}/></button>:<><p className="font-semibold">{l.basic?[l.basic.make,l.basic.model,l.basic.year].filter(Boolean).join(' ')||'รถที่เชื่อมโยง':'รถที่เชื่อมโยง / คำขอ'}</p><p>{stateLabel(l.state)}</p><Scope selected={l.categories}/>
  {l.odometer!=null&&<p>เลขไมล์ {l.odometer.toLocaleString('th-TH')} กม.</p>}{l.lastService&&<p>เข้ารับบริการล่าสุด: {new Date(l.lastService).toLocaleDateString('th-TH',{timeZone:'Asia/Bangkok'})}</p>}{l.lastFuel&&<p>เติมน้ำมันล่าสุด: {l.lastFuel.litres??'ไม่ทราบ'} ลิตร</p>}
  {l.customerGroup&&<p className="text-xs">กลุ่ม: {l.customerGroup}</p>}{l.compliance?.map((d,i)=><p key={d.type+i}>{complianceLabel(d.type)}: {d.expiresOn??'ไม่ทราบวันหมดอายุ'}</p>)}
  {l.serviceHistory!=null&&<details><summary className="text-sm font-medium">ประวัติซ่อมบำรุงล่าสุด (ไม่เกิน 10 รายการ)</summary>{l.serviceHistory.length===0&&<p className="text-sm">ยังไม่มีประวัติที่แบ่งปัน</p>}{l.serviceHistory.map(s=><div key={s.id} className="border-b border-border py-2 text-sm"><p>{new Date(s.performedAt).toLocaleDateString('th-TH',{timeZone:'Asia/Bangkok'})} · {s.workType}</p>{s.parts.map((p,i)=><p key={i} className="text-xs">{p.description} {p.brand??''} {p.quantity??''}</p>)}</div>)}</details>}
  {l.state==='ACTIVE'&&<details><summary className="text-sm">จัดกลุ่มลูกค้า</summary><label className="block text-sm">ชื่อกลุ่ม<input className={field} maxLength={120} value={groupEdits[l.id]??l.customerGroup??''} onChange={e=>setGroupEdits(x=>({...x,[l.id]:e.target.value}))}/></label><Button disabled={busy} onClick={()=>void request('workspace',{action:'group',providerId:selected,linkId:l.id,group:groupEdits[l.id]??l.customerGroup??null}).then(j=>{if(j)void loadPortfolio(selected);})}>บันทึกกลุ่ม</Button></details>}
  {l.state==='ACTIVE'&&<ProviderFactEntry key={l.id} access={access} link={l} onSaved={()=>void loadPortfolio(selected)}/>}
  {l.state==='PENDING'&&l.awaiting==='PROVIDER'&&<Button disabled={busy} onClick={()=>{if(window.confirm('ตอบรับคำเชิญตามขอบเขตที่แสดง?'))void modify({action:'accept',linkId:l.id});}}>ตอบรับ</Button>}
- <Button disabled={busy} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(window.confirm('ยกเลิกการเชื่อมโยง?'))void modify({action:'revoke',linkId:l.id});}}>ยกเลิก</Button></>}</article>)}
+ <Button disabled={busy} className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(window.confirm('ยกเลิกการเชื่อมโยง?'))void modify({action:'revoke',linkId:l.id});}}>ยกเลิก</Button></>}</article>)}</section>)}
  {next&&(!frontOffice||!activeLink)&&<Button disabled={busy} onClick={()=>void loadPortfolio(selected,next)}>หน้าถัดไป</Button>}</>}
  </section>;
 }

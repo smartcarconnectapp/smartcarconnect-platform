@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
-import {assignedVehicleRefresh,OwnerAndroidDownload} from './owner-android-download';
+import {assignedVehicleRefresh} from './owner-android-download';
 import {useNavigationGuard} from './navigation';
 
 export const driverLinksEnabled=import.meta.env.VITE_SCC_DRIVER_INVITATION_LINKS_ENABLED==='true';
@@ -79,7 +79,16 @@ export function DriverInvitationEntry({access}:{access:GarageAccess|null}){
  async function run(action='link-preview'){
   if(!access||!token||op.current)return;
   const c=new AbortController();op.current=c;setBusy(true);setError('');
-  try{const r=await send(access,{action,token},c.signal);if(!c.signal.aborted){setData(r);if(r.state==='approved')window.dispatchEvent(new Event(assignedVehicleRefresh));}}
+    try{
+   const r=await send(access,{action,token},c.signal);
+   if(!c.signal.aborted){
+    if(r.state==='approved'){
+     setBusy(false);
+     dismiss();
+     window.dispatchEvent(new Event(assignedVehicleRefresh));
+    }else setData(r);
+   }
+  }
   catch(e){if(!c.signal.aborted){setData(null);setError(e instanceof Error?e.message:'เชื่อมต่อไม่สำเร็จ');}}
   finally{if(op.current===c){op.current=null;setBusy(false);}}
  }
@@ -91,10 +100,6 @@ export function DriverInvitationEntry({access}:{access:GarageAccess|null}){
   {access&&!data&&busy&&<p role="status">กำลังตรวจคำเชิญ</p>}
   {access&&data?.state==='new'&&<><p>ขอสิทธิ์ขับรถ{data.days===null?'แบบไม่กำหนดวันหมดอายุ':' '+data.days+' วัน'} เมื่อเจ้าของยืนยัน เจ้าของรถจะเห็นชื่อบัญชีของคุณ การขอสิทธิ์ไม่เปิดการแชร์ตำแหน่ง</p><Button type="button" disabled={busy} onClick={()=>void run('link-request')}>ขอสิทธิ์ขับรถ</Button></>}
   {access&&data?.state==='pending'&&<><p role="status">ส่งคำขอแล้ว รอเจ้าของรถยืนยัน · บัญชีของคุณลงท้าย {access.accountId.slice(-8)}</p><Button type="button" disabled={busy} onClick={()=>void run()}>ตรวจสถานะ</Button></>}
-  {access&&data?.state==='approved'&&data.invitationId&&data.vehicleId&&data.periodId&&<>
-   <p role="status">ได้รับสิทธิ์ขับรถแล้ว {data.endsAt===null?'· ไม่กำหนดวันหมดอายุ':'ถึง '+new Date(data.endsAt??'').toLocaleString('th-TH',{timeZone:'Asia/Bangkok'})}</p>
-   <OwnerAndroidDownload token={access.token} scope={{kind:'PERSONAL_GUEST',scopeId:data.invitationId,vehicleId:data.vehicleId,periodId:data.periodId}}/>
-  </>}
   {error&&<><p role="alert">{error}</p><Button type="button" disabled={busy} onClick={()=>void run()}>ลองใหม่</Button></>}
   <Button type="button" disabled={busy} onClick={dismiss}>ปิดคำเชิญ</Button>
  </section>;

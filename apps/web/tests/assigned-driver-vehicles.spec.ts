@@ -23,12 +23,16 @@ test('an approved driver finds the authorized vehicle on home without the invita
   expect(r.request().postDataJSON()).toEqual({action:'list-invited'});
   return r.fulfill({json:{status:'ready',vehicles:admitted?[invitation,{...invitation,invitationId:'30000000-0000-4000-8000-000000000135'},{...invitation,vehicleId:'invalid',vehicle:'NOT AUTHORIZED'}]:[]}});
  });
- await page.goto('/');
+ await page.route('**/api/vehicles/driver-invitation-links',r=>r.fulfill({json:{status:'ready',state:admitted?'approved':'pending',days:null,...(admitted?{...invitation,endsAt:null}:{})}}));
+ await page.goto('/#scc-drive-invite=50000000-0000-4000-8000-000000000134');
+ const invite=page.getByRole('region',{name:'คำเชิญขับรถ'});
+ await expect(invite.getByText(/รอเจ้าของรถยืนยัน/)).toBeVisible();
  const region=page.getByRole('region',{name:'รถที่ได้รับสิทธิ์ขับ'});
  await expect(page.getByText('ยังไม่มีรถส่วนตัวของคุณ')).toBeVisible();
  await expect(region).toHaveCount(0);
  admitted=true;
- await page.evaluate(()=>window.dispatchEvent(new Event('scc:assigned-vehicle-refresh')));
+ await invite.getByRole('button',{name:'ตรวจสถานะ'}).click();
+ await expect(invite).toHaveCount(0);
  await expect(region.getByText('Mitsubishi Tritron',{exact:true})).toHaveCount(1);
  await expect(region.getByText('ได้รับสิทธิ์ขับรถ',{exact:true})).toBeVisible();
  await expect(region.getByText('NOT AUTHORIZED')).toHaveCount(0);
@@ -36,6 +40,9 @@ test('an approved driver finds the authorized vehicle on home without the invita
  await expect(region.getByText('คุณได้รับสิทธิ์ขับรถคันนี้ ไม่ได้เป็นเจ้าของรถ')).toBeVisible();
  await expect(region.getByText(/แก้ไขรถ|เลขไมล์|ตำแหน่ง|เลขทะเบียน/)).toHaveCount(0);
  expect(ownerDetailCalls).toBe(0);
+ await page.reload();
+ await expect(region.getByText('Mitsubishi Tritron',{exact:true})).toBeVisible();
+ await expect(invite).toHaveCount(0);
  admitted=false;
  await page.evaluate(()=>window.dispatchEvent(new Event('scc:assigned-vehicle-refresh')));
  await expect(region).toHaveCount(0);

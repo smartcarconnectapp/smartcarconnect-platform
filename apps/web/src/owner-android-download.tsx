@@ -42,11 +42,12 @@ export function InvitedDrivingVehicles({token}:{token:string}){
   function reset(){const c=active;active=null;c?.abort();setItems([]);}
   function visibility(){if(document.visibilityState==='hidden')reset();else refresh();}
   refresh();
-  window.addEventListener(assignedVehicleRefresh,refresh);
+  function refreshAssigned(){const c=active;active=null;c?.abort();refresh();}
+  window.addEventListener(assignedVehicleRefresh,refreshAssigned);
   window.addEventListener('online',refresh);
   window.addEventListener('offline',reset);
   document.addEventListener('visibilitychange',visibility);
-  return()=>{active?.abort();window.removeEventListener(assignedVehicleRefresh,refresh);window.removeEventListener('online',refresh);window.removeEventListener('offline',reset);document.removeEventListener('visibilitychange',visibility);};
+  return()=>{active?.abort();window.removeEventListener(assignedVehicleRefresh,refreshAssigned);window.removeEventListener('online',refresh);window.removeEventListener('offline',reset);document.removeEventListener('visibilitychange',visibility);};
  },[token]);
  if(!items.length)return null;
  return <section className="space-y-2" aria-label="รถที่ได้รับสิทธิ์ขับ">

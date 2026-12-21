@@ -28,3 +28,17 @@ test('ordinary reads cannot leak any sampled coordinates; deliberate authorized 
  const hist=await (await call({scope,details:{action:'history',tripId:uuid(7)}})).json();
  assert.deepEqual(hist.history,[{at,lat:15.72,lng:100.12,accuracy:10}]);
 }));
+
+test('explicit authorized incident returns just the matching historic fix; malformed IDs and broad reads cannot obtain it',()=>run(async(_sub,_sid,_scope,d)=>{
+ assert.ok(d.action==='incident'||d.action==='read');
+ return {status:'ready',scope,revision:1,mode:'routine',toleranceMeters:120,currentState:'not_sharing',
+  history:[sample],traceRoute:[[15.71,100.1],[15.72,100.12]]};
+},async call=>{
+ const request={scope,details:{action:'incident',incidentId:uuid(6)}};
+ const bad=await call({scope,details:{...request.details,tripId:uuid(7)}});
+ assert.equal(bad.status,400);
+ const r=await call(request);
+ assert.equal(r.status,200);
+ assert.deepEqual(await r.json(),{status:'ready',scope,point:{at,lat:15.72,lng:100.12,accuracy:10},route:[[15.71,100.1],[15.72,100.12]]});
+ assert.deepEqual((await (await call()).json()).history,[]);
+}));

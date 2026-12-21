@@ -68,6 +68,7 @@ export async function handleOwnerRouteWatch(req:IncomingMessage,res:ServerRespon
    if(road.length<2||road.length!==outline.length)return send(422,{status:'no_road'});
    return send(200,{status:'ready',scope:s,route:road,revision:source.revision});
   }
+  if(d.action==='incident'&&(Object.keys(d).length!==2||typeof d.incidentId!=='string'||!uuid.test(d.incidentId)))return send(400,{status:'invalid'});
   if(d.action==='configure'&&Array.isArray(d.route)&&d.route.length>MAX_ROUTE_SHAPE_POINTS)return send(400,{status:'invalid'});
   const r=record(await query(d));
   if(r?.status==='denied')return send(403,{status:'denied'});
@@ -75,6 +76,10 @@ export async function handleOwnerRouteWatch(req:IncomingMessage,res:ServerRespon
   if(r?.status==='invalid')return send(400,{status:'invalid'});
   const rs=record(r?.scope);
   if(r?.status!=='ready'||!rs||Object.keys(s).some(k=>rs[k]!==s[k]))return send(503,{status:'unavailable'});
+  if(d.action==='incident'){
+   const points=Array.isArray(r.history)&&r.history.length===1?trace(r.history):[];
+   return send(200,{status:'ready',scope:s,point:points.length===1?points[0]:null,route:points.length===1?visibleRoute(r.traceRoute):[]});
+  }
   // Only an explicit history read can return sampled coordinates; reject future projection drift.
   if(!validNum(r.revision,0,999999999)||!validNum(r.toleranceMeters,25,3000)||(r.mode!=='routine'&&r.mode!=='free')||
     typeof r.currentState!=='string'||!['not_sharing','waiting','stale','free','verify','within','insufficient','incident','consent_required'].includes(r.currentState))

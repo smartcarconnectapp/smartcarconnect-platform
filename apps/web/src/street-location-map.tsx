@@ -12,7 +12,7 @@ const tileSources={
 } as const;
 export type KnownSource=keyof typeof tileSources;
 const precisionLimit=85.05112878;
-export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,onChoose,anchors,fitRoute,onReady}:{point:LocationPoint|null;fresh:boolean;source:KnownSource;onUnavailable:()=>void;
+export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,onChoose,anchors,fitRoute,onReady}:{point:Pick<LocationPoint,'latitude'|'longitude'|'accuracyMeters'>|null;fresh:boolean;source:KnownSource;onUnavailable:()=>void;
  route?:[number,number][];trace?:[number,number][][];onChoose?:(point:[number,number])=>void;anchors?:[number,number][];fitRoute?:boolean;onReady?:()=>void}){
  const host=useRef<HTMLDivElement>(null);
  const view=useRef<{map:Map;pin:CircleMarker;accuracy:Circle;route:Polyline;trace:Polyline;stops:CircleMarker[]}|null>(null);

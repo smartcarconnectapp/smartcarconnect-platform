@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import type {GarageAccess} from './identity';
 import type {VehicleLocationScope} from './vehicle-location-model';
-import {OwnerVehicleLocation} from './owner-vehicle-location';
+import {OwnerRouteIncident} from './owner-route-incident';
 const enabled=import.meta.env.VITE_SCC_OWNER_ROUTE_PUSH_ENABLED==='true'&&import.meta.env.VITE_SCC_OWNER_ROUTE_WATCH_ENABLED==='true';
 const path='/route-watch-push/';
 type Status={registered:boolean;publicKey:string};
@@ -102,9 +102,7 @@ export function OwnerRoutePush({access,onClose}:{access:GarageAccess;onClose:()=
    {events.length>0&&<ul className="space-y-2">{events.map(e=><li key={e.id}><button type="button" className="text-left underline" aria-expanded={chosen===e.id} onClick={()=>setChosen(chosen===e.id?'':e.id)}>
     {e.label||'รถของคุณ'} ออกนอกเส้นทาง · {time.format(new Date(e.openedAt))}
    </button></li>)}</ul>}
-   {selected&&<OwnerVehicleLocation fromAlert key={selected.id} token={access.token} accountId={access.accountId} scope={{
-    kind:selected.kind,vehicleId:selected.vehicleId,periodId:selected.periodId,scopeId:selected.scopeId
-   }}/>}
+   {selected&&<OwnerRouteIncident key={access.accountId+':'+selected.id} token={access.token} incident={selected}/>}
   </>}
  </section>;
 }

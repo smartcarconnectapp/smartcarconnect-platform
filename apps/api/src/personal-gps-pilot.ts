@@ -36,7 +36,7 @@ export function personalGpsPilotCredentialStore(p:Pilot,verify:(device:string,di
   }
  };
 }
-export function personalGpsPilotStores(p:Pilot,writer:PersonalPhoneLocationStore,reader:OwnerVehicleLocation,clock=Date.now){
+export function personalGpsPilotStores(p:Pilot,writer:PersonalPhoneLocationStore,reader:OwnerVehicleLocation,clock=Date.now,watchOnly=false){
  const exact=(q:Pick<Pilot,'vehicleId'|'periodId'|'scopeId'>)=>q.vehicleId===p.vehicleId&&q.periodId===p.periodId&&q.scopeId===p.scopeId;
  const timedResult=(result:unknown)=>{
   if(result&&typeof result==='object'&&'status' in result&&result.status==='ready'&&'endsAt' in result&&typeof result.endsAt==='string'&&Date.parse(result.endsAt)>p.expires)
@@ -46,6 +46,7 @@ export function personalGpsPilotStores(p:Pilot,writer:PersonalPhoneLocationStore
  const write:PersonalPhoneLocationStore=async(device,digest,action,selection,payload)=>{
   const t=clock();
   if(device!==p.device||!exact(selection)||action==='audience'||t>=p.expires+(action==='stop'?120_000:0))return denied;
+  if(watchOnly&&action==='start'&&payload.watchPolicy!=='OWNER_WATCH_V1')return denied;
   const result=await writer(device,digest,action,selection,payload);
   return action==='start'||action==='permit'?timedResult(result):result;
  };

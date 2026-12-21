@@ -162,7 +162,7 @@ export function OwnerRouteWatch({scope,token,point,onOpenMap}:{scope:VehicleLoca
    <p className="text-xs">เส้นเชื่อมเฉพาะจุดที่ได้รับ ไม่ระบุถนนที่วิ่งจริงในช่วงที่ไม่มีข้อมูล</p>
    {last?<><p className="text-sm">ตำแหน่งล่าสุดของเที่ยวนี้ · {ts(last.at)}</p>
     {probableStop?<p className="text-sm">จุดที่น่าจะหยุด · {ts(probableStop.from)} ถึง {ts(probableStop.to)} ({probableStop.lat.toFixed(5)}, {probableStop.lng.toFixed(5)})</p>:<p className="text-sm">ยังไม่มีข้อมูลต่อเนื่องพอที่จะบอกว่ารถจอดที่ใด</p>}
-    {source&&<Suspense fallback={<p>กำลังเปิดแผนที่ถนน</p>}><Street point={{latitude:last.lat,longitude:last.lng,occurredAt:last.at,receivedAt:last.at,accuracyMeters:last.accuracy}} fresh={false} source={source} route={trajectory?.traceRoute} trace={trace} onUnavailable={()=>setError('แผนที่ถนนไม่พร้อม ใช้รายการเวลาด้านล่างได้')}/></Suspense>}
+    {source&&<Suspense fallback={<p>กำลังเปิดแผนที่ถนน</p>}><Street point={{latitude:last.lat,longitude:last.lng,accuracyMeters:last.accuracy}} fresh={false} source={source} route={trajectory?.traceRoute} trace={trace} onUnavailable={()=>setError('แผนที่ถนนไม่พร้อม ใช้รายการเวลาด้านล่างได้')}/></Suspense>}
     <ol className="max-h-44 list-disc overflow-auto pl-5">{trajectory?.history.slice().reverse().map((p,i)=><li key={p.at+'-'+i}><time dateTime={p.at}>{ts(p.at)}</time> · คลาดเคลื่อนประมาณ {Math.ceil(p.accuracy)} ม.</li>)}</ol>
    </>:<p role="status">ไม่มีพิกัดที่เปิดดูได้ หรือเที่ยวนี้พ้นระยะเก็บข้อมูลแล้ว</p>}
   </>}

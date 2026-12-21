@@ -1,7 +1,8 @@
-param([switch]$ScopedPilot,[switch]$CompanyAccess,[switch]$PerServiceCycle,[switch]$RouteWatch,[switch]$RouteWatchPilot,[switch]$RouteWatchPilotGpsCap)
+param([switch]$ScopedPilot,[switch]$CompanyAccess,[switch]$PerServiceCycle,[switch]$RouteWatch,[switch]$RouteWatchPilot,[switch]$RouteWatchPilotGpsCap,[switch]$RouteIncidentEvidence)
 # Run from the repository root. Local loopback only; no hosted access.
 # Replays 56 migrations up to M50, intentionally excluding M45.
 $ErrorActionPreference='Stop'
+if($RouteIncidentEvidence){$RouteWatchPilotGpsCap=$true}
 if($RouteWatchPilotGpsCap){$RouteWatchPilot=$true}
 if($RouteWatchPilot){$RouteWatch=$true}
 $pg=Join-Path $env:LOCALAPPDATA 'SCC138-PG17-649bf233\pgsql'
@@ -34,7 +35,7 @@ try{
  Query -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
  Query -f 'prisma/tests/identity-provider-fixture.sql'
  Query -f 'scripts/a01-auth-provider-boundary.sql'
- $all=@(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory | Where-Object Name -NotMatch 'm(45|52|53|54|55|56|57|58|59|60)_' | Sort-Object Name)
+ $all=@(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory | Where-Object Name -NotMatch 'm(45|52|53|54|55|56|57|58|59|60|61)_' | Sort-Object Name)
  if($all.Count -ne 57){throw 'unexpected exact candidate migration count'}
  $parity=@'
 ALTER SCHEMA scc OWNER TO scc_migration_login;
@@ -139,7 +140,12 @@ SELECT 'M51_REPLAY_AND_ACL_PASS';
        Query -f 'qualification/route-watch/pilot-window.test.sql'
        if($RouteWatchPilotGpsCap){
         Query -c 'SET ROLE scc_migration_login' -f 'prisma/migrations/20261221_m60_route_pilot_gps_cutoff/migration.sql' -c 'RESET ROLE'
-        Query -f 'qualification/route-watch/pilot-gps-cap.test.sql'
+        if($RouteIncidentEvidence){
+         Query -c 'SET ROLE scc_migration_login' -f 'prisma/migrations/20261221_m61_route_incident_evidence/migration.sql' -c 'RESET ROLE'
+         Query -f 'qualification/route-watch/incident-evidence.test.sql'
+        }else{
+         Query -f 'qualification/route-watch/pilot-gps-cap.test.sql'
+        }
        }
       }
    }

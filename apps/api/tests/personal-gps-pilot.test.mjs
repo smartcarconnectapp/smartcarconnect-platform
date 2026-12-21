@@ -80,3 +80,18 @@ test('pilot device HTTP surface keeps enrollment, rotation, list and revoke clos
  assert.equal((await req('verify',id(2))).status,403);
  assert.equal(checks,1);
 });
+
+
+test('composed monitoring pilot accepts only explicit route start on the identical personal vehicle/device',async()=>{
+ const pilot=parsePersonalGpsPilot(setting(),t);
+ const calls=[];
+ const {write}=personalGpsPilotStores(pilot,async(...args)=>{calls.push(args);return {status:'ready'};},async()=>null,()=>t,true);
+ const select={...scope,shareId:id(7)};
+ const consent={consent:true,permission:true,watchPolicy:'OWNER_WATCH_V1'};
+ assert.deepEqual(await write(pilot.device,'digest','start',select,{consent:true,permission:true}),{status:'denied'});
+ assert.deepEqual(await write(id(99),'digest','start',select,consent),{status:'denied'});
+ assert.deepEqual(await write(pilot.device,'digest','start',{...select,periodId:id(99)},consent),{status:'denied'});
+ assert.equal(calls.length,0);
+ assert.equal((await write(pilot.device,'digest','start',select,consent)).status,'ready');
+ assert.equal(calls[0][4].watchPolicy,'OWNER_WATCH_V1');
+});

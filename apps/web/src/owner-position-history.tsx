@@ -1,6 +1,7 @@
 import {lazy,Suspense,useEffect,useMemo,useState} from 'react';
 import {History,MapPin} from 'lucide-react';
 import type {LocationPoint,VehicleLocationScope} from './vehicle-location-model';
+import {selectTripPoint,summarizeTrip,type TripLeg} from './owner-trip-summary';
 const Street=lazy(()=>import('./street-location-map').then(x=>({default:x.StreetLocationMap})));
 const thai=new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'medium',timeZone:'Asia/Bangkok'});
 export type HistoryPoint=LocationPoint&{segmentStart:boolean};
@@ -62,13 +63,29 @@ export function OwnerPositionHistory({token,scope,showLatest=false}:{token:strin
 export function OwnerSavedPosition({token,scope}:{token:string;scope:VehicleLocationScope}){
  return <PositionHistoryBody token={token} scope={scope} latest={true}/>;
 }
+const legLabels=['เริ่มขาไป','ปลายทางขาไป','สิ้นสุดขากลับ'] as const;
+const km=new Intl.NumberFormat('th-TH',{maximumFractionDigits:2});
+function elapsed(seconds:number){
+ const minutes=Math.floor(seconds/60),hours=Math.floor(minutes/60);
+ return hours?hours+' ชม. '+minutes%60+' นาที':minutes?minutes+' นาที':'น้อยกว่า 1 นาที';
+}
+function TripLegCard({title,leg}:{title:string;leg:TripLeg}){
+ return <div className="rounded-lg border border-border p-3 text-sm">
+  <h4 className="font-medium">{title}</h4>
+  <p>เวลาที่ใช้: {elapsed(leg.elapsedSeconds)}</p>
+  <p>{leg.missingIntervals?'ระยะทางช่วงที่มีข้อมูล':'ระยะทางประมาณการ'}: {leg.distanceMeters===null?'ข้อมูลไม่พอ':leg.distanceMeters===0?'ไม่พบการเคลื่อนที่ชัดเจน':'ประมาณ '+km.format(leg.distanceMeters/1000)+' กม.'}</p>
+  {leg.missingIntervals>0&&<p className="text-xs text-muted-foreground">ไม่รวม {leg.missingIntervals} ช่วงที่พิกัดขาดหรือไม่แม่นพอ</p>}
+ </div>;
+}
 function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLocationScope;latest:boolean}){
  const {vehicleId,periodId,scopeId,kind}=scope,scopeKey=[kind,scopeId,vehicleId,periodId].join(':');
  const [value,setValue]=useState<Data|null>(null),[attempt,setAttempt]=useState(0);
  const [selected,setSelected]=useState<number|null>(null),[mapUnavailable,setMapUnavailable]=useState(false);
+ const [tripOpen,setTripOpen]=useState(false),[tripPoints,setTripPoints]=useState<number[]>([]);
+ const [tripHint,setTripHint]=useState('');
  useEffect(()=>{
   const c=new AbortController();
-  setValue(null);setSelected(null);setMapUnavailable(false);
+  setValue(null);setSelected(null);setMapUnavailable(false);setTripOpen(false);setTripPoints([]);setTripHint('');
   const s={vehicleId,periodId,scopeId,kind};
   void(async()=>{let points:Point[]|null=null;
    try{
@@ -107,6 +124,14 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  },[through,token,scopeKey,attempt,vehicleId,periodId,scopeId,kind]);
  const shownRoad=through&&road?.token===token&&road.scopeKey===scopeKey&&road.attempt===attempt&&road.through===through?road:null;
  const selectedIndex=selected??((points?.length??0)-1),highlight=points?.[selectedIndex]??null;
+ const trip=tripOpen&&points?summarizeTrip(points,tripPoints):null;
+ const chooseHistoryPoint=(index:number)=>{
+  setSelected(index);
+  if(!tripOpen||tripPoints.length===3||!points)return;
+  const next=selectTripPoint(points,tripPoints,index);
+  if(next===tripPoints){setTripHint('เลือกเวลาตามลำดับจากเริ่มขาไป → ปลายทาง → สิ้นสุดขากลับ');return;}
+  setTripPoints(next);setTripHint('');
+ };
  if(latest)return <div className="space-y-2 rounded-xl border border-border p-3" role="region" aria-label="ตำแหน่งล่าสุดที่บันทึกไว้">
   <h3 className="text-sm font-medium">ตำแหน่งล่าสุดที่บันทึกไว้</h3>
   <p className="text-sm text-muted-foreground">ไม่ได้แชร์สด จุดนี้อาจไม่ใช่ตำแหน่งปัจจุบันของรถ</p>
@@ -131,11 +156,24 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
    {import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&!mapUnavailable?
      <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street point={highlight} fresh={true} source="osm-standard" historyPoints={markers} historyRoad={shownRoad?.data?.lines} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
      <p role="status">แผนที่ถนนไม่พร้อม ยังดูรายการพิกัดตามเวลาได้</p>}
+   {points.length>=3&&<section className="space-y-2 rounded-lg border border-border p-3" aria-label="สรุปเที่ยวไป–กลับ">
+    <button type="button" className="min-h-11 rounded-lg border border-border px-3 text-sm" aria-expanded={tripOpen} onClick={()=>{setTripOpen(!tripOpen);setTripPoints([]);setTripHint('');}}>{tripOpen?'ปิดสรุปเที่ยว':'สรุปขาไป–ขากลับ'}</button>
+    {tripOpen&&<>
+     {!trip&&<p className="text-sm" role="status">เลือกเวลา «{legLabels[tripPoints.length]}» จากรายการด้านล่าง</p>}
+     {tripHint&&<p className="text-sm text-muted-foreground" role="status">{tripHint}</p>}
+     {tripPoints.length>0&&<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      {tripPoints.map((i,j)=><span key={j}>{legLabels[j]}: {thai.format(new Date(points[i].occurredAt))}</span>)}
+      <button type="button" className="min-h-11 rounded-lg border border-border px-3 text-sm" onClick={()=>{setTripPoints([]);setTripHint('');}}>เลือกเวลาใหม่</button>
+     </div>}
+     {trip&&<div className="grid gap-2 sm:grid-cols-2"><TripLegCard title="ขาไป" leg={trip.outbound}/><TripLegCard title="ขากลับ" leg={trip.returning}/></div>}
+     <p className="text-xs text-muted-foreground">เวลานับระหว่างพิกัดที่เลือก รวมเวลาจอด ระยะทางรวมเส้นตรงระหว่างหมุด GPS ที่ใช้ได้ ไม่ใช่ระยะตามเส้นสีม่วงหรือเลขไมล์รถ</p>
+    </>}
+   </section>}
    <ol className="max-h-64 space-y-1 overflow-y-auto" aria-label="รายการเวลาพิกัด">
     {points.map((_,j)=>{
      const i=points.length-1-j,p=points[i]!;
      return <li key={i} className="py-1">
-       <button type="button" aria-pressed={i===selectedIndex} className={'min-h-11 w-full rounded-lg border border-border px-3 py-2 text-left text-sm'+(i===selectedIndex?' bg-accent':'')} onClick={()=>setSelected(i)}>
+       <button type="button" aria-pressed={i===selectedIndex} className={'min-h-11 w-full rounded-lg border border-border px-3 py-2 text-left text-sm'+(i===selectedIndex?' bg-accent':'')} onClick={()=>chooseHistoryPoint(i)}>
         <time dateTime={p.occurredAt}>{thai.format(new Date(p.occurredAt))}</time> · คลาดเคลื่อนประมาณ {Math.ceil(p.accuracyMeters)} ม.
        </button>
        {i>0&&p.segmentStart&&<p className="px-2 pt-1 text-xs text-muted-foreground">ช่วงขาดข้อมูลหรือคนละรอบแชร์ ไม่ทราบตำแหน่งระหว่างจุด</p>}

@@ -48,11 +48,34 @@ public final class PersonalLocationService extends Service {
     private static volatile boolean active;
     private static volatile String activeScope,confirmedScope;
     private static volatile boolean waitingForNetwork;
+    private static final String RESUME="confirmedResume";
+    private static final Object RESUME_LOCK=new Object();
+    private static long stopEpoch;
+
+    private static int boot(Context context){
+        try{return android.provider.Settings.Global.getInt(context.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);}
+        catch(RuntimeException unavailable){return -1;}
+    }
+    private static boolean invalidateResume(Context context){
+        synchronized(RESUME_LOCK){
+            stopEpoch++;
+            return context.getSharedPreferences(PREFS,MODE_PRIVATE).edit().remove(RESUME).commit();
+        }
+    }
+    private boolean saveResume(android.content.SharedPreferences prefs,JSONObject selected,boolean watch,long deadline,long epoch)throws Exception{
+        int boot=boot(this);
+        synchronized(RESUME_LOCK){
+            return boot>=0&&!cancelled&&epoch==stopEpoch&&prefs.edit().putString(RESUME,new JSONObject()
+                .put("shareId",selected.getString("shareId")).put("boot",boot).put("deadline",deadline)
+                .put("watch",watch).toString()).commit();
+        }
+    }
     static boolean waitingForNetworkFor(PhoneLocationKind kind,String vehicle,String period,String scope){
         return waitingForNetwork&&isSharingFor(kind,vehicle,period,scope)&&!confirmedFor(kind,vehicle,period,scope);
     }
     static boolean cancelStartFromApp(Activity a,PhoneLocationKind kind,String vehicle,String period,String scope){
         if(active&&!isSharingFor(kind,vehicle,period,scope))return false;
+        invalidateResume(a);
         return a.stopService(new Intent(a,PersonalLocationService.class));
     }
     private static volatile PersonalStopReceipt lastStop;
@@ -84,6 +107,7 @@ public final class PersonalLocationService extends Service {
     static boolean confirmedFor(PhoneLocationKind kind,String vehicle,String period,String scope){return active&&kind.scopeKey(vehicle,period,scope).equals(confirmedScope);}
     static boolean stopFromApp(Activity a,PhoneLocationKind kind,String vehicle,String period,String scope){
         if(!isSharingFor(kind,vehicle,period,scope))return false;
+        invalidateResume(a);
         return a.stopService(new Intent(a,PersonalLocationService.class));
     }
     static boolean hasRecentConfirmedStop(PhoneLocationKind kind,String vehicle,String period,String scope){
@@ -138,6 +162,7 @@ public final class PersonalLocationService extends Service {
                 if(saved==null)return StopRecovery.NO_MATCH;
                 JSONObject journal=new JSONObject(saved);
                 if(!matchesPendingStop(journal,kind,vehicle,period,scope))return StopRecovery.NO_MATCH;
+                invalidateResume(context);
                 String token=new ProtectedDeviceVault(context).readDurable(),prefix=DurableDeviceRenewal.prefix(token);
                 if(prefix==null||!prefix.equals(journal.optString("devicePrefix")))return StopRecovery.PENDING;
                 ProtectedTransport.Reply reply=http.phoneGps(kind,token,action(journal,"stop"));
@@ -152,37 +177,66 @@ public final class PersonalLocationService extends Service {
     }
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int startId){
-        if(i==null||STOP.equals(i.getAction())){cancel();stopSelf();return START_NOT_STICKY;}
-        if(active)return START_NOT_STICKY;
-        JSONObject selection=new JSONObject();
+        if(i!=null&&STOP.equals(i.getAction())){
+            invalidateResume(this);cancel();stopSelf();return START_NOT_STICKY;
+        }
+        if(active)return START_STICKY;
+        final JSONObject selection;
         final PhoneLocationKind kind;
         final String audienceOwnerId;
-        final boolean routeWatch=i.getBooleanExtra("routeWatch",false);
+        final boolean routeWatch;
+        final long resumeDeadline, epoch;
         try{
-            kind=PhoneLocationKind.fromJournal(i.hasExtra(PhoneLocationKind.JOURNAL_FIELD),i.getStringExtra(PhoneLocationKind.JOURNAL_FIELD));
-            audienceOwnerId=i.getStringExtra("audienceOwnerId");
-            if(kind==PhoneLocationKind.PERSONAL_GUEST){
-                if(!PersonalLocationLease.uuid(audienceOwnerId)||!GuestLocationAudience.fresh(i.getLongExtra("audienceCheckedElapsed",-1L),SystemClock.elapsedRealtime())){
-                    stopSelf();return START_NOT_STICKY;
+            synchronized(RESUME_LOCK){epoch=stopEpoch;}
+            if(i==null){
+                var prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
+                String marker=prefs.getString(RESUME,null), journal=prefs.getString(PENDING,null);
+                if(marker==null||journal==null){stopSelf();return START_NOT_STICKY;}
+                JSONObject saved=new JSONObject(marker);
+                selection=new JSONObject(journal);
+                resumeDeadline=saved.getLong("deadline");
+                if(!ConfirmedShareResume.usable(selection.optString("shareId"),saved.optString("shareId"),boot(this),
+                    saved.optInt("boot",-1),SystemClock.elapsedRealtime(),resumeDeadline)){
+                    invalidateResume(this);stopSelf();return START_NOT_STICKY;
                 }
-            }else if(i.hasExtra("audienceOwnerId")||i.hasExtra("audienceCheckedElapsed")){stopSelf();return START_NOT_STICKY;}
-            if(kind!=PhoneLocationKind.PERSONAL)selection.put(PhoneLocationKind.JOURNAL_FIELD,kind.name());
-            for(String key:SCOPE){String v=i.getStringExtra(key);if(!PersonalLocationLease.uuid(v)){stopSelf();return START_NOT_STICKY;}selection.put(key,v);}
-        }catch(Exception bad){stopSelf();return START_NOT_STICKY;}
+                for(String key:SCOPE)if(!PersonalLocationLease.uuid(selection.optString(key))){
+                    invalidateResume(this);stopSelf();return START_NOT_STICKY;
+                }
+                kind=PhoneLocationKind.fromJournal(selection.has(PhoneLocationKind.JOURNAL_FIELD),selection.opt(PhoneLocationKind.JOURNAL_FIELD));
+                routeWatch=saved.optBoolean("watch",false);
+                audienceOwnerId=null; // Resume uses only the existing share's permit, never a new consent grant.
+            }else{
+                // Explicit starts must reconcile any previous stop journal before issuing a fresh consent.
+                selection=new JSONObject();resumeDeadline=0;
+                kind=PhoneLocationKind.fromJournal(i.hasExtra(PhoneLocationKind.JOURNAL_FIELD),i.getStringExtra(PhoneLocationKind.JOURNAL_FIELD));
+                audienceOwnerId=i.getStringExtra("audienceOwnerId");
+                routeWatch=i.getBooleanExtra("routeWatch",false);
+                if(kind==PhoneLocationKind.PERSONAL_GUEST){
+                    if(!PersonalLocationLease.uuid(audienceOwnerId)||!GuestLocationAudience.fresh(i.getLongExtra("audienceCheckedElapsed",-1L),SystemClock.elapsedRealtime())){
+                        stopSelf();return START_NOT_STICKY;
+                    }
+                }else if(i.hasExtra("audienceOwnerId")||i.hasExtra("audienceCheckedElapsed")){stopSelf();return START_NOT_STICKY;}
+                if(kind!=PhoneLocationKind.PERSONAL)selection.put(PhoneLocationKind.JOURNAL_FIELD,kind.name());
+                for(String key:SCOPE){
+                    String v=i.getStringExtra(key);if(!PersonalLocationLease.uuid(v)){stopSelf();return START_NOT_STICKY;}
+                    selection.put(key,v);
+                }
+            }
+        }catch(Exception bad){invalidateResume(this);stopSelf();return START_NOT_STICKY;}
         NotificationManager nm=getSystemService(NotificationManager.class);
         workChannel=kind==PhoneLocationKind.COMPANY?COMPANY_CHANNEL:kind==PhoneLocationKind.PERSONAL_GUEST?GUEST_CHANNEL:CHANNEL;
         String channelLabel=kind==PhoneLocationKind.COMPANY?"แชร์ตำแหน่งรถบริษัท":
             kind==PhoneLocationKind.PERSONAL_GUEST?"แชร์ตำแหน่งรถที่ได้รับอนุญาต":"แชร์ตำแหน่งรถส่วนตัว";
         nm.createNotificationChannel(new NotificationChannel(workChannel,channelLabel,NotificationManager.IMPORTANCE_LOW));
         NotificationChannel channel=nm.getNotificationChannel(workChannel);
-        if(!nm.areNotificationsEnabled()||channel==null||channel.getImportance()==NotificationManager.IMPORTANCE_NONE||!permission()){stopSelf();return START_NOT_STICKY;}
+        if(!nm.areNotificationsEnabled()||channel==null||channel.getImportance()==NotificationManager.IMPORTANCE_NONE||!permission()){invalidateResume(this);stopSelf();return START_NOT_STICKY;}
         try{startForeground(NOTE,notice("กำลังตรวจสิทธิ์ก่อนแชร์ตำแหน่ง"),ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);}
-        catch(RuntimeException bad){stopSelf();return START_NOT_STICKY;}
+        catch(RuntimeException bad){invalidateResume(this);stopSelf();return START_NOT_STICKY;}
         lastStop=null;
         activeScope=kind.scopeKey(selection.optString("vehicleId"),selection.optString("periodId"),selection.optString("scopeId"));
         active=true;
-        worker=new Thread(()->run(kind,selection,audienceOwnerId,routeWatch),"scc-phone-location");worker.start();
-        return START_NOT_STICKY;
+        worker=new Thread(()->run(kind,selection,audienceOwnerId,routeWatch,resumeDeadline,epoch),"scc-phone-location");worker.start();
+        return START_STICKY;
     }
     private boolean permission(){return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
     private Notification notice(String msg){
@@ -220,9 +274,9 @@ public final class PersonalLocationService extends Service {
     private static long left(ProtectedTransport.Reply r){
         return PersonalLocationLease.remaining(r.code,r.data.optString("sharingState"),r.data.optString("endsAt"),r.data.optString("serverNow"));
     }
-    private void run(PhoneLocationKind kind,JSONObject selected,String audienceOwnerId,boolean routeWatch){
+    private void run(PhoneLocationKind kind,JSONObject selected,String audienceOwnerId,boolean routeWatch,long resumeDeadline,long epoch){
         var prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
-        boolean pendingThisRun=false;
+        boolean pendingThisRun=resumeDeadline>0;
         long consentAt=SystemClock.elapsedRealtime(), startBy=consentAt+ShareConnectivityPolicy.START_MS;
         String exitReason="local_failure";
         waitingForNetwork=false;
@@ -240,7 +294,8 @@ public final class PersonalLocationService extends Service {
             wake.setReferenceCounted(false);
             wake.acquire(ShareConnectivityPolicy.START_MS+10_000L);
             String token=null;
-            long deadline=0;
+            long deadline=resumeDeadline;
+            if(resumeDeadline==0){
             LocationDeliverySchedule starting=new LocationDeliverySchedule(consentAt);
             JSONObject start=action(selected,"start").put("consent",true).put("permission",true);
             if(kind==PhoneLocationKind.PERSONAL_GUEST)start.put("audienceOwnerId",audienceOwnerId);
@@ -296,8 +351,15 @@ public final class PersonalLocationService extends Service {
                 deadline<=SystemClock.elapsedRealtime()){
                 exitReason="start_timeout";return;
             }
+            if(!saveResume(prefs,selected,routeWatch,deadline,epoch)){android.util.Log.i("SccGpsCycle","resume_journal_unavailable");}
             confirmedScope=activeScope;
             status("เริ่มแชร์ตำแหน่งแล้ว");
+            }else{
+                synchronized(RESUME_LOCK){if(epoch!=stopEpoch||cancelled)return;}
+                stage="resume_permit";
+                status("กำลังเชื่อมต่อรอบแชร์เดิม");
+                android.util.Log.i("SccGpsCycle","system_resume_same_share");
+            }
             long started=SystemClock.elapsedRealtime();
             DeliveryHealth health=new DeliveryHealth(started);
             LocationDeliverySchedule schedule=new LocationDeliverySchedule(started);
@@ -324,6 +386,7 @@ public final class PersonalLocationService extends Service {
                 android.util.Log.i("SccGpsCycle","cycle="+cycle+" begin");
                 boolean accepted=false, retry=false, networkFailure=false; long began=SystemClock.elapsedRealtime(); token=credential();
                 if(token==null){exitReason="credential_missing";break;}
+                if(!selected.optString("devicePrefix").equals(DurableDeviceRenewal.prefix(token))){exitReason="credential_changed";break;}
                 try{
                     stage="permit";
                     ProtectedTransport.Reply permit=http.phoneGps(kind,token,action(selected,"permit"));
@@ -334,6 +397,11 @@ public final class PersonalLocationService extends Service {
                         exitReason="permit_http_"+permit.code;break;
                     }
                     deadline=Math.min(deadline,began+permitLeft);
+                    if(resumeDeadline>0&&confirmedScope==null){
+                        synchronized(RESUME_LOCK){if(epoch!=stopEpoch||cancelled)break;}
+                        confirmedScope=activeScope;
+                        status("กลับมาแชร์ตำแหน่งต่อแล้ว");
+                    }
                     long fixBudget=Math.min(27_000L,deadline-SystemClock.elapsedRealtime());
                     if(!LocationDeliverySchedule.packetFresh(SystemClock.elapsedRealtime(),packetCreated))pendingPacket=null;
                     stage="gps";
@@ -392,6 +460,7 @@ public final class PersonalLocationService extends Service {
             http.close();wire=null;
             if(wake!=null&&wake.isHeld())wake.release();
             Thread.interrupted();
+            invalidateResume(this);
             if(pendingThisRun){
                 ProtectedTransport closer=new ProtectedTransport();
                 try{String token=credential();if(token!=null&&reconcile(closer,token,selected))prefs.edit().remove(PENDING).commit();}

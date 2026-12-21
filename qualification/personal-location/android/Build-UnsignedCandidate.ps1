@@ -11,7 +11,7 @@ $ts=@(Get-ChildItem -LiteralPath $srcDir -File -Filter '*Test.java' | Select-Obj
 function Check([string]$step){if($LASTEXITCODE -ne 0){throw "$step failed"}}
 & "$JdkHome\bin\javac.exe" --release 11 -encoding UTF-8 -cp $android -d $class @src; Check 'Native compile'
 & "$JdkHome\bin\javac.exe" --release 11 -encoding UTF-8 -cp $class -d $tests @ts; Check 'JVM fixture compile'
-foreach($t in 'PersonalPhoneLinkTest','CompanyPhoneLinkTest','GuestPhoneAudienceTest','PersonalLocationLeaseTest','DeliveryHealthTest','PersonalStopReceiptTest','RouteWatchMotionTest','LocationDeliveryScheduleTest','ShareConnectivityPolicyTest'){
+foreach($t in 'PersonalPhoneLinkTest','CompanyPhoneLinkTest','GuestPhoneAudienceTest','PersonalLocationLeaseTest','DeliveryHealthTest','PersonalStopReceiptTest','RouteWatchMotionTest','LocationDeliveryScheduleTest','ShareConnectivityPolicyTest','ConfirmedShareResumeTest'){
  & "$JdkHome\bin\java.exe" -cp "$class;$tests" "app.smartcarconnect.releasebridge.$t"; Check $t
 }
 & "$JdkHome\bin\jar.exe" --create --file "$out\classes.jar" -C $class .; Check 'JAR'
@@ -26,6 +26,6 @@ $apk="$out\smartcarconnect-link-unsigned.apk"
 & "$bt\zipalign.exe" -f -p 4 "$out\base-unsigned.apk" $apk; Check 'APK alignment'
 $badging=@(& "$bt\aapt.exe" dump badging $apk);Check 'APK metadata'
 if($badging -match '^launchable-activity:'){throw 'No launcher expected'}
-if(-not($badging -match "name='app.smartcarconnect.releasebridge' versionCode='9'")){throw 'Unexpected app ID/version'}
+if(-not($badging -match "name='app.smartcarconnect.releasebridge' versionCode='10'")){throw 'Unexpected app ID/version'}
 $badging|Select-Object -First 6
 "UNSIGNED_ANDROID_LINK_APK_OK sha256=$((Get-FileHash -LiteralPath $apk).Hash.ToLowerInvariant())"

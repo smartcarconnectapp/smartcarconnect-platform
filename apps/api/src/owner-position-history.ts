@@ -14,11 +14,20 @@ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const object=(x:unknown)=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Body:null;
 const stamp=(x:unknown):x is string=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x)&&Number.isFinite(Date.parse(x));
 const number=(x:unknown,lo:number,hi:number):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=lo&&x<=hi;
+const roundNumber=(x:unknown):x is number=>typeof x==='number'&&Number.isInteger(x)&&x>0&&x<=3000;
+function historyRound(x:unknown){
+ const r=object(x);
+ if(!r||!roundNumber(r.number)||!stamp(r.startedAt)||typeof r.partial!=='boolean')return null;
+ if(r.state==='active'&&r.endedAt===null)return {number:r.number,startedAt:r.startedAt,endedAt:null,state:r.state,partial:r.partial};
+ if((r.state==='stopped'||r.state==='ended_without_stop')&&stamp(r.endedAt)&&r.endedAt>=r.startedAt)
+  return {number:r.number,startedAt:r.startedAt,endedAt:r.endedAt,state:r.state,partial:r.partial};
+ return null;
+}
 function point(x:unknown){
  const p=object(x);
  if(!p||!stamp(p.occurredAt)||!stamp(p.receivedAt)||Date.parse(p.occurredAt)>Date.parse(p.receivedAt)||
    !number(p.latitude,-90,90)||!number(p.longitude,-180,180)||!number(p.accuracyMeters,0,10000)||typeof p.segmentStart!=='boolean')return null;
- return {occurredAt:p.occurredAt,receivedAt:p.receivedAt,latitude:p.latitude,longitude:p.longitude,accuracyMeters:p.accuracyMeters,segmentStart:p.segmentStart};
+ return {occurredAt:p.occurredAt,receivedAt:p.receivedAt,latitude:p.latitude,longitude:p.longitude,accuracyMeters:p.accuracyMeters,segmentStart:p.segmentStart,...(roundNumber(p.round)?{round:p.round}:{})};
 }
 export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,store:OwnerPositionHistory|undefined,read:(req:IncomingMessage)=>Promise<Body|null>,suggest?:RouteSuggester){
  const path='/api/vehicles/owner-position-history';
@@ -48,6 +57,10 @@ export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerR
    if(!matched)return send(200,{status:'ready',scope:s,through,lines:[],partial:true});
    return send(200,{status:'ready',scope:s,through,...await estimateHistoryRoad(points.filter(p=>p&&p.occurredAt<=through) as NonNullable<ReturnType<typeof point>>[],suggest)});
   }
-  return send(200,{status:'ready',scope:s,points});
+  if(r.rounds===undefined)return send(200,{status:'ready',scope:s,points});
+  if(!Array.isArray(r.rounds)||r.rounds.length>3000)return send(503,unavailable);
+  const rounds=r.rounds.map(historyRound),index=new Map(rounds.flatMap(q=>q?[[q.number,q] as const]:[]));
+  if(index.size!==rounds.length||points.some(p=>!p?.round||!index.has(p.round)))return send(503,unavailable);
+  return send(200,{status:'ready',scope:s,points,rounds});
  }catch{return send(503,unavailable);}
 }

@@ -36,7 +36,7 @@ export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerR
   const s={kind:b.kind,vehicleId:b.vehicleId,periodId:b.periodId,scopeId:b.scopeId} as Scope;
   const r=object(await store(a.subject,a.sessionId,s)),returned=object(r?.scope);
   if(r?.status==='denied')return send(403,{status:'denied'});
-  if(r?.status!=='ready'||!returned||fields.some(k=>returned[k]!==s[k])||!Array.isArray(r.points)||r.points.length>100)return send(503,unavailable);
+  if(r?.status!=='ready'||!returned||fields.some(k=>returned[k]!==s[k])||!Array.isArray(r.points)||r.points.length>1500)return send(503,unavailable);
   const points=r.points.map(point);
   if(points.some((p,i)=>!p||(i===0&&!p.segmentStart)||(i>0&&p.occurredAt<points[i-1]!.occurredAt)))return send(503,unavailable);
   return send(200,{status:'ready',scope:s,points});

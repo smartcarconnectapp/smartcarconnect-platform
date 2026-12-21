@@ -27,5 +27,9 @@ test('owner history gate, exact session and scope, projection, and no-store',asy
  result={status:'denied'};assert.equal((await post(scope)).status,403);
  result={status:'ready',scope:{...scope,scopeId:id(8)},points:[p]};assert.equal((await post(scope)).status,503);
  result={status:'ready',scope,points:[{...p,latitude:92}]};assert.equal((await post(scope)).status,503);
- result={status:'ready',scope,points:new Array(101).fill(p)};assert.equal((await post(scope)).status,503);
+ result={status:'ready',scope,points:new Array(1440).fill(p)};
+ const minuteHistory=await post(scope);
+ assert.equal(minuteHistory.status,200);
+ assert.equal((await minuteHistory.json()).points.length,1440);
+ result={status:'ready',scope,points:new Array(1501).fill(p)};assert.equal((await post(scope)).status,503);
 });

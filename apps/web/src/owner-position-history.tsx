@@ -11,7 +11,7 @@ const num=(x:unknown,min:number,max:number):x is number=>typeof x==='number'&&Nu
 const iso=(x:unknown):x is string=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x)&&Number.isFinite(Date.parse(x));
 export function readPositionHistory(raw:unknown,scope:VehicleLocationScope):Point[]|null{
  const data=obj(raw),actual=obj(data?.scope);
- if(data?.status!=='ready'||!actual||fields.some(k=>actual[k]!==scope[k])||!Array.isArray(data.points)||data.points.length>100)return null;
+ if(data?.status!=='ready'||!actual||fields.some(k=>actual[k]!==scope[k])||!Array.isArray(data.points)||data.points.length>1500)return null;
  const points:Point[]=[];
  for(const row of data.points){
   const p=obj(row);
@@ -89,7 +89,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
   </>}
  </div>;
  return <div className="space-y-2 rounded-xl border border-border p-3">
-  <p className="text-sm">แสดงพิกัดที่ได้รับจริงใน 24 ชั่วโมงล่าสุด สูงสุด 100 จุด</p>
+  <p className="text-sm">แสดงพิกัดที่ได้รับจริงใน 24 ชั่วโมงล่าสุด สูงสุด 1,500 จุด</p>
   <button className="min-h-11 rounded-lg border border-border px-3 text-sm" type="button" disabled={!current} onClick={()=>setAttempt(x=>x+1)}>อัปเดตประวัติ</button>
   {!current?<p role="status">กำลังโหลดประวัติตำแหน่ง</p>:points===null?<p role="status">ยังเปิดประวัติตำแหน่งไม่ได้</p>:points?.length===0?<p role="status">ยังไม่มีพิกัดที่บันทึกไว้ในช่วงนี้</p>:null}
   {highlight&&points&&<>

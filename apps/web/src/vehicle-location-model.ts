@@ -8,7 +8,8 @@ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const record=(x:unknown):Record<string,unknown>|null=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null;
 const ranged=(x:unknown,min:number,max:number):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=max;
 const stamp=(x:unknown):x is string=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x)&&Number.isFinite(Date.parse(x));
-const ttl=5*60_000;
+// Allow scheduling, upload and fetch latency, including older 5-minute Android clients.
+const ttl=7*60_000;
 /** Only server-authorized owner snapshots may render; reject stale request scopes on navigation. This is not an authorization boundary. */
 export function readOwnerLocation(payload:unknown,scope:VehicleLocationScope,now:number):LocationSnapshot{
   const p=record(payload),s=record(p?.scope);

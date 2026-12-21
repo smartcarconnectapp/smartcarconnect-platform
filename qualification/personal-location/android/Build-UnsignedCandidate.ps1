@@ -26,6 +26,6 @@ $apk="$out\smartcarconnect-link-unsigned.apk"
 & "$bt\zipalign.exe" -f -p 4 "$out\base-unsigned.apk" $apk; Check 'APK alignment'
 $badging=@(& "$bt\aapt.exe" dump badging $apk);Check 'APK metadata'
 if($badging -match '^launchable-activity:'){throw 'No launcher expected'}
-if(-not($badging -match "name='app.smartcarconnect.releasebridge' versionCode='11'")){throw 'Unexpected app ID/version'}
+if(-not($badging -match "name='app.smartcarconnect.releasebridge' versionCode='12'")){throw 'Unexpected app ID/version'}
 $badging|Select-Object -First 6
 "UNSIGNED_ANDROID_LINK_APK_OK sha256=$((Get-FileHash -LiteralPath $apk).Hash.ToLowerInvariant())"

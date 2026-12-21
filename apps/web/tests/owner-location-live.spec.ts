@@ -36,7 +36,7 @@ for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances
  const scope={kind,vehicleId:vehicle,periodId:period,scopeId:kind==='COMPANY'?org:garage.garageId};
  const iso=(ms:number)=>new Date(ms).toISOString(), at=Date.now();
  const startedAt=iso(at-8*60_000),endsAt=iso(at+20*60_000);
- let sample=iso(at-5*60_000-2000),latitude=15.70,reads=0,tiles=0,watchReads=0,accessDenied=false,sharing=true,savedReads=0;
+ let sample=iso(at-7*60_000-2000),latitude=15.70,reads=0,tiles=0,watchReads=0,accessDenied=false,sharing=true,savedReads=0;
  const path=kind==='COMPANY'?'company-owner-location':'owner-location';
  const ownerRequest={vehicleId:scope.vehicleId,periodId:scope.periodId,scopeId:scope.scopeId};
  await page.route('**/api/vehicles/owner-position-history',async r=>{

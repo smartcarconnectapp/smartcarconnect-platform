@@ -16,10 +16,11 @@ test('when sharing stops or ends, hide any coordinates rather than marking them 
   assert.deepEqual(read({...payload(),sharingState:'stopped'},a,time),{kind:'off',point:null});
   assert.deepEqual(read({...payload(),endsAt:at(0)},a,time),{kind:'off',point:null});
 });
-test('five minutes without a new point is distinct from waiting; late retry does not make an old fix live',()=>{
-  assert.equal(read({...payload(),latest:null,startedAt:at(-299999)},a,time).kind,'waiting');
-  assert.equal(read({...payload(),latest:null,startedAt:at(-300000)},a,time).kind,'stale');
-  assert.equal(read({...payload(),latest:{...point,occurredAt:at(-301000)}},a,time).kind,'stale');
+test('a grace window without a new point is distinct from waiting; late retry does not make an old fix live',()=>{
+  assert.equal(read({...payload(),latest:{...point,occurredAt:at(-365000)}},a,time).kind,'fresh');
+  assert.equal(read({...payload(),latest:null,startedAt:at(-419999)},a,time).kind,'waiting');
+  assert.equal(read({...payload(),latest:null,startedAt:at(-420000)},a,time).kind,'stale');
+  assert.equal(read({...payload(),latest:{...point,occurredAt:at(-421000)}},a,time).kind,'stale');
 });
 test('out-of-bounds, future or pre-session points fail closed',()=>{
   for(const latest of [{...point,longitude:181},{...point,occurredAt:at(31000)},{...point,occurredAt:at(-610000)}])

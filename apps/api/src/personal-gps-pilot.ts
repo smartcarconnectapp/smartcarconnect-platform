@@ -5,6 +5,11 @@ const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const fields=['subject','device','vehicleId','periodId','scopeId','validUntil'] as const;
 type Pilot={subject:string;device:string;vehicleId:string;periodId:string;scopeId:string;expires:number};
 const denied={status:'denied'};
+/** Only the explicit off value retires a configured pilot; malformed values still fail closed. */
+export function personalGpsPilotRequested(env:NodeJS.ProcessEnv):boolean{
+ const raw=env.SCC_PERSONAL_GPS_PILOT,mode=env.SCC_PERSONAL_GPS_PILOT_MODE;
+ return (raw!==undefined&&raw!=='off')||Boolean(mode&&mode!=='off');
+}
 export function parsePersonalGpsPilot(env:NodeJS.ProcessEnv,now=Date.now()):Pilot|null {
  const raw=env.SCC_PERSONAL_GPS_PILOT;
  const mode=env.SCC_PERSONAL_GPS_PILOT_MODE;

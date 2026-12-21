@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {createServer} from 'node:http';
 import {handleDurableDevice} from '../dist/b09-durable-device.js';
 import {createPersonalPhoneLocationStore} from '../dist/personal-phone-location.js';
-import {parsePersonalGpsPilot,personalGpsPilotStores,personalGpsPilotCredentialStore} from '../dist/personal-gps-pilot.js';
+import {personalGpsPilotRequested,parsePersonalGpsPilot,personalGpsPilotStores,personalGpsPilotCredentialStore} from '../dist/personal-gps-pilot.js';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const t=Date.parse('2030-01-01T00:00:00.000Z');
 const scope={vehicleId:id(3),periodId:id(4),scopeId:id(5)};
@@ -118,4 +118,13 @@ test('position-only pilot uses normal handset consent while route monitoring and
  assert.deepEqual(JSON.parse(calls[0].params[7]),{consent:true,permission:true,watchPolicy:'OWNER_POSITION_ONLY_V1'});
  await write(id(2),'digest','ingest',selection,{eventId:id(40),occurredAt:details.validUntil,latitude:13,longitude:100,accuracyMeters:10});
  assert.match(calls[1].sql,/scc\.b09_personal_phone_location/);
+});
+
+test('explicitly retired pilot leaves the all-vehicle gate available, malformed settings do not',()=>{
+ assert.equal(personalGpsPilotRequested({}),false);
+ assert.equal(personalGpsPilotRequested({SCC_PERSONAL_GPS_PILOT:'off',SCC_PERSONAL_GPS_PILOT_MODE:'off'}),false);
+ assert.equal(personalGpsPilotRequested({SCC_PERSONAL_GPS_PILOT:'{}',SCC_PERSONAL_GPS_PILOT_MODE:'off'}),true);
+ assert.equal(personalGpsPilotRequested({SCC_PERSONAL_GPS_PILOT:'off',SCC_PERSONAL_GPS_PILOT_MODE:'typo'}),true);
+ assert.equal(personalGpsPilotRequested({SCC_PERSONAL_GPS_PILOT:''}),true);
+ assert.equal(parsePersonalGpsPilot({SCC_PERSONAL_GPS_PILOT:'off',SCC_PERSONAL_GPS_PILOT_MODE:'off'}),null);
 });

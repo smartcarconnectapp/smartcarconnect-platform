@@ -17,7 +17,7 @@ import {createPersonalPhoneLocationStore} from './personal-phone-location.js';
 import type {PersonalNotifications} from './personal-notifications.js';
 import {createCompanyDriverLocation} from './company-driver-location.js';
 import {createClosedGpsDurableDeviceStore} from './b09-durable-device.js';
-import {parsePersonalGpsPilot,personalGpsPilotStores,personalGpsPilotCredentialStore} from './personal-gps-pilot.js';
+import {parsePersonalGpsPilot,personalGpsPilotRequested,personalGpsPilotStores,personalGpsPilotCredentialStore} from './personal-gps-pilot.js';
 import {createPa03Service} from './platform-support.js';
 import {createAccountRightsService} from './account-rights-route.js';
 import type {CaptureResult} from './pending-capture.js';
@@ -68,7 +68,7 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
   }
   const pool=new Pool({connectionString:url,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000,query_timeout:5000,statement_timeout:5000,ssl:trustedHost?{ca:env.DATABASE_CA_PEM,rejectUnauthorized:true}:undefined});
   pool.on('error',()=>console.error('Idle database connection failed'));
-  const pilotIntent=env.SCC_PERSONAL_GPS_PILOT!==undefined||Boolean(env.SCC_PERSONAL_GPS_PILOT_MODE);
+  const pilotIntent=personalGpsPilotRequested(env);
   const personalGps=!pilotIntent&&trustedHost&&env.SCC_PERSONAL_PHONE_LOCATION_ENABLED==='true'&&env.SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true';
   const guestEnabled=!pilotIntent&&trustedHost&&env.SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true'&&env.SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED==='true'&&env.SCC_B01_ANDROID_ENABLED!=='true'&&env.SCC_B09_OWNER_TRIAL_ENABLED!=='true'&&env.SCC_B09_ACCOUNT_ENROLL_ENABLED!=='true';
   const guestQuery=(text:string,values:unknown[])=>pool.query(text,values);

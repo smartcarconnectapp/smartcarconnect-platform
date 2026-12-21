@@ -106,7 +106,7 @@ type DeviceQuery=(statement:string,bind:Array<string|null>)=>Promise<{rows:Array
 export function createClosedGpsDurableDeviceStore(env:NodeJS.ProcessEnv,query:DeviceQuery):DurableDeviceStore|undefined{
  if(env.SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED!=='true'||env.SCC_B01_ANDROID_ENABLED==='true'||
     env.SCC_B09_OWNER_TRIAL_ENABLED==='true'||env.SCC_B09_ACCOUNT_ENROLL_ENABLED==='true')return;
- const piloting=env.SCC_DURABLE_ANDROID_PERSONAL_PILOT!==undefined;
+ const piloting=env.SCC_DURABLE_ANDROID_PERSONAL_PILOT!==undefined&&env.SCC_DURABLE_ANDROID_PERSONAL_PILOT!=='off';
  const pilot=piloting?parsePersonalPilot(env.SCC_DURABLE_ANDROID_PERSONAL_PILOT??''):null;
  if(piloting&&(!pilot||['SCC_PERSONAL_PHONE_LOCATION_ENABLED','SCC_OWNER_VEHICLE_LOCATION_ENABLED',
     'SCC_B09_COMPANY_PHONE_LOCATION_ENABLED','SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED',

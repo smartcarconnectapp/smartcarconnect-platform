@@ -1,7 +1,8 @@
-param([switch]$ScopedPilot,[switch]$CompanyAccess,[switch]$PerServiceCycle,[switch]$RouteWatch)
+param([switch]$ScopedPilot,[switch]$CompanyAccess,[switch]$PerServiceCycle,[switch]$RouteWatch,[switch]$RouteWatchPilot)
 # Run from the repository root. Local loopback only; no hosted access.
 # Replays 56 migrations up to M50, intentionally excluding M45.
 $ErrorActionPreference='Stop'
+if($RouteWatchPilot){$RouteWatch=$true}
 $pg=Join-Path $env:LOCALAPPDATA 'SCC138-PG17-649bf233\pgsql'
 $base=Join-Path $env:TEMP ('SCC-M51-ExactSchema-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $base | Out-Null
@@ -120,6 +121,10 @@ SELECT 'M51_REPLAY_AND_ACL_PASS';
     $m58=(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory -Filter '*_m58_*')
     Query -c 'RESET ROLE' -c 'CREATE TEMP TABLE route_shape_before AS SELECT oid,proacl,proowner,proconfig FROM pg_proc WHERE oid=''scc.owner_route_watch(uuid,uuid,uuid,uuid,uuid,text,jsonb)''::regprocedure' -c 'SET ROLE scc_migration_login' -f (Join-Path $m58.FullName 'migration.sql') -c 'RESET ROLE' -f 'qualification/route-watch/m58-shape.test.sql'
     Query -f 'qualification/route-watch/m57-closed.test.sql'
+      if($RouteWatchPilot){
+       Query -c 'SET ROLE scc_migration_login' -f 'qualification/route-watch/pilot-window.candidate.sql' -c 'RESET ROLE'
+       Query -f 'qualification/route-watch/pilot-window.test.sql'
+      }
    }
  }
  Query -f 'qualification/personal-location/m51-full-schema.test.sql'

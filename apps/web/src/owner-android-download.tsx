@@ -1,8 +1,8 @@
 import {useEffect,useState} from 'react';
 import {CarFront,ChevronDown,Download} from 'lucide-react';
 import type {VehicleLocationScope} from './vehicle-location-model';
-import {hasInstalledSmartCarAndroidApp} from './android-install-detection';
-const supportedDownloads=[{filename:'SmartCarConnect-Android-0.1.0-rc3.apk',bytes:37272},{filename:'SmartCarConnect-Android-0.1.0-rc6.apk',bytes:41369}] as const;
+import {androidOffer,installedSmartCarAndroidApp} from './android-install-detection';
+const supportedDownloads=[{filename:'SmartCarConnect-Android-0.1.0-rc3.apk',bytes:37272},{filename:'SmartCarConnect-Android-0.1.0-rc6.apk',bytes:41369},{filename:'SmartCarConnect-Android-0.1.0-rc13.apk',bytes:49561}] as const;
 const mime='application/vnd.android.package-archive';
 type Scope=VehicleLocationScope|{kind:'PERSONAL_GUEST';vehicleId:string;periodId:string;scopeId:string};
 type Invitation={invitationId:string;vehicleId:string;periodId:string;vehicle:string};
@@ -69,12 +69,12 @@ export function InvitedDrivingVehicles({token}:{token:string}){
 
 export function OwnerAndroidDownload({scope,token}:{scope:Scope;token:string}){
  const {kind,vehicleId,periodId,scopeId}=scope;
- const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(false);
+ const [offer,setOffer]=useState<'install'|'update'|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(false);
  const enabled=downloadEnabled();
  const request=(action:'check'|'download',signal:AbortSignal)=>fetch('/api/vehicles/android-app',{method:'POST',cache:'no-store',redirect:'error',signal,
   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,kind,vehicleId,periodId,scopeId})});
  useEffect(()=>{
-  setReady(false);setError(false);
+  setOffer(null);setError(false);
   if(!enabled)return;
   let active:AbortController|undefined;
   const refresh=()=>{
@@ -82,14 +82,14 @@ export function OwnerAndroidDownload({scope,token}:{scope:Scope;token:string}){
    active?.abort();
    const c=new AbortController();active=c;
    void (async()=>{
-    const installed=await hasInstalledSmartCarAndroidApp(navigator);
+    const installed=await installedSmartCarAndroidApp(navigator);
     if(c.signal.aborted)return;
-    if(installed){setReady(false);return;}
     try{
      const r=await request('check',AbortSignal.any([c.signal,AbortSignal.timeout(8000)]));
-     const allowed=r.ok&&(await r.json())?.status==='ready';
-     if(!c.signal.aborted)setReady(allowed);
-    }catch{if(!c.signal.aborted)setReady(false);}
+     const info=r.ok?await r.json():null;
+     if(c.signal.aborted)return;
+     setOffer(androidOffer(info?.status==='ready',info?.release,installed));
+    }catch{if(!c.signal.aborted)setOffer(null);}
    })();
   };
   refresh();
@@ -110,10 +110,10 @@ export function OwnerAndroidDownload({scope,token}:{scope:Scope;token:string}){
    window.setTimeout(()=>URL.revokeObjectURL(url),30_000);
   }catch{setError(true);}finally{setBusy(false);}
  }
- if(!enabled||!ready)return null;
+ if(!enabled||!offer)return null;
  return <div className="space-y-1">
    <button type="button" disabled={busy} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink" onClick={()=>void download()}>
-    <Download size={16} aria-hidden="true"/>{busy?'กำลังดาวน์โหลด…':'ดาวน์โหลดแอปสำหรับ Android'}
+    <Download size={16} aria-hidden="true"/>{busy?'กำลังดาวน์โหลด…':offer==='update'?'อัปเดตแอป Android':'ดาวน์โหลดแอปสำหรับ Android'}
    </button>
    {error&&<p role="alert" className="text-sm text-error">ดาวน์โหลดไม่ได้ กรุณาลองใหม่จากหน้ารถ</p>}
   </div>;

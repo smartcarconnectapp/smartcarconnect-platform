@@ -90,3 +90,22 @@ test('RC6 selection preserves owner authorization, download headers and pinning'
  assert.equal(response.headers.get('content-length'),String(raw.length));
  assert.deepEqual(Buffer.from(await response.arrayBuffer()),raw);
 });
+
+test('RC13 signed artifact is pinned and an installed-device check remains private',async t=>{
+ const path=process.env.TEST_SIGNED_ANDROID_RC13;
+ if(!path){t.skip('Signed RC13 fixture not supplied');return;}
+ const raw=readFileSync(path), b64=raw.toString('base64');
+ const env={SCC_ENV:'production',SCC_OWNER_ANDROID_DOWNLOAD_ENABLED:'true',SCC_ANDROID_DOWNLOAD_RELEASE:'rc13'};
+ for(let i=0;i<10;i++)env['SCC_ANDROID_RC13_B64_'+(i+1)]=b64.slice(i*7000,(i+1)*7000);
+ const apk=readOwnerAndroidArtifact(env);
+ assert.deepEqual(apk,raw);
+ assert.equal(readOwnerAndroidArtifact({...env,SCC_ANDROID_RC13_B64_10:'AAAA'}),undefined);
+ assert.equal(readOwnerAndroidArtifact({...env,SCC_OWNER_ANDROID_DOWNLOAD_ENABLED:'false'}),undefined);
+ const request=await serve(t,{apk,personal:async()=>({status:'ready',garageId:scope.scopeId,vehicles:[car]})});
+ assert.equal((await request({...scope,action:'check'},'')).status,401);
+ assert.equal((await request({...scope,vehicleId:id(99),action:'check'})).status,403);
+ assert.deepEqual(await (await request({...scope,action:'check'})).json(),{status:'ready',release:'rc13'});
+ const response=await request({...scope,action:'download'});
+ assert.equal(response.headers.get('content-disposition'),'attachment; filename="SmartCarConnect-Android-0.1.0-rc13.apk"');
+ assert.deepEqual(Buffer.from(await response.arrayBuffer()),raw);
+});

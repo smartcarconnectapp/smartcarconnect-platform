@@ -62,12 +62,12 @@ public final class PersonalLocationService extends Service {
             return context.getSharedPreferences(PREFS,MODE_PRIVATE).edit().remove(RESUME).commit();
         }
     }
-    private boolean saveResume(android.content.SharedPreferences prefs,JSONObject selected,boolean watch,long deadline,long epoch)throws Exception{
+    private boolean saveResume(android.content.SharedPreferences prefs,JSONObject selected,boolean watch,long deadline,long epoch,long nextFixDue)throws Exception{
         int boot=boot(this);
         synchronized(RESUME_LOCK){
             return boot>=0&&!cancelled&&epoch==stopEpoch&&prefs.edit().putString(RESUME,new JSONObject()
                 .put("shareId",selected.getString("shareId")).put("boot",boot).put("deadline",deadline)
-                .put("watch",watch).toString()).commit();
+                .put("watch",watch).put("nextFixDue",nextFixDue).toString()).commit();
         }
     }
     static boolean waitingForNetworkFor(PhoneLocationKind kind,String vehicle,String period,String scope){
@@ -185,7 +185,7 @@ public final class PersonalLocationService extends Service {
         final PhoneLocationKind kind;
         final String audienceOwnerId;
         final boolean routeWatch;
-        final long resumeDeadline, epoch;
+        final long resumeDeadline,resumeFixDue,epoch;
         try{
             synchronized(RESUME_LOCK){epoch=stopEpoch;}
             if(i==null){
@@ -195,6 +195,7 @@ public final class PersonalLocationService extends Service {
                 JSONObject saved=new JSONObject(marker);
                 selection=new JSONObject(journal);
                 resumeDeadline=saved.getLong("deadline");
+                resumeFixDue=LocationIngestDecision.restoreDue(SystemClock.elapsedRealtime(),saved.optLong("nextFixDue",0));
                 if(!ConfirmedShareResume.usable(selection.optString("shareId"),saved.optString("shareId"),boot(this),
                     saved.optInt("boot",-1),SystemClock.elapsedRealtime(),resumeDeadline)){
                     invalidateResume(this);stopSelf();return START_NOT_STICKY;
@@ -207,7 +208,7 @@ public final class PersonalLocationService extends Service {
                 audienceOwnerId=null; // Resume uses only the existing share's permit, never a new consent grant.
             }else{
                 // Explicit starts must reconcile any previous stop journal before issuing a fresh consent.
-                selection=new JSONObject();resumeDeadline=0;
+                selection=new JSONObject();resumeDeadline=0;resumeFixDue=0;
                 kind=PhoneLocationKind.fromJournal(i.hasExtra(PhoneLocationKind.JOURNAL_FIELD),i.getStringExtra(PhoneLocationKind.JOURNAL_FIELD));
                 audienceOwnerId=i.getStringExtra("audienceOwnerId");
                 routeWatch=i.getBooleanExtra("routeWatch",false);
@@ -235,7 +236,7 @@ public final class PersonalLocationService extends Service {
         lastStop=null;
         activeScope=kind.scopeKey(selection.optString("vehicleId"),selection.optString("periodId"),selection.optString("scopeId"));
         active=true;
-        worker=new Thread(()->run(kind,selection,audienceOwnerId,routeWatch,resumeDeadline,epoch),"scc-phone-location");worker.start();
+        worker=new Thread(()->run(kind,selection,audienceOwnerId,routeWatch,resumeDeadline,resumeFixDue,epoch),"scc-phone-location");worker.start();
         return START_STICKY;
     }
     private boolean permission(){return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
@@ -274,7 +275,7 @@ public final class PersonalLocationService extends Service {
     private static long left(ProtectedTransport.Reply r){
         return PersonalLocationLease.remaining(r.code,r.data.optString("sharingState"),r.data.optString("endsAt"),r.data.optString("serverNow"));
     }
-    private void run(PhoneLocationKind kind,JSONObject selected,String audienceOwnerId,boolean routeWatch,long resumeDeadline,long epoch){
+    private void run(PhoneLocationKind kind,JSONObject selected,String audienceOwnerId,boolean routeWatch,long resumeDeadline,long resumeFixDue,long epoch){
         var prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
         boolean pendingThisRun=resumeDeadline>0;
         long consentAt=SystemClock.elapsedRealtime(), startBy=consentAt+ShareConnectivityPolicy.START_MS;
@@ -351,7 +352,7 @@ public final class PersonalLocationService extends Service {
                 deadline<=SystemClock.elapsedRealtime()){
                 exitReason="start_timeout";return;
             }
-            if(!saveResume(prefs,selected,routeWatch,deadline,epoch)){android.util.Log.i("SccGpsCycle","resume_journal_unavailable");}
+            if(!saveResume(prefs,selected,routeWatch,deadline,epoch,0)){android.util.Log.i("SccGpsCycle","resume_journal_unavailable");}
             confirmedScope=activeScope;
             status("เริ่มแชร์ตำแหน่งแล้ว");
             }else{
@@ -391,6 +392,7 @@ public final class PersonalLocationService extends Service {
                     stage="permit";
                     ProtectedTransport.Reply permit=http.phoneGps(kind,token,action(selected,"permit"));
                     long permitLeft=left(permit);
+                    prefs.edit().putInt("lastPermitHttp",permit.code).putLong("lastPermitTimeMs",System.currentTimeMillis()).apply();
                     android.util.Log.i("SccGpsCycle","cycle="+cycle+" permit http="+permit.code+" valid="+(permitLeft>0));
                     if(permitLeft==0){
                         if(permit.retry()||permit.code==200){status("รอเชื่อมต่อเพื่อส่งตำแหน่ง");schedule.retry(SystemClock.elapsedRealtime(),generation,false);continue;}
@@ -401,6 +403,11 @@ public final class PersonalLocationService extends Service {
                         synchronized(RESUME_LOCK){if(epoch!=stopEpoch||cancelled)break;}
                         confirmedScope=activeScope;
                         status("กลับมาแชร์ตำแหน่งต่อแล้ว");
+                    }
+                    if(resumeFixDue>SystemClock.elapsedRealtime()){
+                        schedule=new LocationDeliverySchedule(resumeFixDue);
+                        android.util.Log.i("SccGpsCycle","resume_wait_original_cadence");
+                        continue; // Recheck permit when actually due, before touching GPS.
                     }
                     long fixBudget=Math.min(27_000L,deadline-SystemClock.elapsedRealtime());
                     if(!LocationDeliverySchedule.packetFresh(SystemClock.elapsedRealtime(),packetCreated))pendingPacket=null;
@@ -437,12 +444,22 @@ public final class PersonalLocationService extends Service {
                         ProtectedTransport.Reply receipt=http.phoneGps(kind,token,pendingPacket);
                         accepted=receipt.ok()&&"ready".equals(receipt.data.optString("status"))&&receipt.data.opt("replayed") instanceof Boolean;
                         android.util.Log.i("SccGpsCycle","cycle="+cycle+" ingest http="+receipt.code+" accepted="+accepted);
-                        if(receipt.code==401||receipt.code==403){exitReason="ingest_http_"+receipt.code;break;}
-                        retry=receipt.retry();
-                        if(!retry)pendingPacket=null;
+                        prefs.edit().putInt("lastIngestHttp",receipt.code).putLong("lastIngestTimeMs",System.currentTimeMillis()).apply();
+                        LocationIngestDecision decision=LocationIngestDecision.from(receipt.code,accepted);
+                        if(decision==LocationIngestDecision.STOP_CREDENTIAL){exitReason="ingest_http_"+receipt.code;break;}
+                        retry=decision==LocationIngestDecision.RECHECK_PERMIT||
+                            decision==LocationIngestDecision.RETRY_NEW_FIX||decision==LocationIngestDecision.RETRY_SAME_PACKET;
+                        if(decision!=LocationIngestDecision.RETRY_SAME_PACKET)pendingPacket=null;
+                        if(decision==LocationIngestDecision.RECHECK_PERMIT)
+                            android.util.Log.i("SccGpsCycle","ingest_denied_recheck_existing_share_before_fix");
                     }
                 }catch(java.io.IOException noNetwork){android.util.Log.i("SccGpsCycle","cycle="+cycle+" io_error phase="+stage);if(cancelled)break;retry=true;networkFailure=true;}
-                if(!cancelled&&accepted){health.acknowledge(SystemClock.elapsedRealtime()); clearDeliveryWarning(); status("ระบบได้รับตำแหน่งแล้ว");}
+                if(!cancelled&&accepted){
+                    health.acknowledge(SystemClock.elapsedRealtime());clearDeliveryWarning();
+                    status("ระบบได้รับตำแหน่งแล้ว");
+                    if(!saveResume(prefs,selected,routeWatch,deadline,epoch,began+LocationDeliverySchedule.INTERVAL))
+                        android.util.Log.i("SccGpsCycle","resume_cadence_not_saved");
+                }
                 else if(!cancelled&&!motionPaused)deliveryWarning(health);
                 if(retry){status("รอเชื่อมต่อเพื่อส่งตำแหน่ง");schedule.retry(SystemClock.elapsedRealtime(),generation,networkFailure);}
                 else schedule.normal(began);

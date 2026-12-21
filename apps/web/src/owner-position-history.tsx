@@ -59,12 +59,17 @@ export function historySegments(points:Point[]):[number,number][][]{
  split();
  return lines;
 }
-type DraftView={sampled:[number,number][][];inferred:[number,number][][];gaps:{from:string;to:string;routed:boolean}[];incomplete:boolean};
+type SavedRoutine={id:string;name:string;alignment:[number,number][];estimatedGapCount:number};
+const routeAlignment=(line:unknown):line is [number,number][]=>Array.isArray(line)&&line.length>=2&&line.length<=384&&line.every(p=>Array.isArray(p)&&p.length===2&&num(p[0],-80,80)&&num(p[1],-180,180));
+function readSavedRoutine(raw:unknown):SavedRoutine|null{
+ const d=obj(raw);return d&&typeof d.id==='string'&&typeof d.name==='string'&&routeAlignment(d.alignment)&&num(d.estimatedGapCount,0,12)?{id:d.id,name:d.name,alignment:d.alignment,estimatedGapCount:d.estimatedGapCount}:null;
+}
+type DraftView={alignment:[number,number][]|null;sampled:[number,number][][];inferred:[number,number][][];gaps:{from:string;to:string;routed:boolean}[];incomplete:boolean};
 function readDraftView(raw:unknown,scope:VehicleLocationScope,roundKey:string):DraftView|null{
  const r=obj(raw),s=obj(r?.scope),round=obj(r?.round),d=obj(r?.draft),segments=d?.segments;
  if(r?.status!=='ready'||!s||fields.some(k=>s[k]!==scope[k])||!round||`${round.number}:${round.startedAt}`!==roundKey||
   d?.requiresReview!==true||typeof d.incomplete!=='boolean'||!Array.isArray(segments)||segments.length>48)return null;
- const result:DraftView={sampled:[],inferred:[],gaps:[],incomplete:d.incomplete};
+ const result:DraftView={alignment:routeAlignment(d.alignment)?d.alignment:null,sampled:[],inferred:[],gaps:[],incomplete:d.incomplete};
  for(const entry of segments){
   const x=obj(entry),line=x?.road;
   if(!x||(x.kind!=='sampled'&&x.kind!=='signal_gap')||!iso(x.from)||!iso(x.to)||x.to<x.from)return null;
@@ -131,10 +136,16 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  const [waypoints,setWaypoints]=useState<Record<number,[number,number][]>>({});
  const [pickingGap,setPickingGap]=useState<number|null>(null);
  const [changedVia,setChangedVia]=useState(false);
+ const [name,setName]=useState(''),[reviewed,setReviewed]=useState(false),[saving,setSaving]=useState(false);
+ const [savedMessage,setSavedMessage]=useState('');
+ const [savedList,setSavedList]=useState<SavedRoutine[]|null>(null),[openedDraft,setOpenedDraft]=useState<SavedRoutine|null>(null);
+ const [listBusy,setListBusy]=useState(false),[listOpen,setListOpen]=useState(false);
+ const savedRequest=useRef<AbortController|null>(null),listRequest=useRef<AbortController|null>(null);
+ useEffect(()=>()=>{savedRequest.current?.abort();listRequest.current?.abort();},[scopeKey,token,attempt]);
  useEffect(()=>()=>draftRequest.current?.abort(),[scopeKey,token,attempt]);
  useEffect(()=>{
   const c=new AbortController();
-  setValue(null);setSelected(null);setMapUnavailable(false);setTripOpen(false);setTripPoints([]);setTripHint('');setWindowStart(null);setSelectedRound(null);setDraft(null);setWaypoints({});setPickingGap(null);setChangedVia(false);
+  setValue(null);setSelected(null);setMapUnavailable(false);setTripOpen(false);setTripPoints([]);setTripHint('');setWindowStart(null);setSelectedRound(null);setDraft(null);setWaypoints({});setPickingGap(null);setChangedVia(false);setName('');setReviewed(false);setSaving(false);setSavedMessage('');setSavedList(null);setOpenedDraft(null);setListOpen(false);setListBusy(false);
   const s={vehicleId,periodId,scopeId,kind};
   void(async()=>{let points:Point[]|null=null;
    let rounds:ShareRound[]|undefined;
@@ -175,11 +186,11 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  const showDraftButton=selectedShare?.state==='stopped'&&mapPoints.length>=3&&
   import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&import.meta.env.VITE_SCC_OWNER_HISTORY_ROAD_ESTIMATE_ENABLED==='true';
  function clearDraft(){
-  draftRequest.current?.abort();draftRequest.current=null;setDraft(null);setWaypoints({});setPickingGap(null);setChangedVia(false);
+  draftRequest.current?.abort();draftRequest.current=null;setDraft(null);setWaypoints({});setPickingGap(null);setChangedVia(false);setReviewed(false);setName('');setSavedMessage('');
  }
  async function previewRoutine(){
   if(!showDraftButton||!roundNumber||!roundStart)return;
-  draftRequest.current?.abort();
+  draftRequest.current?.abort();setReviewed(false);setSavedMessage('');
   const c=new AbortController();draftRequest.current=c;setPickingGap(null);
   const via=Object.entries(waypoints).flatMap(([gap,points])=>points.length?[{gap:Number(gap),points}]:[]);
   setDraft({key:draftKey,status:'loading',view:shownDraft?.view});
@@ -196,12 +207,45 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
    }
   }catch{if(!c.signal.aborted)setDraft({key:draftKey,status:'unavailable',view:shownDraft?.view});}
  }
+ async function draftFetch(path:string,body:Record<string,unknown>,signal:AbortSignal){
+  const s={vehicleId,periodId,scopeId,kind};
+  const res=await fetch('/api/vehicles/owner-position-history'+path,{method:'POST',cache:'no-store',redirect:'error',
+   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({...s,...body}),
+   signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});
+  const value=obj(await res.json()),returned=obj(value?.scope);
+  return {status:res.status,reason:value?.status,result:res.ok&&value?.status==='ready'&&returned&&fields.every(k=>returned[k]===s[k])?value:null};
+ }
+ async function loadSavedDrafts(){
+  listRequest.current?.abort();const c=new AbortController();listRequest.current=c;
+  setListOpen(true);setListBusy(true);setSavedList(null);
+  try{
+   const {result}=await draftFetch('-routine-drafts',{},c.signal);
+   const values=Array.isArray(result?.drafts)&&result.drafts.length<=20?result.drafts.map(readSavedRoutine):null;
+   if(!c.signal.aborted)setSavedList(values&&values.every((x):x is SavedRoutine=>x!==null)?values:null);
+  }catch{if(!c.signal.aborted)setSavedList(null);}
+  finally{if(!c.signal.aborted)setListBusy(false);}
+ }
+ async function saveReviewedDraft(){
+  if(saving||!reviewed||changedVia||shownDraft?.status!=='ready'||!shownDraft.view?.alignment||shownDraft.view.incomplete||!roundNumber||!roundStart||!name.trim())return;
+  const via=Object.entries(waypoints).flatMap(([gap,points])=>points.length?[{gap:Number(gap),points}]:[]);
+  savedRequest.current?.abort();const c=new AbortController();savedRequest.current=c;setSaving(true);setSavedMessage('');
+  try{
+   const {reason,result}=await draftFetch('-routine-draft',{round:{number:roundNumber,startedAt:roundStart},...(via.length?{via}:{}),save:{name:name.trim(),alignment:shownDraft.view.alignment}},c.signal);
+   if(c.signal.aborted)return;
+   const saved=readSavedRoutine(result?.savedDraft);
+   if(saved){setSavedMessage('บันทึกร่างแล้ว ยังไม่ได้เปิดเฝ้าระวัง');setReviewed(false);setName('');if(listOpen)void loadSavedDrafts();}
+   else if(reason==='name_exists')setSavedMessage('รถคันนี้มีร่างชื่อนี้แล้ว กรุณาใช้ชื่ออื่น');
+   else if(reason==='review_changed'){setReviewed(false);setChangedVia(true);setSavedMessage('แนวเส้นเปลี่ยนแล้ว กรุณาคำนวณและตรวจอีกครั้ง');}
+   else setSavedMessage('ยังบันทึกร่างไม่ได้');
+  }catch{if(!c.signal.aborted)setSavedMessage('ยังยืนยันการบันทึกไม่ได้ กรุณาเปิดรายการร่างเพื่อตรวจ');}
+  finally{if(!c.signal.aborted)setSaving(false);}
+ }
  const manualPoints=Object.values(waypoints).flat();
  function pickWaypoint(point:[number,number]){
   if(pickingGap===null||shownDraft?.status==='loading'||manualPoints.length>=12)return;
   const picked=pickingGap;
   setWaypoints(old=>(old[picked]?.length??0)>=3?old:{...old,[picked]:[...(old[picked]??[]),point]});
-  setPickingGap(null);setChangedVia(true);
+  setPickingGap(null);setChangedVia(true);setReviewed(false);
  }
  const markers=useMemo(()=>latest?[]:(mapPoints).map(p=>[p.latitude,p.longitude] as [number,number]),[latest,mapPoints]);
  const lines=useMemo(()=>latest?[]:historySegments(mapPoints),[latest,mapPoints]);
@@ -234,7 +278,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
    const distance=stats.distanceMeters===null?'ข้อมูลไม่พอคำนวณระยะทาง':stats.distanceMeters===0?'ไม่พบการเคลื่อนที่ชัดเจน':(stats.missingIntervals||round.partial?'ระยะทางเท่าที่มีข้อมูล ≈ ':'ระยะทาง ≈ ')+km.format(stats.distanceMeters/1000)+' กม.';
    return <li key={round.number}><button type="button" aria-pressed={selectedShare?.number===round.number}
     className={'w-full rounded-lg border border-border px-3 py-2 text-left text-sm'+(selectedShare?.number===round.number?' bg-accent':'')}
-    onClick={()=>{clearDraft();setSelectedRound(round.number);setSelected(null);setTripOpen(false);setTripPoints([]);setTripHint('');}}>
+    disabled={saving} onClick={()=>{clearDraft();setSelectedRound(round.number);setSelected(null);setTripOpen(false);setTripPoints([]);setTripHint('');}}>
     <span className="block font-medium">รอบที่ {round.number} · {thaiDay.format(new Date(round.startedAt))}</span>
     <span className="block">{roundClock.format(new Date(round.startedAt))} ถึง {round.endedAt?(sameDay?roundClock:thai).format(new Date(round.endedAt)):'กำลังแชร์'}</span>
     <span className="block text-muted-foreground">{stats.elapsedSeconds!==null?`รวม ${elapsed(stats.elapsedSeconds)} · `:''}{distance}</span>
@@ -267,6 +311,18 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  return <div className="space-y-2 rounded-xl border border-border p-3">
   <p className="text-sm">แสดงพิกัดที่ได้รับจริงใน 24 ชั่วโมงล่าสุด สูงสุด 1,500 จุด</p>
   <button className="min-h-11 rounded-lg border border-border px-3 text-sm" type="button" disabled={!current} onClick={()=>setAttempt(x=>x+1)}>อัปเดตประวัติ</button>
+  {current&&<div className="space-y-2">
+   <button type="button" className="min-h-11 rounded-lg border border-border px-3 text-sm" aria-expanded={listOpen}
+    onClick={()=>{if(listOpen){listRequest.current?.abort();setListOpen(false);setOpenedDraft(null);}else void loadSavedDrafts();}}>
+    {listOpen?'ปิดร่างที่บันทึกไว้':'ดูร่างเส้นทางที่บันทึกไว้'}
+   </button>
+   {listOpen&&(listBusy?<p role="status">กำลังโหลดร่าง</p>:savedList===null?<p role="status">ยังเปิดรายการร่างไม่ได้</p>:savedList.length===0?<p>ยังไม่มีร่างที่บันทึกไว้</p>:
+    <ul className="space-y-1">{savedList.map(d=><li key={d.id}><button className="min-h-11 underline" type="button" onClick={()=>setOpenedDraft(d)}>{d.name}</button></li>)}</ul>)}
+   {listOpen&&openedDraft&&import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&<div className="space-y-1">
+    <p className="text-sm">{openedDraft.name} · ร่างที่บันทึกไว้ ยังไม่ได้เปิดเฝ้าระวัง</p>
+    <Suspense fallback={<p>กำลังเปิดแผนที่</p>}><Street key={openedDraft.id} point={null} fresh={false} source="osm-standard" route={openedDraft.alignment} fitRoute onUnavailable={()=>setOpenedDraft(null)}/></Suspense>
+   </div>}
+  </div>}
   {!current?<p role="status">กำลังโหลดประวัติตำแหน่ง</p>:points===null?<p role="status">ยังเปิดประวัติตำแหน่งไม่ได้</p>:points?.length===0?<p role="status">ยังไม่มีพิกัดที่บันทึกไว้ในช่วงนี้</p>:null}
   {current?.rounds!==undefined&&(selectedShare?<section className="space-y-2 rounded-lg border border-border p-3" aria-label="รอบการเดินทาง">
    <h3 className="font-medium">รอบการเดินทาง</h3>
@@ -297,6 +353,12 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
     {pickingGap!==null&&<p className="text-sm" role="status">แตะถนนที่ต้องการให้ผ่านบนแผนที่ ช่วงที่ {pickingGap+1}</p>}
     {changedVia&&<button type="button" className="min-h-11 rounded-lg border border-border px-3 text-sm" disabled={shownDraft?.status==='loading'}
      onClick={()=>void previewRoutine()}>{shownDraft?.status==='loading'?'กำลังคำนวณ…':'คำนวณร่างใหม่ตามจุดที่เลือก'}</button>}
+    {shownDraft?.view?.alignment&&shownDraft.status==='ready'&&!shownDraft.view.incomplete&&!changedVia&&<div className="space-y-2 rounded border border-border p-2">
+     <label className="block text-sm">ชื่อร่างเส้นทาง <input maxLength={80} value={name} disabled={saving} onChange={e=>setName(e.target.value)} className="block min-h-11 w-full rounded border px-2"/></label>
+     <label className="block text-sm"><input type="checkbox" checked={reviewed} disabled={saving} onChange={e=>setReviewed(e.target.checked)}/> ตรวจแนวเส้นทางแล้ว รวมถึงช่วงเส้นประ</label>
+     <button type="button" className="min-h-11 rounded border px-3 text-sm" disabled={saving||!reviewed||!name.trim()} onClick={()=>void saveReviewedDraft()}>{saving?'กำลังบันทึก…':'บันทึกเป็นร่าง'}</button>
+    </div>}
+    {savedMessage&&<p role="status" className="text-sm">{savedMessage}</p>}
    </div>}
    <p className="text-sm"><strong>{roundStatus(selectedShare.state)}</strong> · {roundPoints.length} จุด</p>
    <p className="text-sm">เริ่มแชร์ {thai.format(new Date(selectedShare.startedAt))}{selectedShare.endedAt?' · สิ้นสุด '+thai.format(new Date(selectedShare.endedAt)):''}</p>

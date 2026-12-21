@@ -32,7 +32,7 @@ try{
  Query -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
  Query -f 'prisma/tests/identity-provider-fixture.sql'
  Query -f 'scripts/a01-auth-provider-boundary.sql'
- $all=@(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory | Where-Object Name -NotMatch 'm(45|52|53|54|55|56|57)_' | Sort-Object Name)
+ $all=@(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory | Where-Object Name -NotMatch 'm(45|52|53|54|55|56|57|58)_' | Sort-Object Name)
  if($all.Count -ne 57){throw 'unexpected exact candidate migration count'}
  $parity=@'
 ALTER SCHEMA scc OWNER TO scc_migration_login;
@@ -117,6 +117,8 @@ SELECT 'M51_REPLAY_AND_ACL_PASS';
     Query -f 'qualification/route-watch/m57-closed.test.sql'
     Query -f 'qualification/route-watch/route-watch-native.test.sql'
     Query -f 'qualification/route-watch/route-watch-push.test.sql'
+    $m58=(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory -Filter '*_m58_*')
+    Query -c 'RESET ROLE' -c 'CREATE TEMP TABLE route_shape_before AS SELECT oid,proacl,proowner,proconfig FROM pg_proc WHERE oid=''scc.owner_route_watch(uuid,uuid,uuid,uuid,uuid,text,jsonb)''::regprocedure' -c 'SET ROLE scc_migration_login' -f (Join-Path $m58.FullName 'migration.sql') -c 'RESET ROLE' -f 'qualification/route-watch/m58-shape.test.sql'
     Query -f 'qualification/route-watch/m57-closed.test.sql'
    }
  }

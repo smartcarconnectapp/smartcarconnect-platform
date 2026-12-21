@@ -1,4 +1,5 @@
 import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
+import {OwnerRouteDraft} from './owner-route-draft';
 import type {LocationPoint,VehicleLocationScope} from './vehicle-location-model';
 
 type Coordinate=[number,number];
@@ -7,6 +8,7 @@ type Trip={id:string;startedAt:string;endedAt:string|null};
 type Watch={revision:number;mode:'routine'|'free';route:Coordinate[];activeRoute:Coordinate[];toleranceMeters:number;currentState:string;
  events:{id:string;openedAt:string;closedAt:string|null}[];trips:Trip[];history:Fix[];traceRoute:Coordinate[]};
 const meters=(a:Fix,b:Fix)=>Math.hypot((b.lat-a.lat)*111195,(((b.lng-a.lng+540)%360)-180)*111195*Math.cos(a.lat*Math.PI/180));
+const MAX_ROUTE_SHAPE_POINTS=384;
 function lastLikelyStop(fixes:Fix[]){
  let stop:{from:string;to:string;lat:number;lng:number}|null=null;
  let first:Fix|null=null,last:Fix|null=null;
@@ -36,12 +38,19 @@ export function OwnerRouteWatch({scope,token,point,onOpenMap}:{scope:VehicleLoca
  const [lat,setLat]=useState(''),[lng,setLng]=useState('');
  const source=import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'?'osm-standard':null;
  const mixed=scope.kind==='COMPANY'&&!!scope.fleetUseId;
+ const guided=import.meta.env.VITE_SCC_OWNER_ROUTE_SUGGEST_ENABLED==='true';
+ const [editorRevision,setEditorRevision]=useState<number|null>(null);
  const alive=useRef<AbortController|null>(null);
  const sequence=useRef(0);
  const {kind,vehicleId,periodId,scopeId}=scope;
  async function request(details:Record<string,unknown>,signal:AbortSignal){
   const r=await fetch('/api/vehicles/owner-route-watch',{method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(7000)]),
    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({scope:{kind,vehicleId,periodId,scopeId},details})});
+  if(details.action==='suggest'&&r.status===404)throw new Error('ระบบเสนอเส้นทางยังไม่เปิดใช้งาน');
+  if(details.action==='suggest'&&r.status===422){
+   const failure=await r.json();
+   throw new Error(failure.status==='trip_incomplete'?'พิกัดเที่ยวนี้ไม่พอสำหรับสร้างแนวที่เชื่อถือได้ ลองเลือกต้นทาง–ปลายทาง':'ยังหาเส้นตามถนนที่ตรวจสอบได้ ลองขยับจุดให้ใกล้ถนนหรือเพิ่มจุดผ่าน');
+  }
   if(r.status===409)throw new Error('ข้อมูลเปลี่ยนไปแล้ว กรุณาปิดแล้วเปิดการตั้งค่าใหม่');
   if(!r.ok)throw new Error('ยังตรวจสถานะการเฝ้าระวังไม่ได้');
   const x=await r.json(),s=x?.scope;
@@ -91,7 +100,7 @@ export function OwnerRouteWatch({scope,token,point,onOpenMap}:{scope:VehicleLoca
  const last=trajectory?.history.at(-1), probableStop=lastLikelyStop(trajectory?.history??[]);
  if(mixed)return null;
  function append(p:Coordinate){
-  if(route.length>=120||Math.abs(p[0])>80||Math.abs(p[1])>180||!p.every(Number.isFinite)){setError('ตรวจพิกัดหรือจำนวนจุด');return;}
+  if(route.length>=MAX_ROUTE_SHAPE_POINTS||Math.abs(p[0])>80||Math.abs(p[1])>180||!p.every(Number.isFinite)){setError('ตรวจพิกัดหรือจำนวนจุด');return;}
   const prev=route.at(-1);
   if(prev&&(Math.abs(p[0]-prev[0])>.1||Math.min(Math.abs(p[1]-prev[1]),360-Math.abs(p[1]-prev[1]))>.1)){setError('จุดห่างกันมาก กรุณาเพิ่มจุดระหว่างทาง');return;}
   setError('');setRoute(v=>[...v,p]);
@@ -103,7 +112,7 @@ export function OwnerRouteWatch({scope,token,point,onOpenMap}:{scope:VehicleLoca
   setBusy(true);setError('');
   const n=++sequence.current;
   try{
-   const x=await request({action:'configure',revision:data.revision,mode,route:mode==='routine'?route:[],toleranceMeters:tolerance},c.signal);
+   const x=await request({action:'configure',revision:editorRevision??data.revision,mode,route:mode==='routine'?route:[],toleranceMeters:tolerance},c.signal);
    if(c.signal.aborted)return;
    if(n===sequence.current)setData(x);
    setSettings(false);setDraw(false);setError('บันทึกแล้ว จะใช้เมื่อเริ่มแชร์เที่ยวถัดไป');
@@ -118,14 +127,15 @@ export function OwnerRouteWatch({scope,token,point,onOpenMap}:{scope:VehicleLoca
    <button type="button" className="underline" onClick={onOpenMap}>เปิดตำแหน่งล่าสุด</button>
   </div>}
   {data&&<button type="button" className="underline" aria-expanded={settings} onClick={()=>{
-   if(!settings){setMode(data.mode);setRoute(data.route);setTolerance(data.toleranceMeters);setError('');}
+   if(!settings){setMode(data.mode);setRoute(data.route);setEditorRevision(data.revision);setTolerance(data.toleranceMeters);setError('');}
    setSettings(v=>!v);setDraw(false);
   }}>{settings?'ปิดการตั้งค่า':'ตั้งโหมดเที่ยวถัดไป'}</button>}
   {error&&<p role="status" className="text-sm">{error}</p>}
   {data&&settings&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();void save();}}>
-   <label>โหมด <select value={mode} onChange={e=>setMode(e.target.value==='routine'?'routine':'free')}><option value="free">บันทึกเที่ยวอิสระ</option><option value="routine">ตรวจเส้นทางประจำ</option></select></label>
+   <label>โหมด <select aria-label="โหมด" value={mode} onChange={e=>setMode(e.target.value==='routine'?'routine':'free')}><option value="free">บันทึกเที่ยวอิสระ</option><option value="routine">ตรวจเส้นทางประจำ</option></select></label>
    {mode==='routine'&&<>
     <label>ระยะเผื่อจากแนวเส้นทาง (เมตร) <input type="number" min={25} max={3000} required value={tolerance} onChange={e=>setTolerance(e.target.valueAsNumber)}/></label>
+    {guided?<OwnerRouteDraft source={source} trips={data.trips} request={request} onDraft={(line,rev)=>{setRoute(line);if(rev!==null)setEditorRevision(rev);}}/>:<>
     {source&&<button type="button" className="underline" onClick={()=>setDraw(x=>!x)}>{draw?'ปิดแผนที่วาดเส้นทาง':'เปิดแผนที่วาดเส้นทาง'}</button>}
     {source&&draw&&<Suspense fallback={<p>กำลังเปิดแผนที่ถนน</p>}><Street point={point} fresh={false} source={source} route={route} onChoose={append} onUnavailable={()=>{setDraw(false);setError('แผนที่ไม่พร้อม ยังใส่พิกัดได้');}}/></Suspense>}
     <div className="flex flex-wrap gap-2">
@@ -135,8 +145,9 @@ export function OwnerRouteWatch({scope,token,point,onOpenMap}:{scope:VehicleLoca
     </div>
     <p>เส้นทางที่เลือก {route.length} จุด</p>
     {route.length>0&&<button type="button" className="underline" onClick={()=>setRoute(v=>v.slice(0,-1))}>ลบจุดสุดท้าย</button>}
+    </>}
    </>}
-   <button className="rounded border px-3 py-2" type="submit" disabled={busy}>บันทึกสำหรับเที่ยวถัดไป</button>
+   <button className="rounded border px-3 py-2" type="submit" disabled={busy||(mode==='routine'&&route.length<2)}>บันทึกสำหรับเที่ยวถัดไป</button>
   </form>}
   {!!data?.trips?.length&&<button type="button" className="underline" aria-expanded={history} onClick={()=>{
    if(!history)setTrip(data.trips[0].id);setHistory(x=>!x);

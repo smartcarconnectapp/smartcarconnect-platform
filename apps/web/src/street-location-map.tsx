@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {circle,circleMarker,map,tileLayer,latLng,polyline, type Polyline, type Circle, type CircleMarker, type Map} from 'leaflet';
+import {circle,circleMarker,map,tileLayer,latLng,latLngBounds,polyline, type Polyline, type Circle, type CircleMarker, type Map} from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type {LocationPoint} from './vehicle-location-model';
 
@@ -12,13 +12,14 @@ const tileSources={
 } as const;
 export type KnownSource=keyof typeof tileSources;
 const precisionLimit=85.05112878;
-export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,onChoose}:{point:LocationPoint|null;fresh:boolean;source:KnownSource;onUnavailable:()=>void;
- route?:[number,number][];trace?:[number,number][][];onChoose?:(point:[number,number])=>void}){
+export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,onChoose,anchors,fitRoute,onReady}:{point:LocationPoint|null;fresh:boolean;source:KnownSource;onUnavailable:()=>void;
+ route?:[number,number][];trace?:[number,number][][];onChoose?:(point:[number,number])=>void;anchors?:[number,number][];fitRoute?:boolean;onReady?:()=>void}){
  const host=useRef<HTMLDivElement>(null);
- const view=useRef<{map:Map;pin:CircleMarker;accuracy:Circle;route:Polyline;trace:Polyline}|null>(null);
+ const view=useRef<{map:Map;pin:CircleMarker;accuracy:Circle;route:Polyline;trace:Polyline;stops:CircleMarker[]}|null>(null);
  const position=useRef(point);position.current=point;
  const unavailable=useRef(onUnavailable);unavailable.current=onUnavailable;
  const choose=useRef(onChoose);choose.current=onChoose;
+ const reportReady=useRef(onReady);reportReady.current=onReady;
  const [loading,setLoading]=useState(true);
  useEffect(()=>{
   if(!host.current)return;
@@ -36,14 +37,14 @@ export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,
     attribution:provider.attribution,maxZoom:provider.maxZoom,noWrap:true,keepBuffer:0,
     updateWhenIdle:true,updateWhenZooming:false,referrerPolicy:'origin',
    });
-   tiles.on('tileload',()=>{ready=true;if(timer!==undefined)window.clearTimeout(timer);setLoading(false);});
+   tiles.on('tileload',()=>{if(!ready)reportReady.current?.();ready=true;if(timer!==undefined)window.clearTimeout(timer);setLoading(false);});
    tiles.addTo(m);
    timer=window.setTimeout(()=>{if(!ready)unavailable.current();},7500);
    const accuracy=circle(start,{radius:p?.accuracyMeters??0,weight:p?1:0,fillOpacity:p?.accuracyMeters?.valueOf() ? .12 : 0,interactive:false}).addTo(m);
    const pin=circleMarker(start,{radius:p?8:0,weight:p?2:0,color:'#fff',fillColor:'#047857',fillOpacity:p?1:0,interactive:false}).addTo(m);
    const routeLine=polyline([],{color:'#155e75',weight:4,dashArray:'7 7',interactive:false}).addTo(m);
    const traceLine=polyline([],{color:'#047857',weight:4,interactive:false}).addTo(m);
-   view.current={map:m,pin,accuracy,route:routeLine,trace:traceLine};
+   view.current={map:m,pin,accuracy,route:routeLine,trace:traceLine,stops:[]};
   }catch {unavailable.current();}
   return ()=>{if(timer!==undefined)window.clearTimeout(timer);view.current=null;m?.remove();};
  },[source]);
@@ -59,6 +60,15 @@ export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,
  },[point?.latitude,point?.longitude,point?.accuracyMeters,fresh]);
  useEffect(()=>{view.current?.route.setLatLngs(route??[]);},[route,source]);
  useEffect(()=>{view.current?.trace.setLatLngs(trace??[]);},[trace,source]);
+ useEffect(()=>{
+  const v=view.current;if(!v)return;
+  for(const pin of v.stops)pin.remove();
+  v.stops=(anchors??[]).map((p,i)=>circleMarker(p,{radius:7,color:'#fff',weight:2,fillOpacity:1,fillColor:i===0?'#047857':'#0e7490',interactive:false}).addTo(v.map));
+ },[anchors,source]);
+ useEffect(()=>{
+  if(!fitRoute||!route||route.length<2||!view.current)return;
+  view.current.map.fitBounds(latLngBounds(route),{padding:[20,20],maxZoom:16,animate:false});
+ },[fitRoute,route,source]);
  return <div className="space-y-1">
   {loading&&<p role="status" className="text-xs text-muted-foreground">กำลังเปิดแผนที่ถนน</p>}
   <div ref={host} role={onChoose?"region":"img"} aria-label={onChoose?"แผนที่สำหรับวาดเส้นทาง":"แผนที่ถนนแสดงตำแหน่งรถล่าสุด"} className="relative z-0 h-72 w-full overflow-hidden rounded-xl border border-border"/>

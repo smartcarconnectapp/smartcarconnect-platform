@@ -12,6 +12,7 @@ export function VehicleLocationPanel({snapshot,scope,now}:{snapshot:unknown;scop
   const source=import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'?'osm-standard':null;
   return <section className="space-y-2" aria-label="ตำแหน่งรถ">
     <p role={v.kind==='stale'?'alert':'status'}>{label[v.kind]}</p>
+    {(v.kind!=='off'&&v.kind!=='unavailable')&&<p className="text-xs text-muted-foreground">แผนที่อัปเดตอัตโนมัติเมื่อได้รับพิกัดใหม่ · โทรศัพท์ส่งตำแหน่งทุกประมาณ 5 นาที</p>}
     {v.point&&<>
       <p className="text-xs text-muted-foreground">เวลาพิกัดล่าสุด <time dateTime={v.point.occurredAt}>{thaiTime.format(new Date(v.point.occurredAt))}</time></p>
       <p className="text-xs text-muted-foreground">ระบบได้รับ <time dateTime={v.point.receivedAt}>{thaiTime.format(new Date(v.point.receivedAt))}</time> · คลาดเคลื่อนประมาณ {Math.ceil(v.point.accuracyMeters).toLocaleString('th-TH')} ม.</p>

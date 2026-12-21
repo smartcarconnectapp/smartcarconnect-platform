@@ -63,3 +63,14 @@ export function recordingWindows(points:readonly TripSample[]){
  }
  return result.reverse();
 }
+
+/** Total only recorded intervals; the elapsed round is measured by server share events. */
+export function confirmedRoundSummary(points:readonly TripSample[],startedAt:string,endedAt:string|null){
+ const total:TripLeg=points.length>=2?summarizeLeg(points,0,points.length-1):{elapsedSeconds:0,distanceMeters:null,missingIntervals:0};
+ const windows=recordingWindows(points);
+ return {
+  ...total,
+  elapsedSeconds:endedAt===null?null:Math.max(0,(Date.parse(endedAt)-Date.parse(startedAt))/1000),
+  roundTrip:endedAt!==null&&windows.length===1?windows[0].roundTrip:null,
+ };
+}

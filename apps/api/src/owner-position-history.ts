@@ -16,6 +16,21 @@ const object=(x:unknown)=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as 
 const stamp=(x:unknown):x is string=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x)&&Number.isFinite(Date.parse(x));
 const number=(x:unknown,lo:number,hi:number):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=lo&&x<=hi;
 const roundNumber=(x:unknown):x is number=>typeof x==='number'&&Number.isInteger(x)&&x>0&&x<=3000;
+function parseDraftWaypoints(value:unknown):Map<number,[number,number][]>|null{
+ const result=new Map<number,[number,number][]>();
+ if(!Array.isArray(value)||value.length>12)return null;
+ let total=0;
+ for(const raw of value){
+  const x=object(raw);
+  if(!x||Object.keys(x).length!==2||typeof x.gap!=='number'||!Number.isInteger(x.gap)||x.gap<0||x.gap>=12||result.has(x.gap)||
+  !Array.isArray(x.points)||x.points.length<1||x.points.length>3)return null;
+  if(!x.points.every(p=>Array.isArray(p)&&p.length===2&&number(p[0],-80,80)&&number(p[1],-180,180)))return null;
+  total+=x.points.length;
+  if(total>12)return null;
+  result.set(x.gap,x.points as [number,number][]);
+ }
+ return result;
+}
 function historyRound(x:unknown){
  const r=object(x);
  if(!r||!roundNumber(r.number)||!stamp(r.startedAt)||typeof r.partial!=='boolean')return null;
@@ -46,8 +61,10 @@ export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerR
   const b=await read(req);
   const round=b&&(estimate||draft)?object(b.round):null;
   const roundSelector=round&&Object.keys(round).length===2&&roundNumber(round.number)&&stamp(round.startedAt)?{number:round.number,startedAt:round.startedAt}:null;
-  const allowed=[...fields,...(estimate?['through']:[]),...(roundSelector?['round']:[])];
-  if(!b||Object.keys(b).length!==allowed.length||Object.keys(b).some(k=>!allowed.includes(k))||(estimate&&!stamp(b.through))||(draft&&!roundSelector)||(b.kind!=='PERSONAL'&&b.kind!=='COMPANY')||
+  const hasWaypoints=!!b&&draft&&Object.hasOwn(b,'via');
+  const waypoints=hasWaypoints?parseDraftWaypoints(b?.via):new Map<number,[number,number][]>();
+  const allowed=[...fields,...(estimate?['through']:[]),...(roundSelector?['round']:[]),...(hasWaypoints?['via']:[])];
+  if(!b||Object.keys(b).length!==allowed.length||Object.keys(b).some(k=>!allowed.includes(k))||(estimate&&!stamp(b.through))||(draft&&(!roundSelector||!waypoints))||(b.kind!=='PERSONAL'&&b.kind!=='COMPANY')||
    !fields.slice(1).every(k=>typeof b[k]==='string'&&uuid.test(b[k] as string)))return send(400,{status:'invalid'});
   const s={kind:b.kind,vehicleId:b.vehicleId,periodId:b.periodId,scopeId:b.scopeId} as Scope;
   const r=object(await store(a.subject,a.sessionId,s)),returned=object(r?.scope);
@@ -64,7 +81,7 @@ export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerR
     return send(422,{status:'trip_incomplete'});
    const preview=await draftRoutineFromCompletedRound(points.filter((p):p is NonNullable<typeof p>=>p?.round===selected.number),{
     startedAt:selected.startedAt,endedAt:selected.endedAt,partial:selected.partial,
-   },suggest);
+   },suggest,waypoints??undefined);
    if(!preview)return send(422,{status:'trip_incomplete'});
    // Rendering a proposal never writes a route or changes the next trip's monitoring mode.
    const fresh=object(await store(a.subject,a.sessionId,s)),freshScope=object(fresh?.scope);

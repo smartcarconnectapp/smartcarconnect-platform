@@ -64,12 +64,12 @@ const routeAlignment=(line:unknown):line is [number,number][]=>Array.isArray(lin
 function readSavedRoutine(raw:unknown):SavedRoutine|null{
  const d=obj(raw);return d&&typeof d.id==='string'&&typeof d.name==='string'&&routeAlignment(d.alignment)&&num(d.estimatedGapCount,0,12)?{id:d.id,name:d.name,alignment:d.alignment,estimatedGapCount:d.estimatedGapCount}:null;
 }
-type DraftView={alignment:[number,number][]|null;sampled:[number,number][][];inferred:[number,number][][];gaps:{from:string;to:string;routed:boolean}[];incomplete:boolean};
+type DraftView={usableFixCount:number|null;excludedFixCount:number|null;alignment:[number,number][]|null;sampled:[number,number][][];inferred:[number,number][][];gaps:{from:string;to:string;routed:boolean}[];incomplete:boolean};
 function readDraftView(raw:unknown,scope:VehicleLocationScope,roundKey:string):DraftView|null{
  const r=obj(raw),s=obj(r?.scope),round=obj(r?.round),d=obj(r?.draft),segments=d?.segments;
  if(r?.status!=='ready'||!s||fields.some(k=>s[k]!==scope[k])||!round||`${round.number}:${round.startedAt}`!==roundKey||
   d?.requiresReview!==true||typeof d.incomplete!=='boolean'||!Array.isArray(segments)||segments.length>48)return null;
- const result:DraftView={alignment:routeAlignment(d.alignment)?d.alignment:null,sampled:[],inferred:[],gaps:[],incomplete:d.incomplete};
+ const result:DraftView={usableFixCount:num(d.usableFixCount,0,1500)?d.usableFixCount:null,excludedFixCount:num(d.excludedFixCount,0,1500)?d.excludedFixCount:null,alignment:routeAlignment(d.alignment)?d.alignment:null,sampled:[],inferred:[],gaps:[],incomplete:d.incomplete};
  for(const entry of segments){
   const x=obj(entry),line=x?.road;
   if(!x||(x.kind!=='sampled'&&x.kind!=='signal_gap')||!iso(x.from)||!iso(x.to)||x.to<x.from)return null;
@@ -338,6 +338,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
     <button type="button" className="min-h-11 rounded-lg border border-border px-3 text-sm" onClick={clearDraft}>ปิดร่างเส้นทาง</button>}
     {shownDraft?.status==='unavailable'&&<p role="status" className="text-sm">ยังคำนวณร่างจากจุดที่เลือกล่าสุดไม่ได้{shownDraft.view?' แผนที่ยังแสดงร่างก่อนแก้':''}</p>}
     {shownDraft?.view&&<p role="status" className="text-sm">ร่างให้ตรวจเท่านั้น ยังไม่ได้บันทึกหรือเปิดเฝ้าระวัง{shownDraft.view.incomplete?' · ข้อมูลยังไม่ครบ':''}</p>}
+    {shownDraft?.view?.usableFixCount!=null&&<p className="text-xs text-muted-foreground">ใช้หมุดจริง {shownDraft.view.usableFixCount} จุดเป็นข้อมูลอ้างอิง{shownDraft.view.excludedFixCount?' · ไม่ใช้ '+shownDraft.view.excludedFixCount+' จุดที่ความแม่นยำไม่พอ':''}</p>}
     {!!shownDraft?.view?.gaps.length&&<details>
      <summary className="cursor-pointer text-sm">ปรับถนนช่วงอับสัญญาณ ({shownDraft.view.gaps.length})</summary>
      <ol className="space-y-1">

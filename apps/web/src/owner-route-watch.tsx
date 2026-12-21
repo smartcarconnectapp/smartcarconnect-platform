@@ -1,11 +1,12 @@
 import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import {OwnerRouteDraft} from './owner-route-draft';
+import {personalRouteWatchStartLink} from './personal-phone-link';
 import type {LocationPoint,VehicleLocationScope} from './vehicle-location-model';
 
 type Coordinate=[number,number];
 type Fix={lat:number;lng:number;at:string;accuracy:number};
 type Trip={id:string;startedAt:string;endedAt:string|null};
-type Watch={revision:number;mode:'routine'|'free';route:Coordinate[];activeRoute:Coordinate[];toleranceMeters:number;currentState:string;
+type Watch={scope:{kind:string;vehicleId:string;periodId:string;scopeId:string};revision:number;mode:'routine'|'free';route:Coordinate[];activeRoute:Coordinate[];toleranceMeters:number;currentState:string;
  events:{id:string;openedAt:string;closedAt:string|null}[];trips:Trip[];history:Fix[];traceRoute:Coordinate[]};
 const meters=(a:Fix,b:Fix)=>Math.hypot((b.lat-a.lat)*111195,(((b.lng-a.lng+540)%360)-180)*111195*Math.cos(a.lat*Math.PI/180));
 const MAX_ROUTE_SHAPE_POINTS=384;
@@ -119,9 +120,11 @@ export function OwnerRouteWatch({scope,token,point,onOpenMap}:{scope:VehicleLoca
   }catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:'บันทึกไม่สำเร็จ');}
   finally{if(!c.signal.aborted)setBusy(false);}
  }
+ const pilotStart=personalRouteWatchStartLink(scope,data,import.meta.env.VITE_SCC_ROUTE_WATCH_NATIVE_CONSENT==='true');
  const incident=data?.events.find(x=>x.closedAt===null);
  return <section className="space-y-2 rounded-lg border border-border p-3" aria-label="เฝ้าระวังเส้นทางรถ">
   <p role="status">{data?(labels[data.currentState]??'ยังประเมินไม่ได้'):'ยังตรวจสถานะการเฝ้าระวังไม่ได้'}</p>
+  {pilotStart&&<a className="inline-block underline" href={pilotStart} rel="noreferrer" referrerPolicy="no-referrer">{'\u0e40\u0e23\u0e34\u0e48\u0e21\u0e40\u0e17\u0e35\u0e48\u0e22\u0e27\u0e40\u0e1d\u0e49\u0e32\u0e23\u0e30\u0e27\u0e31\u0e07\u0e43\u0e19\u0e41\u0e2d\u0e1b'}</a>}
   {incident&&<div role="alert" key={incident.id} className="rounded border border-red-300 p-2">
    <p>พบพิกัดนอกเส้นทาง ควรตรวจสอบกับคนขับ · {ts(incident.openedAt)}</p>
    <button type="button" className="underline" onClick={onOpenMap}>เปิดตำแหน่งล่าสุด</button>

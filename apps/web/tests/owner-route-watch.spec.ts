@@ -29,7 +29,7 @@ test('owner can see incoming fixes without fetching any road tile before opening
    latest:stopped?null:{occurredAt:sample,receivedAt:sample,latitude:15.70,longitude:100.13,accuracyMeters:8}}});
  });
  await page.route('**/api/vehicles/owner-route-watch',r=>r.fulfill({json:{
-  status:'ready',scope,revision:1,mode:'routine',route:[[15.70,100.13],[15.71,100.12]],activeRoute:[],history:[],trips:[],currentState:'incident',
+  status:'ready',scope,revision:1,mode:'routine',route:[[15.70,100.13],[15.71,100.12]],activeRoute:[],history:[],trips:[],currentState:stopped?'not_sharing':'incident',
   events:[{id:'synthetic-incident',openedAt:sample,closedAt:null}],toleranceMeters:120}}));
  await page.route('https://tile.openstreetmap.org/**',r=>{
   tiles++;
@@ -41,6 +41,7 @@ test('owner can see incoming fixes without fetching any road tile before opening
  const access=page.getByRole('region',{name:'การแชร์ตำแหน่งรถ'});
  const watch=access.getByRole('region',{name:'เฝ้าระวังเส้นทางรถ'});
  await expect(watch.getByRole('alert')).toContainText('พบพิกัดนอกเส้นทาง');
+ await expect(watch.locator('a[href*="watch=OWNER_WATCH_V1"]')).toHaveCount(0);
  expect(tiles).toBe(0);
  await watch.getByRole('button',{name:'เปิดตำแหน่งล่าสุด'}).click();
  const panel=access.getByRole('region',{name:'ตำแหน่งรถ',exact:true});
@@ -58,4 +59,5 @@ test('owner can see incoming fixes without fetching any road tile before opening
  stopped=true;
  await expect(panel.getByText('ปิดการแชร์ตำแหน่ง')).toBeVisible({timeout:9500});
  await expect(panel.getByRole('img',{name:'แผนที่ถนนแสดงตำแหน่งรถล่าสุด'})).toHaveCount(0);
+ await expect(watch.locator('a[href*="watch=OWNER_WATCH_V1"]')).toHaveCount(1,{timeout:18000});
 });

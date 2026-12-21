@@ -1,15 +1,26 @@
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const watchSuffix=(action?:string)=>action==='start'&&import.meta.env.VITE_SCC_ROUTE_WATCH_NATIVE_CONSENT==='true'?'&watch=OWNER_WATCH_V1':'';
+type PhoneLinkScope={kind:string;vehicleId:string;periodId:string;scopeId:string};
 export type ShareAction = 'start' | 'stop';
 export function companyDriverPhoneLink(scope:{kind:string;vehicleId:string;periodId:string;scopeId:string},action:ShareAction):string|null {
  if((action!=='start'&&action!=='stop')||scope.kind!=='COMPANY'||![scope.vehicleId,scope.periodId,scope.scopeId].every(z=>uuid.test(z)))return null;
- return 'https://smartcarconnect.vercel.app/gps/phone.html#vehicleId='+scope.vehicleId+'&periodId='+scope.periodId+'&scopeId='+scope.scopeId+'&kind=COMPANY&action='+action+watchSuffix(action);
+ return 'https://smartcarconnect.vercel.app/gps/phone.html#vehicleId='+scope.vehicleId+'&periodId='+scope.periodId+'&scopeId='+scope.scopeId+'&kind=COMPANY&action='+action;
 }
 export function personalGuestPhoneLink(scope:{vehicleId:string;periodId:string;scopeId:string},action:ShareAction):string|null {
  if((action!=='start'&&action!=='stop')||![scope.vehicleId,scope.periodId,scope.scopeId].every(z=>uuid.test(z)))return null;
- return 'https://smartcarconnect.vercel.app/gps/phone.html#vehicleId='+scope.vehicleId+'&periodId='+scope.periodId+'&scopeId='+scope.scopeId+'&kind=PERSONAL_GUEST&action='+action+watchSuffix(action);
+ return 'https://smartcarconnect.vercel.app/gps/phone.html#vehicleId='+scope.vehicleId+'&periodId='+scope.periodId+'&scopeId='+scope.scopeId+'&kind=PERSONAL_GUEST&action='+action;
 }
 export function personalPhoneLink(scope:{kind:string;vehicleId:string;periodId:string;scopeId:string},action?:ShareAction):string|null {
  if((action!==undefined&&action!=='start'&&action!=='stop')||scope.kind!=='PERSONAL'||![scope.vehicleId,scope.periodId,scope.scopeId].every(z=>uuid.test(z)))return null;
- return 'https://smartcarconnect.vercel.app/gps/phone.html#vehicleId='+scope.vehicleId+'&periodId='+scope.periodId+'&scopeId='+scope.scopeId+(action?'&action='+action:'')+watchSuffix(action);
+ return 'https://smartcarconnect.vercel.app/gps/phone.html#vehicleId='+scope.vehicleId+'&periodId='+scope.periodId+'&scopeId='+scope.scopeId+(action?'&action='+action:'');
+}
+
+// Keep regular driver and owner share links unchanged, even during a pilot.
+// The web can offer this only after an authenticated, matching route-watch response.
+// Native consent and the database lease are still required to start a watch.
+export function personalRouteWatchStartLink(scope:PhoneLinkScope,result:{scope:PhoneLinkScope;mode:string;currentState:string}|null,enabled:boolean):string|null {
+ if(!enabled||!result||result.mode!=='routine'||result.currentState!=='not_sharing'||scope.kind!=='PERSONAL')return null;
+ const current=result.scope;
+ if(!current||current.kind!==scope.kind||current.vehicleId!==scope.vehicleId||current.periodId!==scope.periodId||current.scopeId!==scope.scopeId)return null;
+ const link=personalPhoneLink(scope,'start');
+ return link?link+'&watch=OWNER_WATCH_V1':null;
 }

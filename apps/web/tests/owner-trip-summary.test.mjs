@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {recordingWindows,selectTripPoint,summarizeTrip} from '../src/owner-trip-summary.ts';
+import {confirmedRoundSummary,recordingWindows,selectTripPoint,summarizeTrip} from '../src/owner-trip-summary.ts';
 const t=Date.parse('2026-12-21T04:00:00Z');
 const p=(minute,longitude,options={})=>({latitude:15.7,longitude,accuracyMeters:12,segmentStart:false,
  occurredAt:new Date(t+60_000*minute).toISOString(),receivedAt:new Date(t+60_000*minute+500).toISOString(),...options});
@@ -41,4 +41,12 @@ test('does not suggest a return with unreliable points or an ambiguous loop',()=
  const loop=[p(0,100.1),p(1,100.105),p(2,100.110),p(3,100.101),p(4,100.107),p(5,100.105),p(6,100.1)];
  assert.equal(recordingWindows(loop)[0].roundTrip,null);
  assert.equal(recordingWindows([p(0,100.1)])[0].totals.distanceMeters,null);
+});
+
+test('one confirmed round uses the server stop time and does not bridge a GPS gap',()=>{
+ const points=[p(1,100.1),p(2,100.11),p(25,100.20,{segmentStart:true}),p(26,100.21)];
+ const stats=confirmedRoundSummary(points,p(0,0).occurredAt,p(30,0).occurredAt);
+ assert.equal(stats.elapsedSeconds,1800);assert.equal(stats.missingIntervals,1);
+ assert.ok(stats.distanceMeters>2100&&stats.distanceMeters<2200);assert.equal(stats.roundTrip,null);
+ assert.equal(confirmedRoundSummary(points,p(0,0).occurredAt,null).elapsedSeconds,null);
 });

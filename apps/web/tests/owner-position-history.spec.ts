@@ -25,16 +25,18 @@ test('owner sees measured dots, repeated positions, and explicit time gaps',asyn
  await page.route('**/api/garage/vehicles/*',r=>r.fulfill({json:garage}));
 
  const scope={kind:'PERSONAL',vehicleId:vehicle,periodId:period,scopeId:garage.garageId};
- let historyReads=0,tileReads=0;
+ let historyReads=0,tileReads=0,deliveryStatus=200,empty=false;
  const points=[
   {occurredAt:'2026-12-21T04:00:00.000Z',receivedAt:'2026-12-21T04:00:01.000Z',latitude:15.7,longitude:100.13,accuracyMeters:12,segmentStart:true},
   {occurredAt:'2026-12-21T04:05:00.000Z',receivedAt:'2026-12-21T04:05:01.000Z',latitude:15.7,longitude:100.13,accuracyMeters:12,segmentStart:false},
   {occurredAt:'2026-12-21T04:22:00.000Z',receivedAt:'2026-12-21T04:22:01.000Z',latitude:15.703,longitude:100.132,accuracyMeters:40,segmentStart:true},
  ];
- await page.route('**/api/vehicles/owner-position-history',async r=>{historyReads++;expect(r.request().postDataJSON()).toEqual(scope);await r.fulfill({json:{status:'ready',scope,points}});});
+ await page.route('**/api/vehicles/owner-position-history',async r=>{historyReads++;expect(r.request().postDataJSON()).toEqual(scope);await r.fulfill({status:deliveryStatus,json:{status:'ready',scope,points:empty?[]:points}});});
  await page.route('https://tile.openstreetmap.org/**',async r=>{
   tileReads++;await r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9wko0AAAAASUVORK5CYII=','base64')});
  });
+ const liveRequests:string[]=[];
+ page.on('request',r=>{if(/\/api\/vehicles\/(owner-location|personal-phone-location|personal-owner-guest-location|company-owner-location)/.test(r.url()))liveRequests.push(r.url());});
  await page.goto('/');
  await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
  const history=page.getByRole('region',{name:'ประวัติตำแหน่งรถ'});
@@ -52,4 +54,24 @@ test('owner sees measured dots, repeated positions, and explicit time gaps',asyn
  expect(historyReads).toBe(1);
  await history.getByRole('button',{name:'ปิดประวัติตำแหน่ง'}).click();
  await expect(map).toHaveCount(0);
+ if(!['VITE_SCC_PERSONAL_GPS_PILOT_ENABLED','VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED','VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED'].some(k=>process.env[k]==='true')){
+  const button=history.getByRole('button',{name:'ตำแหน่งรถ',exact:true});
+  const latest=history.getByRole('region',{name:'ตำแหน่งล่าสุดที่บันทึกไว้'});
+  await button.click();
+  await expect(latest.getByText(/ไม่ได้แชร์สด/)).toBeVisible();
+  await expect(latest.locator('time').first()).toHaveAttribute('datetime',points[2].occurredAt);
+  await expect(latest.locator('time').last()).toHaveAttribute('datetime',points[2].receivedAt);
+  await expect(latest.getByRole('img').locator('path[fill="#a16207"][fill-opacity="1"]')).toHaveCount(1);
+  await expect(latest.getByRole('list')).toHaveCount(0);
+  expect(historyReads).toBe(2);
+  await button.click(); await expect(latest).toHaveCount(0);
+  empty=true;
+  await button.click(); await expect(latest.getByText('ยังไม่มีพิกัดที่บันทึกไว้ใน 24 ชั่วโมงล่าสุด')).toBeVisible();
+  await expect(latest.getByRole('img')).toHaveCount(0);
+  await button.click();
+  deliveryStatus=401;
+  await button.click(); await expect(latest.getByText('ยังเปิดตำแหน่งล่าสุดไม่ได้')).toBeVisible();
+  await expect(latest.getByRole('img')).toHaveCount(0);
+  expect(liveRequests).toEqual([]);
+ }
 });

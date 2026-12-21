@@ -1,5 +1,5 @@
 import {lazy,Suspense,useEffect,useMemo,useState} from 'react';
-import {History} from 'lucide-react';
+import {History,MapPin} from 'lucide-react';
 import type {LocationPoint,VehicleLocationScope} from './vehicle-location-model';
 const Street=lazy(()=>import('./street-location-map').then(x=>({default:x.StreetLocationMap})));
 const thai=new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'medium',timeZone:'Asia/Bangkok'});
@@ -24,16 +24,20 @@ export function readPositionHistory(raw:unknown,scope:VehicleLocationScope):Poin
  }
  return points;
 }
-export function OwnerPositionHistory({token,scope}:{token:string;scope:VehicleLocationScope}){
- const [open,setOpen]=useState(false);
+export function OwnerPositionHistory({token,scope,showLatest=false}:{token:string;scope:VehicleLocationScope;showLatest?:boolean}){
+ const [mode,setMode]=useState<'latest'|'history'|null>(null);
+ const active=mode==='latest'&&!showLatest?null:mode;
+ const button='inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
  if(import.meta.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED!=='true')return null;
  return <section className="space-y-2" aria-label="ประวัติตำแหน่งรถ">
-  <button className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink"
-   type="button" aria-expanded={open} onClick={()=>setOpen(x=>!x)}><History size={16} aria-hidden="true"/>{open?'ปิดประวัติตำแหน่ง':'ดูประวัติตำแหน่ง'}</button>
-  {open&&<PositionHistoryBody token={token} scope={scope}/>}
+  <div className="flex flex-wrap items-center gap-2">
+   {showLatest&&<button className={button} type="button" aria-expanded={active==='latest'} onClick={()=>setMode(x=>x==='latest'?null:'latest')}><MapPin size={16} aria-hidden="true"/>ตำแหน่งรถ</button>}
+   <button className={button} type="button" aria-expanded={active==='history'} onClick={()=>setMode(x=>x==='history'?null:'history')}><History size={16} aria-hidden="true"/>{active==='history'?'ปิดประวัติตำแหน่ง':'ดูประวัติตำแหน่ง'}</button>
+  </div>
+  {active&&<PositionHistoryBody key={active} token={token} scope={scope} latest={active==='latest'}/>}
  </section>;
 }
-function PositionHistoryBody({token,scope}:{token:string;scope:VehicleLocationScope}){
+function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLocationScope;latest:boolean}){
  const {vehicleId,periodId,scopeId,kind}=scope,scopeKey=[kind,scopeId,vehicleId,periodId].join(':');
  const [value,setValue]=useState<Data|null>(null),[attempt,setAttempt]=useState(0);
  const [selected,setSelected]=useState<number|null>(null),[mapUnavailable,setMapUnavailable]=useState(false);
@@ -53,8 +57,20 @@ function PositionHistoryBody({token,scope}:{token:string;scope:VehicleLocationSc
   return()=>c.abort();
  },[token,scopeKey,vehicleId,periodId,scopeId,kind,attempt]);
  const current=value?.token===token&&value.scopeKey===scopeKey?value:null,points=current?.points;
- const markers=useMemo(()=>(points??[]).map(p=>[p.latitude,p.longitude] as [number,number]),[points]);
+ const markers=useMemo(()=>latest?[]:(points??[]).map(p=>[p.latitude,p.longitude] as [number,number]),[latest,points]);
  const selectedIndex=selected??((points?.length??0)-1),highlight=points?.[selectedIndex]??null;
+ if(latest)return <div className="space-y-2 rounded-xl border border-border p-3" role="region" aria-label="ตำแหน่งล่าสุดที่บันทึกไว้">
+  <h3 className="text-sm font-medium">ตำแหน่งล่าสุดที่บันทึกไว้</h3>
+  <p className="text-sm text-muted-foreground">ไม่ได้แชร์สด จุดนี้อาจไม่ใช่ตำแหน่งปัจจุบันของรถ</p>
+  {!current?<p role="status">กำลังโหลดตำแหน่งล่าสุด</p>:points===null?<p role="status">ยังเปิดตำแหน่งล่าสุดไม่ได้</p>:!highlight?<p role="status">ยังไม่มีพิกัดที่บันทึกไว้ใน 24 ชั่วโมงล่าสุด</p>:null}
+  {highlight&&<>
+   <p className="text-sm">บันทึกเมื่อ <time dateTime={highlight.occurredAt}>{thai.format(new Date(highlight.occurredAt))}</time></p>
+   <p className="text-xs text-muted-foreground">ระบบได้รับเมื่อ <time dateTime={highlight.receivedAt}>{thai.format(new Date(highlight.receivedAt))}</time> · คลาดเคลื่อนประมาณ {Math.ceil(highlight.accuracyMeters)} ม.</p>
+   {import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&!mapUnavailable?
+     <Suspense fallback={<p role="status">กำลังเปิดแผนที่</p>}><Street point={highlight} fresh={false} source="osm-standard" onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
+     <p role="status">แผนที่ถนนไม่พร้อม</p>}
+  </>}
+ </div>;
  return <div className="space-y-2 rounded-xl border border-border p-3">
   <p className="text-sm">แสดงเฉพาะจุดที่ระบบได้รับจริงใน 24 ชั่วโมงล่าสุด สูงสุด 100 จุด ไม่ใช่เส้นทางที่รถวิ่ง</p>
   <button className="min-h-11 rounded-lg border border-border px-3 text-sm" type="button" disabled={!current} onClick={()=>setAttempt(x=>x+1)}>อัปเดตประวัติ</button>

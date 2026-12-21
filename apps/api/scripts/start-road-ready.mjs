@@ -8,11 +8,13 @@ const routerWanted=process.env.SCC_ROUTER_PROCESS_ENABLED==='true'&&
 let child;
 if(routerWanted&&process.platform==='linux'&&process.arch==='x64'){
  const exe=fileURLToPath(new URL('../.owner-road-bundle/osrm-routed',import.meta.url));
+ const lib=fileURLToPath(new URL('../.owner-road-bundle/lib',import.meta.url));
+ const loader=fileURLToPath(new URL('../.owner-road-bundle/lib/ld-musl-x86_64.so.1',import.meta.url));
  const graph=fileURLToPath(new URL('../.owner-road-bundle/roads.osrm',import.meta.url));
- if(existsSync(exe)&&existsSync(graph+'.properties')){
+ if(existsSync(loader)&&existsSync(exe)&&existsSync(graph+'.properties')){
   try{
    // Only the API can reach this socket. Never expose native access logs or inherit service secrets.
-   child=spawn(exe,['--ip','127.0.0.1','--port','5000','--algorithm','mld','--threads','2',graph],{
+   child=spawn(loader,['--library-path',lib,exe,'--ip','127.0.0.1','--port','5000','--algorithm','mld','--threads','2',graph],{
     stdio:'ignore',env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8',TZ:'UTC'},
    });
    child.once('error',()=>console.warn('SCC optional road router unavailable'));

@@ -7,6 +7,21 @@ import {ConnectPersonalPhone} from './personal-device-enrollment';
 import {readOwnerLocation,type VehicleLocationScope} from './vehicle-location-model';
 import {releasePhoneOrigin} from './device-enrollment-link';
 type Snapshot={scopeKey:string; token:string; at:number; raw:unknown};
+const inactiveLabel={
+ closed:'ปิดการแชร์ตำแหน่ง',
+ pending:'กำลังตรวจสอบสถานะตำแหน่ง',
+ unavailable:'ยังตรวจสอบสถานะการแชร์ไม่ได้',
+} as const;
+
+/** Passive owner UI only: does not request GPS, API data, or map tiles. */
+export function OwnerVehicleLocationStatus({state='closed'}:{state?:keyof typeof inactiveLabel}){
+ return <section className="space-y-2" aria-label="การแชร์ตำแหน่งรถ">
+  <h2 className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink">
+   <MapPin size={16} aria-hidden="true"/> ตำแหน่งรถ
+  </h2>
+  <p role="status" className="text-xs text-muted-foreground">{inactiveLabel[state]}</p>
+ </section>;
+}
 export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAlert=false}:{token:string;scope:VehicleLocationScope;accountId:string;pilot?:boolean;fromAlert?:boolean}){
  const [open,setOpen]=useState(fromAlert),[refresh,setRefresh]=useState(0);
  const [value,setValue]=useState<Snapshot|null>(null);
@@ -41,7 +56,7 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
  const canLink=!fromAlert&&freshOwner&&!guestSharing&&kind==='PERSONAL'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent)&&(pilot||import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true');
  const appLink=canLink?personalPhoneLink(scope,on?'stop':'start'):null;
  const button='inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
- if(pilot&&!freshOwner)return null;
+ if(pilot&&!freshOwner)return <OwnerVehicleLocationStatus state={current?'unavailable':'pending'}/>;
  return <section className="space-y-2" aria-label="การแชร์ตำแหน่งรถ">
    <div className="flex flex-wrap items-center gap-2">
     <button type="button" className={button} aria-expanded={open} onClick={()=>setOpen(o=>!o)}><MapPin size={16} aria-hidden="true"/> ตำแหน่งรถ</button>

@@ -1,7 +1,7 @@
 import {PersonalPhonePilot} from './personal-device-enrollment';
 import {B09PersonalDrivePanel,personalDriveEnabled} from './b09-personal-drive';
 import {DriverInvitationOwner,driverLinksEnabled} from './driver-invitation-links';
-import {OwnerVehicleLocation} from './owner-vehicle-location';
+import {OwnerVehicleLocation,OwnerVehicleLocationStatus} from './owner-vehicle-location';
 import {InvitedDrivingVehicles,OwnerAndroidDownload} from './owner-android-download';
 import {PendingCapturePanel,type CaptureTargetKind,type CaptureWork} from './pending-capture';
 import {ActivityWorkspaceMenu} from './activity-workspace-menu';
@@ -169,7 +169,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
    }}/>
    {!captureReview&&<>
    {!work&&snapshot?.garageId&&<OwnerAndroidDownload key={access.accountId+':apk:'+selected.id+':'+selected.periodId} token={access.token} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}
-   {!work&&snapshot?.garageId&&(import.meta.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED==='true'||import.meta.env.VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true'||import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true')&&<OwnerVehicleLocation pilot={import.meta.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED==='true'} key={access.accountId+':'+selected.id+':'+selected.periodId} token={access.token} accountId={access.accountId} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}
+   {!work&&snapshot?.garageId&&((import.meta.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED==='true'||import.meta.env.VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true'||import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true')?<OwnerVehicleLocation pilot={import.meta.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED==='true'} key={access.accountId+':'+selected.id+':'+selected.periodId} token={access.token} accountId={access.accountId} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>:<OwnerVehicleLocationStatus/>)}
    {!work&&snapshot?.garageId&&!(import.meta.env.VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true'||import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true')&&<PersonalPhonePilot key={access.accountId+':'+selected.id+':'+selected.periodId} token={access.token} accountId={access.accountId} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}
    {!work&&<SmartVehicleDashboard key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} periodId={selected.periodId} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
    {!work&&<ActivityWorkspaceMenu actions={workMenu.filter(w=>w.id!=='notifications'||PERSONAL_NOTICES)} latestActualKm={latestActualKm} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}

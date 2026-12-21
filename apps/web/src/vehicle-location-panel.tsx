@@ -7,7 +7,8 @@ const label={off:'ปิดการแชร์ตำแหน่ง',waiting:'
 /** This component must be mounted only inside the authorized owner UI with a no-store API response. */
 export function VehicleLocationPanel({snapshot,scope,now}:{snapshot:unknown;scope:VehicleLocationScope;now:number}){
   const v=readOwnerLocation(snapshot,scope,now);
-  const [street,setStreet]=useState(false),[unavailable,setUnavailable]=useState(false);
+  // This panel is only opened from the owner location UI: load street tiles on that action, not in the garage list.
+  const [street,setStreet]=useState(true),[unavailable,setUnavailable]=useState(false);
   const source=import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'?'osm-standard':null;
   return <section className="space-y-2" aria-label="ตำแหน่งรถ">
     <p role={v.kind==='stale'?'alert':'status'}>{label[v.kind]}</p>

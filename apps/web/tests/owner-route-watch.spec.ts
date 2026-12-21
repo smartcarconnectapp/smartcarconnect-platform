@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-test('owner can see incoming fixes without fetching any road tile before opening the road map',async({page})=>{
+test('owner gets street detail on opening the position panel without background tiles',async({page})=>{
  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  // Isolated UI fixture: no real OAuth credentials or live account writes.
  await page.route('**/api/identity/config',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true})}));
@@ -45,13 +45,14 @@ test('owner can see incoming fixes without fetching any road tile before opening
  expect(tiles).toBe(0);
  await watch.getByRole('button',{name:'เปิดตำแหน่งล่าสุด'}).click();
  const panel=access.getByRole('region',{name:'ตำแหน่งรถ',exact:true});
- await expect(panel.getByTestId('owner-map-pin')).toBeVisible();
  await expect(panel.locator('time').first()).toHaveAttribute('datetime',sample);
- expect(tiles).toBe(0);
- await panel.getByRole('button',{name:'เปิดแผนที่ถนน (OpenStreetMap)'}).click();
+ await expect(panel.getByRole('button',{name:'กลับแผนที่ภาพรวม'})).toBeVisible();
  await expect(panel.getByRole('img',{name:'แผนที่ถนนแสดงตำแหน่งรถล่าสุด'})).toBeVisible();
  await expect.poll(()=>tiles).toBeGreaterThan(0);
  await expect(panel.getByText('OpenStreetMap contributors')).toBeVisible();
+ await panel.getByRole('button',{name:'กลับแผนที่ภาพรวม'}).click();
+ await expect(panel.getByTestId('owner-map-pin')).toBeVisible();
+ await panel.getByRole('button',{name:'เปิดแผนที่ถนน (OpenStreetMap)'}).click();
  const count=reads;
  sample=new Date(Date.now()-1500).toISOString();
  await expect(panel.locator('time').first()).toHaveAttribute('datetime',sample,{timeout:9500});

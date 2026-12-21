@@ -24,6 +24,19 @@ export function readPositionHistory(raw:unknown,scope:VehicleLocationScope):Poin
  }
  return points;
 }
+function historySegments(points:Point[]):[number,number][][]{
+ const lines:[number,number][][]=[];
+ let part:[number,number][]=[];
+ const split=()=>{if(part.length>1)lines.push(part);part=[];};
+ for(const p of points){
+  const last=part.at(-1);
+  if(p.segmentStart||Math.abs(p.latitude)>85.05112878||(last&&Math.abs(p.longitude-last[1])>180))split();
+  if(Math.abs(p.latitude)>85.05112878)continue;
+  if(part.at(-1)?.[0]!==p.latitude||part.at(-1)?.[1]!==p.longitude)part.push([p.latitude,p.longitude]);
+ }
+ split();
+ return lines;
+}
 export function OwnerPositionHistory({token,scope,showLatest=false}:{token:string;scope:VehicleLocationScope;showLatest?:boolean}){
  const [mode,setMode]=useState<'latest'|'history'|null>(null);
  const active=mode==='latest'&&!showLatest?null:mode;
@@ -61,6 +74,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  },[token,scopeKey,vehicleId,periodId,scopeId,kind,attempt]);
  const current=value?.token===token&&value.scopeKey===scopeKey?value:null,points=current?.points;
  const markers=useMemo(()=>latest?[]:(points??[]).map(p=>[p.latitude,p.longitude] as [number,number]),[latest,points]);
+ const lines=useMemo(()=>latest?[]:historySegments(points??[]),[latest,points]);
  const selectedIndex=selected??((points?.length??0)-1),highlight=points?.[selectedIndex]??null;
  if(latest)return <div className="space-y-2 rounded-xl border border-border p-3" role="region" aria-label="ตำแหน่งล่าสุดที่บันทึกไว้">
   <h3 className="text-sm font-medium">ตำแหน่งล่าสุดที่บันทึกไว้</h3>
@@ -75,13 +89,14 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
   </>}
  </div>;
  return <div className="space-y-2 rounded-xl border border-border p-3">
-  <p className="text-sm">แสดงเฉพาะจุดที่ระบบได้รับจริงใน 24 ชั่วโมงล่าสุด สูงสุด 100 จุด ไม่ใช่เส้นทางที่รถวิ่ง</p>
+  <p className="text-sm">แสดงพิกัดที่ได้รับจริงใน 24 ชั่วโมงล่าสุด สูงสุด 100 จุด</p>
   <button className="min-h-11 rounded-lg border border-border px-3 text-sm" type="button" disabled={!current} onClick={()=>setAttempt(x=>x+1)}>อัปเดตประวัติ</button>
   {!current?<p role="status">กำลังโหลดประวัติตำแหน่ง</p>:points===null?<p role="status">ยังเปิดประวัติตำแหน่งไม่ได้</p>:points?.length===0?<p role="status">ยังไม่มีพิกัดที่บันทึกไว้ในช่วงนี้</p>:null}
   {highlight&&points&&<>
+   {lines.length>0&&<p className="flex items-center gap-2 text-xs text-muted-foreground"><span aria-hidden="true" className="w-6 shrink-0 border-t-2 border-dashed border-slate-700"/>เส้นประเชื่อมพิกัดตามเวลา ไม่ใช่เส้นทางที่ยืนยันว่ารถวิ่งผ่าน</p>}
    <p className="text-xs text-muted-foreground">หมุดสีเข้มคือจุดที่เลือก เลือกเวลาจากรายการเพื่อดูแต่ละจุด</p>
    {import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&!mapUnavailable?
-     <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street point={highlight} fresh={true} source="osm-standard" historyPoints={markers} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
+     <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street point={highlight} fresh={true} source="osm-standard" historyPoints={markers} historyTrace={lines} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
      <p role="status">แผนที่ถนนไม่พร้อม ยังดูรายการพิกัดตามเวลาได้</p>}
    <ol className="max-h-64 space-y-1 overflow-y-auto" aria-label="รายการเวลาพิกัด">
     {points.map((_,j)=>{

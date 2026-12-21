@@ -12,10 +12,10 @@ const tileSources={
 } as const;
 export type KnownSource=keyof typeof tileSources;
 const precisionLimit=85.05112878;
-export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,onChoose,anchors,fitRoute,onReady,historyPoints}:{point:Pick<LocationPoint,'latitude'|'longitude'|'accuracyMeters'>|null;fresh:boolean;source:KnownSource;onUnavailable:()=>void;
- route?:[number,number][];trace?:[number,number][][];onChoose?:(point:[number,number])=>void;anchors?:[number,number][];fitRoute?:boolean;onReady?:()=>void;historyPoints?:[number,number][]}){
+export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,onChoose,anchors,fitRoute,onReady,historyPoints,historyTrace}:{point:Pick<LocationPoint,'latitude'|'longitude'|'accuracyMeters'>|null;fresh:boolean;source:KnownSource;onUnavailable:()=>void;
+ route?:[number,number][];trace?:[number,number][][];onChoose?:(point:[number,number])=>void;anchors?:[number,number][];fitRoute?:boolean;onReady?:()=>void;historyPoints?:[number,number][];historyTrace?:[number,number][][]}){
  const host=useRef<HTMLDivElement>(null);
- const view=useRef<{map:Map;pin:CircleMarker;accuracy:Circle;route:Polyline;trace:Polyline;stops:CircleMarker[];samples:CircleMarker[]}|null>(null);
+ const view=useRef<{map:Map;pin:CircleMarker;accuracy:Circle;route:Polyline;trace:Polyline;historyLine:Polyline;stops:CircleMarker[];samples:CircleMarker[]}|null>(null);
  const position=useRef(point);position.current=point;
  const unavailable=useRef(onUnavailable);unavailable.current=onUnavailable;
  const choose=useRef(onChoose);choose.current=onChoose;
@@ -44,7 +44,8 @@ export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,
    const pin=circleMarker(start,{radius:p?8:0,weight:p?2:0,color:'#fff',fillColor:'#047857',fillOpacity:p?1:0,interactive:false}).addTo(m);
    const routeLine=polyline([],{color:'#155e75',weight:4,dashArray:'7 7',interactive:false}).addTo(m);
    const traceLine=polyline([],{color:'#047857',weight:4,interactive:false}).addTo(m);
-   view.current={map:m,pin,accuracy,route:routeLine,trace:traceLine,stops:[],samples:[]};
+   const historyLine=polyline([],{color:'#334155',weight:3,opacity:.85,dashArray:'6 6',lineCap:'butt',className:'scc-position-history-line',interactive:false}).addTo(m);
+   view.current={map:m,pin,accuracy,route:routeLine,trace:traceLine,historyLine,stops:[],samples:[]};
   }catch {unavailable.current();}
   return ()=>{if(timer!==undefined)window.clearTimeout(timer);view.current=null;m?.remove();};
  },[source]);
@@ -68,6 +69,7 @@ export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,
  },[historyPoints,source]);
  useEffect(()=>{view.current?.route.setLatLngs(route??[]);},[route,source]);
  useEffect(()=>{view.current?.trace.setLatLngs(trace??[]);},[trace,source]);
+ useEffect(()=>{view.current?.historyLine.setLatLngs(historyTrace??[]);},[historyTrace,source]);
  useEffect(()=>{
   const v=view.current;if(!v)return;
   for(const pin of v.stops)pin.remove();

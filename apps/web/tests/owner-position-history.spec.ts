@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 
 test.skip(process.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED!=='true'||process.env.VITE_SCC_MAP_TILE_PROVIDER!=='osm-standard','Requires a local history build with street tiles');
 
-test('owner sees measured dots, repeated positions, and explicit time gaps',async({page})=>{
+test('owner sees measured dots and dashed connections with no bridges across time gaps',async({page})=>{
  await page.route('**/api/**',r=>r.fulfill({status:404,json:{error:'not_in_fixture'}}));
  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  // Isolated UI fixture: no real OAuth credentials or live account writes.
@@ -29,7 +29,10 @@ test('owner sees measured dots, repeated positions, and explicit time gaps',asyn
  const points=[
   {occurredAt:'2026-12-21T04:00:00.000Z',receivedAt:'2026-12-21T04:00:01.000Z',latitude:15.7,longitude:100.13,accuracyMeters:12,segmentStart:true},
   {occurredAt:'2026-12-21T04:05:00.000Z',receivedAt:'2026-12-21T04:05:01.000Z',latitude:15.7,longitude:100.13,accuracyMeters:12,segmentStart:false},
-  {occurredAt:'2026-12-21T04:22:00.000Z',receivedAt:'2026-12-21T04:22:01.000Z',latitude:15.703,longitude:100.132,accuracyMeters:40,segmentStart:true},
+  {occurredAt:'2026-12-21T04:10:00.000Z',receivedAt:'2026-12-21T04:10:01.000Z',latitude:15.701,longitude:100.131,accuracyMeters:12,segmentStart:false},
+  {occurredAt:'2026-12-21T04:22:00.000Z',receivedAt:'2026-12-21T04:22:01.000Z',latitude:15.703,longitude:100.132,accuracyMeters:40,segmentStart:false},
+  {occurredAt:'2026-12-21T04:27:00.000Z',receivedAt:'2026-12-21T04:27:01.000Z',latitude:15.704,longitude:100.134,accuracyMeters:12,segmentStart:false},
+  {occurredAt:'2026-12-21T04:32:00.000Z',receivedAt:'2026-12-21T04:32:01.000Z',latitude:15.707,longitude:100.137,accuracyMeters:12,segmentStart:true},
  ];
  await page.route('**/api/vehicles/owner-position-history',async r=>{historyReads++;expect(r.request().postDataJSON()).toEqual(scope);await r.fulfill({status:deliveryStatus,json:{status:'ready',scope,points:empty?[]:points}});});
  await page.route('https://tile.openstreetmap.org/**',async r=>{
@@ -43,11 +46,15 @@ test('owner sees measured dots, repeated positions, and explicit time gaps',asyn
  expect(historyReads).toBe(0);expect(tileReads).toBe(0);
  await history.getByRole('button',{name:'ดูประวัติตำแหน่ง'}).click();
  const times=history.getByRole('list',{name:'รายการเวลาพิกัด'}).locator('time');
- await expect(times).toHaveCount(3);
- await expect(times.first()).toHaveAttribute('datetime',points[2].occurredAt);
- await expect(history.getByText('ช่วงขาดข้อมูลหรือคนละรอบแชร์ ไม่ทราบตำแหน่งระหว่างจุด')).toHaveCount(1);
+ await expect(times).toHaveCount(6);
+ await expect(times.first()).toHaveAttribute('datetime',points[5].occurredAt);
+ await expect(history.getByText('ช่วงขาดข้อมูลหรือคนละรอบแชร์ ไม่ทราบตำแหน่งระหว่างจุด')).toHaveCount(2);
  const map=history.getByRole('img',{name:'แผนที่ประวัติจุดที่ได้รับจริง'});
- await expect(map.locator('path[fill="#2f7fa0"]')).toHaveCount(3);
+ await expect(map.locator('path[fill="#2f7fa0"]')).toHaveCount(6);
+ const dashed=map.locator('path.scc-position-history-line');
+ await expect(dashed).toHaveAttribute('stroke-dasharray','6 6');
+ await expect(dashed).toHaveAttribute('d',/^M[^M]+M[^M]+$/);
+ await expect(history.getByText(/เส้นประเชื่อมพิกัดตามเวลา/)).toBeVisible();
  expect(historyReads).toBe(1);
  const older=history.getByRole('list').getByRole('button').last();
  await older.click();await expect(older).toHaveAttribute('aria-pressed','true');
@@ -59,8 +66,8 @@ test('owner sees measured dots, repeated positions, and explicit time gaps',asyn
   const latest=history.getByRole('region',{name:'ตำแหน่งล่าสุดที่บันทึกไว้'});
   await button.click();
   await expect(latest.getByText(/ไม่ได้แชร์สด/)).toBeVisible();
-  await expect(latest.locator('time').first()).toHaveAttribute('datetime',points[2].occurredAt);
-  await expect(latest.locator('time').last()).toHaveAttribute('datetime',points[2].receivedAt);
+  await expect(latest.locator('time').first()).toHaveAttribute('datetime',points[5].occurredAt);
+  await expect(latest.locator('time').last()).toHaveAttribute('datetime',points[5].receivedAt);
   await expect(latest.getByRole('img').locator('path[fill="#a16207"][fill-opacity="1"]')).toHaveCount(1);
   await expect(latest.getByRole('list')).toHaveCount(0);
   expect(historyReads).toBe(2);

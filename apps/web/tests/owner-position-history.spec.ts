@@ -52,6 +52,8 @@ test('owner sees measured dots and road estimates without dashed connections',as
  const history=page.getByRole('region',{name:'ประวัติตำแหน่งรถ'});
  expect(historyReads).toBe(0);expect(tileReads).toBe(0);expect(roadReads).toBe(0);
  await history.getByRole('button',{name:'ดูประวัติตำแหน่ง'}).click();
+ await expect(history.getByRole('region',{name:'สรุปช่วงการเดินทาง'})).toBeVisible();
+ await history.getByText('ดูรายละเอียดจุดพิกัด',{exact:true}).click();
  const times=history.getByRole('list',{name:'รายการเวลาพิกัด'}).locator('time');
  await expect(times).toHaveCount(6);
  await expect(times.first()).toHaveAttribute('datetime',points[5].occurredAt);

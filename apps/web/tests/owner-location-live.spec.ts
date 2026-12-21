@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 
-test.skip(process.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED!=='true'||process.env.VITE_SCC_MAP_TILE_PROVIDER!=='osm-standard','Requires a local owner position build with street tiles');
+test.skip((process.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED!=='true'&&process.env.VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED!=='true')||process.env.VITE_SCC_MAP_TILE_PROVIDER!=='osm-standard','Requires a local owner position build with street tiles');
 
 for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances, falls back after stop, and hides on denial',async({page})=>{
  test.skip(kind==='COMPANY'&&process.env.VITE_SCC_B09_COMPANY_OWNER_LOCATION_ENABLED!=='true','Requires company owner position');
@@ -39,10 +39,19 @@ for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances
  let sample=iso(at-5*60_000-2000),latitude=15.70,reads=0,tiles=0,watchReads=0,accessDenied=false,sharing=true,savedReads=0;
  const path=kind==='COMPANY'?'company-owner-location':'owner-location';
  const ownerRequest={vehicleId:scope.vehicleId,periodId:scope.periodId,scopeId:scope.scopeId};
+
+ const roadOn=process.env.VITE_SCC_OWNER_HISTORY_ROAD_ESTIMATE_ENABLED==='true'&&process.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED!=='true';
+ const before=iso(at-6*60_000-2000);
+ let estimates=0,estimateStatus=200;
+ await page.route('**/api/vehicles/owner-position-history-road-estimate',async r=>{
+  estimates++;expect(r.request().postDataJSON()).toEqual(scope);
+  await r.fulfill({status:estimateStatus,json:{status:'ready',scope,lines:[[[15.699,100.13],[15.699,100.131],[latitude,100.13]]],partial:false}});
+ });
  await page.route('**/api/vehicles/owner-position-history',async r=>{
   savedReads++;
   expect(r.request().postDataJSON()).toEqual(scope);
-  await r.fulfill({json:{status:'ready',scope,points:[{occurredAt:sample,receivedAt:sample,latitude,longitude:100.13,accuracyMeters:8,segmentStart:true}]}});
+  const latest={occurredAt:sample,receivedAt:sample,latitude,longitude:100.13,accuracyMeters:8,segmentStart:!sharing||!roadOn};
+  await r.fulfill({json:{status:'ready',scope,points:sharing&&roadOn?[{...latest,occurredAt:before,receivedAt:before,latitude:15.699,segmentStart:true},latest]:[latest]}});
  });
  await page.route('**/api/vehicles/'+path,async r=>{
   expect(r.request().postDataJSON()).toEqual(ownerRequest);
@@ -64,7 +73,7 @@ for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances
  }else await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
  const owner=page.getByRole('region',{name:'การแชร์ตำแหน่งรถ'});
  if(kind==='PERSONAL')await expect(owner.getByText('เปิดแชร์ตำแหน่งอยู่')).toBeVisible();
- expect(tiles).toBe(0);
+ expect(tiles).toBe(0);expect(estimates).toBe(0);
  await owner.getByRole('button',{name:'ตำแหน่งรถ',exact:true}).click();
  const panel=owner.getByRole('region',{name:'ตำแหน่งรถ',exact:true});
  const map=panel.getByRole('img',{name:'แผนที่ถนนแสดงตำแหน่งรถล่าสุด'});
@@ -75,6 +84,9 @@ for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances
  await expect(panel.locator('time').first()).toHaveAttribute('datetime',sample);
  await expect(panel.getByText('OpenStreetMap contributors')).toBeVisible();
  const mapNode=await map.elementHandle();
+ const road=map.locator('path.scc-position-history-road-estimate');
+ if(roadOn)await expect(road).toHaveAttribute('d',/^M[^M]+L[^M]+L[^M]+$/);
+ const initialRoad=await road.getAttribute('d');
  const initialPin=await pin.getAttribute('d');
  const readsAtFirst=reads;
 
@@ -84,6 +96,7 @@ for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances
  await expect(pin).toHaveAttribute('fill','#047857');
  await expect(pin).toHaveAttribute('d',initialPin!);
 
+ if(roadOn){expect(estimates).toBe(1);await expect(road).toHaveAttribute('d',initialRoad!);}
  // Next accepted fix: update the existing map, not the page.
  latitude=15.701;
  sample=iso(Date.now()-100);
@@ -92,20 +105,30 @@ for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances
  expect(await mapNode!.evaluate(n=>n.isConnected)).toBe(true);
  expect(reads).toBeGreaterThanOrEqual(readsAtFirst+2);
  expect(watchReads).toBe(0);
+ if(roadOn){
+  await expect.poll(()=>estimates).toBe(2);
+  await expect(road).not.toHaveAttribute('d',initialRoad!);
+  estimateStatus=503;latitude=15.702;sample=iso(Date.now()+10);
+  await expect.poll(()=>estimates,{timeout:10500}).toBe(3);
+  await expect(road).toHaveAttribute('d','M0 0');
+  await expect(pin).toBeVisible();
+ }
+
 
  // The same open panel shows a separately authorized saved point, never a live label.
- expect(savedReads).toBe(0);
+ const previousHistoryReads=savedReads;
+ if(!roadOn)expect(previousHistoryReads).toBe(0);
  sharing=false;
  const saved=owner.getByRole('region',{name:'ตำแหน่งล่าสุดที่บันทึกไว้'});
  await expect(saved.getByText(/ไม่ได้แชร์สด/)).toBeVisible({timeout:10500});
  await expect(panel).toHaveCount(0);
  await expect(saved.locator('time').first()).toHaveAttribute('datetime',sample);
  await expect(saved.getByRole('img').locator('path[fill="#a16207"][fill-opacity="1"]')).toHaveCount(1);
- expect(savedReads).toBe(1);
+ expect(savedReads).toBe(previousHistoryReads+1);
 
  // Loss of authorization while fallback is visible must clear that fallback too.
  accessDenied=true;
  await expect(saved).toHaveCount(0,{timeout:10500});
  await expect(owner.getByRole('status')).toContainText(/ยังตรวจสอบสถานะ.*ไม่ได้/);
- expect(savedReads).toBe(1);
+ expect(savedReads).toBe(previousHistoryReads+1);
 });

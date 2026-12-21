@@ -31,7 +31,7 @@ function readRoadEstimate(raw:unknown,scope:VehicleLocationScope):Road|null{
  const valid=data.lines.every(line=>Array.isArray(line)&&line.length>=2&&line.length<=384&&line.every((p,i)=>Array.isArray(p)&&p.length===2&&num(p[0],-80,80)&&num(p[1],-180,180)&&(i===0||Math.abs(p[1]-line[i-1][1])<=180)));
  return valid?{lines:data.lines,partial:data.partial}:null;
 }
-function historySegments(points:Point[]):[number,number][][]{
+export function historySegments(points:Point[]):[number,number][][]{
  const lines:[number,number][][]=[];
  let part:[number,number][]=[];
  const split=()=>{if(part.length>1)lines.push(part);part=[];};
@@ -44,6 +44,74 @@ function historySegments(points:Point[]):[number,number][][]{
  split();
  return lines;
 }
+
+export const automaticRoadEnabled=import.meta.env.VITE_SCC_OWNER_HISTORY_ROAD_ESTIMATE_ENABLED==='true'&&
+ import.meta.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED==='true'&&import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard';
+
+// A new receipt at the same parked position does not require another route computation.
+function roadKey(points:Point[]|null|undefined){
+ if(!automaticRoadEnabled||!points)return '';
+ const sections:[number,number][][]=[];
+ let part:[number,number][]=[];
+ const close=()=>{if(part.length>1)sections.push(part);part=[];};
+ const distance=(a:[number,number],b:[number,number])=>111195*Math.hypot(a[0]-b[0],(a[1]-b[1])*Math.cos((a[0]+b[0])*Math.PI/360));
+ for(let i=0;i<points.length;i++){
+  const p=points[i]!,previous=points[i-1],a:[number,number]=[p.latitude,p.longitude];
+  if(p.segmentStart||(previous&&Math.abs(previous.longitude-p.longitude)>180))close();
+  if(Math.abs(p.latitude)>80||p.accuracyMeters>100){close();continue;}
+  if(!part.length||distance(part.at(-1)!,a)>=20)part.push(a);
+ }
+ close();
+ return sections.length?JSON.stringify([sections.length,sections.slice(-3)]):'';
+}
+export function useAutomaticRoadEstimate(token:string,scope:VehicleLocationScope,points:Point[]|null|undefined){
+ const {kind,scopeId,periodId,vehicleId}=scope;
+ const geometry=useMemo(()=>roadKey(points),[points]);
+ const key=geometry?JSON.stringify([kind,scopeId,periodId,vehicleId,geometry]):'';
+ const [road,setRoad]=useState<{token:string;key:string;result:Road|null}|null>(null);
+ useEffect(()=>{
+  if(!key||!token){setRoad(null);return;}
+  const c=new AbortController(),s={kind,scopeId,periodId,vehicleId};
+  void(async()=>{
+   let result:Road|null=null;
+   try{
+    const r=await fetch('/api/vehicles/owner-position-history-road-estimate',{method:'POST',cache:'no-store',
+     headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(s),
+     signal:AbortSignal.any([c.signal,AbortSignal.timeout(7000)])});
+    if(r.ok)result=readRoadEstimate(await r.json(),s);
+   }catch{/* Keep the raw map when the private router is unavailable. */}
+   if(!c.signal.aborted)setRoad({token,key,result});
+  })();
+  return()=>c.abort();
+ },[key,token,kind,scopeId,periodId,vehicleId]);
+ return !key?undefined:road?.key===key&&road.token===token?road.result:undefined;
+}
+export function HistoryRoadDescription({result}:{result:Road|null|undefined}){
+ if(result===undefined)return null;
+ if(!result?.lines.length)return <p role="status" className="text-xs">คำนวณเส้นตามถนนไม่ได้ ยังแสดงพิกัด GPS จริง</p>;
+ return <p className="text-xs text-violet-800">{'เส้นประสีม่วง: เส้นทางประมาณการ ไม่ได้ยืนยันว่ารถวิ่งผ่านจริง'}{result.partial?' แสดงเฉพาะบางช่วง':null}</p>;
+}
+export function useLiveHistory(token:string|undefined,scope:VehicleLocationScope,fix:string|undefined){
+ const {kind,scopeId,periodId,vehicleId}=scope,key=JSON.stringify([kind,scopeId,periodId,vehicleId]);
+ const [data,setData]=useState<{token:string;key:string;points:Point[]|null}|null>(null);
+ useEffect(()=>{
+  if(!automaticRoadEnabled||!token||!fix){setData(null);return;}
+  const c=new AbortController(),s={kind,scopeId,periodId,vehicleId};
+  void(async()=>{
+   let points:Point[]|null=null;
+   try{
+    const r=await fetch('/api/vehicles/owner-position-history',{method:'POST',cache:'no-store',
+     headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(s),
+     signal:AbortSignal.any([c.signal,AbortSignal.timeout(7000)])});
+    if(r.ok)points=readPositionHistory(await r.json(),s);
+   }catch{/* Hide the track when owner history is unavailable. */}
+   if(!c.signal.aborted)setData({token,key,points});
+  })();
+  return()=>c.abort();
+ },[token,fix,key,kind,scopeId,periodId,vehicleId]);
+ return fix&&data&&data.token===token&&data.key===key?data.points:null;
+}
+
 export function OwnerPositionHistory({token,scope,showLatest=false}:{token:string;scope:VehicleLocationScope;showLatest?:boolean}){
  const [mode,setMode]=useState<'latest'|'history'|null>(null);
  const active=mode==='latest'&&!showLatest?null:mode;
@@ -63,7 +131,6 @@ export function OwnerSavedPosition({token,scope}:{token:string;scope:VehicleLoca
 function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLocationScope;latest:boolean}){
  const {vehicleId,periodId,scopeId,kind}=scope,scopeKey=[kind,scopeId,vehicleId,periodId].join(':');
  const [value,setValue]=useState<Data|null>(null),[attempt,setAttempt]=useState(0);
- const [road,setRoad]=useState<{source:Data;result:Road|null}|null>(null),[roadRequest,setRoadRequest]=useState<Data|null>(null);
  const [selected,setSelected]=useState<number|null>(null),[mapUnavailable,setMapUnavailable]=useState(false);
  useEffect(()=>{
   const c=new AbortController();
@@ -84,24 +151,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  const markers=useMemo(()=>latest?[]:(points??[]).map(p=>[p.latitude,p.longitude] as [number,number]),[latest,points]);
  const lines=useMemo(()=>latest?[]:historySegments(points??[]),[latest,points]);
  const selectedIndex=selected??((points?.length??0)-1),highlight=points?.[selectedIndex]??null;
- const showRoad=roadRequest&&roadRequest===current;
- const roadResult=showRoad&&road?.source===current?road.result:undefined;
- useEffect(()=>{
-  if(latest||!current||roadRequest!==current)return;
-  const c=new AbortController();
-  const s={vehicleId,periodId,scopeId,kind};
-  void(async()=>{
-   let result:Road|null=null;
-   try{
-    const r=await fetch('/api/vehicles/owner-position-history-road-estimate',{method:'POST',cache:'no-store',
-     headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(s),
-     signal:AbortSignal.any([c.signal,AbortSignal.timeout(7000)])});
-    if(r.ok)result=readRoadEstimate(await r.json(),s);
-   }catch{/* Keep GPS points and direct segments if the router is unavailable. */}
-   if(!c.signal.aborted)setRoad({source:current,result});
-  })();
-  return()=>c.abort();
- },[latest,current,roadRequest,token,vehicleId,periodId,scopeId,kind]);
+ const roadResult=useAutomaticRoadEstimate(token,scope,!latest&&!mapUnavailable?points:null);
  if(latest)return <div className="space-y-2 rounded-xl border border-border p-3" role="region" aria-label="ตำแหน่งล่าสุดที่บันทึกไว้">
   <h3 className="text-sm font-medium">ตำแหน่งล่าสุดที่บันทึกไว้</h3>
   <p className="text-sm text-muted-foreground">ไม่ได้แชร์สด จุดนี้อาจไม่ใช่ตำแหน่งปัจจุบันของรถ</p>
@@ -119,11 +169,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
   <button className="min-h-11 rounded-lg border border-border px-3 text-sm" type="button" disabled={!current} onClick={()=>setAttempt(x=>x+1)}>อัปเดตประวัติ</button>
   {!current?<p role="status">กำลังโหลดประวัติตำแหน่ง</p>:points===null?<p role="status">ยังเปิดประวัติตำแหน่งไม่ได้</p>:points?.length===0?<p role="status">ยังไม่มีพิกัดที่บันทึกไว้ในช่วงนี้</p>:null}
   {highlight&&points&&<>
-   {import.meta.env.VITE_SCC_OWNER_HISTORY_ROAD_ESTIMATE_ENABLED==='true'&&lines.length>0&&!mapUnavailable&&
-    <button className="min-h-11 rounded-lg border border-border px-3 text-sm" type="button" aria-pressed={!!showRoad} onClick={()=>{setRoad(null);setRoadRequest(showRoad?null:current);}}>{showRoad?'ซ่อนเส้นทางประมาณการ':'ดูเส้นทางประมาณการตามถนน'}</button>}
-   {showRoad&&roadResult===undefined&&<p role="status">กำลังคำนวณเส้นทางตามถนน…</p>}
-   {showRoad&&roadResult!==undefined&&!roadResult?.lines.length&&<p role="status">ยังคำนวณเส้นตามถนนไม่ได้ แผนที่ยังแสดงจุด GPS ที่บันทึกจริง</p>}
-   {!!roadResult?.lines.length&&<p className="text-xs text-violet-800">เส้นประสีม่วง: เส้นทางประมาณการตามถนน ไม่ได้ยืนยันว่ารถวิ่งผ่านจริง{roadResult.partial?' แสดงเฉพาะบางช่วง':null}</p>}
+   <HistoryRoadDescription result={roadResult}/>
    {lines.length>0&&<p className="flex items-center gap-2 text-xs text-muted-foreground"><span aria-hidden="true" className="w-6 shrink-0 border-t-2 border-dashed border-slate-700"/>เส้นประเชื่อมพิกัดตามเวลา ไม่ใช่เส้นทางที่ยืนยันว่ารถวิ่งผ่าน</p>}
    <p className="text-xs text-muted-foreground">หมุดสีเข้มคือจุดที่เลือก เลือกเวลาจากรายการเพื่อดูแต่ละจุด</p>
    {import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&!mapUnavailable?

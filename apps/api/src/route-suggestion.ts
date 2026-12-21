@@ -92,8 +92,9 @@ function hostedEndpoint(input:string|undefined):URL|undefined{
  }catch{/* invalid deployment configuration */}
 }
 type OsrmResult={code?:string;routes?:{geometry?:{type?:string;coordinates?:unknown[]}}[];waypoints?:unknown[]};
-export function createRouteSuggester(env:NodeJS.ProcessEnv,transport:typeof fetch=fetch):RouteSuggester|undefined{
- if(env.SCC_OWNER_ROUTE_WATCH_ENABLED!=='true'||env.SCC_OWNER_ROUTE_SUGGEST_ENABLED!=='true')return undefined;
+export function createRouteSuggester(env:NodeJS.ProcessEnv,transport:typeof fetch=fetch,mode:'plan'|'history'='plan'):RouteSuggester|undefined{
+ if(mode==='history'?env.SCC_OWNER_HISTORY_ROAD_ESTIMATE_ENABLED!=='true':
+  (env.SCC_OWNER_ROUTE_WATCH_ENABLED!=='true'||env.SCC_OWNER_ROUTE_SUGGEST_ENABLED!=='true'))return undefined;
  const loopback=env.SCC_OWNER_ROUTE_ROUTER==='osrm-loopback';
  const hosted=env.SCC_OWNER_ROUTE_ROUTER==='osrm-hosted'?hostedEndpoint(env.SCC_OWNER_ROUTE_ROUTER_URL):undefined;
  const key=env.SCC_OWNER_ROUTE_ROUTER_KEY;

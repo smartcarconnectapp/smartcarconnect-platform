@@ -56,6 +56,29 @@ test('owner sees measured dots and dashed connections with no bridges across tim
  await expect(dashed).toHaveAttribute('d',/^M[^M]+M[^M]+$/);
  await expect(history.getByText(/เส้นประเชื่อมพิกัดตามเวลา/)).toBeVisible();
  expect(historyReads).toBe(1);
+
+ if(process.env.VITE_SCC_OWNER_HISTORY_ROAD_ESTIMATE_ENABLED==='true'){
+  let estimates=0,estimateStatus=200;
+  await page.route('**/api/vehicles/owner-position-history-road-estimate',async r=>{
+   estimates++;expect(r.request().postDataJSON()).toEqual(scope);
+   await r.fulfill({status:estimateStatus,json:{status:'ready',scope,lines:[[[15.7,100.13],[15.7,100.131],[15.701,100.131]]],partial:true}});
+  });
+  const toggle=history.getByRole('button',{name:/\u0e40\u0e2a\u0e49\u0e19\u0e17\u0e32\u0e07\u0e1b\u0e23\u0e30\u0e21\u0e32\u0e13\u0e01\u0e32\u0e23/});
+  const road=map.locator('path.scc-position-history-road-estimate');
+  await expect(road).toHaveAttribute('d','M0 0');
+  expect(estimates).toBe(0);
+  await toggle.click();
+  await expect(road).toHaveAttribute('d',/^M[^M]+L[^M]+L[^M]+$/);
+  await expect(history.getByText(/\u0e44\u0e21\u0e48\u0e44\u0e14\u0e49\u0e22\u0e37\u0e19\u0e22\u0e31\u0e19\u0e27\u0e48\u0e32\u0e23\u0e16/)).toBeVisible();
+  await expect(map.locator('path[fill="#2f7fa0"]')).toHaveCount(6);
+  expect(estimates).toBe(1);
+  await toggle.click();
+  await expect(road).toHaveAttribute('d','M0 0');
+  estimateStatus=503;
+  await toggle.click();
+  await expect(history.getByText(/\u0e22\u0e31\u0e07\u0e04\u0e33\u0e19\u0e27\u0e13\u0e40\u0e2a\u0e49\u0e19/)).toBeVisible();
+  await expect(dashed).toHaveAttribute('d',/^M[^M]+M[^M]+$/);
+ }
  const older=history.getByRole('list').getByRole('button').last();
  await older.click();await expect(older).toHaveAttribute('aria-pressed','true');
  expect(historyReads).toBe(1);

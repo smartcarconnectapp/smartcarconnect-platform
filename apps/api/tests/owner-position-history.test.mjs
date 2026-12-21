@@ -29,3 +29,30 @@ test('owner history gate, exact session and scope, projection, and no-store',asy
  result={status:'ready',scope,points:[{...p,latitude:92}]};assert.equal((await post(scope)).status,503);
  result={status:'ready',scope,points:new Array(101).fill(p)};assert.equal((await post(scope)).status,503);
 });
+
+test('road estimate routes only the authorized stored points, never across gaps or stops',async t=>{
+ const make=(m,lat,segmentStart=false,accuracyMeters=18)=>({...p,latitude:lat,segmentStart,accuracyMeters,
+  occurredAt:new Date(Date.parse(p.occurredAt)+m*60000).toISOString(),
+  receivedAt:new Date(Date.parse(p.receivedAt)+m*60000).toISOString()});
+ const points=[make(0,15,true),make(5,15),make(10,15.01),make(25,15.02),make(30,15.03),make(35,15.04,true),make(40,15.05),make(45,15.06,false,150)];
+ let enabled=true,authorized=true;const calls=[];
+ const identity={verify:async a=>a==='Bearer owner-fixture'?{kind:'verified',subject:id(4),sessionId:id(5)}:{kind:'denied'}};
+ const store=async()=>authorized?{status:'ready',scope,points}:{status:'denied'};
+ const read=async req=>{let raw='';for await(const b of req)raw+=b;return JSON.parse(raw);};
+ const server=http.createServer((req,res)=>void handleOwnerPositionHistory(req,res,identity,store,read,enabled?async anchors=>{
+  calls.push(anchors);return anchors[0][0]===15.02?null:[anchors[0],[anchors[0][0],100.01],...anchors.slice(1)];
+ }:undefined));
+ server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
+ const post=(body=scope,auth='Bearer owner-fixture',suffix='-road-estimate')=>fetch('http://127.0.0.1:'+server.address().port+'/api/vehicles/owner-position-history'+suffix,{method:'POST',headers:{Authorization:auth,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ enabled=false;assert.equal((await post()).status,404);enabled=true;
+ assert.equal((await post(scope,'Bearer outsider')).status,401);
+ authorized=false;assert.equal((await post()).status,403);authorized=true;
+ assert.equal((await post({...scope,points})).status,400);
+ assert.equal((await post(scope,'Bearer owner-fixture','')).status,200);
+ assert.deepEqual(calls,[]);
+ const response=await post();
+ assert.equal(response.status,200);
+ assert.equal(response.headers.get('cache-control'),'private, no-store');
+ assert.deepEqual(calls,[[[15,100],[15.01,100]],[[15.02,100],[15.03,100]],[[15.04,100],[15.05,100]]]);
+ assert.deepEqual(await response.json(),{status:'ready',scope,lines:[[[15,100],[15,100.01],[15.01,100]],[[15.04,100],[15.04,100.01],[15.05,100]]],partial:true});
+});

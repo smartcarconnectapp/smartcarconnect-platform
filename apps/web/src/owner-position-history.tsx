@@ -4,6 +4,7 @@ import type {LocationPoint,VehicleLocationScope} from './vehicle-location-model'
 const Street=lazy(()=>import('./street-location-map').then(x=>({default:x.StreetLocationMap})));
 const thai=new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'medium',timeZone:'Asia/Bangkok'});
 type Point=LocationPoint&{segmentStart:boolean};
+type Road={lines:[number,number][][];partial:boolean};
 type Data={token:string;scopeKey:string;points:Point[]|null};
 const fields=['kind','vehicleId','periodId','scopeId'] as const;
 const obj=(x:unknown)=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null;
@@ -23,6 +24,12 @@ export function readPositionHistory(raw:unknown,scope:VehicleLocationScope):Poin
    segmentStart:!previous||p.segmentStart||Date.parse(p.occurredAt)-Date.parse(previous.occurredAt)>420000});
  }
  return points;
+}
+function readRoadEstimate(raw:unknown,scope:VehicleLocationScope):Road|null{
+ const data=obj(raw),actual=obj(data?.scope);
+ if(data?.status!=='ready'||!actual||fields.some(k=>actual[k]!==scope[k])||typeof data.partial!=='boolean'||!Array.isArray(data.lines)||data.lines.length>3)return null;
+ const valid=data.lines.every(line=>Array.isArray(line)&&line.length>=2&&line.length<=384&&line.every((p,i)=>Array.isArray(p)&&p.length===2&&num(p[0],-80,80)&&num(p[1],-180,180)&&(i===0||Math.abs(p[1]-line[i-1][1])<=180)));
+ return valid?{lines:data.lines,partial:data.partial}:null;
 }
 function historySegments(points:Point[]):[number,number][][]{
  const lines:[number,number][][]=[];
@@ -56,6 +63,7 @@ export function OwnerSavedPosition({token,scope}:{token:string;scope:VehicleLoca
 function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLocationScope;latest:boolean}){
  const {vehicleId,periodId,scopeId,kind}=scope,scopeKey=[kind,scopeId,vehicleId,periodId].join(':');
  const [value,setValue]=useState<Data|null>(null),[attempt,setAttempt]=useState(0);
+ const [road,setRoad]=useState<{source:Data;result:Road|null}|null>(null),[roadRequest,setRoadRequest]=useState<Data|null>(null);
  const [selected,setSelected]=useState<number|null>(null),[mapUnavailable,setMapUnavailable]=useState(false);
  useEffect(()=>{
   const c=new AbortController();
@@ -76,6 +84,24 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  const markers=useMemo(()=>latest?[]:(points??[]).map(p=>[p.latitude,p.longitude] as [number,number]),[latest,points]);
  const lines=useMemo(()=>latest?[]:historySegments(points??[]),[latest,points]);
  const selectedIndex=selected??((points?.length??0)-1),highlight=points?.[selectedIndex]??null;
+ const showRoad=roadRequest&&roadRequest===current;
+ const roadResult=showRoad&&road?.source===current?road.result:undefined;
+ useEffect(()=>{
+  if(latest||!current||roadRequest!==current)return;
+  const c=new AbortController();
+  const s={vehicleId,periodId,scopeId,kind};
+  void(async()=>{
+   let result:Road|null=null;
+   try{
+    const r=await fetch('/api/vehicles/owner-position-history-road-estimate',{method:'POST',cache:'no-store',
+     headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(s),
+     signal:AbortSignal.any([c.signal,AbortSignal.timeout(7000)])});
+    if(r.ok)result=readRoadEstimate(await r.json(),s);
+   }catch{/* Keep GPS points and direct segments if the router is unavailable. */}
+   if(!c.signal.aborted)setRoad({source:current,result});
+  })();
+  return()=>c.abort();
+ },[latest,current,roadRequest,token,vehicleId,periodId,scopeId,kind]);
  if(latest)return <div className="space-y-2 rounded-xl border border-border p-3" role="region" aria-label="ตำแหน่งล่าสุดที่บันทึกไว้">
   <h3 className="text-sm font-medium">ตำแหน่งล่าสุดที่บันทึกไว้</h3>
   <p className="text-sm text-muted-foreground">ไม่ได้แชร์สด จุดนี้อาจไม่ใช่ตำแหน่งปัจจุบันของรถ</p>
@@ -93,10 +119,15 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
   <button className="min-h-11 rounded-lg border border-border px-3 text-sm" type="button" disabled={!current} onClick={()=>setAttempt(x=>x+1)}>อัปเดตประวัติ</button>
   {!current?<p role="status">กำลังโหลดประวัติตำแหน่ง</p>:points===null?<p role="status">ยังเปิดประวัติตำแหน่งไม่ได้</p>:points?.length===0?<p role="status">ยังไม่มีพิกัดที่บันทึกไว้ในช่วงนี้</p>:null}
   {highlight&&points&&<>
+   {import.meta.env.VITE_SCC_OWNER_HISTORY_ROAD_ESTIMATE_ENABLED==='true'&&lines.length>0&&!mapUnavailable&&
+    <button className="min-h-11 rounded-lg border border-border px-3 text-sm" type="button" aria-pressed={!!showRoad} onClick={()=>{setRoad(null);setRoadRequest(showRoad?null:current);}}>{showRoad?'ซ่อนเส้นทางประมาณการ':'ดูเส้นทางประมาณการตามถนน'}</button>}
+   {showRoad&&roadResult===undefined&&<p role="status">กำลังคำนวณเส้นทางตามถนน…</p>}
+   {showRoad&&roadResult!==undefined&&!roadResult?.lines.length&&<p role="status">ยังคำนวณเส้นตามถนนไม่ได้ แผนที่ยังแสดงจุด GPS ที่บันทึกจริง</p>}
+   {!!roadResult?.lines.length&&<p className="text-xs text-violet-800">เส้นประสีม่วง: เส้นทางประมาณการตามถนน ไม่ได้ยืนยันว่ารถวิ่งผ่านจริง{roadResult.partial?' แสดงเฉพาะบางช่วง':null}</p>}
    {lines.length>0&&<p className="flex items-center gap-2 text-xs text-muted-foreground"><span aria-hidden="true" className="w-6 shrink-0 border-t-2 border-dashed border-slate-700"/>เส้นประเชื่อมพิกัดตามเวลา ไม่ใช่เส้นทางที่ยืนยันว่ารถวิ่งผ่าน</p>}
    <p className="text-xs text-muted-foreground">หมุดสีเข้มคือจุดที่เลือก เลือกเวลาจากรายการเพื่อดูแต่ละจุด</p>
    {import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&!mapUnavailable?
-     <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street point={highlight} fresh={true} source="osm-standard" historyPoints={markers} historyTrace={lines} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
+     <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street point={highlight} fresh={true} source="osm-standard" historyPoints={markers} historyTrace={lines} historyRoad={roadResult?.lines} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
      <p role="status">แผนที่ถนนไม่พร้อม ยังดูรายการพิกัดตามเวลาได้</p>}
    <ol className="max-h-64 space-y-1 overflow-y-auto" aria-label="รายการเวลาพิกัด">
     {points.map((_,j)=>{

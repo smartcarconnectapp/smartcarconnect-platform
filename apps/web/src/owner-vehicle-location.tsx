@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react';
 import {MapPin, LocateFixed} from 'lucide-react';
 import {VehicleLocationPanel} from './vehicle-location-panel';
 import {OwnerRouteWatch} from './owner-route-watch';
+import {OwnerSavedPosition} from './owner-position-history';
 import {personalPhoneLink} from './personal-phone-link';
 import {ConnectPersonalPhone} from './personal-device-enrollment';
 import {readOwnerLocation,type VehicleLocationScope} from './vehicle-location-model';
@@ -62,6 +63,9 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
  const state=current?readOwnerLocation(current.raw,scope,current.at):null;
  const freshOwner=state!==null&&state.kind!=='unavailable';
  const on=state?.kind==='waiting'||state?.kind==='fresh'||state?.kind==='stale';
+ // Only a valid, exact-scope owner snapshot in the off state may fall back to saved history.
+ // A denied, aborted, or unavailable live response must never reveal a saved point here.
+ const showSaved=!fromAlert&&state?.kind==='off'&&!fleetUseId&&import.meta.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED==='true';
  const reporter=current?.raw&&typeof current.raw==='object'&&'reporterRole' in current.raw?current.raw.reporterRole:null;
  const guestSharing=personalGuestCanonical&&on&&reporter==='guest';
  const canLink=!fromAlert&&freshOwner&&!guestSharing&&kind==='PERSONAL'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent)&&(pilot||import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true');
@@ -77,6 +81,7 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
    {kind==='PERSONAL'&&state?.kind!=='unavailable'&&state&&<p className="text-xs text-muted-foreground">{on?'เปิดแชร์ตำแหน่งอยู่':'ปิดแชร์ตำแหน่งอยู่'}</p>}
    {!fromAlert&&import.meta.env.VITE_SCC_OWNER_ROUTE_WATCH_ENABLED==='true'&&<OwnerRouteWatch key={scopeKey+':'+accountId} scope={scope} token={token} point={state?.point??null} onOpenMap={()=>setOpen(true)}/>}
    {!open&&state?.kind==='stale'&&<p role="alert" className="text-sm text-error">ยังไม่ได้รับตำแหน่งใหม่จากโทรศัพท์</p>}
-   {open&&(current?<VehicleLocationPanel key={scopeKey} snapshot={current.raw} scope={scope} now={current.at}/>:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>)}
+   {open&&(showSaved?<OwnerSavedPosition key={scopeKey} token={token} scope={scope}/>:
+    current?<VehicleLocationPanel key={scopeKey} snapshot={current.raw} scope={scope} now={current.at}/>:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>)}
  </section>;
 }

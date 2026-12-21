@@ -2,7 +2,9 @@ import {test,expect} from '@playwright/test';
 
 test.skip(process.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED!=='true'||process.env.VITE_SCC_MAP_TILE_PROVIDER!=='osm-standard','Requires a local owner position build with street tiles');
 
-test('owner map advances on accepted fixes without navigation or route monitoring',async({page})=>{
+for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances, falls back after stop, and hides on denial',async({page})=>{
+ test.skip(kind==='COMPANY'&&process.env.VITE_SCC_B09_COMPANY_OWNER_LOCATION_ENABLED!=='true','Requires company owner position');
+ test.skip(process.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED!=='true','Requires owner-only saved position');
  await page.route('**/api/**',r=>r.fulfill({status:404,json:{error:'not_in_fixture'}}));
  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  // Isolated UI fixture: no real OAuth credentials or live account writes.
@@ -24,13 +26,29 @@ test('owner map advances on accepted fixes without navigation or route monitorin
  await page.route('**/api/garage',r=>r.fulfill({json:garage}));
  await page.route('**/api/garage/vehicles/*',r=>r.fulfill({json:garage}));
 
- const scope={kind:'PERSONAL',vehicleId:vehicle,periodId:period,scopeId:garage.garageId};
+ const org='50000000-0000-4000-8000-000000000001';
+ if(kind==='COMPANY')await page.route('**/api/fleet/workspace',r=>{
+  const {action}=r.request().postDataJSON();
+  const workspaces=[{id:org,name:'บริษัททดสอบตำแหน่ง',role:'OWNER',state:'ACTIVE'}];
+  return r.fulfill({json:action==='workspaces'?{status:'ready',workspaces,eligibleGarages:[]}:
+    action==='vehicles'?{status:'ready',role:'OWNER',vehicles:[car]}:{status:'ready',items:[],linkedVehicles:[],eligibleVehicles:[]}});
+ });
+ const scope={kind,vehicleId:vehicle,periodId:period,scopeId:kind==='COMPANY'?org:garage.garageId};
  const iso=(ms:number)=>new Date(ms).toISOString(), at=Date.now();
  const startedAt=iso(at-8*60_000),endsAt=iso(at+20*60_000);
- let sample=iso(at-5*60_000-2000),latitude=15.70,reads=0,tiles=0,watchReads=0,accessDenied=false;
- await page.route('**/api/vehicles/owner-location',async r=>{
+ let sample=iso(at-5*60_000-2000),latitude=15.70,reads=0,tiles=0,watchReads=0,accessDenied=false,sharing=true,savedReads=0;
+ const path=kind==='COMPANY'?'company-owner-location':'owner-location';
+ const ownerRequest={vehicleId:scope.vehicleId,periodId:scope.periodId,scopeId:scope.scopeId};
+ await page.route('**/api/vehicles/owner-position-history',async r=>{
+  savedReads++;
+  expect(r.request().postDataJSON()).toEqual(scope);
+  await r.fulfill({json:{status:'ready',scope,points:[{occurredAt:sample,receivedAt:sample,latitude,longitude:100.13,accuracyMeters:8,segmentStart:true}]}});
+ });
+ await page.route('**/api/vehicles/'+path,async r=>{
+  expect(r.request().postDataJSON()).toEqual(ownerRequest);
   reads++;
   if(accessDenied){await r.fulfill({status:403,json:{error:'denied'}});return;}
+   if(!sharing){await r.fulfill({json:{status:'ready',view:'owner',scope,sharingState:'stopped',latest:null}});return;}
   await r.fulfill({json:{status:'ready',view:'owner',scope,sharingState:'sharing',startedAt,endsAt,
    latest:{occurredAt:sample,receivedAt:sample,latitude,longitude:100.13,accuracyMeters:8}}});
  });
@@ -40,9 +58,12 @@ test('owner map advances on accepted fixes without navigation or route monitorin
   await r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9wko0AAAAASUVORK5CYII=','base64')});
  });
  await page.goto('/');
- await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
+ if(kind==='COMPANY'){
+  await page.getByRole('button',{name:'รถบริษัท',exact:true}).click();
+  await page.getByRole('button',{name:/เลือกรถบริษัท รถทดสอบรอบ/}).click();
+ }else await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
  const owner=page.getByRole('region',{name:'การแชร์ตำแหน่งรถ'});
- await expect(owner.getByText('เปิดแชร์ตำแหน่งอยู่')).toBeVisible();
+ if(kind==='PERSONAL')await expect(owner.getByText('เปิดแชร์ตำแหน่งอยู่')).toBeVisible();
  expect(tiles).toBe(0);
  await owner.getByRole('button',{name:'ตำแหน่งรถ',exact:true}).click();
  const panel=owner.getByRole('region',{name:'ตำแหน่งรถ',exact:true});
@@ -72,8 +93,19 @@ test('owner map advances on accepted fixes without navigation or route monitorin
  expect(reads).toBeGreaterThanOrEqual(readsAtFirst+2);
  expect(watchReads).toBe(0);
 
- // Authorization loss must remove the map on the next read.
+ // The same open panel shows a separately authorized saved point, never a live label.
+ expect(savedReads).toBe(0);
+ sharing=false;
+ const saved=owner.getByRole('region',{name:'ตำแหน่งล่าสุดที่บันทึกไว้'});
+ await expect(saved.getByText(/ไม่ได้แชร์สด/)).toBeVisible({timeout:10500});
+ await expect(panel).toHaveCount(0);
+ await expect(saved.locator('time').first()).toHaveAttribute('datetime',sample);
+ await expect(saved.getByRole('img').locator('path[fill="#a16207"][fill-opacity="1"]')).toHaveCount(1);
+ expect(savedReads).toBe(1);
+
+ // Loss of authorization while fallback is visible must clear that fallback too.
  accessDenied=true;
- await expect(map).toHaveCount(0,{timeout:10500});
- await expect(owner.getByText('ยังตรวจสอบสถานะการแชร์ไม่ได้')).toBeVisible();
+ await expect(saved).toHaveCount(0,{timeout:10500});
+ await expect(owner.getByRole('status')).toContainText(/ยังตรวจสอบสถานะ.*ไม่ได้/);
+ expect(savedReads).toBe(1);
 });

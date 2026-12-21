@@ -37,6 +37,9 @@ export function OwnerPositionHistory({token,scope,showLatest=false}:{token:strin
   {active&&<PositionHistoryBody key={active} token={token} scope={scope} latest={active==='latest'}/>}
  </section>;
 }
+export function OwnerSavedPosition({token,scope}:{token:string;scope:VehicleLocationScope}){
+ return <PositionHistoryBody token={token} scope={scope} latest={true}/>;
+}
 function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLocationScope;latest:boolean}){
  const {vehicleId,periodId,scopeId,kind}=scope,scopeKey=[kind,scopeId,vehicleId,periodId].join(':');
  const [value,setValue]=useState<Data|null>(null),[attempt,setAttempt]=useState(0);

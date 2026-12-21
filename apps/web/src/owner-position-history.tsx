@@ -1,7 +1,7 @@
 import {lazy,Suspense,useEffect,useMemo,useState} from 'react';
 import {History,MapPin} from 'lucide-react';
 import type {LocationPoint,VehicleLocationScope} from './vehicle-location-model';
-import {selectTripPoint,summarizeTrip,type TripLeg} from './owner-trip-summary';
+import {recordingWindows,selectTripPoint,summarizeTrip,type TripLeg} from './owner-trip-summary';
 const Street=lazy(()=>import('./street-location-map').then(x=>({default:x.StreetLocationMap})));
 const thai=new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'medium',timeZone:'Asia/Bangkok'});
 export type HistoryPoint=LocationPoint&{segmentStart:boolean};
@@ -64,6 +64,7 @@ export function OwnerSavedPosition({token,scope}:{token:string;scope:VehicleLoca
  return <PositionHistoryBody token={token} scope={scope} latest={true}/>;
 }
 const legLabels=['เริ่มขาไป','ปลายทางขาไป','สิ้นสุดขากลับ'] as const;
+const thaiClock=new Intl.DateTimeFormat('th-TH',{timeStyle:'short',timeZone:'Asia/Bangkok'});
 const km=new Intl.NumberFormat('th-TH',{maximumFractionDigits:2});
 function elapsed(seconds:number){
  const minutes=Math.floor(seconds/60),hours=Math.floor(minutes/60);
@@ -82,10 +83,11 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  const [value,setValue]=useState<Data|null>(null),[attempt,setAttempt]=useState(0);
  const [selected,setSelected]=useState<number|null>(null),[mapUnavailable,setMapUnavailable]=useState(false);
  const [tripOpen,setTripOpen]=useState(false),[tripPoints,setTripPoints]=useState<number[]>([]);
+ const [windowStart,setWindowStart]=useState<number|null>(null);
  const [tripHint,setTripHint]=useState('');
  useEffect(()=>{
   const c=new AbortController();
-  setValue(null);setSelected(null);setMapUnavailable(false);setTripOpen(false);setTripPoints([]);setTripHint('');
+  setValue(null);setSelected(null);setMapUnavailable(false);setTripOpen(false);setTripPoints([]);setTripHint('');setWindowStart(null);
   const s={vehicleId,periodId,scopeId,kind};
   void(async()=>{let points:Point[]|null=null;
    try{
@@ -124,6 +126,8 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  },[through,token,scopeKey,attempt,vehicleId,periodId,scopeId,kind]);
  const shownRoad=through&&road?.token===token&&road.scopeKey===scopeKey&&road.attempt===attempt&&road.through===through?road:null;
  const selectedIndex=selected??((points?.length??0)-1),highlight=points?.[selectedIndex]??null;
+ const windows=useMemo(()=>latest?[]:recordingWindows(points??[]),[latest,points]);
+ const selectedWindow=windows.find(w=>w.start===windowStart)??windows.find(w=>(w.totals.distanceMeters??0)>0)??windows[0];
  const trip=tripOpen&&points?summarizeTrip(points,tripPoints):null;
  const chooseHistoryPoint=(index:number)=>{
   setSelected(index);
@@ -149,15 +153,30 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
   <button className="min-h-11 rounded-lg border border-border px-3 text-sm" type="button" disabled={!current} onClick={()=>setAttempt(x=>x+1)}>อัปเดตประวัติ</button>
   {!current?<p role="status">กำลังโหลดประวัติตำแหน่ง</p>:points===null?<p role="status">ยังเปิดประวัติตำแหน่งไม่ได้</p>:points?.length===0?<p role="status">ยังไม่มีพิกัดที่บันทึกไว้ในช่วงนี้</p>:null}
   {highlight&&points&&<>
+   {selectedWindow&&<section className="space-y-2 rounded-lg border border-border p-3" aria-label="สรุปช่วงการเดินทาง">
+    <h3 className="font-medium">สรุปช่วงการเดินทาง</h3>
+    {windows.length>1&&<label className="block text-sm">เลือกช่วงที่บันทึก
+     <select className="mt-1 block min-h-11 w-full rounded-lg border border-border bg-background px-2 text-sm" value={selectedWindow.start} onChange={e=>setWindowStart(Number(e.target.value))}>
+      {windows.map(w=><option key={w.start} value={w.start}>{thai.format(new Date(points[w.start].occurredAt))} ถึง {thaiClock.format(new Date(points[w.end].occurredAt))}{w.totals.distanceMeters===0?' · ไม่พบการเคลื่อนที่ชัดเจน':''}</option>)}
+     </select>
+    </label>}
+    <p className="text-sm">{thai.format(new Date(points[selectedWindow.start].occurredAt))} ถึง {thaiClock.format(new Date(points[selectedWindow.end].occurredAt))} · {selectedWindow.end-selectedWindow.start+1} จุด</p>
+    {selectedWindow.end===selectedWindow.start?<p className="text-sm">ช่วงนี้มีพิกัดเดียว ยังสรุปเวลาและระยะทางไม่ได้</p>:
+     selectedWindow.roundTrip?<><p className="text-xs text-muted-foreground">ประมาณการขาไป–ขากลับจากพิกัดที่กลับมาใกล้จุดเริ่มต้น</p><div className="grid gap-2 sm:grid-cols-2"><TripLegCard title="ขาไป (ประมาณการ)" leg={selectedWindow.roundTrip.outbound}/><TripLegCard title="ขากลับ (ประมาณการ)" leg={selectedWindow.roundTrip.returning}/></div></>:
+     <><TripLegCard title="รวมช่วงที่เลือก" leg={selectedWindow.totals}/><p className="text-xs text-muted-foreground">ช่วงนี้ยังแยกขาไป–ขากลับจากพิกัดไม่ได้ชัดเจน</p></>}
+    <p className="text-xs text-muted-foreground">เวลารวมการจอด ระยะทางประมาณจากหมุด GPS ไม่ใช่ระยะตามถนน แต่ละช่วงแยกเมื่อเริ่มแชร์ใหม่หรือมีพิกัดขาด</p>
+   </section>}
    {through&&(!shownRoad?<p role="status" className="text-xs text-muted-foreground">กำลังคำนวณเส้นตามถนน…</p>:
     (shownRoad.data?.lines.length??0)>0?<p className="text-xs text-violet-800">เส้นสีม่วงคือเส้นทางประมาณการตามถนน{shownRoad.data?.partial?' · แสดงเฉพาะช่วงที่คำนวณได้':''}</p>:
     <p className="text-xs text-muted-foreground">ยังแสดงเส้นตามถนนไม่ได้ ยังดูหมุดพิกัดจริงได้ตามเดิม</p>)}
-   <p className="text-xs text-muted-foreground">หมุดสีเข้มคือจุดที่เลือก เลือกเวลาจากรายการเพื่อดูแต่ละจุด</p>
+   <p className="text-xs text-muted-foreground">แผนที่แสดงจุดพิกัดทั้งหมดใน 24 ชั่วโมงล่าสุด หมุดสีเข้มคือจุดที่เลือก</p>
    {import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&!mapUnavailable?
      <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street point={highlight} fresh={true} source="osm-standard" historyPoints={markers} historyRoad={shownRoad?.data?.lines} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
      <p role="status">แผนที่ถนนไม่พร้อม ยังดูรายการพิกัดตามเวลาได้</p>}
+   <details className="space-y-2">
+    <summary className="cursor-pointer py-2 text-sm font-medium">ดูรายละเอียดจุดพิกัด</summary>
    {points.length>=3&&<section className="space-y-2 rounded-lg border border-border p-3" aria-label="สรุปเที่ยวไป–กลับ">
-    <button type="button" className="min-h-11 rounded-lg border border-border px-3 text-sm" aria-expanded={tripOpen} onClick={()=>{setTripOpen(!tripOpen);setTripPoints([]);setTripHint('');}}>{tripOpen?'ปิดสรุปเที่ยว':'สรุปขาไป–ขากลับ'}</button>
+    <button type="button" className="min-h-11 rounded-lg border border-border px-3 text-sm" aria-expanded={tripOpen} onClick={()=>{setTripOpen(!tripOpen);setTripPoints([]);setTripHint('');}}>{tripOpen?'ปิดการเลือกเวลา':'เลือกเวลาแบ่งขาเอง'}</button>
     {tripOpen&&<>
      {!trip&&<p className="text-sm" role="status">เลือกเวลา «{legLabels[tripPoints.length]}» จากรายการด้านล่าง</p>}
      {tripHint&&<p className="text-sm text-muted-foreground" role="status">{tripHint}</p>}
@@ -180,6 +199,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
      </li>;
     })}
    </ol>
+   </details>
   </>}
  </div>;
 }

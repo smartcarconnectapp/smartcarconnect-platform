@@ -12,6 +12,17 @@ public final class LocationDeliveryScheduleTest {
         d.retry(132_500,4,false); equal(162_500,d.due(5)); // server throttling stays backed off
         if(!LocationDeliverySchedule.packetFresh(119_999,0)||LocationDeliverySchedule.packetFresh(120_000,0)||
             LocationDeliverySchedule.packetFresh(49,50))throw new AssertionError("stale packet replay");
+        equal(27_000,LocationDeliverySchedule.firstFixBudget(0,120_000));
+        equal(2_000,LocationDeliverySchedule.firstFixBudget(0,2_000));
+        equal(18_000,LocationDeliverySchedule.extraFixBudget(100_000,127_500,200_000,true));
+        equal(1_000,LocationDeliverySchedule.extraFixBudget(100_000,127_500,131_500,true));
+        equal(0,LocationDeliverySchedule.extraFixBudget(100_000,127_500,130_500,true));
+        equal(0,LocationDeliverySchedule.extraFixBudget(100_000,127_500,200_000,false));
+        equal(0,LocationDeliverySchedule.extraFixBudget(100_000,160_000,200_000,true));
+        equal(160_000,LocationDeliverySchedule.nextNormal(100_000,100_500));
+        equal(190_000,LocationDeliverySchedule.nextNormal(100_000,143_000));
+        d.normal(100_000,143_000); equal(190_000,d.due(6));
+        d.normal(190_000,190_500); equal(250_000,d.due(7));
         System.out.println("SCC_LOCATION_DELIVERY_RECOVERY_JVM_PASS");
     }
 }

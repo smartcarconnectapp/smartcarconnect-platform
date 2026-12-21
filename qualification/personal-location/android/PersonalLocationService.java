@@ -364,7 +364,7 @@ public final class PersonalLocationService extends Service {
             long started=SystemClock.elapsedRealtime();
             DeliveryHealth health=new DeliveryHealth(started);
             LocationDeliverySchedule schedule=new LocationDeliverySchedule(started);
-            JSONObject pendingPacket=null; long packetCreated=0;
+            JSONObject pendingPacket=null; long packetCreated=0, packetFixAt=0;
             boolean motionPaused=false;
             exitReason="expired";
             while(!cancelled&&permission()&&SystemClock.elapsedRealtime()<deadline){
@@ -385,7 +385,7 @@ public final class PersonalLocationService extends Service {
                 cycle++;
                 stage="credential";
                 android.util.Log.i("SccGpsCycle","cycle="+cycle+" begin");
-                boolean accepted=false, retry=false, networkFailure=false; long began=SystemClock.elapsedRealtime(); token=credential();
+                boolean accepted=false, retry=false, networkFailure=false; long acceptedFixAt=0, began=SystemClock.elapsedRealtime(); token=credential();
                 if(token==null){exitReason="credential_missing";break;}
                 if(!selected.optString("devicePrefix").equals(DurableDeviceRenewal.prefix(token))){exitReason="credential_changed";break;}
                 try{
@@ -409,11 +409,10 @@ public final class PersonalLocationService extends Service {
                         android.util.Log.i("SccGpsCycle","resume_wait_original_cadence");
                         continue; // Recheck permit when actually due, before touching GPS.
                     }
-                    long fixBudget=Math.min(27_000L,deadline-SystemClock.elapsedRealtime());
                     if(!LocationDeliverySchedule.packetFresh(SystemClock.elapsedRealtime(),packetCreated))pendingPacket=null;
                     stage="gps";
                     android.util.Log.i("SccGpsCycle","cycle="+cycle+" gps_begin");
-                    Location fix=pendingPacket==null?freshFix(fixBudget):null;
+                    Location fix=pendingPacket==null?freshFix(began,deadline,cycle):null;
                     android.util.Log.i("SccGpsCycle","cycle="+cycle+" gps_result="+(fix!=null));
                     // One existing GNSS sample. Use speed locally only, never retain or transmit it.
                     RouteWatchMotion.Decision motion=RouteWatchMotion.Decision.UNKNOWN;
@@ -438,6 +437,7 @@ public final class PersonalLocationService extends Service {
                             .put("occurredAt",PersonalLocationLease.timestamp(fix.getTime())).put("latitude",fix.getLatitude())
                             .put("longitude",fix.getLongitude()).put("accuracyMeters",fix.getAccuracy());
                         packetCreated=SystemClock.elapsedRealtime();
+                        packetFixAt=TimeUnit.NANOSECONDS.toMillis(fix.getElapsedRealtimeNanos());
                     }
                     if(pendingPacket!=null){
                         stage="send";
@@ -445,6 +445,7 @@ public final class PersonalLocationService extends Service {
                         accepted=receipt.ok()&&"ready".equals(receipt.data.optString("status"))&&receipt.data.opt("replayed") instanceof Boolean;
                         android.util.Log.i("SccGpsCycle","cycle="+cycle+" ingest http="+receipt.code+" accepted="+accepted);
                         prefs.edit().putInt("lastIngestHttp",receipt.code).putLong("lastIngestTimeMs",System.currentTimeMillis()).apply();
+                        if(accepted)acceptedFixAt=packetFixAt;
                         LocationIngestDecision decision=LocationIngestDecision.from(receipt.code,accepted);
                         if(decision==LocationIngestDecision.STOP_CREDENTIAL){exitReason="ingest_http_"+receipt.code;break;}
                         retry=decision==LocationIngestDecision.RECHECK_PERMIT||
@@ -457,12 +458,12 @@ public final class PersonalLocationService extends Service {
                 if(!cancelled&&accepted){
                     health.acknowledge(SystemClock.elapsedRealtime());clearDeliveryWarning();
                     status("ระบบได้รับตำแหน่งแล้ว");
-                    if(!saveResume(prefs,selected,routeWatch,deadline,epoch,began+LocationDeliverySchedule.INTERVAL))
+                    if(!saveResume(prefs,selected,routeWatch,deadline,epoch,LocationDeliverySchedule.nextNormal(began,acceptedFixAt)))
                         android.util.Log.i("SccGpsCycle","resume_cadence_not_saved");
                 }
                 else if(!cancelled&&!motionPaused)deliveryWarning(health);
                 if(retry){status("รอเชื่อมต่อเพื่อส่งตำแหน่ง");schedule.retry(SystemClock.elapsedRealtime(),generation,networkFailure);}
-                else schedule.normal(began);
+                else schedule.normal(began,acceptedFixAt);
             }
         }catch(InterruptedException ignored){exitReason="interrupted";}
         catch(Exception failed){exitReason="local_failure";if(!cancelled)status("ยังไม่สามารถแชร์ตำแหน่งได้");}
@@ -486,7 +487,8 @@ public final class PersonalLocationService extends Service {
             clearDeliveryWarning();confirmedScope=null;activeScope=null;active=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
         }
     }
-    private Location freshFix(long wait)throws InterruptedException{
+    private Location freshFix(long cycleBegan,long deadline,int cycle)throws InterruptedException{
+        long wait=LocationDeliverySchedule.firstFixBudget(SystemClock.elapsedRealtime(),deadline);
         if(wait<=0||cancelled||!permission())return null;
         LocationManager lm=getSystemService(LocationManager.class);
         if(lm==null||!lm.isProviderEnabled(LocationManager.GPS_PROVIDER))return null;
@@ -501,7 +503,19 @@ public final class PersonalLocationService extends Service {
             @Override public void onProviderEnabled(String provider){}
             @Override public void onProviderDisabled(String provider){latch.countDown();}
         };
-        try{lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000L,0f,listener,Looper.getMainLooper());latch.await(wait,TimeUnit.MILLISECONDS);return cancelled?null:fix.get();}
+        try{
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000L,0f,listener,Looper.getMainLooper());
+            if(!latch.await(wait,TimeUnit.MILLISECONDS)&&fix.get()==null){
+                long extra=LocationDeliverySchedule.extraFixBudget(cycleBegan,SystemClock.elapsedRealtime(),deadline,
+                    !cancelled&&permission()&&lm.isProviderEnabled(LocationManager.GPS_PROVIDER));
+                if(extra>0){
+                    // Keep the same provider request warm. Only a newly measured fix can complete it.
+                    android.util.Log.i("SccGpsCycle","cycle="+cycle+" gps_grace_ms="+extra);
+                    latch.await(extra,TimeUnit.MILLISECONDS);
+                }
+            }
+            return cancelled||!permission()||SystemClock.elapsedRealtime()>=deadline?null:fix.get();
+        }
         catch(SecurityException refused){return null;}
         finally{lm.removeUpdates(listener);}
     }

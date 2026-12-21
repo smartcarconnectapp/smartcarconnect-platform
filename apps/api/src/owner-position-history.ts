@@ -43,7 +43,10 @@ export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerR
   if(!a||a.kind==='unavailable')return send(503,unavailable);
   if(a.kind!=='verified')return send(401,{status:'denied'});
   const b=await read(req);
-  if(!b||Object.keys(b).length!==fields.length+(estimate?1:0)||(estimate&&!stamp(b.through))||(b.kind!=='PERSONAL'&&b.kind!=='COMPANY')||
+  const round=b&&estimate?object(b.round):null;
+  const roundSelector=round&&Object.keys(round).length===2&&roundNumber(round.number)&&stamp(round.startedAt)?{number:round.number,startedAt:round.startedAt}:null;
+  const allowed=[...fields,...(estimate?['through']:[]),...(roundSelector?['round']:[])];
+  if(!b||Object.keys(b).length!==allowed.length||Object.keys(b).some(k=>!allowed.includes(k))||(estimate&&!stamp(b.through))||(b.kind!=='PERSONAL'&&b.kind!=='COMPANY')||
    !fields.slice(1).every(k=>typeof b[k]==='string'&&uuid.test(b[k] as string)))return send(400,{status:'invalid'});
   const s={kind:b.kind,vehicleId:b.vehicleId,periodId:b.periodId,scopeId:b.scopeId} as Scope;
   const r=object(await store(a.subject,a.sessionId,s)),returned=object(r?.scope);
@@ -51,16 +54,19 @@ export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerR
   if(r?.status!=='ready'||!returned||fields.some(k=>returned[k]!==s[k])||!Array.isArray(r.points)||r.points.length>1500)return send(503,unavailable);
   const points=r.points.map(point);
   if(points.some((p,i)=>!p||(i===0&&!p.segmentStart)||(i>0&&p.occurredAt<points[i-1]!.occurredAt)))return send(503,unavailable);
+  const rounds=r.rounds===undefined?undefined:Array.isArray(r.rounds)&&r.rounds.length<=3000?r.rounds.map(historyRound):null;
+  const index=new Map((rounds??[]).flatMap(q=>q?[[q.number,q] as const]:[]));
+  if(rounds===null||(rounds&&(index.size!==rounds.length||points.some(p=>!p?.round||!index.has(p.round)))))return send(503,unavailable);
   if(estimate&&suggest){
    const through=b.through as string;
-   const matched=points.some(p=>p?.occurredAt===through);
-   if(!matched)return send(200,{status:'ready',scope:s,through,lines:[],partial:true});
-   return send(200,{status:'ready',scope:s,through,...await estimateHistoryRoad(points.filter(p=>p&&p.occurredAt<=through) as NonNullable<ReturnType<typeof point>>[],suggest)});
+   const selected=roundSelector?index.get(roundSelector.number):undefined;
+   const response={status:'ready',scope:s,through,...(roundSelector?{round:roundSelector}:{})};
+   if(roundSelector&&(!selected||selected.startedAt!==roundSelector.startedAt))return send(200,{...response,lines:[],partial:true});
+   const eligible=points.filter((p):p is NonNullable<typeof p>=>!!p&&(!selected||p.round===selected.number));
+   if(!eligible.some(p=>p.occurredAt===through))return send(200,{...response,lines:[],partial:true});
+   const result=await estimateHistoryRoad(eligible.filter(p=>p.occurredAt<=through),suggest);
+   return send(200,{...response,...result,partial:result.partial||selected?.partial===true});
   }
-  if(r.rounds===undefined)return send(200,{status:'ready',scope:s,points});
-  if(!Array.isArray(r.rounds)||r.rounds.length>3000)return send(503,unavailable);
-  const rounds=r.rounds.map(historyRound),index=new Map(rounds.flatMap(q=>q?[[q.number,q] as const]:[]));
-  if(index.size!==rounds.length||points.some(p=>!p?.round||!index.has(p.round)))return send(503,unavailable);
-  return send(200,{status:'ready',scope:s,points,rounds});
+  return send(200,{status:'ready',scope:s,points,...(rounds?{rounds}:{})});
  }catch{return send(503,unavailable);}
 }

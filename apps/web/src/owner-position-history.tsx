@@ -1,16 +1,35 @@
 import {lazy,Suspense,useEffect,useMemo,useState} from 'react';
 import {History,MapPin} from 'lucide-react';
 import type {LocationPoint,VehicleLocationScope} from './vehicle-location-model';
-import {recordingWindows,selectTripPoint,summarizeTrip,type TripLeg} from './owner-trip-summary';
+import {confirmedRoundSummary,recordingWindows,selectTripPoint,summarizeTrip,type TripLeg} from './owner-trip-summary';
 const Street=lazy(()=>import('./street-location-map').then(x=>({default:x.StreetLocationMap})));
 const thai=new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'medium',timeZone:'Asia/Bangkok'});
-export type HistoryPoint=LocationPoint&{segmentStart:boolean};
+export type HistoryPoint=LocationPoint&{segmentStart:boolean;round?:number};
 type Point=HistoryPoint;
-type Data={token:string;scopeKey:string;points:Point[]|null};
+type Data={token:string;scopeKey:string;points:Point[]|null;rounds?:ShareRound[]};
 const fields=['kind','vehicleId','periodId','scopeId'] as const;
 const obj=(x:unknown)=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null;
 const num=(x:unknown,min:number,max:number):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=max;
 const iso=(x:unknown):x is string=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x)&&Number.isFinite(Date.parse(x));
+type ShareRound={number:number;startedAt:string;endedAt:string|null;state:'active'|'stopped'|'ended_without_stop';partial:boolean};
+const ordinal=(x:unknown):x is number=>typeof x==='number'&&Number.isInteger(x)&&x>0&&x<=3000;
+function readShareRounds(raw:unknown,points:readonly Point[]|null):ShareRound[]|undefined{
+ const rows=obj(raw)?.rounds;
+ if(!points||!Array.isArray(rows)||rows.length>3000)return undefined;
+ const rounds:ShareRound[]=[],seen=new Set<number>();
+ for(const a of rows){
+  const r=obj(a);
+  if(!r||!ordinal(r.number)||seen.has(r.number)||!iso(r.startedAt)||typeof r.partial!=='boolean')return undefined;
+  if(r.state==='active'&&r.endedAt===null)rounds.push({number:r.number,startedAt:r.startedAt,endedAt:null,state:r.state,partial:r.partial});
+  else if((r.state==='stopped'||r.state==='ended_without_stop')&&iso(r.endedAt)&&r.endedAt>=r.startedAt)
+   rounds.push({number:r.number,startedAt:r.startedAt,endedAt:r.endedAt,state:r.state,partial:r.partial});
+  else return undefined;
+  seen.add(r.number);
+ }
+ if(points.some(p=>p.round===undefined||!seen.has(p.round)))return undefined;
+ return rounds;
+}
+const roundStatus=(s:ShareRound['state'])=>s==='stopped'?'ปิดแชร์แล้ว':s==='active'?'กำลังแชร์':'สิ้นสุดโดยไม่พบการยืนยันหยุดแชร์';
 export function readPositionHistory(raw:unknown,scope:VehicleLocationScope):Point[]|null{
  const data=obj(raw),actual=obj(data?.scope);
  if(data?.status!=='ready'||!actual||fields.some(k=>actual[k]!==scope[k])||!Array.isArray(data.points)||data.points.length>1500)return null;
@@ -22,7 +41,7 @@ export function readPositionHistory(raw:unknown,scope:VehicleLocationScope):Poin
   const previous=points.at(-1);
   if(previous&&p.occurredAt<previous.occurredAt)return null;
   points.push({occurredAt:p.occurredAt,receivedAt:p.receivedAt,latitude:p.latitude,longitude:p.longitude,accuracyMeters:p.accuracyMeters,
-   segmentStart:!previous||p.segmentStart||Date.parse(p.occurredAt)-Date.parse(previous.occurredAt)>420000});
+   ...(ordinal(p.round)?{round:p.round}:{}),segmentStart:!previous||p.segmentStart||Date.parse(p.occurredAt)-Date.parse(previous.occurredAt)>420000});
  }
  return points;
 }
@@ -84,19 +103,21 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  const [selected,setSelected]=useState<number|null>(null),[mapUnavailable,setMapUnavailable]=useState(false);
  const [tripOpen,setTripOpen]=useState(false),[tripPoints,setTripPoints]=useState<number[]>([]);
  const [windowStart,setWindowStart]=useState<number|null>(null);
+ const [selectedRound,setSelectedRound]=useState<number|null>(null);
  const [tripHint,setTripHint]=useState('');
  useEffect(()=>{
   const c=new AbortController();
-  setValue(null);setSelected(null);setMapUnavailable(false);setTripOpen(false);setTripPoints([]);setTripHint('');setWindowStart(null);
+  setValue(null);setSelected(null);setMapUnavailable(false);setTripOpen(false);setTripPoints([]);setTripHint('');setWindowStart(null);setSelectedRound(null);
   const s={vehicleId,periodId,scopeId,kind};
   void(async()=>{let points:Point[]|null=null;
+   let rounds:ShareRound[]|undefined;
    try{
     const r=await fetch('/api/vehicles/owner-position-history',{method:'POST',cache:'no-store',
      headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(s),
      signal:AbortSignal.any([c.signal,AbortSignal.timeout(7000)])});
-    if(r.ok)points=readPositionHistory(await r.json(),s);
+    if(r.ok){const data:unknown=await r.json();points=readPositionHistory(data,s);rounds=readShareRounds(data,points);}
    }catch{/* Display an unavailable state rather than a misleading empty history. */}
-   if(!c.signal.aborted)setValue({token,scopeKey,points});
+   if(!c.signal.aborted)setValue({token,scopeKey,points,rounds});
   })();
   return()=>c.abort();
  },[token,scopeKey,vehicleId,periodId,scopeId,kind,attempt]);
@@ -126,6 +147,9 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  },[through,token,scopeKey,attempt,vehicleId,periodId,scopeId,kind]);
  const shownRoad=through&&road?.token===token&&road.scopeKey===scopeKey&&road.attempt===attempt&&road.through===through?road:null;
  const selectedIndex=selected??((points?.length??0)-1),highlight=points?.[selectedIndex]??null;
+ const selectedShare=latest?undefined:current?.rounds?.find(r=>r.number===selectedRound)??current?.rounds?.filter(r=>r.state==='stopped').at(-1)??current?.rounds?.at(-1);
+ const roundPoints=useMemo(()=>selectedShare?(points??[]).filter(p=>p.round===selectedShare.number):[],[points,selectedShare]);
+ const shareStats=selectedShare?confirmedRoundSummary(roundPoints,selectedShare.startedAt,selectedShare.endedAt):null;
  const windows=useMemo(()=>latest?[]:recordingWindows(points??[]),[latest,points]);
  const selectedWindow=windows.find(w=>w.start===windowStart)??windows.find(w=>(w.totals.distanceMeters??0)>0)??windows[0];
  const trip=tripOpen&&points?summarizeTrip(points,tripPoints):null;
@@ -152,8 +176,24 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
   <p className="text-sm">แสดงพิกัดที่ได้รับจริงใน 24 ชั่วโมงล่าสุด สูงสุด 1,500 จุด</p>
   <button className="min-h-11 rounded-lg border border-border px-3 text-sm" type="button" disabled={!current} onClick={()=>setAttempt(x=>x+1)}>อัปเดตประวัติ</button>
   {!current?<p role="status">กำลังโหลดประวัติตำแหน่ง</p>:points===null?<p role="status">ยังเปิดประวัติตำแหน่งไม่ได้</p>:points?.length===0?<p role="status">ยังไม่มีพิกัดที่บันทึกไว้ในช่วงนี้</p>:null}
+  {current?.rounds!==undefined&&(selectedShare?<section className="space-y-2 rounded-lg border border-border p-3" aria-label="รอบการเดินทาง">
+   <h3 className="font-medium">รอบการเดินทาง</h3>
+   {current.rounds.length>1&&<label className="block text-sm">เลือกรอบแชร์
+    <select className="mt-1 block min-h-11 w-full rounded-lg border border-border bg-background px-2 text-sm" value={selectedShare.number} onChange={e=>setSelectedRound(Number(e.target.value))}>
+    {[...current.rounds].reverse().map(r=><option key={r.number} value={r.number}>{thai.format(new Date(r.startedAt))} · {roundStatus(r.state)}</option>)}
+    </select></label>}
+   <p className="text-sm"><strong>{roundStatus(selectedShare.state)}</strong> · {roundPoints.length} จุด</p>
+   <p className="text-sm">เริ่มแชร์ {thai.format(new Date(selectedShare.startedAt))}{selectedShare.endedAt?' · สิ้นสุด '+thai.format(new Date(selectedShare.endedAt)):''}</p>
+   {shareStats&&<div className="space-y-1 text-sm">
+    <p>ระยะเวลารอบแชร์: {shareStats.elapsedSeconds===null?'ยังไม่จบรอบ':elapsed(shareStats.elapsedSeconds)}</p>
+    <p>{shareStats.missingIntervals||selectedShare.partial?'ระยะทางเฉพาะช่วงที่มีข้อมูล':'ระยะทางประมาณการ'}: {shareStats.distanceMeters===null?'ข้อมูลไม่พอ':shareStats.distanceMeters===0?'ไม่พบการเคลื่อนที่ชัดเจน':'ประมาณ '+km.format(shareStats.distanceMeters/1000)+' กม.'}</p>
+    {shareStats.missingIntervals>0&&<p className="text-xs text-muted-foreground">ไม่รวม {shareStats.missingIntervals} ช่วงที่พิกัดขาดหรือไม่แม่นพอ แต่ยังนับเป็นรอบเดียวกัน</p>}
+    {selectedShare.partial&&<p className="text-xs text-muted-foreground">มีพิกัดให้ดูเพียงบางส่วนของรอบนี้</p>}
+    {selectedShare.state==='stopped'&&!selectedShare.partial&&shareStats.roundTrip&&<div className="grid gap-2 sm:grid-cols-2"><TripLegCard title="ขาไป (ประมาณการ)" leg={shareStats.roundTrip.outbound}/><TripLegCard title="ขากลับ (ประมาณการ)" leg={shareStats.roundTrip.returning}/></div>}
+   </div>}
+  </section>:<p className="text-sm">ไม่มีรอบแชร์ที่ดูได้ในช่วงนี้</p>)}
   {highlight&&points&&<>
-   {selectedWindow&&<section className="space-y-2 rounded-lg border border-border p-3" aria-label="สรุปช่วงการเดินทาง">
+   {current?.rounds===undefined&&selectedWindow&&<section className="space-y-2 rounded-lg border border-border p-3" aria-label="สรุปช่วงการเดินทาง">
     <h3 className="font-medium">สรุปช่วงการเดินทาง</h3>
     {windows.length>1&&<label className="block text-sm">เลือกช่วงที่บันทึก
      <select className="mt-1 block min-h-11 w-full rounded-lg border border-border bg-background px-2 text-sm" value={selectedWindow.start} onChange={e=>setWindowStart(Number(e.target.value))}>

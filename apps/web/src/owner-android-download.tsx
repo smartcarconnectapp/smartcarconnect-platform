@@ -1,7 +1,8 @@
 import {useEffect,useState} from 'react';
 import {CarFront,ChevronDown,Download} from 'lucide-react';
 import type {VehicleLocationScope} from './vehicle-location-model';
-const filename='SmartCarConnect-Android-0.1.0-rc3.apk';
+import {hasInstalledSmartCarAndroidApp} from './android-install-detection';
+const supportedDownloads=[{filename:'SmartCarConnect-Android-0.1.0-rc3.apk',bytes:37272},{filename:'SmartCarConnect-Android-0.1.0-rc6.apk',bytes:41369}] as const;
 const mime='application/vnd.android.package-archive';
 type Scope=VehicleLocationScope|{kind:'PERSONAL_GUEST';vehicleId:string;periodId:string;scopeId:string};
 type Invitation={invitationId:string;vehicleId:string;periodId:string;vehicle:string};
@@ -75,20 +76,36 @@ export function OwnerAndroidDownload({scope,token}:{scope:Scope;token:string}){
  useEffect(()=>{
   setReady(false);setError(false);
   if(!enabled)return;
-  const c=new AbortController();
-  void request('check',AbortSignal.any([c.signal,AbortSignal.timeout(8000)])).then(async r=>{
-    if(r.ok&&(await r.json())?.status==='ready'&&!c.signal.aborted)setReady(true);
-  }).catch(()=>undefined);
-  return()=>c.abort();
+  let active:AbortController|undefined;
+  const refresh=()=>{
+   if(document.visibilityState==='hidden')return;
+   active?.abort();
+   const c=new AbortController();active=c;
+   void (async()=>{
+    const installed=await hasInstalledSmartCarAndroidApp(navigator);
+    if(c.signal.aborted)return;
+    if(installed){setReady(false);return;}
+    try{
+     const r=await request('check',AbortSignal.any([c.signal,AbortSignal.timeout(8000)]));
+     const allowed=r.ok&&(await r.json())?.status==='ready';
+     if(!c.signal.aborted)setReady(allowed);
+    }catch{if(!c.signal.aborted)setReady(false);}
+   })();
+  };
+  refresh();
+  document.addEventListener('visibilitychange',refresh);window.addEventListener('pageshow',refresh);
+  return()=>{active?.abort();document.removeEventListener('visibilitychange',refresh);window.removeEventListener('pageshow',refresh);};
  },[enabled,kind,vehicleId,periodId,scopeId,token]);
  async function download(){
   setBusy(true);setError(false);
   try{
    const r=await request('download',AbortSignal.timeout(12000));
    if(!r.ok||r.headers.get('Content-Type')?.split(';')[0]!==mime)throw Error('Unavailable');
-   const apk=await r.blob();if(apk.size!==37272)throw Error('Invalid APK');
+   const release=supportedDownloads.find(x=>r.headers.get('Content-Disposition')==='attachment; filename="'+x.filename+'"');
+   if(!release)throw Error('Unknown APK release');
+   const apk=await r.blob();if(apk.size!==release.bytes)throw Error('Invalid APK');
    const url=URL.createObjectURL(apk);
-   const link=document.createElement('a');link.href=url;link.download=filename;
+   const link=document.createElement('a');link.href=url;link.download=release.filename;
    document.body.appendChild(link);link.click();link.remove();
    window.setTimeout(()=>URL.revokeObjectURL(url),30_000);
   }catch{setError(true);}finally{setBusy(false);}

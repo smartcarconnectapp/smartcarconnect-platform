@@ -228,25 +228,43 @@ public final class PersonalLocationService extends Service {
             confirmedScope=activeScope;
             long deadline=sent+remaining,next=SystemClock.elapsedRealtime();
             DeliveryHealth health=new DeliveryHealth(next);
+            boolean motionPaused=false;
             wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"SCC:PersonalLocation");
             wake.setReferenceCounted(false);
             while(!cancelled&&permission()&&SystemClock.elapsedRealtime()<deadline){
                 if(wake.isHeld())wake.release();
                 wake.acquire(Math.min(330_000L,Math.max(1,deadline-SystemClock.elapsedRealtime())));
                 while(!cancelled&&SystemClock.elapsedRealtime()<Math.min(deadline,next))
-                    { deliveryWarning(health); Thread.sleep(Math.min(1000L,Math.max(1L,Math.min(deadline,next)-SystemClock.elapsedRealtime()))); }
+                    { if(!motionPaused)deliveryWarning(health); Thread.sleep(Math.min(1000L,Math.max(1L,Math.min(deadline,next)-SystemClock.elapsedRealtime()))); }
                 if(cancelled||!permission()||SystemClock.elapsedRealtime()>=deadline)break;
                 boolean accepted=false; long began=SystemClock.elapsedRealtime(); token=credential(); if(token==null)break;
                 try{
                     ProtectedTransport.Reply permit=http.phoneGps(kind,token,action(selected,"permit"));
                     if(left(permit)==0){
-                        if(permit.retry()){deliveryWarning(health);next=Math.max(next+INTERVAL,began+INTERVAL);continue;}
+                        if(permit.retry()){if(!motionPaused)deliveryWarning(health);next=Math.max(next+INTERVAL,began+INTERVAL);continue;}
                         break;
                     }
                     deadline=Math.min(deadline,began+left(permit));
                     long fixBudget=Math.min(27_000L,deadline-SystemClock.elapsedRealtime());
                     Location fix=freshFix(fixBudget);
-                    if(!cancelled&&permission()&&fix!=null&&SystemClock.elapsedRealtime()<deadline){
+                    // One existing GNSS sample. Use speed locally only, never retain or transmit it.
+                    RouteWatchMotion.Decision motion=RouteWatchMotion.Decision.UNKNOWN;
+                    if(routeWatch&&fix!=null){
+                        boolean mock=Build.VERSION.SDK_INT>=31?fix.isMock():fix.isFromMockProvider();
+                        motion=RouteWatchMotion.assess(mock,fix.hasSpeed(),fix.hasSpeedAccuracy(),
+                            fix.getSpeed(),fix.getSpeedAccuracyMetersPerSecond());
+                    }
+                    if(cancelled||!permission()||SystemClock.elapsedRealtime()>=deadline)break;
+                    if(routeWatch&&motion==RouteWatchMotion.Decision.STATIONARY){
+                        motionPaused=true;
+                        health.pauseForStationary(SystemClock.elapsedRealtime());
+                        clearDeliveryWarning();
+                        status("พักการส่งตำแหน่งขณะรถหยุด");
+                    }else if(motionPaused){
+                        motionPaused=false;
+                        health.pauseForStationary(SystemClock.elapsedRealtime());
+                    }
+                    if(fix!=null&&RouteWatchMotion.maySend(routeWatch,motion)){
                         JSONObject packet=action(selected,"ingest").put("eventId",UUID.randomUUID().toString())
                             .put("occurredAt",PersonalLocationLease.timestamp(fix.getTime())).put("latitude",fix.getLatitude())
                             .put("longitude",fix.getLongitude()).put("accuracyMeters",fix.getAccuracy());
@@ -256,7 +274,7 @@ public final class PersonalLocationService extends Service {
                     }
                 }catch(java.io.IOException noNetwork){if(cancelled)break;}
                 if(!cancelled&&accepted){health.acknowledge(SystemClock.elapsedRealtime()); clearDeliveryWarning(); status("ระบบได้รับตำแหน่งแล้ว");}
-                else if(!cancelled)deliveryWarning(health);
+                else if(!cancelled&&!motionPaused)deliveryWarning(health);
                 next=Math.max(next+INTERVAL,began+INTERVAL);
             }
         }catch(InterruptedException ignored){}

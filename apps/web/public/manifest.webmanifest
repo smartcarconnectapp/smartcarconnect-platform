@@ -29,6 +29,7 @@
       "purpose": "maskable"
     }
   ],
+  "related_applications": [{"platform":"play","id":"app.smartcarconnect.releasebridge"}],
   "share_target": {
     "action": "/share-product",
     "method": "POST",

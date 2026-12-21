@@ -4,8 +4,10 @@ import type {GarageAction,GarageResult,TransferResult} from './database.js';
 import type {Identity} from './identity.js';
 const path='/api/vehicles/android-app';
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const filename='SmartCarConnect-Android-0.1.0-rc3.apk';
-const digest='de6b733a156cc0fb166ee79d0916d6f5b5c88dc91b2ab1be06bc168cf862c1bf';
+const releases={
+ rc3:{prefix:'SCC_ANDROID_RC3_B64_',filename:'SmartCarConnect-Android-0.1.0-rc3.apk',size:37272,digest:'de6b733a156cc0fb166ee79d0916d6f5b5c88dc91b2ab1be06bc168cf862c1bf'},
+ rc6:{prefix:'SCC_ANDROID_RC6_B64_',filename:'SmartCarConnect-Android-0.1.0-rc6.apk',size:41369,digest:'09b5dd1fed950feea1949d2a55f314bbb835a5e79f46d9699de61d1133666363'},
+} as const;
 const mime='application/vnd.android.package-archive';
 type Scope={kind:'PERSONAL'|'COMPANY'|'PERSONAL_GUEST';vehicleId:string;periodId:string;scopeId:string};
 type Garage=(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;
@@ -23,12 +25,15 @@ const record=(x:unknown):Record<string,unknown>|null=>x!==null&&typeof x==='obje
 // Keep the signed binary server-side, outside Git, the static web build, and public storage.
 export function readOwnerAndroidArtifact(env:NodeJS.ProcessEnv):Buffer|undefined{
  if(env.SCC_OWNER_ANDROID_DOWNLOAD_ENABLED!=='true'||!['dev','production'].includes(env.SCC_ENV??''))return;
- const parts=Array.from({length:8},(_,i)=>env['SCC_ANDROID_RC3_B64_'+(i+1)]??'');
+ const selected=env.SCC_ANDROID_DOWNLOAD_RELEASE??'rc3';
+ if(selected!=='rc3'&&selected!=='rc6')return;
+ const release=releases[selected];
+ const parts=Array.from({length:8},(_,i)=>env[release.prefix+(i+1)]??'');
  if(parts.some(p=>!p||p.length>7000||!/^[A-Za-z0-9+/]+={0,2}$/.test(p)))return;
  const raw=parts.join('');
- if(raw.length!==49696)return;
+ if(raw.length!==4*Math.ceil(release.size/3))return;
  const apk=Buffer.from(raw,'base64');
- if(apk.length===37272&&apk.toString('base64')===raw&&createHash('sha256').update(apk).digest('hex')===digest)return apk;
+ if(apk.length===release.size&&apk.toString('base64')===raw&&createHash('sha256').update(apk).digest('hex')===release.digest)return apk;
 }
 function previousUuid(id:string):string|null {
  const n=BigInt('0x'+id.replaceAll('-',''));if(n===0n)return null;
@@ -76,6 +81,7 @@ export async function handleOwnerAndroidDownload(req:IncomingMessage,res:ServerR
     (p.kind!=='PERSONAL'&&p.kind!=='COMPANY'&&p.kind!=='PERSONAL_GUEST')||!isId(p.vehicleId)||!isId(p.periodId)||!isId(p.scopeId))return send(400,'invalid');
   if(!await canDownloadAndroid(garage,fleet,who.subject,who.sessionId,p as Scope,invited))return send(403,'denied');
   if(p.action==='check')return send(200,'ready');
+  const filename=apk.length===releases.rc6.size?releases.rc6.filename:releases.rc3.filename;
   res.writeHead(200,{'Content-Type':mime,'Content-Disposition':'attachment; filename="'+filename+'"','Content-Length':apk.length});
   res.end(apk);return true;
  }catch{return send(503,'unavailable');}

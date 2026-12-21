@@ -70,3 +70,23 @@ test('reject download by default or with a missing/corrupt package; release fixt
  env.SCC_ANDROID_RC3_B64_2=(env.SCC_ANDROID_RC3_B64_2[0]==='A'?'B':'A')+env.SCC_ANDROID_RC3_B64_2.slice(1);
  assert.equal(readOwnerAndroidArtifact(env),undefined);
 });
+
+test('RC6 selection preserves owner authorization, download headers and pinning',async t=>{
+ const artifact=process.env.TEST_SIGNED_ANDROID_RC6;
+ if(!artifact)return;
+ const raw=readFileSync(artifact),data=raw.toString('base64');
+ const env={SCC_ENV:'production',SCC_OWNER_ANDROID_DOWNLOAD_ENABLED:'true',SCC_ANDROID_DOWNLOAD_RELEASE:'rc6'};
+ for(let i=0;i<8;i++)env['SCC_ANDROID_RC6_B64_'+(i+1)]=data.slice(7000*i,7000*(i+1));
+ const apk=readOwnerAndroidArtifact(env);assert.deepEqual(apk,raw);
+ assert.equal(readOwnerAndroidArtifact({...env,SCC_ANDROID_DOWNLOAD_RELEASE:'other'}),undefined);
+ assert.equal(readOwnerAndroidArtifact({...env,SCC_ANDROID_RC6_B64_2:'AAAA'}),undefined);
+ assert.equal(readOwnerAndroidArtifact({...env,SCC_OWNER_ANDROID_DOWNLOAD_ENABLED:'false'}),undefined);
+ const request=await serve(t,{apk,personal:async()=>({status:'ready',garageId:scope.scopeId,vehicles:[car]})});
+ assert.equal((await request({...scope,action:'download'},'')).status,401);
+ assert.equal((await request({...scope,vehicleId:id(99),action:'download'})).status,403);
+ const response=await request({...scope,action:'download'});
+ assert.equal(response.status,200);
+ assert.equal(response.headers.get('content-disposition'),'attachment; filename="SmartCarConnect-Android-0.1.0-rc6.apk"');
+ assert.equal(response.headers.get('content-length'),String(raw.length));
+ assert.deepEqual(Buffer.from(await response.arrayBuffer()),raw);
+});

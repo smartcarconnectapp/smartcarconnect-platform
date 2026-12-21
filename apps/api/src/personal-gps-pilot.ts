@@ -7,6 +7,9 @@ type Pilot={subject:string;device:string;vehicleId:string;periodId:string;scopeI
 const denied={status:'denied'};
 export function parsePersonalGpsPilot(env:NodeJS.ProcessEnv,now=Date.now()):Pilot|null {
  const raw=env.SCC_PERSONAL_GPS_PILOT;
+ const mode=env.SCC_PERSONAL_GPS_PILOT_MODE;
+ if(mode&&mode!=='position')return null;
+ if(mode==='position'&&(env.SCC_OWNER_ROUTE_WATCH_ENABLED==='true'||env.SCC_OWNER_ROUTE_PUSH_ENABLED==='true'))return null;
  if(!raw||['SCC_PERSONAL_PHONE_LOCATION_ENABLED','SCC_OWNER_VEHICLE_LOCATION_ENABLED',
   'SCC_B01_ANDROID_ENABLED','SCC_B02_VISIBILITY_ENABLED','SCC_B09_OWNER_TRIAL_ENABLED','SCC_B09_ACCOUNT_ENROLL_ENABLED',
   'SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED','SCC_B09_COMPANY_PHONE_LOCATION_ENABLED',

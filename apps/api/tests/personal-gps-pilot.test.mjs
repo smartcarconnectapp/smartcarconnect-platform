@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createServer} from 'node:http';
 import {handleDurableDevice} from '../dist/b09-durable-device.js';
+import {createPersonalPhoneLocationStore} from '../dist/personal-phone-location.js';
 import {parsePersonalGpsPilot,personalGpsPilotStores,personalGpsPilotCredentialStore} from '../dist/personal-gps-pilot.js';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const t=Date.parse('2030-01-01T00:00:00.000Z');
@@ -94,4 +95,27 @@ test('composed monitoring pilot accepts only explicit route start on the identic
  assert.equal(calls.length,0);
  assert.equal((await write(pilot.device,'digest','start',select,consent)).status,'ready');
  assert.equal(calls[0][4].watchPolicy,'OWNER_WATCH_V1');
+});
+
+test('position-only pilot uses normal handset consent while route monitoring and push stay disabled',async()=>{
+ const env={...setting(),SCC_PERSONAL_GPS_PILOT_MODE:'position'};
+ assert.ok(parsePersonalGpsPilot(env,t));
+ for(const key of ['SCC_OWNER_ROUTE_WATCH_ENABLED','SCC_OWNER_ROUTE_PUSH_ENABLED']){
+  assert.equal(parsePersonalGpsPilot({...env,[key]:'true'},t),null);
+ }
+ assert.equal(parsePersonalGpsPilot({...env,SCC_PERSONAL_GPS_PILOT_MODE:'typo'},t),null);
+ const calls=[];
+ const store=createPersonalPhoneLocationStore(async(sql,params)=>{calls.push({sql,params});return {rows:[{result:{status:'ready'}}]};},'personal',false,true);
+ const {write}=personalGpsPilotStores(parsePersonalGpsPilot(env,t),store,async()=>null,()=>t);
+ const selection={...scope,shareId:id(7)};
+ assert.deepEqual(await write(id(2),'digest','start',selection,{consent:true,permission:true,watchPolicy:'OWNER_WATCH_V1'}),{status:'denied'});
+ assert.deepEqual(await write(id(2),'digest','start',selection,{consent:true,permission:true,watchPolicy:'OWNER_POSITION_ONLY_V1'}),{status:'denied'});
+ assert.deepEqual(await write(id(99),'digest','start',selection,{consent:true,permission:true}),{status:'denied'});
+ assert.deepEqual(await write(id(2),'digest','start',selection,{consent:false,permission:true}),{status:'denied'});
+ assert.equal(calls.length,0);
+ assert.deepEqual(await write(id(2),'digest','start',selection,{consent:true,permission:true}),{status:'ready'});
+ assert.match(calls[0].sql,/scc\.route_watch_start/);
+ assert.deepEqual(JSON.parse(calls[0].params[7]),{consent:true,permission:true,watchPolicy:'OWNER_POSITION_ONLY_V1'});
+ await write(id(2),'digest','ingest',selection,{eventId:id(40),occurredAt:details.validUntil,latitude:13,longitude:100,accuracyMeters:10});
+ assert.match(calls[1].sql,/scc\.b09_personal_phone_location/);
 });

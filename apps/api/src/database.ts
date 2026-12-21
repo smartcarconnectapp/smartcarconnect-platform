@@ -67,13 +67,14 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
   }
   const pool=new Pool({connectionString:url,max:2,connectionTimeoutMillis:5000,idleTimeoutMillis:10000,query_timeout:5000,statement_timeout:5000,ssl:trustedHost?{ca:env.DATABASE_CA_PEM,rejectUnauthorized:true}:undefined});
   pool.on('error',()=>console.error('Idle database connection failed'));
-  const pilotIntent=env.SCC_PERSONAL_GPS_PILOT!==undefined;
+  const pilotIntent=env.SCC_PERSONAL_GPS_PILOT!==undefined||Boolean(env.SCC_PERSONAL_GPS_PILOT_MODE);
   const personalGps=!pilotIntent&&trustedHost&&env.SCC_PERSONAL_PHONE_LOCATION_ENABLED==='true'&&env.SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true';
   const guestEnabled=!pilotIntent&&trustedHost&&env.SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true'&&env.SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED==='true'&&env.SCC_B01_ANDROID_ENABLED!=='true'&&env.SCC_B09_OWNER_TRIAL_ENABLED!=='true'&&env.SCC_B09_ACCOUNT_ENROLL_ENABLED!=='true';
   const guestQuery=(text:string,values:unknown[])=>pool.query(text,values);
   const pilotConfig=trustedHost?parsePersonalGpsPilot(env):null;
-  const routeWatchEnabled=trustedHost&&env.SCC_OWNER_ROUTE_WATCH_ENABLED==='true'&&(!pilotIntent||pilotConfig!==null);
-  const pilot=pilotConfig?personalGpsPilotStores(pilotConfig,createPersonalPhoneLocationStore(guestQuery,'personal',routeWatchEnabled),createOwnerVehicleLocationStore(guestQuery,true),undefined,routeWatchEnabled):null;
+  const positionPilot=pilotConfig!==null&&env.SCC_PERSONAL_GPS_PILOT_MODE==='position';
+  const routeWatchEnabled=trustedHost&&!positionPilot&&env.SCC_OWNER_ROUTE_WATCH_ENABLED==='true'&&(!pilotIntent||pilotConfig!==null);
+  const pilot=pilotConfig?personalGpsPilotStores(pilotConfig,createPersonalPhoneLocationStore(guestQuery,'personal',routeWatchEnabled,positionPilot),createOwnerVehicleLocationStore(guestQuery,true),undefined,routeWatchEnabled):null;
   const pilotCredential=pilotConfig?personalGpsPilotCredentialStore(pilotConfig,async(device,digest)=>
     (await guestQuery("select scc.b09_durable_android_credential_route($1::uuid,$2::text,'verify'::text,null::text) as result",[device,digest])).rows[0]?.result):undefined;
   const personalNotifications:PersonalNotifications|undefined=env.SCC_A07_IN_APP_ENABLED==='true'?async (subject,session,vehicle,details)=>{

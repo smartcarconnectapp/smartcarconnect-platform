@@ -12,10 +12,14 @@ const keys=['shareId','vehicleId','periodId','scopeId'] as const;
 const iso=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v));
 const fields={audience:[],start:['consent','permission'],stop:[],permit:[],ingest:['eventId','occurredAt','latitude','longitude','accuracyMeters']} as const;
 const codes={ready:200,denied:403,invalid:400,conflict:409,rate_limited:429} as const;
-export function createPersonalPhoneLocationStore(query:(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>,kind:LocationKind='personal',allowWatch=false):PersonalPhoneLocationStore {
+export function createPersonalPhoneLocationStore(query:(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>,kind:LocationKind='personal',allowWatch=false,positionPilot=false):PersonalPhoneLocationStore {
  return async(device,digest,action,s,payload)=>{
-  if(payload.watchPolicy!==undefined){
-   if(!allowWatch||action!=='start'||payload.watchPolicy!=='OWNER_WATCH_V1')return {status:'denied'};
+  if(positionPilot&&(kind!=='personal'||allowWatch||payload.watchPolicy!==undefined))return {status:'denied'};
+  if((positionPilot&&action==='start')||payload.watchPolicy!==undefined){
+   if(action!=='start'||(positionPilot
+     ? payload.consent!==true||payload.permission!==true
+     : !allowWatch||payload.watchPolicy!=='OWNER_WATCH_V1'))return {status:'denied'};
+   if(positionPilot)payload={...payload,watchPolicy:'OWNER_POSITION_ONLY_V1'};
    return (await query('SELECT scc.route_watch_start($1::text,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result',
     [kind,device,digest,s.shareId,s.vehicleId,s.periodId,s.scopeId,JSON.stringify(payload)])).rows[0]?.result;
   }

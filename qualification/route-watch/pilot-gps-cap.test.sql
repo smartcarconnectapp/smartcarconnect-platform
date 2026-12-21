@@ -106,5 +106,45 @@ BEGIN
  OR scc.route_watch_push_owner(subj,sid,'status',e)->>'registered' IS DISTINCT FROM 'false'
  THEN RAISE EXCEPTION 'new pilot reused data or opt-in'; END IF;
 END $fixture$;
+\if :{?position_only_pilot}
+DO $position$
+DECLARE
+ w scc.route_watch_pilot_window%ROWTYPE; sh uuid:=gen_random_uuid(); j jsonb;
+ t timestamptz(3); digest text:=repeat('b',64);
+ pos jsonb:='{"consent":true,"permission":true,"watchPolicy":"OWNER_POSITION_ONLY_V1"}';
+BEGIN
+ SELECT * INTO STRICT w FROM scc.route_watch_pilot_window;
+ IF scc.route_watch_start('personal',w.device_id,digest,sh,w.vehicle_id,w.period_id,w.scope_id,pos)->>'status' IS DISTINCT FROM 'denied'
+ THEN RAISE EXCEPTION 'route pilot accepted position-only start'; END IF;
+ UPDATE scc.route_watch_pilot_window SET purpose='position' RETURNING * INTO w;
+ IF scc.route_watch_start('personal',w.device_id,digest,sh,w.vehicle_id,w.period_id,w.scope_id,pos||'{"watchPolicy":"OWNER_WATCH_V1"}')->>'status' IS DISTINCT FROM 'denied'
+ THEN RAISE EXCEPTION 'position pilot accepted monitoring start'; END IF;
+ INSERT INTO scc.route_watch_pilot_profile(vehicle_id,period_id,revision,mode,route,tolerance_m,pilot_window_id)
+ VALUES(w.vehicle_id,w.period_id,1,'routine','[[15.700,100.100],[15.730,100.110]]',120,w.id);
+ j:=scc.route_watch_start('personal',w.device_id,digest,sh,w.vehicle_id,w.period_id,w.scope_id,pos);
+ IF j->>'status' IS DISTINCT FROM 'ready'
+ OR (j->>'endsAt')::timestamptz IS DISTINCT FROM date_trunc('milliseconds',w.expires_at)
+ OR EXISTS(SELECT FROM scc.route_watch_run WHERE share_id=sh)
+ THEN RAISE EXCEPTION 'position-only start failed to cap or created a monitoring run: %',j->>'status'; END IF;
+ t:=clock_timestamp();
+ j:=scc.b09_personal_phone_location(w.device_id,digest,'ingest',sh,w.vehicle_id,w.period_id,w.scope_id,jsonb_build_object(
+ 'eventId',gen_random_uuid(),'occurredAt',to_char(t AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+ 'latitude',15.810,'longitude',100.103,'accuracyMeters',10));
+ IF j->>'status' IS DISTINCT FROM 'ready' OR NOT EXISTS(SELECT FROM scc."PersonalLocationPoint" WHERE "shareId"=sh)
+ OR EXISTS(SELECT FROM scc.route_watch_incident WHERE share_id=sh)
+ THEN RAISE EXCEPTION 'ordinary point was not stored independently: %',j->>'status'; END IF;
+ j:=scc.b09_owner_location_with_personal(w.owner_subject,
+   (SELECT id FROM auth.sessions WHERE user_id=w.owner_subject LIMIT 1),
+   w.vehicle_id,w.period_id,w.scope_id);
+ IF j->>'status' IS DISTINCT FROM 'ready' OR (j#>>'{latest,latitude}')::numeric IS DISTINCT FROM 15.810
+ OR (j#>>'{latest,longitude}')::numeric IS DISTINCT FROM 100.103
+ THEN RAISE EXCEPTION 'owner map snapshot did not contain the saved fix'; END IF;
+ UPDATE scc.route_watch_pilot_window SET revoked_at=clock_timestamp() WHERE id=w.id;
+ IF (SELECT "stoppedAt" FROM scc."PersonalLocationShare" WHERE id=sh) IS NULL
+ OR scc.b09_personal_phone_location(w.device_id,digest,'permit',sh,w.vehicle_id,w.period_id,w.scope_id,'{}')->>'status' IS DISTINCT FROM 'denied'
+ THEN RAISE EXCEPTION 'position-only pilot survived revocation'; END IF;
+END $position$;
+SELECT 'POSITION_ONLY_SAVED_NO_MONITORING_RUN_AND_REVOKED_NATIVE_PASS';
+\endif
 ROLLBACK;
 SELECT 'PILOT_GPS_HARD_CAP_AND_REVOKE_NATIVE_PASS';

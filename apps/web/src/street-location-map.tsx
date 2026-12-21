@@ -12,10 +12,10 @@ const tileSources={
 } as const;
 export type KnownSource=keyof typeof tileSources;
 const precisionLimit=85.05112878;
-export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,onChoose,anchors,fitRoute,onReady}:{point:Pick<LocationPoint,'latitude'|'longitude'|'accuracyMeters'>|null;fresh:boolean;source:KnownSource;onUnavailable:()=>void;
- route?:[number,number][];trace?:[number,number][][];onChoose?:(point:[number,number])=>void;anchors?:[number,number][];fitRoute?:boolean;onReady?:()=>void}){
+export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,onChoose,anchors,fitRoute,onReady,historyPoints}:{point:Pick<LocationPoint,'latitude'|'longitude'|'accuracyMeters'>|null;fresh:boolean;source:KnownSource;onUnavailable:()=>void;
+ route?:[number,number][];trace?:[number,number][][];onChoose?:(point:[number,number])=>void;anchors?:[number,number][];fitRoute?:boolean;onReady?:()=>void;historyPoints?:[number,number][]}){
  const host=useRef<HTMLDivElement>(null);
- const view=useRef<{map:Map;pin:CircleMarker;accuracy:Circle;route:Polyline;trace:Polyline;stops:CircleMarker[]}|null>(null);
+ const view=useRef<{map:Map;pin:CircleMarker;accuracy:Circle;route:Polyline;trace:Polyline;stops:CircleMarker[];samples:CircleMarker[]}|null>(null);
  const position=useRef(point);position.current=point;
  const unavailable=useRef(onUnavailable);unavailable.current=onUnavailable;
  const choose=useRef(onChoose);choose.current=onChoose;
@@ -44,7 +44,7 @@ export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,
    const pin=circleMarker(start,{radius:p?8:0,weight:p?2:0,color:'#fff',fillColor:'#047857',fillOpacity:p?1:0,interactive:false}).addTo(m);
    const routeLine=polyline([],{color:'#155e75',weight:4,dashArray:'7 7',interactive:false}).addTo(m);
    const traceLine=polyline([],{color:'#047857',weight:4,interactive:false}).addTo(m);
-   view.current={map:m,pin,accuracy,route:routeLine,trace:traceLine,stops:[]};
+   view.current={map:m,pin,accuracy,route:routeLine,trace:traceLine,stops:[],samples:[]};
   }catch {unavailable.current();}
   return ()=>{if(timer!==undefined)window.clearTimeout(timer);view.current=null;m?.remove();};
  },[source]);
@@ -58,6 +58,14 @@ export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,
   // Update the existing layer; do not recreate the map or reload tiles on the usual in-view sample.
   if(!v.map.getBounds().pad(-.15).contains(next))v.map.panTo(next,{animate:false});
  },[point?.latitude,point?.longitude,point?.accuracyMeters,fresh]);
+ useEffect(()=>{
+  const v=view.current;if(!v||!historyPoints)return;
+  for(const pin of v.samples)pin.remove();
+  const visible=historyPoints.filter(([lat])=>Math.abs(lat)<=precisionLimit);
+  v.samples=visible.map(p=>circleMarker(p,{radius:5,color:'#fff',weight:1,fillColor:'#2f7fa0',fillOpacity:.82,interactive:false}).addTo(v.map));
+  v.accuracy.bringToFront();v.pin.bringToFront();
+  if(visible.length>1)v.map.fitBounds(latLngBounds(visible),{padding:[24,24],maxZoom:16,animate:false});
+ },[historyPoints,source]);
  useEffect(()=>{view.current?.route.setLatLngs(route??[]);},[route,source]);
  useEffect(()=>{view.current?.trace.setLatLngs(trace??[]);},[trace,source]);
  useEffect(()=>{
@@ -71,6 +79,6 @@ export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,
  },[fitRoute,route,source]);
  return <div className="space-y-1">
   {loading&&<p role="status" className="text-xs text-muted-foreground">กำลังเปิดแผนที่ถนน</p>}
-  <div ref={host} role={onChoose?"region":"img"} aria-label={onChoose?"แผนที่สำหรับวาดเส้นทาง":"แผนที่ถนนแสดงตำแหน่งรถล่าสุด"} className="relative z-0 h-72 w-full overflow-hidden rounded-xl border border-border"/>
+  <div ref={host} role={onChoose?"region":"img"} aria-label={onChoose?"แผนที่สำหรับวาดเส้นทาง":historyPoints?"แผนที่ประวัติจุดที่ได้รับจริง":"แผนที่ถนนแสดงตำแหน่งรถล่าสุด"} className="relative z-0 h-72 w-full overflow-hidden rounded-xl border border-border"/>
  </div>;
 }

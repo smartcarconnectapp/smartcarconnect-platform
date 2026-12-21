@@ -2,6 +2,7 @@ import {PersonalPhonePilot} from './personal-device-enrollment';
 import {B09PersonalDrivePanel,personalDriveEnabled} from './b09-personal-drive';
 import {DriverInvitationOwner,driverLinksEnabled} from './driver-invitation-links';
 import {OwnerVehicleLocation,OwnerVehicleLocationStatus} from './owner-vehicle-location';
+import {OwnerPositionHistory} from './owner-position-history';
 import {InvitedDrivingVehicles,OwnerAndroidDownload} from './owner-android-download';
 import {PendingCapturePanel,type CaptureTargetKind,type CaptureWork} from './pending-capture';
 import {ActivityWorkspaceMenu} from './activity-workspace-menu';
@@ -168,6 +169,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
     return <MaintenancePanel mode={w} refreshRevision={usageRevision+expenseRevision} onSaved={id=>{setExpenseRevision(n=>n+1);notify('compliance',id);}} {...props}/>;
    }}/>
    {!captureReview&&<>
+   {!work&&snapshot?.garageId&&<OwnerPositionHistory key={access.accountId+':history:'+selected.id+':'+selected.periodId} token={access.token} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}
    {!work&&snapshot?.garageId&&<OwnerAndroidDownload key={access.accountId+':apk:'+selected.id+':'+selected.periodId} token={access.token} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}
    {!work&&snapshot?.garageId&&((import.meta.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED==='true'||import.meta.env.VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true'||import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true')?<OwnerVehicleLocation pilot={import.meta.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED==='true'} key={access.accountId+':'+selected.id+':'+selected.periodId} token={access.token} accountId={access.accountId} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>:<OwnerVehicleLocationStatus/>)}
    {!work&&snapshot?.garageId&&!(import.meta.env.VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true'||import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true')&&<PersonalPhonePilot key={access.accountId+':'+selected.id+':'+selected.periodId} token={access.token} accountId={access.accountId} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}

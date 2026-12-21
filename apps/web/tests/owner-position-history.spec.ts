@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 
 test.skip(process.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED!=='true'||process.env.VITE_SCC_MAP_TILE_PROVIDER!=='osm-standard','Requires a local history build with street tiles');
 
-test('owner sees measured dots and dashed connections with no bridges across time gaps',async({page})=>{
+test('owner sees measured dots and road estimates without dashed connections',async({page})=>{
  await page.route('**/api/**',r=>r.fulfill({status:404,json:{error:'not_in_fixture'}}));
  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  // Isolated UI fixture: no real OAuth credentials or live account writes.
@@ -59,9 +59,8 @@ test('owner sees measured dots and dashed connections with no bridges across tim
  const map=history.getByRole('img',{name:'แผนที่ประวัติจุดที่ได้รับจริง'});
  await expect(map.locator('path[fill="#2f7fa0"]')).toHaveCount(6);
  const dashed=map.locator('path.scc-position-history-line');
- await expect(dashed).toHaveAttribute('stroke-dasharray','6 6');
- await expect(dashed).toHaveAttribute('d',/^M[^M]+M[^M]+$/);
- await expect(history.getByText(/เส้นประเชื่อมพิกัดตามเวลา/)).toBeVisible();
+ await expect(dashed).toHaveCount(0);
+ await expect(history.getByText(/เส้นประเชื่อมพิกัดตามเวลา/)).toHaveCount(0);
  if(roadEnabled){
   await expect(map.locator('.scc-position-history-road-estimate')).toHaveAttribute('stroke','#7e22ce');
   await expect(history.getByText(/เส้นสีม่วงคือเส้นทางประมาณการตามถนน.*เฉพาะช่วง/)).toBeVisible();

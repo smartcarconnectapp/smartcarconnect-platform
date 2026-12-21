@@ -24,6 +24,13 @@ test('owner history gate, exact session and scope, projection, and no-store',asy
  assert.equal(response.status,200);
  const {credential,...clean}=p;
  assert.deepEqual((await response.json()).points,[clean]);
+ const session={number:1,startedAt:p.occurredAt,endedAt:'2026-12-21T05:18:00.000Z',state:'stopped',partial:false,deviceId:'never serialize'};
+ result={status:'ready',scope,points:[{...p,round:1},{...p,round:1,occurredAt:'2026-12-21T05:00:00.000Z',receivedAt:'2026-12-21T05:00:01.000Z'}],rounds:[session]};
+ const history=await post(scope);assert.equal(history.status,200);
+ const data=await history.json();
+ assert.equal(data.rounds.length,1);assert.equal(data.rounds[0].endedAt,session.endedAt);
+ assert.equal(data.rounds[0].deviceId,undefined);assert.deepEqual(data.points.map(p=>p.round),[1,1]);
+ result={...result,points:[{...p,round:3}]};assert.equal((await post(scope)).status,503);
  result={status:'denied'};assert.equal((await post(scope)).status,403);
  result={status:'ready',scope:{...scope,scopeId:id(8)},points:[p]};assert.equal((await post(scope)).status,503);
  result={status:'ready',scope,points:[{...p,latitude:92}]};assert.equal((await post(scope)).status,503);

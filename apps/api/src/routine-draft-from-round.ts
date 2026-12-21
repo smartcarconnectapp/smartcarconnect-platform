@@ -1,8 +1,9 @@
+import { estimateHistoryRoadPairs } from './owner-history-road.js';
 import { compactRoad, MAX_ROUTE_SHAPE_POINTS, parsePlanAnchors, type RouteSuggester } from './route-suggestion.js';
 
 type Point = [number, number];
 export type RoutineDraftFix = { latitude: number; longitude: number; accuracyMeters: number; occurredAt: string; segmentStart: boolean };
-type Segment = { kind: 'sampled' | 'signal_gap'; from: string; to: string; road: Point[] | null };
+type Segment = { kind: 'sampled' | 'signal_gap'; reason?: 'missing_fix'|'low_accuracy'; from: string; to: string; road: Point[] | null };
 export type RoutineDraft = {
   segments: Segment[];
   alignment: Point[] | null;
@@ -64,23 +65,40 @@ export async function draftRoutineFromCompletedRound(
   const anchorsIn = groups.flat();
   // Require observed movement; long gaps alone cannot manufacture a trip between stationary readings.
   if (anchorsIn.length < 3 || !anchorsIn.some(fix => distanceMeters(asPoint(first), asPoint(fix)) >= 250)) return null;
+  const indexOfFix=new Map(fixes.map((fix,index)=>[fix,index] as const));
+  // Use exactly the same bounded per-pair road calculation as the history map on short/medium trips.
+  // On high-density trips retain ordered block routing, with the same fix-coverage checks.
+  const reference=fixes.length<=49?await estimateHistoryRoadPairs(fixes,suggest,48):null;
   let incomplete = round.partial || Date.parse(first.occurredAt) - start > GAP_MS || end - Date.parse(last.occurredAt) > GAP_MS;
   const segments: Segment[] = [];
-  async function addSegment(kind: Segment['kind'], left: RoutineDraftFix, right: RoutineDraftFix, anchors: Point[], evidence: readonly RoutineDraftFix[]) {
-    const raw = anchors.length >= 2 && anchors.length <= MAX_ANCHORS ? await suggest(anchors) : null;
+  async function addSegment(kind: Segment['kind'], left: RoutineDraftFix, right: RoutineDraftFix, anchors: Point[], evidence: readonly RoutineDraftFix[],referencePair?:Point[]|null,reason?:Segment['reason']) {
+    const raw = referencePair!==undefined?referencePair:anchors.length >= 2 && anchors.length <= MAX_ANCHORS ? await suggest(anchors) : null;
     const road = raw && raw.length >= 2 && raw.length <= MAX_ROUTE_SHAPE_POINTS &&
       raw.every(point => Array.isArray(point) && point.length === 2 && Number.isFinite(point[0]) && Math.abs(point[0]) <= 80 &&
         Number.isFinite(point[1]) && Math.abs(point[1]) <= 180) &&
       distanceMeters(asPoint(left), raw[0]) <= 100 && distanceMeters(asPoint(right), raw.at(-1)!) <= 100 &&
-      evidence.every(fix=>distanceToRoad(fix,raw)<=Math.max(25,fix.accuracyMeters+10)) ? raw : null;
+      evidence.every(fix=>distanceToRoad(fix,raw)<=Math.max(25,Math.min(250,fix.accuracyMeters+10))) ? raw : null;
     if (!road) incomplete = true;
-    segments.push({ kind, from: left.occurredAt, to: right.occurredAt, road });
+    segments.push({ kind, ...(reason?{reason}:{}), from: left.occurredAt, to: right.occurredAt, road });
   }
   for (const [i, group] of groups.entries()) {
     if (i > 0) {
       const left = groups[i - 1].at(-1)!, right = group[0];
       const anchors = parsePlanAnchors([asPoint(left), ...(reviewedWaypoints.get(i - 1) ?? []), asPoint(right)]);
-      await addSegment('signal_gap', left, right, anchors ?? [],[left,right]);
+      const skipped=fixes.slice(indexOfFix.get(left)!+1,indexOfFix.get(right)!);
+      const observed=[left,...skipped,right];
+      const missing=observed.slice(1).some((p,i)=>p.segmentStart||Date.parse(p.occurredAt)-Date.parse(observed[i].occurredAt)>GAP_MS);
+      // Uncertain points do not become route anchors, but their bounded uncertainty can rule out a drastic shortcut.
+      const evidence=observed.filter(p=>Number.isFinite(p.accuracyMeters)&&p.accuracyMeters>=1&&p.accuracyMeters<=200);
+      await addSegment('signal_gap', left, right, anchors ?? [],evidence,undefined,missing?'missing_fix':'low_accuracy');
+    }
+    if(reference){
+      for(let k=1;k<group.length;k++){
+        const left=group[k-1],right=group[k];
+        if(distanceMeters(asPoint(left),asPoint(right))<20)continue;
+        await addSegment('sampled',left,right,[asPoint(left),asPoint(right)],[left,right],reference.pairs.get(indexOfFix.get(right)!)??null);
+      }
+      continue;
     }
     // Bound the route request without silently skipping any sampled interval.
     for (let offset = 0; offset + 1 < group.length; offset += MAX_ANCHORS - 1) {

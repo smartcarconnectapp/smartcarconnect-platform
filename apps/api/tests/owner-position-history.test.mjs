@@ -100,6 +100,15 @@ test('routine preview requires a confirmed close, rechecks owner rights, and mak
  const points=[0,1,21,22].map((m,i)=>({...p,occurredAt:stamp(m),receivedAt:stamp(m),round:1,segmentStart:i===0||i===2,accuracyMeters:10,latitude:[15,15.003,15.025,15.029][i]}));
  let reads=0,lose=false,rounds=[selected],requests=0;
  const store=async()=>{reads++;return lose&&reads===2?{status:'denied'}:{status:'ready',scope,points,rounds};};
+ const saved=[];
+ store.routineDrafts=async(subject,session,s,d)=>{
+  assert.equal(subject,id(4));assert.equal(session,id(5));assert.deepEqual(s,scope);
+  if(d.action==='list')return {status:'ready',scope,drafts:saved};
+  if(saved.some(x=>x.name===d.name))return {status:'name_exists'};
+  assert.equal(d.sourceRound,1);assert.equal(d.estimatedGapCount,1);
+  const item={id:id(9),name:d.name,alignment:d.alignment,estimatedGapCount:d.estimatedGapCount};
+  saved.push(item);return {status:'ready',scope,savedDraft:item};
+ };
  const identity={verify:async h=>h==='Bearer owner'?{kind:'verified',subject:id(4),sessionId:id(5)}:{kind:'denied'}};
  const read=async req=>{let raw='';for await(const b of req)raw+=b;return JSON.parse(raw);};
  const suggest=async anchors=>{requests++;return anchors;};
@@ -123,4 +132,16 @@ test('routine preview requires a confirmed close, rechecks owner rights, and mak
  assert.equal((await post('owner',{via:[{gap:0,points:[via]},{gap:0,points:[via]}]})).status,400);
  assert.equal((await post('other',{via:[{gap:0,points:[via]}]})).status,401);
  assert.equal(requests,before);
+ const selectedShape=data.draft.alignment;
+ assert.ok(selectedShape.length>=2);
+ const wrong=await post('owner',{save:{name:'Weekend',alignment:[[15,100],[15.2,100]]}});
+ assert.equal(wrong.status,409);assert.equal(saved.length,0);
+ const right={save:{name:'Weekend',alignment:selectedShape}};
+ const result=await post('owner',right);
+ assert.equal(result.status,200);assert.deepEqual((await result.json()).savedDraft.alignment,selectedShape);
+ assert.equal((await post('owner',right)).status,409);assert.equal(saved.length,1);
+ const list=token=>fetch('http://127.0.0.1:'+server.address().port+'/api/vehicles/owner-position-history-routine-drafts',
+  {method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(scope)});
+ assert.equal((await list('other')).status,401);
+ assert.equal((await (await list('owner')).json()).drafts[0].name,'Weekend');
 });

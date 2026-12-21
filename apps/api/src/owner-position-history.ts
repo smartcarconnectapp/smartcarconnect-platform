@@ -1,5 +1,6 @@
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {RouteSuggester} from './route-suggestion.js';
+import {draftRoutineFromCompletedRound} from './routine-draft-from-round.js';
 import {estimateHistoryRoad} from './owner-history-road.js';
 import type {Identity} from './identity.js';
 type Body=Record<string,unknown>;
@@ -31,22 +32,22 @@ function point(x:unknown){
 }
 export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,store:OwnerPositionHistory|undefined,read:(req:IncomingMessage)=>Promise<Body|null>,suggest?:RouteSuggester){
  const path='/api/vehicles/owner-position-history';
- const target=req.url?.split('?')[0],estimate=target===path+'-road-estimate';
- if(target!==path&&!estimate)return false;
+ const target=req.url?.split('?')[0],estimate=target===path+'-road-estimate',draft=target===path+'-routine-draft';
+ if(target!==path&&!estimate&&!draft)return false;
  res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('X-Content-Type-Options','nosniff');
  const send=(code:number,b:unknown)=>{res.writeHead(code);res.end(JSON.stringify(b));return true;};
  const unavailable={status:'unavailable'};
- if(!store||(estimate&&!suggest)||req.url!==target)return send(404,unavailable);
+ if(!store||((estimate||draft)&&!suggest)||req.url!==target)return send(404,unavailable);
  if(req.method!=='POST')return send(405,{status:'invalid'});
  try{
   const a=await identity?.verify(req.headers.authorization);
   if(!a||a.kind==='unavailable')return send(503,unavailable);
   if(a.kind!=='verified')return send(401,{status:'denied'});
   const b=await read(req);
-  const round=b&&estimate?object(b.round):null;
+  const round=b&&(estimate||draft)?object(b.round):null;
   const roundSelector=round&&Object.keys(round).length===2&&roundNumber(round.number)&&stamp(round.startedAt)?{number:round.number,startedAt:round.startedAt}:null;
   const allowed=[...fields,...(estimate?['through']:[]),...(roundSelector?['round']:[])];
-  if(!b||Object.keys(b).length!==allowed.length||Object.keys(b).some(k=>!allowed.includes(k))||(estimate&&!stamp(b.through))||(b.kind!=='PERSONAL'&&b.kind!=='COMPANY')||
+  if(!b||Object.keys(b).length!==allowed.length||Object.keys(b).some(k=>!allowed.includes(k))||(estimate&&!stamp(b.through))||(draft&&!roundSelector)||(b.kind!=='PERSONAL'&&b.kind!=='COMPANY')||
    !fields.slice(1).every(k=>typeof b[k]==='string'&&uuid.test(b[k] as string)))return send(400,{status:'invalid'});
   const s={kind:b.kind,vehicleId:b.vehicleId,periodId:b.periodId,scopeId:b.scopeId} as Scope;
   const r=object(await store(a.subject,a.sessionId,s)),returned=object(r?.scope);
@@ -57,6 +58,22 @@ export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerR
   const rounds=r.rounds===undefined?undefined:Array.isArray(r.rounds)&&r.rounds.length<=3000?r.rounds.map(historyRound):null;
   const index=new Map((rounds??[]).flatMap(q=>q?[[q.number,q] as const]:[]));
   if(rounds===null||(rounds&&(index.size!==rounds.length||points.some(p=>!p?.round||!index.has(p.round)))))return send(503,unavailable);
+  if(draft&&suggest&&roundSelector){
+   const selected=index.get(roundSelector.number);
+   if(!selected||selected.startedAt!==roundSelector.startedAt||selected.state!=='stopped'||!selected.endedAt)
+    return send(422,{status:'trip_incomplete'});
+   const preview=await draftRoutineFromCompletedRound(points.filter((p):p is NonNullable<typeof p>=>p?.round===selected.number),{
+    startedAt:selected.startedAt,endedAt:selected.endedAt,partial:selected.partial,
+   },suggest);
+   if(!preview)return send(422,{status:'trip_incomplete'});
+   // Rendering a proposal never writes a route or changes the next trip's monitoring mode.
+   const fresh=object(await store(a.subject,a.sessionId,s)),freshScope=object(fresh?.scope);
+   if(fresh?.status==='denied')return send(403,{status:'denied'});
+   if(fresh?.status!=='ready'||!freshScope||fields.some(k=>freshScope[k]!==s[k])||!Array.isArray(fresh.rounds)||
+    !fresh.rounds.some(raw=>{const x=historyRound(raw);return x?.number===selected.number&&x.startedAt===selected.startedAt&&x.endedAt===selected.endedAt&&x.state==='stopped';}))
+    return send(409,{status:'conflict'});
+   return send(200,{status:'ready',scope:s,round:roundSelector,draft:preview});
+  }
   if(estimate&&suggest){
    const through=b.through as string;
    const selected=roundSelector?index.get(roundSelector.number):undefined;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { estimateHistoryRoad } from '../dist/owner-history-road.js';
 import { draftRoutineFromCompletedRound } from '../dist/routine-draft-from-round.js';
 const at = minute => new Date(Date.UTC(2026,11,21,9,minute)).toISOString();
 const fix = (minute, latitude, segmentStart = false) => ({ latitude, longitude: 100, occurredAt: at(minute), segmentStart, accuracyMeters: 10 });
@@ -41,6 +42,18 @@ test('uses moderately accurate fixes as anchors and leaves imprecise fixes out',
 });
 test('does not offer a savable alignment when the proposed road skips a usable intermediate fix', async () => {
  const data=[fix(0,15,true),{...fix(5,15.02),longitude:100.015,accuracyMeters:75},fix(10,15.04)];
- const r=await draftRoutineFromCompletedRound(data,{...round,endedAt:at(10)},async anchors=>[anchors[0],anchors.at(-1)]);
+ const r=await draftRoutineFromCompletedRound(data,{...round,endedAt:at(10)},async anchors=>anchors[0][0]===15?[[15,100],[15.04,100]]:anchors);
  assert.equal(r.usableFixCount,3);assert.equal(r.alignment,null);assert.equal(r.incomplete,true);
+});
+
+test('keeps the same supported purple legs as history and labels low accuracy separately',async ()=>{
+ const data=[fix(0,15,true),fix(5,15.004),{...fix(10,15.008),accuracyMeters:130},fix(15,15.012),fix(20,15.016)];
+ const proposed=await draftRoutineFromCompletedRound(data,{...round,endedAt:at(20)},road);
+ const history=await estimateHistoryRoad(data,road);
+ assert.deepEqual(proposed.segments.filter(x=>x.kind==='sampled').map(x=>x.road),history.lines);
+ const gap=proposed.segments.find(x=>x.kind==='signal_gap');
+ assert.equal(gap.reason,'low_accuracy');
+ assert.equal(gap.from,at(5));assert.equal(gap.to,at(15));
+ const trueGap=await draftRoutineFromCompletedRound(samples,round,road);
+ assert.equal(trueGap.segments.find(x=>x.kind==='signal_gap').reason,'missing_fix');
 });

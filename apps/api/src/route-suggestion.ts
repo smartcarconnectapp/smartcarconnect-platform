@@ -63,25 +63,54 @@ export function compactRoad(points:Point[]):Point[]|null{
  const line=[...keep].sort((a,b)=>a-b).map(i=>dense[i]);
  return line.some((p,i)=>i>0&&span(line[i-1],p)>.1)?null:line;
 }
+export const ROUTER_PATH='/v1/road-route';
+export const MAX_ROUTER_RESPONSE=1_500_000;
+export const validRouterKey=(key:string|undefined):key is string=>!!key&&/^[A-Za-z0-9_-]{43,128}$/.test(key);
+export const validRoutePoints=(p:unknown):p is Point[]=>Array.isArray(p)&&p.length>=2&&p.length<=100&&p.every(point);
+export function loopbackRoadUrl(points:Point[]){
+ const anchors=points.map(([lat,lng])=>lng.toFixed(6)+','+lat.toFixed(6)).join(';');
+ const query=new URLSearchParams({geometries:'geojson',overview:'full',steps:'false',alternatives:'false',radiuses:points.map(()=>100).join(';')});
+ return 'http://127.0.0.1:5000/route/v1/driving/'+anchors+'?'+query;
+}
+export async function readBoundedJson(body:ReadableStream<Uint8Array>,limit:number):Promise<unknown>{
+ const reader=body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+ let size=0,raw='',done=false;
+ try{
+  for(;;){
+   const part=await reader.read();if(part.done){done=true;break;}
+   size+=part.value.byteLength;if(size>limit)throw new Error('response_too_large');
+   raw+=decoder.decode(part.value,{stream:true});
+  }
+  return JSON.parse(raw+decoder.decode());
+ }finally{ if(!done)void reader.cancel().catch(()=>{});reader.releaseLock(); }
+}
+function hostedEndpoint(input:string|undefined):URL|undefined{
+ if(!input)return;
+ try{
+  const u=new URL(input);
+  if(u.protocol==='https:'&&!u.username&&!u.password&&u.pathname===ROUTER_PATH&&!u.search&&!u.hash&&u.href===input)return u;
+ }catch{/* invalid deployment configuration */}
+}
+type OsrmResult={code?:string;routes?:{geometry?:{type?:string;coordinates?:unknown[]}}[];waypoints?:unknown[]};
 export function createRouteSuggester(env:NodeJS.ProcessEnv,transport:typeof fetch=fetch):RouteSuggester|undefined{
- // Fixed first-party loopback. Never forward route or trip anchors to public demo routers or tile servers.
- if(env.SCC_OWNER_ROUTE_WATCH_ENABLED!=='true'||env.SCC_OWNER_ROUTE_SUGGEST_ENABLED!=='true'||env.SCC_OWNER_ROUTE_ROUTER!=='osrm-loopback')return undefined;
+ if(env.SCC_OWNER_ROUTE_WATCH_ENABLED!=='true'||env.SCC_OWNER_ROUTE_SUGGEST_ENABLED!=='true')return undefined;
+ const loopback=env.SCC_OWNER_ROUTE_ROUTER==='osrm-loopback';
+ const hosted=env.SCC_OWNER_ROUTE_ROUTER==='osrm-hosted'?hostedEndpoint(env.SCC_OWNER_ROUTE_ROUTER_URL):undefined;
+ const key=env.SCC_OWNER_ROUTE_ROUTER_KEY;
+ if(!loopback&&!(hosted&&validRouterKey(key)))return undefined;
  let busy=0;
  return async points=>{
-  if(busy>=3||points.length<2||points.length>100||!points.every(point))return null;
+  if(busy>=3||!validRoutePoints(points))return null;
   busy++;
   try{
-   const anchors=points.map(([lat,lng])=>lng.toFixed(6)+','+lat.toFixed(6)).join(';');
-   const query=new URLSearchParams({geometries:'geojson',overview:'full',steps:'false',alternatives:'false',radiuses:points.map(()=>100).join(';')});
-   const res=await transport('http://127.0.0.1:5000/route/v1/driving/'+anchors+'?'+query,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4500)});
+   const init:RequestInit={redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4500)};
+   const res=hosted
+    ?await transport(hosted.href,{...init,method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify({anchors:points})})
+    :await transport(loopbackRoadUrl(points),init);
    if(!res.ok||!res.body){void res.body?.cancel().catch(()=>{});return null;}
-   const reader=res.body.getReader(), decoder=new TextDecoder();
-   let size=0,raw='';
-   try{
-    for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>1500000)return null;raw+=decoder.decode(part.value,{stream:true});}
-   }finally{await reader.cancel().catch(()=>{});}
-   const r=JSON.parse(raw+decoder.decode()), g=r?.routes?.[0]?.geometry;
-   if(r?.code!=='Ok'||r.routes.length!==1||g?.type!=='LineString'||!Array.isArray(g.coordinates)||g.coordinates.length>12000||
+   const r=await readBoundedJson(res.body,MAX_ROUTER_RESPONSE) as OsrmResult;
+   const g=r?.routes?.[0]?.geometry;
+   if(r?.code!=='Ok'||!Array.isArray(r.routes)||r.routes.length!==1||g?.type!=='LineString'||!Array.isArray(g.coordinates)||g.coordinates.length>12000||
      !Array.isArray(r.waypoints)||r.waypoints.length!==points.length||!r.waypoints.every((w:unknown,i:number)=>{
       const p=(w as {location?:unknown})?.location;
       return Array.isArray(p)&&p.length===2&&point([p[1],p[0]])&&distance(points[i],[p[1],p[0]])<=100;

@@ -93,3 +93,25 @@ test('road request uses only the selected round, rejects a stale selector, and s
  assert.deepEqual(seen,[[[15.01,100],[15.012,100]]]);
  assert.equal(data.lines.length,1);
 });
+
+test('routine preview requires a confirmed close, rechecks owner rights, and makes no writes',async t=>{
+ const base=Date.parse(p.occurredAt),stamp=m=>new Date(base+m*60000).toISOString();
+ const selected={number:1,startedAt:stamp(0),endedAt:stamp(22),state:'stopped',partial:false};
+ const points=[0,1,21,22].map((m,i)=>({...p,occurredAt:stamp(m),receivedAt:stamp(m),round:1,segmentStart:i===0||i===2,accuracyMeters:10,latitude:[15,15.003,15.025,15.029][i]}));
+ let reads=0,lose=false,rounds=[selected],requests=0;
+ const store=async()=>{reads++;return lose&&reads===2?{status:'denied'}:{status:'ready',scope,points,rounds};};
+ const identity={verify:async h=>h==='Bearer owner'?{kind:'verified',subject:id(4),sessionId:id(5)}:{kind:'denied'}};
+ const read=async req=>{let raw='';for await(const b of req)raw+=b;return JSON.parse(raw);};
+ const suggest=async anchors=>{requests++;return anchors;};
+ const server=http.createServer((req,res)=>void handleOwnerPositionHistory(req,res,identity,store,read,suggest));
+ server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
+ const post=(auth='owner')=>fetch('http://127.0.0.1:'+server.address().port+'/api/vehicles/owner-position-history-routine-draft',
+  {method:'POST',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:JSON.stringify({...scope,round:{number:1,startedAt:selected.startedAt}})});
+ assert.equal((await post('other')).status,401);
+ rounds=[{...selected,state:'active',endedAt:null}];assert.equal((await post()).status,422);assert.equal(requests,0);
+ rounds=[selected];reads=0;lose=true;assert.equal((await post()).status,403);
+ lose=false;reads=0;
+ const r=await post();assert.equal(r.status,200);assert.equal(reads,2);
+ const data=await r.json();
+ assert.equal(data.draft.requiresReview,true);assert.deepEqual(data.draft.segments.map(x=>x.kind),['sampled','signal_gap','sampled']);
+});

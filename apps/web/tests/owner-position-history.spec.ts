@@ -25,7 +25,8 @@ test('owner sees measured dots and dashed connections with no bridges across tim
  await page.route('**/api/garage/vehicles/*',r=>r.fulfill({json:garage}));
 
  const scope={kind:'PERSONAL',vehicleId:vehicle,periodId:period,scopeId:garage.garageId};
- let historyReads=0,tileReads=0,deliveryStatus=200,empty=false;
+ let historyReads=0,tileReads=0,deliveryStatus=200,empty=false,roadReads=0;
+ const roadEnabled=process.env.VITE_SCC_OWNER_HISTORY_ROAD_ESTIMATE_ENABLED==='true';
  const points=[
   {occurredAt:'2026-12-21T04:00:00.000Z',receivedAt:'2026-12-21T04:00:01.000Z',latitude:15.7,longitude:100.13,accuracyMeters:12,segmentStart:true},
   {occurredAt:'2026-12-21T04:05:00.000Z',receivedAt:'2026-12-21T04:05:01.000Z',latitude:15.7,longitude:100.13,accuracyMeters:12,segmentStart:false},
@@ -35,6 +36,12 @@ test('owner sees measured dots and dashed connections with no bridges across tim
   {occurredAt:'2026-12-21T04:32:00.000Z',receivedAt:'2026-12-21T04:32:01.000Z',latitude:15.707,longitude:100.137,accuracyMeters:12,segmentStart:true},
  ];
  await page.route('**/api/vehicles/owner-position-history',async r=>{historyReads++;expect(r.request().postDataJSON()).toEqual(scope);await r.fulfill({status:deliveryStatus,json:{status:'ready',scope,points:empty?[]:points}});});
+ await page.route('**/api/vehicles/owner-position-history-road-estimate',async r=>{
+  roadReads++;
+  const through=points.at(-1)!.occurredAt;
+  expect(r.request().postDataJSON()).toEqual({...scope,through});
+  await r.fulfill({status:200,json:{status:'ready',scope,through,partial:true,lines:[[[15.7,100.13],[15.7008,100.1304],[15.701,100.131]]]}});
+ });
  await page.route('https://tile.openstreetmap.org/**',async r=>{
   tileReads++;await r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9wko0AAAAASUVORK5CYII=','base64')});
  });
@@ -43,7 +50,7 @@ test('owner sees measured dots and dashed connections with no bridges across tim
  await page.goto('/');
  await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
  const history=page.getByRole('region',{name:'ประวัติตำแหน่งรถ'});
- expect(historyReads).toBe(0);expect(tileReads).toBe(0);
+ expect(historyReads).toBe(0);expect(tileReads).toBe(0);expect(roadReads).toBe(0);
  await history.getByRole('button',{name:'ดูประวัติตำแหน่ง'}).click();
  const times=history.getByRole('list',{name:'รายการเวลาพิกัด'}).locator('time');
  await expect(times).toHaveCount(6);
@@ -55,12 +62,18 @@ test('owner sees measured dots and dashed connections with no bridges across tim
  await expect(dashed).toHaveAttribute('stroke-dasharray','6 6');
  await expect(dashed).toHaveAttribute('d',/^M[^M]+M[^M]+$/);
  await expect(history.getByText(/เส้นประเชื่อมพิกัดตามเวลา/)).toBeVisible();
+ if(roadEnabled){
+  await expect(map.locator('.scc-position-history-road-estimate')).toHaveAttribute('stroke','#7e22ce');
+  await expect(history.getByText(/เส้นสีม่วงคือเส้นทางประมาณการตามถนน.*เฉพาะช่วง/)).toBeVisible();
+  expect(roadReads).toBe(1);
+ }else expect(roadReads).toBe(0);
  expect(historyReads).toBe(1);
  const older=history.getByRole('list').getByRole('button').last();
  await older.click();await expect(older).toHaveAttribute('aria-pressed','true');
  expect(historyReads).toBe(1);
  await history.getByRole('button',{name:'ปิดประวัติตำแหน่ง'}).click();
  await expect(map).toHaveCount(0);
+ expect(roadReads).toBe(roadEnabled?1:0);
  if(!['VITE_SCC_PERSONAL_GPS_PILOT_ENABLED','VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED','VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED'].some(k=>process.env[k]==='true')){
   const button=history.getByRole('button',{name:'ตำแหน่งรถ',exact:true});
   const latest=history.getByRole('region',{name:'ตำแหน่งล่าสุดที่บันทึกไว้'});

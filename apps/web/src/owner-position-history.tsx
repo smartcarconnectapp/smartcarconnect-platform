@@ -38,6 +38,14 @@ export function historySegments(points:Point[]):[number,number][][]{
  split();
  return lines;
 }
+type Road={lines:[number,number][][];partial:boolean};
+function readRoadEstimate(raw:unknown,scope:VehicleLocationScope,through:string):Road|null{
+ const r=obj(raw),s=obj(r?.scope),lines=r?.lines;
+ if(r?.status!=='ready'||r.through!==through||!s||fields.some(k=>s[k]!==scope[k])||typeof r.partial!=='boolean'||
+    !Array.isArray(lines)||lines.length>18||!lines.every(line=>Array.isArray(line)&&line.length>=2&&line.length<=384&&
+     line.every(p=>Array.isArray(p)&&p.length===2&&num(p[0],-80,80)&&num(p[1],-180,180))))return null;
+ return {lines,partial:r.partial};
+}
 export function OwnerPositionHistory({token,scope,showLatest=false}:{token:string;scope:VehicleLocationScope;showLatest?:boolean}){
  const [mode,setMode]=useState<'latest'|'history'|null>(null);
  const active=mode==='latest'&&!showLatest?null:mode;
@@ -76,6 +84,28 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  const current=value?.token===token&&value.scopeKey===scopeKey?value:null,points=current?.points;
  const markers=useMemo(()=>latest?[]:(points??[]).map(p=>[p.latitude,p.longitude] as [number,number]),[latest,points]);
  const lines=useMemo(()=>latest?[]:historySegments(points??[]),[latest,points]);
+ const [road,setRoad]=useState<{token:string;scopeKey:string;attempt:number;through:string;data:Road|null}|null>(null);
+ const useRoad=!latest&&!mapUnavailable&&import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&
+  import.meta.env.VITE_SCC_OWNER_HISTORY_ROAD_ESTIMATE_ENABLED==='true';
+ const through=useRoad&&lines.length?points?.at(-1)?.occurredAt:undefined;
+ useEffect(()=>{
+  if(!through)return;
+  const c=new AbortController(),s={vehicleId,periodId,scopeId,kind};
+  const load=async()=>{
+   let data:Road|null=null;
+   try{
+    const r=await fetch('/api/vehicles/owner-position-history-road-estimate',{method:'POST',cache:'no-store',
+     headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({...s,through}),
+     signal:AbortSignal.any([c.signal,AbortSignal.timeout(8000)])});
+    if(r.ok)data=readRoadEstimate(await r.json(),s,through);
+   }catch{/* The measured history remains visible if routing fails. */}
+   if(!c.signal.aborted)setRoad({token,scopeKey,attempt,through,data});
+  };
+  if(document.visibilityState==='visible')void load();
+  else document.addEventListener('visibilitychange',load,{once:true});
+  return()=>{c.abort();document.removeEventListener('visibilitychange',load);};
+ },[through,token,scopeKey,attempt,vehicleId,periodId,scopeId,kind]);
+ const shownRoad=through&&road?.token===token&&road.scopeKey===scopeKey&&road.attempt===attempt&&road.through===through?road:null;
  const selectedIndex=selected??((points?.length??0)-1),highlight=points?.[selectedIndex]??null;
  if(latest)return <div className="space-y-2 rounded-xl border border-border p-3" role="region" aria-label="ตำแหน่งล่าสุดที่บันทึกไว้">
   <h3 className="text-sm font-medium">ตำแหน่งล่าสุดที่บันทึกไว้</h3>
@@ -95,9 +125,12 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
   {!current?<p role="status">กำลังโหลดประวัติตำแหน่ง</p>:points===null?<p role="status">ยังเปิดประวัติตำแหน่งไม่ได้</p>:points?.length===0?<p role="status">ยังไม่มีพิกัดที่บันทึกไว้ในช่วงนี้</p>:null}
   {highlight&&points&&<>
    {lines.length>0&&<p className="flex items-center gap-2 text-xs text-muted-foreground"><span aria-hidden="true" className="w-6 shrink-0 border-t-2 border-dashed border-slate-700"/>เส้นประเชื่อมพิกัดตามเวลา ไม่ใช่เส้นทางที่ยืนยันว่ารถวิ่งผ่าน</p>}
+   {through&&(!shownRoad?<p role="status" className="text-xs text-muted-foreground">กำลังคำนวณเส้นตามถนน…</p>:
+    (shownRoad.data?.lines.length??0)>0?<p className="text-xs text-violet-800">เส้นสีม่วงคือเส้นทางประมาณการตามถนน{shownRoad.data?.partial?' · แสดงเฉพาะช่วงที่คำนวณได้':''}</p>:
+    <p className="text-xs text-muted-foreground">ยังแสดงเส้นตามถนนไม่ได้ จุดจริงและเส้นประยังดูได้ตามเดิม</p>)}
    <p className="text-xs text-muted-foreground">หมุดสีเข้มคือจุดที่เลือก เลือกเวลาจากรายการเพื่อดูแต่ละจุด</p>
    {import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&!mapUnavailable?
-     <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street point={highlight} fresh={true} source="osm-standard" historyPoints={markers} historyTrace={lines} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
+     <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street point={highlight} fresh={true} source="osm-standard" historyPoints={markers} historyTrace={lines} historyRoad={shownRoad?.data?.lines} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
      <p role="status">แผนที่ถนนไม่พร้อม ยังดูรายการพิกัดตามเวลาได้</p>}
    <ol className="max-h-64 space-y-1 overflow-y-auto" aria-label="รายการเวลาพิกัด">
     {points.map((_,j)=>{

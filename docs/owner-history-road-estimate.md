@@ -1,0 +1,5 @@
+# Owner history road estimates
+- Uses server-authorized real history only when the authorized owner opens the street history map. Raw markers and straight dashed connectors stay unchanged; solid purple is estimated rather than confirmed travel.
+- The browser sends only the exact owner scope and timestamp of its displayed history. No supplied coordinates or route endpoint URL, no writes, no live-map or ingest changes.
+- Skip boundaries, gaps longer than seven minutes, approximate fixes over 100 m, and position differences below 20 m. Up to eighteen recent eligible intervals, up to three in-flight lookups per history request, with a bounded response deadline. Rejected or unavailable sections are not bridged by an estimate.
+- Independent gates: SCC_OWNER_HISTORY_ROAD_ESTIMATE_ENABLED (API) and VITE_SCC_OWNER_HISTORY_ROAD_ESTIMATE_ENABLED (web). The route adapter is loopback for local qualification; activation online requires the approved private HTTPS router. No public routing fallback. No changes to alerts, tracking or retention.

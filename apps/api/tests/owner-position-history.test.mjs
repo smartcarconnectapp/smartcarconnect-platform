@@ -33,3 +33,29 @@ test('owner history gate, exact session and scope, projection, and no-store',asy
  assert.equal((await minuteHistory.json()).points.length,1440);
  result={status:'ready',scope,points:new Array(1501).fill(p)};assert.equal((await post(scope)).status,503);
 });
+
+test('road estimate is opt-in, owner-scoped, snapshot-bound, and leaves uncertain intervals disconnected',async t=>{
+ const base=Date.parse(p.occurredAt);
+ const sample=(m,lat,acc,segmentStart=false)=>({...p,occurredAt:new Date(base+m*60000).toISOString(),receivedAt:new Date(base+m*60000+1000).toISOString(),latitude:lat,accuracyMeters:acc,segmentStart});
+ const points=[sample(0,15,10,true),sample(5,15.002,10),sample(10,15.004,120),sample(15,15.006,10),
+  sample(20,15.008,10,true),sample(33,15.010,10),sample(38,15.012,10),sample(43,15.014,10)];
+ let active=false,deny=false,calls=[];
+ const store=async()=>deny?{status:'denied'}:{status:'ready',scope,points};
+ const idn={verify:async h=>h==='Bearer owner'?{kind:'verified',subject:id(4),sessionId:id(5)}:{kind:'denied'}};
+ const estimate=async anchors=>{calls.push(anchors);if(anchors[0][0]>15.009)return [anchors[0],[15.8,100],anchors[1]];return [anchors[0],[15.001,100.0005],anchors[1]]};
+ const read=async req=>{let raw='';for await(const b of req)raw+=b;return JSON.parse(raw);};
+ const server=http.createServer((req,res)=>void handleOwnerPositionHistory(req,res,idn,store,read,active?estimate:undefined));
+ server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
+ const through=points[6].occurredAt;
+ const post=(body={...scope,through},token='owner',estimate=true)=>fetch('http://127.0.0.1:'+server.address().port+'/api/vehicles/owner-position-history'+(estimate?'-road-estimate':''),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ assert.equal((await post()).status,404);active=true;
+ assert.equal((await post(undefined,'other')).status,401);
+ assert.equal((await post({...scope,through,latitude:15})).status,400);
+ deny=true;assert.equal((await post()).status,403);deny=false;
+ assert.equal((await post(scope,'owner',false)).status,200);
+ assert.equal(calls.length,0);
+ const res=await post();assert.equal(res.status,200);assert.equal(res.headers.get('cache-control'),'private, no-store');
+ const data=await res.json();assert.equal(data.through,through);assert.equal(data.partial,true);assert.equal(data.lines.length,1);
+ assert.deepEqual(calls,[[[15,100],[15.002,100]],[[15.01,100],[15.012,100]]]);
+ assert.deepEqual(data.lines[0],[[15,100],[15.001,100.0005],[15.002,100]]);
+});

@@ -1,4 +1,4 @@
-import {lazy,Suspense,useEffect,useMemo,useState} from 'react';
+import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import {History,MapPin} from 'lucide-react';
 import type {LocationPoint,VehicleLocationScope} from './vehicle-location-model';
 import {confirmedRoundSummary,recordingWindows,selectTripPoint,summarizeTrip,type TripLeg} from './owner-trip-summary';
@@ -59,6 +59,23 @@ export function historySegments(points:Point[]):[number,number][][]{
  split();
  return lines;
 }
+type DraftView={sampled:[number,number][][];inferred:[number,number][][];gaps:number;incomplete:boolean};
+function readDraftView(raw:unknown,scope:VehicleLocationScope,roundKey:string):DraftView|null{
+ const r=obj(raw),s=obj(r?.scope),round=obj(r?.round),d=obj(r?.draft),segments=d?.segments;
+ if(r?.status!=='ready'||!s||fields.some(k=>s[k]!==scope[k])||!round||`${round.number}:${round.startedAt}`!==roundKey||
+  d?.requiresReview!==true||typeof d.incomplete!=='boolean'||!Array.isArray(segments)||segments.length>48)return null;
+ const result:DraftView={sampled:[],inferred:[],gaps:0,incomplete:d.incomplete};
+ for(const entry of segments){
+  const x=obj(entry),line=x?.road;
+  if(!x||(x.kind!=='sampled'&&x.kind!=='signal_gap')||!iso(x.from)||!iso(x.to)||x.to<x.from)return null;
+  if(x.kind==='signal_gap')result.gaps++;
+  if(line===null)continue;
+  if(!Array.isArray(line)||line.length<2||line.length>384||
+   !line.every(p=>Array.isArray(p)&&p.length===2&&num(p[0],-80,80)&&num(p[1],-180,180)))return null;
+  (x.kind==='sampled'?result.sampled:result.inferred).push(line as [number,number][]);
+ }
+ return result;
+}
 type Road={lines:[number,number][][];partial:boolean};
 function readRoadEstimate(raw:unknown,scope:VehicleLocationScope,through:string,roundKey:string):Road|null{
  const r=obj(raw),s=obj(r?.scope),lines=r?.lines;
@@ -109,9 +126,12 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  const [windowStart,setWindowStart]=useState<number|null>(null);
  const [selectedRound,setSelectedRound]=useState<number|null>(null);
  const [tripHint,setTripHint]=useState('');
+ const [draft,setDraft]=useState<{key:string;status:'loading'|'ready'|'unavailable';view?:DraftView}|null>(null);
+ const draftRequest=useRef<AbortController|null>(null);
+ useEffect(()=>()=>draftRequest.current?.abort(),[scopeKey,token,attempt]);
  useEffect(()=>{
   const c=new AbortController();
-  setValue(null);setSelected(null);setMapUnavailable(false);setTripOpen(false);setTripPoints([]);setTripHint('');setWindowStart(null);setSelectedRound(null);
+  setValue(null);setSelected(null);setMapUnavailable(false);setTripOpen(false);setTripPoints([]);setTripHint('');setWindowStart(null);setSelectedRound(null);setDraft(null);
   const s={vehicleId,periodId,scopeId,kind};
   void(async()=>{let points:Point[]|null=null;
    let rounds:ShareRound[]|undefined;
@@ -147,6 +167,28 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  const mapPoints=selectedShare?roundPoints:points??emptyPoints;
  const roundNumber=selectedShare?.number,roundStart=selectedShare?.startedAt;
  const roundKey=roundNumber&&roundStart?`${roundNumber}:${roundStart}`:'';
+ const draftKey=[scopeKey,roundKey].join('|');
+ const shownDraft=draft?.key===draftKey?draft:null;
+ const showDraftButton=selectedShare?.state==='stopped'&&mapPoints.length>=3&&
+  import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&import.meta.env.VITE_SCC_OWNER_HISTORY_ROAD_ESTIMATE_ENABLED==='true';
+ function clearDraft(){
+  draftRequest.current?.abort();draftRequest.current=null;setDraft(null);
+ }
+ async function previewRoutine(){
+  if(!showDraftButton||!roundNumber||!roundStart)return;
+  clearDraft();
+  const c=new AbortController();draftRequest.current=c;
+  setDraft({key:draftKey,status:'loading'});
+  const s={vehicleId,periodId,scopeId,kind};
+  try{
+   const r=await fetch('/api/vehicles/owner-position-history-routine-draft',{method:'POST',cache:'no-store',redirect:'error',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({...s,round:{number:roundNumber,startedAt:roundStart}}),
+    signal:AbortSignal.any([c.signal,AbortSignal.timeout(12000)])});
+   const view=r.ok?readDraftView(await r.json(),s,roundKey):null;
+   if(!c.signal.aborted)setDraft(view?{key:draftKey,status:'ready',view}:{key:draftKey,status:'unavailable'});
+  }catch{if(!c.signal.aborted)setDraft({key:draftKey,status:'unavailable'});}
+ }
  const markers=useMemo(()=>latest?[]:(mapPoints).map(p=>[p.latitude,p.longitude] as [number,number]),[latest,mapPoints]);
  const lines=useMemo(()=>latest?[]:historySegments(mapPoints),[latest,mapPoints]);
  const [road,setRoad]=useState<{token:string;scopeKey:string;attempt:number;through:string;roundKey:string;data:Road|null}|null>(null);
@@ -178,7 +220,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
    const distance=stats.distanceMeters===null?'ข้อมูลไม่พอคำนวณระยะทาง':stats.distanceMeters===0?'ไม่พบการเคลื่อนที่ชัดเจน':(stats.missingIntervals||round.partial?'ระยะทางเท่าที่มีข้อมูล ≈ ':'ระยะทาง ≈ ')+km.format(stats.distanceMeters/1000)+' กม.';
    return <li key={round.number}><button type="button" aria-pressed={selectedShare?.number===round.number}
     className={'w-full rounded-lg border border-border px-3 py-2 text-left text-sm'+(selectedShare?.number===round.number?' bg-accent':'')}
-    onClick={()=>{setSelectedRound(round.number);setSelected(null);setTripOpen(false);setTripPoints([]);setTripHint('');}}>
+    onClick={()=>{clearDraft();setSelectedRound(round.number);setSelected(null);setTripOpen(false);setTripPoints([]);setTripHint('');}}>
     <span className="block font-medium">รอบที่ {round.number} · {thaiDay.format(new Date(round.startedAt))}</span>
     <span className="block">{roundClock.format(new Date(round.startedAt))} ถึง {round.endedAt?(sameDay?roundClock:thai).format(new Date(round.endedAt)):'กำลังแชร์'}</span>
     <span className="block text-muted-foreground">{stats.elapsedSeconds!==null?`รวม ${elapsed(stats.elapsedSeconds)} · `:''}{distance}</span>
@@ -221,6 +263,12 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
     {tripRows(otherRounds)}
    </details>}
    <h4 className="pt-1 text-sm font-medium">รายละเอียดรอบที่ {selectedShare.number}</h4>
+   {showDraftButton&&<div className="space-y-1">
+    {!shownDraft?.view?<button type="button" className="min-h-11 rounded-lg border border-border px-3 text-sm" disabled={shownDraft?.status==='loading'} onClick={()=>void previewRoutine()}>{shownDraft?.status==='loading'?'กำลังสร้างร่าง…':'ดูร่างเส้นทางประจำจากรอบนี้'}</button>:
+    <button type="button" className="min-h-11 rounded-lg border border-border px-3 text-sm" onClick={clearDraft}>ปิดร่างเส้นทาง</button>}
+    {shownDraft?.status==='unavailable'&&<p role="status" className="text-sm">ยังสร้างร่างไม่ได้จากพิกัดรอบนี้</p>}
+    {shownDraft?.view&&<p role="status" className="text-sm">ร่างให้ตรวจเท่านั้น ยังไม่ได้บันทึกหรือเปิดเฝ้าระวัง{shownDraft.view.incomplete?' · ข้อมูลยังไม่ครบ':''}</p>}
+   </div>}
    <p className="text-sm"><strong>{roundStatus(selectedShare.state)}</strong> · {roundPoints.length} จุด</p>
    <p className="text-sm">เริ่มแชร์ {thai.format(new Date(selectedShare.startedAt))}{selectedShare.endedAt?' · สิ้นสุด '+thai.format(new Date(selectedShare.endedAt)):''}</p>
    {shareStats&&<div className="space-y-1 text-sm">
@@ -246,12 +294,13 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
      <><TripLegCard title="รวมช่วงที่เลือก" leg={selectedWindow.totals}/><p className="text-xs text-muted-foreground">ช่วงนี้ยังแยกขาไป–ขากลับจากพิกัดไม่ได้ชัดเจน</p></>}
     <p className="text-xs text-muted-foreground">เวลารวมการจอด ระยะทางประมาณจากหมุด GPS ไม่ใช่ระยะตามถนน แต่ละช่วงแยกเมื่อเริ่มแชร์ใหม่หรือมีพิกัดขาด</p>
    </section>}
-   {through&&(!shownRoad?<p role="status" className="text-xs text-muted-foreground">กำลังคำนวณเส้นตามถนน…</p>:
+   {!shownDraft?.view&&through&&(!shownRoad?<p role="status" className="text-xs text-muted-foreground">กำลังคำนวณเส้นตามถนน…</p>:
     (shownRoad.data?.lines.length??0)>0?<p className="text-xs text-violet-800">เส้นสีม่วงคือเส้นทางประมาณการตามถนน{shownRoad.data?.partial?' · แสดงเฉพาะช่วงที่คำนวณได้':''}</p>:
     <p className="text-xs text-muted-foreground">ยังแสดงเส้นตามถนนไม่ได้ ยังดูหมุดพิกัดจริงได้ตามเดิม</p>)}
+   {shownDraft?.view&&<p className="text-xs text-muted-foreground">หมุดคือพิกัดจริง · เส้นสีม่วงคือแนวประมาณจากช่วงที่มีพิกัด · เส้นประสีส้มคือช่วงที่ประมาณข้ามช่องว่าง ({shownDraft.view.gaps} ช่วงขาดข้อมูล)</p>}
    <p className="text-xs text-muted-foreground">{selectedShare?`แผนที่แสดงเฉพาะพิกัดของรอบที่ ${selectedShare.number}`:'แผนที่แสดงจุดพิกัดทั้งหมดใน 24 ชั่วโมงล่าสุด'} · หมุดสีเข้มคือจุดที่เลือก</p>
    {import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&!mapUnavailable?
-     <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street key={scopeKey+':'+roundKey} point={highlight} fresh={true} source="osm-standard" historyPoints={markers} historyRoad={shownRoad?.data?.lines} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
+     <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street key={scopeKey+':'+roundKey} point={highlight} fresh={true} source="osm-standard" historyPoints={markers} historyRoad={shownDraft?.view?.sampled??shownRoad?.data?.lines} routineGapRoad={shownDraft?.view?.inferred} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
      <p role="status">แผนที่ถนนไม่พร้อม ยังดูรายการพิกัดตามเวลาได้</p>}
    <details className="space-y-2">
     <summary className="cursor-pointer py-2 text-sm font-medium">ดูรายละเอียดจุดพิกัด</summary>

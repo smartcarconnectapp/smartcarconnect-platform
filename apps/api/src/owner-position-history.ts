@@ -6,15 +6,25 @@ import type {Identity} from './identity.js';
 type Body=Record<string,unknown>;
 type Scope={kind:'PERSONAL'|'COMPANY';vehicleId:string;periodId:string;scopeId:string};
 type Query=(sql:string,params:unknown[])=>Promise<{rows:{result?:unknown}[]}>;
-export type OwnerPositionHistory=(subject:string,session:string,scope:Scope)=>Promise<unknown>;
-export const createOwnerPositionHistory=(query:Query):OwnerPositionHistory=>async(subject,session,s)=>
- (await query('SELECT scc.owner_position_history($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text) AS result',
- [subject,session,s.vehicleId,s.periodId,s.scopeId,s.kind])).rows[0]?.result;
+export type OwnerPositionHistory=((subject:string,session:string,scope:Scope)=>Promise<unknown>)&{
+ routineDrafts?:(subject:string,session:string,scope:Scope,details:Body)=>Promise<unknown>;
+};
+export function createOwnerPositionHistory(query:Query):OwnerPositionHistory{
+ const read:OwnerPositionHistory=async(subject,session,s)=>
+  (await query('SELECT scc.owner_position_history($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text) AS result',
+  [subject,session,s.vehicleId,s.periodId,s.scopeId,s.kind])).rows[0]?.result;
+ read.routineDrafts=async(subject,session,s,d)=>
+  (await query('SELECT scc.owner_routine_route_drafts($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::jsonb) AS result',
+  [subject,session,s.vehicleId,s.periodId,s.scopeId,s.kind,JSON.stringify(d)])).rows[0]?.result;
+ return read;
+}
 const fields=['kind','vehicleId','periodId','scopeId'] as const;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const object=(x:unknown)=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Body:null;
 const stamp=(x:unknown):x is string=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x)&&Number.isFinite(Date.parse(x));
 const number=(x:unknown,lo:number,hi:number):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=lo&&x<=hi;
+const alignment=(x:unknown):x is [number,number][]=>Array.isArray(x)&&x.length>=2&&x.length<=384&&x.every(p=>Array.isArray(p)&&p.length===2&&number(p[0],-80,80)&&number(p[1],-180,180));
+const draftName=(x:unknown):x is string=>typeof x==='string'&&x.trim().length>=1&&x.trim().length<=80&&!/[\x00-\x1f\x7f]/.test(x);
 const roundNumber=(x:unknown):x is number=>typeof x==='number'&&Number.isInteger(x)&&x>0&&x<=3000;
 function parseDraftWaypoints(value:unknown):Map<number,[number,number][]>|null{
  const result=new Map<number,[number,number][]>();
@@ -47,8 +57,8 @@ function point(x:unknown){
 }
 export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,store:OwnerPositionHistory|undefined,read:(req:IncomingMessage)=>Promise<Body|null>,suggest?:RouteSuggester){
  const path='/api/vehicles/owner-position-history';
- const target=req.url?.split('?')[0],estimate=target===path+'-road-estimate',draft=target===path+'-routine-draft';
- if(target!==path&&!estimate&&!draft)return false;
+ const target=req.url?.split('?')[0],estimate=target===path+'-road-estimate',draft=target===path+'-routine-draft',savedDrafts=target===path+'-routine-drafts';
+ if(target!==path&&!estimate&&!draft&&!savedDrafts)return false;
  res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('X-Content-Type-Options','nosniff');
  const send=(code:number,b:unknown)=>{res.writeHead(code);res.end(JSON.stringify(b));return true;};
  const unavailable={status:'unavailable'};
@@ -58,15 +68,29 @@ export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerR
   const a=await identity?.verify(req.headers.authorization);
   if(!a||a.kind==='unavailable')return send(503,unavailable);
   if(a.kind!=='verified')return send(401,{status:'denied'});
+  const {subject,sessionId}=a;
   const b=await read(req);
   const round=b&&(estimate||draft)?object(b.round):null;
   const roundSelector=round&&Object.keys(round).length===2&&roundNumber(round.number)&&stamp(round.startedAt)?{number:round.number,startedAt:round.startedAt}:null;
   const hasWaypoints=!!b&&draft&&Object.hasOwn(b,'via');
   const waypoints=hasWaypoints?parseDraftWaypoints(b?.via):new Map<number,[number,number][]>();
-  const allowed=[...fields,...(estimate?['through']:[]),...(roundSelector?['round']:[]),...(hasWaypoints?['via']:[])];
+  const save=b&&draft?object(b.save):null;
+  const acceptedSave=save&&Object.keys(save).length===2&&draftName(save.name)&&alignment(save.alignment)?{name:save.name.trim(),alignment:save.alignment}:null;
+  const allowed=[...fields,...(estimate?['through']:[]),...(roundSelector?['round']:[]),...(hasWaypoints?['via']:[]),...(acceptedSave?['save']:[])];
   if(!b||Object.keys(b).length!==allowed.length||Object.keys(b).some(k=>!allowed.includes(k))||(estimate&&!stamp(b.through))||(draft&&(!roundSelector||!waypoints))||(b.kind!=='PERSONAL'&&b.kind!=='COMPANY')||
    !fields.slice(1).every(k=>typeof b[k]==='string'&&uuid.test(b[k] as string)))return send(400,{status:'invalid'});
   const s={kind:b.kind,vehicleId:b.vehicleId,periodId:b.periodId,scopeId:b.scopeId} as Scope;
+  async function useDraftStore(details:Body){
+   const result=object(await store?.routineDrafts?.(subject,sessionId,s,details));
+   if(result?.status==='denied')return send(403,{status:'denied'});
+   if(result?.status==='name_exists'||result?.status==='conflict')return send(409,{status:result.status});
+   if(result?.status==='invalid')return send(400,{status:'invalid'});
+   const scope=object(result?.scope);
+   if(result?.status!=='ready'||!scope||fields.some(k=>scope[k]!==s[k]))return send(503,unavailable);
+   return send(200,{status:'ready',scope:s,...(details.action==='list'?{drafts:result.drafts}:{savedDraft:result.savedDraft})});
+  }
+  if(savedDrafts)return store.routineDrafts?await useDraftStore({action:'list'}):send(404,unavailable);
+  if(acceptedSave&&!store.routineDrafts)return send(404,unavailable);
   const r=object(await store(a.subject,a.sessionId,s)),returned=object(r?.scope);
   if(r?.status==='denied')return send(403,{status:'denied'});
   if(r?.status!=='ready'||!returned||fields.some(k=>returned[k]!==s[k])||!Array.isArray(r.points)||r.points.length>1500)return send(503,unavailable);
@@ -89,6 +113,13 @@ export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerR
    if(fresh?.status!=='ready'||!freshScope||fields.some(k=>freshScope[k]!==s[k])||!Array.isArray(fresh.rounds)||
     !fresh.rounds.some(raw=>{const x=historyRound(raw);return x?.number===selected.number&&x.startedAt===selected.startedAt&&x.endedAt===selected.endedAt&&x.state==='stopped';}))
     return send(409,{status:'conflict'});
+   if(acceptedSave){
+    if(!preview.alignment||preview.incomplete||JSON.stringify(preview.alignment)!==JSON.stringify(acceptedSave.alignment))
+     return send(409,{status:'review_changed'});
+    return await useDraftStore({action:'save',name:acceptedSave.name,alignment:preview.alignment,
+     sourceStartedAt:selected.startedAt,sourceEndedAt:selected.endedAt,sourceRound:selected.number,
+     estimatedGapCount:preview.segments.filter(x=>x.kind==='signal_gap').length});
+   }
    return send(200,{status:'ready',scope:s,round:roundSelector,draft:preview});
   }
   if(estimate&&suggest){

@@ -1,0 +1,92 @@
+import { compactRoad, MAX_ROUTE_SHAPE_POINTS, parsePlanAnchors, type RouteSuggester } from './route-suggestion.js';
+
+type Point = [number, number];
+export type RoutineDraftFix = { latitude: number; longitude: number; accuracyMeters: number; occurredAt: string; segmentStart: boolean };
+type Segment = { kind: 'sampled' | 'signal_gap'; from: string; to: string; road: Point[] | null };
+export type RoutineDraft = {
+  segments: Segment[];
+  alignment: Point[] | null;
+  requiresReview: true;
+  incomplete: boolean;
+};
+const GAP_MS = 7 * 60_000;
+const MAX_BRIDGES = 12;
+const MAX_ANCHORS = 100;
+const distanceMeters = (a: Point, b: Point) => 111195 * Math.hypot(
+  b[0] - a[0], (((b[1] - a[1] + 540) % 360) - 180) * Math.cos((a[0] + b[0]) * Math.PI / 360),
+);
+const asPoint = (fix: RoutineDraftFix): Point => [fix.latitude, fix.longitude];
+const validFix = (fix: RoutineDraftFix) => Number.isFinite(Date.parse(fix.occurredAt)) &&
+  Number.isFinite(fix.accuracyMeters) && fix.accuracyMeters >= 1 && fix.accuracyMeters <= 30 &&
+  Number.isFinite(fix.latitude) && Math.abs(fix.latitude) <= 80 &&
+  Number.isFinite(fix.longitude) && Math.abs(fix.longitude) <= 180;
+
+export async function draftRoutineFromCompletedRound(
+  fixes: readonly RoutineDraftFix[],
+  round: { startedAt: string; endedAt: string; partial: boolean },
+  suggest: RouteSuggester,
+  reviewedWaypoints: ReadonlyMap<number, readonly Point[]> = new Map(),
+): Promise<RoutineDraft | null> {
+  const start = Date.parse(round.startedAt), end = Date.parse(round.endedAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || fixes.length < 2 || fixes.length > 1500) return null;
+  const groups: RoutineDraftFix[][] = [];
+  let broken = true, lastTimestamp = -Infinity;
+  for (const fix of fixes) {
+    const at = Date.parse(fix.occurredAt);
+    if (!Number.isFinite(at) || at < start || at > end || at <= lastTimestamp) return null;
+    lastTimestamp = at;
+    if (fix.segmentStart) broken = true;
+    if (!validFix(fix)) { broken = true; continue; }
+    const latest = groups.at(-1)?.at(-1);
+    if (!latest || broken || at - Date.parse(latest.occurredAt) > GAP_MS) groups.push([]);
+    else if (distanceMeters(asPoint(latest), asPoint(fix)) * 3600 / (at - Date.parse(latest.occurredAt)) > 150) return null;
+    groups.at(-1)!.push(fix);
+    broken = false;
+  }
+  if (!groups.length || groups.length - 1 > MAX_BRIDGES ||
+      [...reviewedWaypoints.keys()].some(i => !Number.isInteger(i) || i < 0 || i >= groups.length - 1)) return null;
+  const first = groups[0][0], last = groups.at(-1)!.at(-1)!;
+  const anchorsIn = groups.flat();
+  // Require observed movement; long gaps alone cannot manufacture a trip between stationary readings.
+  if (anchorsIn.length < 3 || !anchorsIn.some(fix => distanceMeters(asPoint(first), asPoint(fix)) >= 250)) return null;
+  let incomplete = round.partial || Date.parse(first.occurredAt) - start > GAP_MS || end - Date.parse(last.occurredAt) > GAP_MS;
+  const segments: Segment[] = [];
+  async function addSegment(kind: Segment['kind'], left: RoutineDraftFix, right: RoutineDraftFix, anchors: Point[]) {
+    const raw = anchors.length >= 2 && anchors.length <= MAX_ANCHORS ? await suggest(anchors) : null;
+    const road = raw && raw.length >= 2 && raw.length <= MAX_ROUTE_SHAPE_POINTS &&
+      raw.every(point => Array.isArray(point) && point.length === 2 && Number.isFinite(point[0]) && Math.abs(point[0]) <= 80 &&
+        Number.isFinite(point[1]) && Math.abs(point[1]) <= 180) &&
+      distanceMeters(asPoint(left), raw[0]) <= 100 && distanceMeters(asPoint(right), raw.at(-1)!) <= 100 ? raw : null;
+    if (!road) incomplete = true;
+    segments.push({ kind, from: left.occurredAt, to: right.occurredAt, road });
+  }
+  for (const [i, group] of groups.entries()) {
+    if (i > 0) {
+      const left = groups[i - 1].at(-1)!, right = group[0];
+      const anchors = parsePlanAnchors([asPoint(left), ...(reviewedWaypoints.get(i - 1) ?? []), asPoint(right)]);
+      await addSegment('signal_gap', left, right, anchors ?? []);
+    }
+    // Bound the route request without silently skipping any sampled interval.
+    for (let offset = 0; offset + 1 < group.length; offset += MAX_ANCHORS - 1) {
+      const subset = group.slice(offset, offset + MAX_ANCHORS);
+      const anchors: Point[] = [asPoint(subset[0])];
+      for (const fix of subset.slice(1)) if (distanceMeters(anchors.at(-1)!, asPoint(fix)) >= 15) anchors.push(asPoint(fix));
+      const endFix = subset.at(-1)!;
+      if (anchors.length > 1) {
+        const endpoint = asPoint(endFix);
+        if (distanceMeters(anchors.at(-1)!, endpoint) >= 15) anchors.push(endpoint);
+        else anchors[anchors.length - 1] = endpoint;
+        await addSegment('sampled', subset[0], endFix, anchors);
+      }
+    }
+  }
+  // Missing routes or mismatched snapped endpoints are never bridged with a synthetic straight line.
+  const outline: Point[] = [];
+  for (const segment of segments) {
+    if (!segment.road) continue;
+    if (outline.length && distanceMeters(outline.at(-1)!, segment.road[0]) > 12) incomplete = true;
+    outline.push(...segment.road);
+  }
+  const alignment = incomplete ? null : compactRoad(outline);
+  return { segments, alignment, requiresReview: true, incomplete: incomplete || alignment === null };
+}

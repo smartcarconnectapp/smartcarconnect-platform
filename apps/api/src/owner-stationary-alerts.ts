@@ -1,0 +1,52 @@
+import type {IncomingMessage,ServerResponse} from 'node:http';
+import type {Identity} from './identity.js';
+type Row=Record<string,unknown>;
+type Query=(sql:string,params:unknown[])=>Promise<{rows:{result?:unknown}[]}>;
+type Input={action:'inbox'|'get'|'set';kind?:'PERSONAL'|'COMPANY';vehicleId?:string;periodId?:string;scopeId?:string;thresholdMinutes?:number;enabled?:boolean};
+export type OwnerStationaryAlerts=(subject:string,session:string,input:Input)=>Promise<unknown>;
+export const createOwnerStationaryAlerts=(query:Query):OwnerStationaryAlerts=>async(subject,session,input)=>
+ (await query('SELECT scc.owner_stationary_alerts($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::text,$8::integer,$9::boolean) AS result',
+ [subject,session,input.kind??null,input.vehicleId??null,input.periodId??null,input.scopeId??null,input.action,input.thresholdMinutes??null,input.enabled??null])).rows[0]?.result;
+const object=(x:unknown)=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Row:null;
+const uuid=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(x);
+const threshold=(x:unknown):x is number=>typeof x==='number'&&Number.isInteger(x)&&x>=5&&x<=120;
+const validTime=(x:unknown):x is string=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x)&&Number.isFinite(Date.parse(x));
+function parse(b:Row|null):Input|null{
+ if(!b)return null;
+ if(b.action==='inbox'&&Object.keys(b).length===1)return {action:'inbox'};
+ if((b.action!=='get'&&b.action!=='set')||(b.kind!=='PERSONAL'&&b.kind!=='COMPANY')||!uuid(b.vehicleId)||!uuid(b.periodId)||!uuid(b.scopeId))return null;
+ const scope={kind:b.kind,vehicleId:b.vehicleId,periodId:b.periodId,scopeId:b.scopeId} as const;
+ if(b.action==='get'&&Object.keys(b).length===5)return {action:'get',...scope};
+ if(b.action==='set'&&Object.keys(b).length===7&&threshold(b.thresholdMinutes)&&typeof b.enabled==='boolean')return {action:'set',...scope,thresholdMinutes:b.thresholdMinutes,enabled:b.enabled};
+ return null;
+}
+export async function handleOwnerStationaryAlerts(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,store:OwnerStationaryAlerts|undefined,read:(req:IncomingMessage)=>Promise<Row|null>){
+ const path='/api/vehicles/owner-stationary-alerts';
+ if(req.url?.split('?')[0]!==path)return false;
+ res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('X-Content-Type-Options','nosniff');
+ const send=(code:number,b:unknown)=>{res.writeHead(code);res.end(JSON.stringify(b));return true;};
+ if(!store||req.url!==path)return send(404,{status:'unavailable'});
+ if(req.method!=='POST')return send(405,{status:'invalid'});
+ try{
+  const a=await identity?.verify(req.headers.authorization);
+  if(!a||a.kind==='unavailable')return send(503,{status:'unavailable'});
+  if(a.kind!=='verified')return send(401,{status:'denied'});
+  const input=parse(await read(req));if(!input)return send(400,{status:'invalid'});
+  const r=object(await store(a.subject,a.sessionId,input));
+  if(r?.status==='denied')return send(403,{status:'denied'});
+  if(r?.status==='invalid')return send(400,{status:'invalid'});
+  if(r?.status!=='ready')return send(503,{status:'unavailable'});
+  if(input.action==='inbox'){
+   if(!Array.isArray(r.events))return send(503,{status:'unavailable'});
+   const events=r.events.slice(0,20).flatMap(q=>{
+    const e=object(q);
+    if(!e||(e.kind!=='stationary'&&e.kind!=='signal_lost')||!uuid(e.id)||!validTime(e.observedAt)||typeof e.label!=='string'||typeof e.observedMinutes!=='number'||
+     !Number.isInteger(e.observedMinutes)||e.observedMinutes<5||e.observedMinutes>480)return [];
+    return [{id:e.id,kind:e.kind,observedAt:e.observedAt,label:e.label.slice(0,100),observedMinutes:e.observedMinutes}];
+   });
+   return send(200,{status:'ready',events});
+  }
+  if(!threshold(r.thresholdMinutes)||typeof r.enabled!=='boolean')return send(503,{status:'unavailable'});
+  return send(200,{status:'ready',thresholdMinutes:r.thresholdMinutes,enabled:r.enabled});
+ }catch{return send(503,{status:'unavailable'});}
+}

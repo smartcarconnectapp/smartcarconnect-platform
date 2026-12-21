@@ -20,6 +20,7 @@ import {registerPwa} from './pwa';
 import {hasOwnerDraft} from './owner-draft-recovery';
 import {InstallApp} from './install-app';
 import {B01Pairing,readB01PairSetup} from './b01-pairing';
+import {StationaryInbox} from './stationary-alerts';
 import {OwnerRoutePush} from './owner-route-push';
 import {DriverInvitationEntry} from './driver-invitation-links';
 import './style.css';
@@ -153,6 +154,7 @@ function App(){
    <InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen))} openSignal={installGuideSignal}/>
    <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
    {garageAccess&&!selectWorkspace&&!savedOpen&&!moreOpen&&<OwnerRoutePush key={garageAccess.accountId} access={garageAccess} onClose={()=>{if(location.hash==='#scc-route-alerts')history.replaceState(history.state,'',location.pathname+location.search);}}/>}
+   {garageAccess&&!selectWorkspace&&<StationaryInbox key={garageAccess.accountId} token={garageAccess.token}/>}
    {phoneEnrollmentStatus&&<p role="status" className="rounded-lg border border-border p-3 text-sm">{phoneEnrollmentStatus}</p>}
    {profileOpen&&garageAccess&&!selectWorkspace&&<><AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/><RouteLoading key={garageAccess.accountId}><SupportCases key={garageAccess.accountId} access={garageAccess}/></RouteLoading></>}
    {selectWorkspace&&<section aria-label="เลือกพื้นที่ใช้งาน" className="space-y-4 rounded-2xl border border-border bg-surface p-5">

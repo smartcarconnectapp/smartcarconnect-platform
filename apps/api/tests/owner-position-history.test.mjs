@@ -66,3 +66,30 @@ test('road estimate is opt-in, owner-scoped, snapshot-bound, and leaves uncertai
  assert.deepEqual(calls,[[[15,100],[15.002,100]],[[15.01,100],[15.012,100]]]);
  assert.deepEqual(data.lines[0],[[15,100],[15.001,100.0005],[15.002,100]]);
 });
+
+test('road request uses only the selected round, rejects a stale selector, and stays owner-only',async t=>{
+ const second='2026-12-21T04:10:00.000Z',third='2026-12-21T04:11:00.000Z';
+ const row=(round,occurredAt,latitude,segmentStart)=>({...p,round,occurredAt,receivedAt:occurredAt,latitude,accuracyMeters:10,segmentStart});
+ const points=[row(1,p.occurredAt,15,true),row(1,'2026-12-21T04:01:00.000Z',15.001,false),row(2,second,15.01,true),row(2,third,15.012,false)];
+ const rounds=[{number:1,startedAt:p.occurredAt,endedAt:second,state:'stopped',partial:false},{number:2,startedAt:second,endedAt:third,state:'stopped',partial:false}];
+ const seen=[];
+ const suggest=async anchors=>{seen.push(anchors);return [anchors[0],[15.011,100.0001],anchors[1]];};
+ const identity={verify:async a=>a==='Bearer owner'?{kind:'verified',subject:id(4),sessionId:id(5)}:{kind:'denied'}};
+ const store=async()=>({status:'ready',scope,points,rounds});
+ const read=async req=>{let raw='';for await(const chunk of req)raw+=chunk;return JSON.parse(raw);};
+ const server=http.createServer((req,res)=>void handleOwnerPositionHistory(req,res,identity,store,read,suggest));
+ server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
+ const round={number:2,startedAt:second};
+ const post=(body,auth='owner')=>fetch('http://127.0.0.1:'+server.address().port+'/api/vehicles/owner-position-history-road-estimate',
+  {method:'POST',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ assert.equal((await post({...scope,through:third,round},'other')).status,401);
+ assert.equal((await post({...scope,through:third,round:{...round,unexpected:true}})).status,400);
+ for(const body of [{...scope,through:third,round:{...round,startedAt:p.occurredAt}},{...scope,through:p.occurredAt,round}]){
+  assert.deepEqual((await (await post(body)).json()).lines,[]);
+ }
+ assert.equal(seen.length,0);
+ const data=await (await post({...scope,through:third,round})).json();
+ assert.deepEqual(data.round,round);
+ assert.deepEqual(seen,[[[15.01,100],[15.012,100]]]);
+ assert.equal(data.lines.length,1);
+});

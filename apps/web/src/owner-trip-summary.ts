@@ -35,3 +35,31 @@ export function summarizeTrip(points:readonly TripSample[],selected:number[]){
  const [start,turn,end]=valid;
  return {outbound:summarizeLeg(points,start,turn),returning:summarizeLeg(points,turn,end)};
 }
+
+/** Group recorded stretches, not inferred ignition trips: segmentStart can also be a GPS gap. */
+export function recordingWindows(points:readonly TripSample[]){
+ const result:{start:number;end:number;totals:TripLeg;roundTrip:ReturnType<typeof summarizeTrip>}[]=[];
+ for(let start=0;start<points.length;){
+  let end=start;
+  while(end+1<points.length&&!points[end+1].segmentStart)end++;
+  const totals=end===start?{elapsedSeconds:0,distanceMeters:null,missingIntervals:0}:summarizeLeg(points,start,end);
+  const a=points[start],b=points[end];
+  let roundTrip:null|ReturnType<typeof summarizeTrip>=null;
+  // A return is only suggested when there are good samples in both directions,
+  // a substantial excursion, and a last position near the first.
+  if(end-start>=4&&totals.missingIntervals===0&&distance(a,b)<=150){
+   const offsets=points.slice(start,end+1).map(point=>distance(a,point));
+   const furthest=Math.max(...offsets),mid=offsets.indexOf(furthest);
+   if(mid>=2&&mid<=end-start-2&&furthest>=500&&offsets[mid-1]>=150&&offsets[mid+1]>=150){
+    const trend=(from:number,to:number,sign:number)=>{
+     for(let i=from+1;i<=to;i++)if(sign*(offsets[i]-offsets[i-1]) < -Math.max(100,furthest*.25))return false;
+     return true;
+    };
+    if(trend(0,mid,1)&&trend(mid,end-start,-1))roundTrip=summarizeTrip(points,[start,start+mid,end]);
+   }
+  }
+  result.push({start,end,totals,roundTrip});
+  start=end+1;
+ }
+ return result.reverse();
+}

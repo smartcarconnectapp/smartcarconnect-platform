@@ -84,6 +84,6 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
    {!pilot&&!fromAlert&&!fleetUseId&&freshOwner&&<StationaryPreference token={token} scope={scope}/>}
    {!open&&state?.kind==='stale'&&<p role="alert" className="text-sm text-error">ยังไม่ได้รับตำแหน่งใหม่จากโทรศัพท์</p>}
    {open&&(showSaved?<OwnerSavedPosition key={scopeKey} token={token} scope={scope}/>:
-    current?<VehicleLocationPanel key={scopeKey} snapshot={current.raw} scope={scope} now={current.at}/>:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>)}
+    current?<VehicleLocationPanel key={scopeKey} snapshot={current.raw} scope={scope} now={current.at} token={token}/>:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>)}
  </section>;
 }

@@ -3,7 +3,8 @@ import {History,MapPin} from 'lucide-react';
 import type {LocationPoint,VehicleLocationScope} from './vehicle-location-model';
 const Street=lazy(()=>import('./street-location-map').then(x=>({default:x.StreetLocationMap})));
 const thai=new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'medium',timeZone:'Asia/Bangkok'});
-type Point=LocationPoint&{segmentStart:boolean};
+export type HistoryPoint=LocationPoint&{segmentStart:boolean};
+type Point=HistoryPoint;
 type Data={token:string;scopeKey:string;points:Point[]|null};
 const fields=['kind','vehicleId','periodId','scopeId'] as const;
 const obj=(x:unknown)=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null;
@@ -24,7 +25,7 @@ export function readPositionHistory(raw:unknown,scope:VehicleLocationScope):Poin
  }
  return points;
 }
-function historySegments(points:Point[]):[number,number][][]{
+export function historySegments(points:Point[]):[number,number][][]{
  const lines:[number,number][][]=[];
  let part:[number,number][]=[];
  const split=()=>{if(part.length>1)lines.push(part);part=[];};

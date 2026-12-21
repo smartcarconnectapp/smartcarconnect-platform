@@ -12,8 +12,8 @@ const tileSources={
 } as const;
 export type KnownSource=keyof typeof tileSources;
 const precisionLimit=85.05112878;
-export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,onChoose,anchors,fitRoute,onReady,historyPoints,historyTrace}:{point:Pick<LocationPoint,'latitude'|'longitude'|'accuracyMeters'>|null;fresh:boolean;source:KnownSource;onUnavailable:()=>void;
- route?:[number,number][];trace?:[number,number][][];onChoose?:(point:[number,number])=>void;anchors?:[number,number][];fitRoute?:boolean;onReady?:()=>void;historyPoints?:[number,number][];historyTrace?:[number,number][][]}){
+export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,onChoose,anchors,fitRoute,onReady,historyPoints,historyTrace,liveTrail=false}:{point:Pick<LocationPoint,'latitude'|'longitude'|'accuracyMeters'>|null;fresh:boolean;source:KnownSource;onUnavailable:()=>void;
+ route?:[number,number][];trace?:[number,number][][];onChoose?:(point:[number,number])=>void;anchors?:[number,number][];fitRoute?:boolean;onReady?:()=>void;historyPoints?:[number,number][];historyTrace?:[number,number][][];liveTrail?:boolean}){
  const host=useRef<HTMLDivElement>(null);
  const view=useRef<{map:Map;pin:CircleMarker;accuracy:Circle;route:Polyline;trace:Polyline;historyLine:Polyline;stops:CircleMarker[];samples:CircleMarker[]}|null>(null);
  const position=useRef(point);position.current=point;
@@ -21,6 +21,7 @@ export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,
  const choose=useRef(onChoose);choose.current=onChoose;
  const reportReady=useRef(onReady);reportReady.current=onReady;
  const [loading,setLoading]=useState(true);
+ const [showWhole,setShowWhole]=useState(false);
  useEffect(()=>{
   if(!host.current)return;
   let m:Map|undefined, timer:number|undefined;
@@ -57,16 +58,16 @@ export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,
   v.pin.setLatLng(next).setStyle({fillColor:color});
   v.accuracy.setLatLng(next).setRadius(point.accuracyMeters).setStyle({color});
   // Update the existing layer; do not recreate the map or reload tiles on the usual in-view sample.
-  if(!v.map.getBounds().pad(-.15).contains(next))v.map.panTo(next,{animate:false});
- },[point?.latitude,point?.longitude,point?.accuracyMeters,fresh]);
+  if(!showWhole&&!v.map.getBounds().pad(-.15).contains(next))v.map.panTo(next,{animate:false});
+ },[point?.latitude,point?.longitude,point?.accuracyMeters,fresh,showWhole]);
  useEffect(()=>{
-  const v=view.current;if(!v||!historyPoints)return;
+  const v=view.current;if(!v)return;
   for(const pin of v.samples)pin.remove();
-  const visible=historyPoints.filter(([lat])=>Math.abs(lat)<=precisionLimit);
-  v.samples=visible.map(p=>circleMarker(p,{radius:5,color:'#fff',weight:1,fillColor:'#2f7fa0',fillOpacity:.82,interactive:false}).addTo(v.map));
+  const visible=(historyPoints??[]).filter(([lat])=>Math.abs(lat)<=precisionLimit);
+  v.samples=visible.map(p=>circleMarker(p,{radius:5,color:'#fff',weight:1,fillColor:'#2f7fa0',fillOpacity:.82,className:'scc-position-history-point',interactive:false}).addTo(v.map));
   v.accuracy.bringToFront();v.pin.bringToFront();
-  if(visible.length>1)v.map.fitBounds(latLngBounds(visible),{padding:[24,24],maxZoom:16,animate:false});
- },[historyPoints,source]);
+  if(visible.length>1&&(!liveTrail||showWhole))v.map.fitBounds(latLngBounds(visible),{padding:[24,24],maxZoom:16,animate:false});
+ },[historyPoints,source,liveTrail,showWhole]);
  useEffect(()=>{view.current?.route.setLatLngs(route??[]);},[route,source]);
  useEffect(()=>{view.current?.trace.setLatLngs(trace??[]);},[trace,source]);
  useEffect(()=>{view.current?.historyLine.setLatLngs(historyTrace??[]);},[historyTrace,source]);
@@ -81,6 +82,7 @@ export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,
  },[fitRoute,route,source]);
  return <div className="space-y-1">
   {loading&&<p role="status" className="text-xs text-muted-foreground">กำลังเปิดแผนที่ถนน</p>}
-  <div ref={host} role={onChoose?"region":"img"} aria-label={onChoose?"แผนที่สำหรับวาดเส้นทาง":historyPoints?"แผนที่ประวัติจุดที่ได้รับจริง":"แผนที่ถนนแสดงตำแหน่งรถล่าสุด"} className="relative z-0 h-72 w-full overflow-hidden rounded-xl border border-border"/>
+  {liveTrail&&(historyPoints?.length??0)>1&&<button type="button" className="rounded-lg border border-border px-3 py-2 text-sm" onClick={()=>setShowWhole(x=>!x)}>{showWhole?'กลับไปที่ตำแหน่งรถ':'ดูเส้นทางทั้งเที่ยว'}</button>}
+  <div ref={host} role={onChoose?"region":"img"} aria-label={onChoose?"แผนที่สำหรับวาดเส้นทาง":historyPoints&&!liveTrail?"แผนที่ประวัติจุดที่ได้รับจริง":"แผนที่ถนนแสดงตำแหน่งรถล่าสุด"} className="relative z-0 h-72 w-full overflow-hidden rounded-xl border border-border"/>
  </div>;
 }

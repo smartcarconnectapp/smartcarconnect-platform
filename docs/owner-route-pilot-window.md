@@ -1,4 +1,4 @@
-# Scoped owner route-watch pilot, local candidate only
+# M59 scoped owner route-watch pilot, closed release candidate
 
 - No open pilot is installed. The existing watcher trigger remains disabled and no role is granted access. Do not run this on a hosted database before explicit exact-main release approval.
 - One server-side lease at a time for at most 30 minutes. It ties the existing owner login subject to the canonical personal vehicle, active ownership period, garage and linked owner Android device. No vehicle or account identifiers are hard-coded.

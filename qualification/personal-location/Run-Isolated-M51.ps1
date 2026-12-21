@@ -33,7 +33,7 @@ try{
  Query -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;'
  Query -f 'prisma/tests/identity-provider-fixture.sql'
  Query -f 'scripts/a01-auth-provider-boundary.sql'
- $all=@(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory | Where-Object Name -NotMatch 'm(45|52|53|54|55|56|57|58)_' | Sort-Object Name)
+ $all=@(Get-ChildItem -LiteralPath 'prisma/migrations' -Directory | Where-Object Name -NotMatch 'm(45|52|53|54|55|56|57|58|59)_' | Sort-Object Name)
  if($all.Count -ne 57){throw 'unexpected exact candidate migration count'}
  $parity=@'
 ALTER SCHEMA scc OWNER TO scc_migration_login;
@@ -122,7 +122,19 @@ SELECT 'M51_REPLAY_AND_ACL_PASS';
     Query -c 'RESET ROLE' -c 'CREATE TEMP TABLE route_shape_before AS SELECT oid,proacl,proowner,proconfig FROM pg_proc WHERE oid=''scc.owner_route_watch(uuid,uuid,uuid,uuid,uuid,text,jsonb)''::regprocedure' -c 'SET ROLE scc_migration_login' -f (Join-Path $m58.FullName 'migration.sql') -c 'RESET ROLE' -f 'qualification/route-watch/m58-shape.test.sql'
     Query -f 'qualification/route-watch/m57-closed.test.sql'
       if($RouteWatchPilot){
-       Query -c 'SET ROLE scc_migration_login' -f 'qualification/route-watch/pilot-window.candidate.sql' -c 'RESET ROLE'
+       if($env:SCC_M59_LOCAL_RELEASE_LEDGER){
+        $seedLines=Get-Content -LiteralPath $env:SCC_M59_LOCAL_RELEASE_LEDGER
+        if(@($seedLines).Count -ne 64 -or @($seedLines | Where-Object {$_ -notmatch '^[a-z0-9_]+:[0-9a-f]{64}$'}).Count){throw 'fixture ledger invalid'}
+        $rows=@($seedLines | ForEach-Object { $k,$v=$_.Split(':'); "('$k','$v',now())" }) -join ','
+        Query -c "CREATE SCHEMA scc_migration; CREATE TABLE scc_migration._prisma_migrations(migration_name text PRIMARY KEY, checksum text, finished_at timestamptz, rolled_back_at timestamptz); INSERT INTO scc_migration._prisma_migrations(migration_name,checksum,finished_at) VALUES $rows;"
+        Query -f 'qualification/route-watch/m59-release-readonly.sql'
+       }
+       Query -c 'SET ROLE scc_migration_login' -f 'prisma/migrations/20261221_m59_owner_route_pilot_window/migration.sql' -c 'RESET ROLE'
+       if($env:SCC_M59_LOCAL_RELEASE_LEDGER){
+        $releaseHash=(Get-FileHash -LiteralPath 'prisma/migrations/20261221_m59_owner_route_pilot_window/migration.sql' -Algorithm SHA256).Hash.ToLower()
+        Query -c "INSERT INTO scc_migration._prisma_migrations(migration_name,checksum,finished_at) VALUES ('20261221_m59_owner_route_pilot_window','$releaseHash',now());"
+        Query -f 'qualification/route-watch/m59-release-readonly.sql'
+       }
        Query -f 'qualification/route-watch/pilot-window.test.sql'
       }
    }

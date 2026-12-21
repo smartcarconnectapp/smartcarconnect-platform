@@ -1,0 +1,10 @@
+# M59: closed Production release handoff (not yet published)
+
+Ship only the scoped route-watch lease and first-party routing adapter. No new infrastructure, GPS increase, Web Push, APK, flags, live lease, or grant is part of the closed release. Existing functionality and M45 remain untouched. The public temporary tunnel is already closed and must not be configured as a production endpoint.
+
+1. Confirm online GitHub main, Vercel Production and Render are all on the approved M58 base and neither routing nor alert endpoints are enabled. Check no newer changes or pending deploys. Run the read-only database check against the already verified existing core connection.
+2. After an explicit closed-release approval, repeat the existing encrypted backup/isolated restore procedure for this exact source and ledger. Apply only 20261221_m59_owner_route_pilot_window via the project's restricted single-migration Prisma process. Do not run the full migration directory; M45 remains parked. Verify the exact checksum and all closed gates, then restore NOLOGIN on the temporary migration role.
+3. Publish an exact tree to GitHub main and verify both online revisions match, basic app health remains good, watch and alert endpoints are still closed, restricted DB login stays closed, and zero pilot windows exist. If database prerequisites are inconsistent, do not start the release. Use the previously verified M58 deployments for any required application rollback; don't improvise migration ledger edits.
+4. A separate owner approval is necessary for a timed Huawei trial. Select stable first-party routing without new fees unless approved; never use public/demo routing for real coordinates. Pilot requires current owner, vehicle, ownership period, garage and linked Android device, explicit location and browser-alert consent, and a known stop/rollback operator. Test the same route incident, not a separate sample push.
+
+Read-only assertions: see qualification/route-watch/m59-release-readonly.sql. Execute before and after with approved core identity and TLS. Only 64/PRE or 65/POST are acceptable; anything else is blocked.

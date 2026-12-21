@@ -105,8 +105,8 @@ test('routine preview requires a confirmed close, rechecks owner rights, and mak
  const suggest=async anchors=>{requests++;return anchors;};
  const server=http.createServer((req,res)=>void handleOwnerPositionHistory(req,res,identity,store,read,suggest));
  server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
- const post=(auth='owner')=>fetch('http://127.0.0.1:'+server.address().port+'/api/vehicles/owner-position-history-routine-draft',
-  {method:'POST',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:JSON.stringify({...scope,round:{number:1,startedAt:selected.startedAt}})});
+ const post=(auth='owner',extra={})=>fetch('http://127.0.0.1:'+server.address().port+'/api/vehicles/owner-position-history-routine-draft',
+  {method:'POST',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:JSON.stringify({...scope,round:{number:1,startedAt:selected.startedAt},...extra})});
  assert.equal((await post('other')).status,401);
  rounds=[{...selected,state:'active',endedAt:null}];assert.equal((await post()).status,422);assert.equal(requests,0);
  rounds=[selected];reads=0;lose=true;assert.equal((await post()).status,403);
@@ -114,4 +114,13 @@ test('routine preview requires a confirmed close, rechecks owner rights, and mak
  const r=await post();assert.equal(r.status,200);assert.equal(reads,2);
  const data=await r.json();
  assert.equal(data.draft.requiresReview,true);assert.deepEqual(data.draft.segments.map(x=>x.kind),['sampled','signal_gap','sampled']);
+ const via=[15.014,100.002];
+ const revised=await post('owner',{via:[{gap:0,points:[via]}]});
+ assert.equal(revised.status,200);assert.deepEqual((await revised.json()).draft.segments[1].road[1],via);
+ const before=requests;
+ assert.equal((await post('owner',{via:[{gap:0,points:[[95,100]]}]})).status,400);
+ assert.equal((await post('owner',{via:[{gap:1,points:[via]}]})).status,422);
+ assert.equal((await post('owner',{via:[{gap:0,points:[via]},{gap:0,points:[via]}]})).status,400);
+ assert.equal((await post('other',{via:[{gap:0,points:[via]}]})).status,401);
+ assert.equal(requests,before);
 });

@@ -29,3 +29,18 @@ test('does not turn a stopped vehicle or reversed timestamps into a routine', as
  assert.equal(await draftRoutineFromCompletedRound(samples.map(x=>({...x,latitude:15})),round,road),null);
  assert.equal(await draftRoutineFromCompletedRound([samples[1],samples[0],...samples.slice(2)],round,road),null);
 });
+
+test('uses moderately accurate fixes as anchors and leaves imprecise fixes out', async () => {
+ const data=[fix(0,15,true),{...fix(5,15.02),longitude:100.015,accuracyMeters:75},
+  {...fix(10,15.04),longitude:100.013,accuracyMeters:85},{...fix(12,15.042),longitude:100.02,accuracyMeters:150},fix(17,15.06),fix(22,15.08)];
+ const received=[];
+ const r=await draftRoutineFromCompletedRound(data,round,async anchors=>{received.push(anchors);return anchors;});
+ assert.equal(r.usableFixCount,5);assert.equal(r.excludedFixCount,1);
+ assert.ok(received.some(anchors=>anchors.some(x=>x[0]===15.02&&x[1]===100.015)));
+ assert.ok(received.every(anchors=>anchors.every(x=>x[0]!==15.042)));
+});
+test('does not offer a savable alignment when the proposed road skips a usable intermediate fix', async () => {
+ const data=[fix(0,15,true),{...fix(5,15.02),longitude:100.015,accuracyMeters:75},fix(10,15.04)];
+ const r=await draftRoutineFromCompletedRound(data,{...round,endedAt:at(10)},async anchors=>[anchors[0],anchors.at(-1)]);
+ assert.equal(r.usableFixCount,3);assert.equal(r.alignment,null);assert.equal(r.incomplete,true);
+});

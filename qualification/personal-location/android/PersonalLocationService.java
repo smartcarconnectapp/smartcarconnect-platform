@@ -47,6 +47,14 @@ public final class PersonalLocationService extends Service {
     }
     private static volatile boolean active;
     private static volatile String activeScope,confirmedScope;
+    private static volatile boolean waitingForNetwork;
+    static boolean waitingForNetworkFor(PhoneLocationKind kind,String vehicle,String period,String scope){
+        return waitingForNetwork&&isSharingFor(kind,vehicle,period,scope)&&!confirmedFor(kind,vehicle,period,scope);
+    }
+    static boolean cancelStartFromApp(Activity a,PhoneLocationKind kind,String vehicle,String period,String scope){
+        if(active&&!isSharingFor(kind,vehicle,period,scope))return false;
+        return a.stopService(new Intent(a,PersonalLocationService.class));
+    }
     private static volatile PersonalStopReceipt lastStop;
     private volatile boolean cancelled;
     private String workChannel=CHANNEL;
@@ -205,6 +213,7 @@ public final class PersonalLocationService extends Service {
         if(!s.optString("devicePrefix").equals(DurableDeviceRenewal.prefix(token)))return false;
         PhoneLocationKind priorKind=PhoneLocationKind.fromJournal(s.has(PhoneLocationKind.JOURNAL_FIELD),s.opt(PhoneLocationKind.JOURNAL_FIELD));
         ProtectedTransport.Reply r=t.phoneGps(priorKind,token,action(s,"stop"));
+        if(r.retry())throw new java.io.IOException("Stop confirmation temporarily unavailable");
         // Valid handset credential was attached; server denies a no-longer-authorized share, or confirms Stop.
         return rememberStop(priorKind,s,r)||(r.code==403&&"denied".equals(r.data.optString("status")));
     }
@@ -214,6 +223,9 @@ public final class PersonalLocationService extends Service {
     private void run(PhoneLocationKind kind,JSONObject selected,String audienceOwnerId,boolean routeWatch){
         var prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
         boolean pendingThisRun=false;
+        long consentAt=SystemClock.elapsedRealtime(), startBy=consentAt+ShareConnectivityPolicy.START_MS;
+        String exitReason="local_failure";
+        waitingForNetwork=false;
         int cycle=0;
         String stage="start";
         PowerManager.WakeLock wake=null;
@@ -222,39 +234,76 @@ public final class PersonalLocationService extends Service {
         boolean registered=false;
         ProtectedTransport http=new ProtectedTransport();wire=http;
         try{
-            String token;
-            synchronized(ProtectedDeviceVault.ACCESS_LOCK){
-                ProtectedDeviceVault vault=new ProtectedDeviceVault(this);
-                if(!vault.maintainDurable(http,System.currentTimeMillis()))return;
-                token=vault.readDurable();
-            }
-            if(token==null){status("ยังไม่ได้เชื่อมโทรศัพท์");return;}
-            String prior=prefs.getString(PENDING,null);
-            if(prior!=null){
-                if(!reconcile(http,token,new JSONObject(prior))||!prefs.edit().remove(PENDING).commit()){status("ยังยืนยันการหยุดรอบเดิมไม่ได้");return;}
-            }
-            selected.put("devicePrefix",DurableDeviceRenewal.prefix(token));
-            if(cancelled||!permission()||!prefs.edit().putString(PENDING,selected.toString()).commit())return;
-            pendingThisRun=true;
-            long sent=SystemClock.elapsedRealtime();
+            if(connectivity!=null)try{connectivity.registerDefaultNetworkCallback(network);registered=true;}
+                catch(RuntimeException unavailable){android.util.Log.i("SccGpsCycle","network_callback_unavailable");}
+            wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"SCC:PersonalLocation");
+            wake.setReferenceCounted(false);
+            wake.acquire(ShareConnectivityPolicy.START_MS+10_000L);
+            String token=null;
+            long deadline=0;
+            LocationDeliverySchedule starting=new LocationDeliverySchedule(consentAt);
             JSONObject start=action(selected,"start").put("consent",true).put("permission",true);
             if(kind==PhoneLocationKind.PERSONAL_GUEST)start.put("audienceOwnerId",audienceOwnerId);
             if(routeWatch)start.put("watchPolicy","OWNER_WATCH_V1");
-            ProtectedTransport.Reply startReceipt=http.phoneGps(kind,token,start);
-            long remaining=left(startReceipt);
-            android.util.Log.i("SccGpsCycle","start http="+startReceipt.code+" valid="+(remaining>0));
-            if(remaining<=0)return;
+            while(ShareConnectivityPolicy.mayStart(cancelled,permission(),SystemClock.elapsedRealtime(),startBy)){
+                long generation;
+                synchronized(network){
+                    long wait=Math.min(startBy,starting.due(network.generation))-SystemClock.elapsedRealtime();
+                    if(wait>0){network.wait(Math.min(1000L,wait));continue;}
+                    generation=network.generation;
+                }
+                if(!ShareConnectivityPolicy.mayStart(cancelled,permission(),SystemClock.elapsedRealtime(),startBy))break;
+                boolean networkFailure=false;
+                try{
+                    if(!pendingThisRun){
+                        stage="start_credential";
+                        synchronized(ProtectedDeviceVault.ACCESS_LOCK){
+                            ProtectedDeviceVault vault=new ProtectedDeviceVault(this);
+                            if(!vault.maintainDurable(http,System.currentTimeMillis())){exitReason="credential_denied";return;}
+                            token=vault.readDurable();
+                        }
+                        if(token==null){exitReason="credential_missing";return;}
+                        stage="prior_stop";
+                        String prior=prefs.getString(PENDING,null);
+                        if(prior!=null&&(!reconcile(http,token,new JSONObject(prior))||!prefs.edit().remove(PENDING).commit())){
+                            exitReason="prior_stop_unconfirmed";return;
+                        }
+                        if(!ShareConnectivityPolicy.mayStart(cancelled,permission(),SystemClock.elapsedRealtime(),startBy))break;
+                        selected.put("devicePrefix",DurableDeviceRenewal.prefix(token));
+                        if(!prefs.edit().putString(PENDING,selected.toString()).commit()){exitReason="journal_failed";return;}
+                        pendingThisRun=true;
+                    }
+                    stage="start";
+                    long sent=SystemClock.elapsedRealtime();
+                    if(!ShareConnectivityPolicy.mayStart(cancelled,permission(),sent,startBy))break;
+                    ProtectedTransport.Reply receipt=http.phoneGps(kind,token,start);
+                    long remaining=left(receipt);
+                    android.util.Log.i("SccGpsCycle","start http="+receipt.code+" valid="+(remaining>0));
+                    if(remaining>0){
+                        deadline=ShareConnectivityPolicy.end(consentAt,sent,remaining);
+                        break;
+                    }
+                    if(!receipt.retry()&&receipt.code!=200){exitReason="start_http_"+receipt.code;return;}
+                }catch(java.io.IOException unavailable){networkFailure=true;}
+                if(cancelled)break;
+                waitingForNetwork=true;
+                status("รอสัญญาณเพื่อเริ่มแชร์ตำแหน่ง");
+                android.util.Log.i("SccGpsCycle","start_retry phase="+stage+" network="+networkFailure);
+                starting.retry(SystemClock.elapsedRealtime(),generation,networkFailure);
+            }
+            waitingForNetwork=false;
+            if(!ShareConnectivityPolicy.mayStart(cancelled,permission(),SystemClock.elapsedRealtime(),startBy)||
+                deadline<=SystemClock.elapsedRealtime()){
+                exitReason="start_timeout";return;
+            }
             confirmedScope=activeScope;
-            long deadline=sent+remaining;
+            status("เริ่มแชร์ตำแหน่งแล้ว");
             long started=SystemClock.elapsedRealtime();
             DeliveryHealth health=new DeliveryHealth(started);
             LocationDeliverySchedule schedule=new LocationDeliverySchedule(started);
             JSONObject pendingPacket=null; long packetCreated=0;
-            if(connectivity!=null)try{connectivity.registerDefaultNetworkCallback(network);registered=true;}
-                catch(RuntimeException unavailable){android.util.Log.i("SccGpsCycle","network_callback_unavailable");}
             boolean motionPaused=false;
-            wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"SCC:PersonalLocation");
-            wake.setReferenceCounted(false);
+            exitReason="expired";
             while(!cancelled&&permission()&&SystemClock.elapsedRealtime()<deadline){
                 if(wake.isHeld())wake.release();
                 wake.acquire(Math.min(330_000L,Math.max(1,deadline-SystemClock.elapsedRealtime())));
@@ -274,15 +323,15 @@ public final class PersonalLocationService extends Service {
                 stage="credential";
                 android.util.Log.i("SccGpsCycle","cycle="+cycle+" begin");
                 boolean accepted=false, retry=false, networkFailure=false; long began=SystemClock.elapsedRealtime(); token=credential();
-                if(token==null){android.util.Log.i("SccGpsCycle","cycle="+cycle+" no_credential");break;}
+                if(token==null){exitReason="credential_missing";break;}
                 try{
                     stage="permit";
                     ProtectedTransport.Reply permit=http.phoneGps(kind,token,action(selected,"permit"));
                     long permitLeft=left(permit);
                     android.util.Log.i("SccGpsCycle","cycle="+cycle+" permit http="+permit.code+" valid="+(permitLeft>0));
                     if(permitLeft==0){
-                        if(permit.retry()){schedule.retry(SystemClock.elapsedRealtime(),generation,false);continue;}
-                        break;
+                        if(permit.retry()||permit.code==200){status("รอเชื่อมต่อเพื่อส่งตำแหน่ง");schedule.retry(SystemClock.elapsedRealtime(),generation,false);continue;}
+                        exitReason="permit_http_"+permit.code;break;
                     }
                     deadline=Math.min(deadline,began+permitLeft);
                     long fixBudget=Math.min(27_000L,deadline-SystemClock.elapsedRealtime());
@@ -320,20 +369,25 @@ public final class PersonalLocationService extends Service {
                         ProtectedTransport.Reply receipt=http.phoneGps(kind,token,pendingPacket);
                         accepted=receipt.ok()&&"ready".equals(receipt.data.optString("status"))&&receipt.data.opt("replayed") instanceof Boolean;
                         android.util.Log.i("SccGpsCycle","cycle="+cycle+" ingest http="+receipt.code+" accepted="+accepted);
-                        if(receipt.code==401||receipt.code==403)break;
+                        if(receipt.code==401||receipt.code==403){exitReason="ingest_http_"+receipt.code;break;}
                         retry=receipt.retry();
                         if(!retry)pendingPacket=null;
                     }
                 }catch(java.io.IOException noNetwork){android.util.Log.i("SccGpsCycle","cycle="+cycle+" io_error phase="+stage);if(cancelled)break;retry=true;networkFailure=true;}
                 if(!cancelled&&accepted){health.acknowledge(SystemClock.elapsedRealtime()); clearDeliveryWarning(); status("ระบบได้รับตำแหน่งแล้ว");}
                 else if(!cancelled&&!motionPaused)deliveryWarning(health);
-                if(retry)schedule.retry(SystemClock.elapsedRealtime(),generation,networkFailure);
+                if(retry){status("รอเชื่อมต่อเพื่อส่งตำแหน่ง");schedule.retry(SystemClock.elapsedRealtime(),generation,networkFailure);}
                 else schedule.normal(began);
             }
-        }catch(InterruptedException ignored){android.util.Log.i("SccGpsCycle","cycle="+cycle+" interrupted");}
-        catch(Exception failed){android.util.Log.i("SccGpsCycle","cycle="+cycle+" exception phase="+stage);if(!cancelled)status("ยังไม่สามารถแชร์ตำแหน่งได้");}
+        }catch(InterruptedException ignored){exitReason="interrupted";}
+        catch(Exception failed){exitReason="local_failure";if(!cancelled)status("ยังไม่สามารถแชร์ตำแหน่งได้");}
         finally{
-            android.util.Log.i("SccGpsCycle","cycle="+cycle+" exit cancelled="+cancelled+" permission="+permission());
+            if(cancelled)exitReason="cancelled";
+            else if(!permission())exitReason="permission_lost";
+            waitingForNetwork=false;
+            android.util.Log.i("SccGpsCycle","cycle="+cycle+" exit reason="+exitReason+" phase="+stage);
+            // Only the last reason and timestamp; no location, scope identifiers, or credentials.
+            prefs.edit().putString("lastExitReason",exitReason).putLong("lastExitTimeMs",System.currentTimeMillis()).apply();
             if(registered)try{connectivity.unregisterNetworkCallback(network);}catch(RuntimeException ignored){}
             http.close();wire=null;
             if(wake!=null&&wake.isHeld())wake.release();

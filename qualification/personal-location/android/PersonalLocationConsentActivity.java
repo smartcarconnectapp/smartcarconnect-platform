@@ -110,7 +110,15 @@ public final class PersonalLocationConsentActivity extends Activity {
             if("stop".equals(s.action)){
                 if(!PersonalLocationService.stopFromApp(this,s.kind,s.vehicle,s.period,s.garage)){render();return;}
                 action.setEnabled(false);detail.setText("กำลังรอเซิร์ฟเวอร์ยืนยันการหยุดแชร์ตำแหน่ง");
-                long by=android.os.SystemClock.elapsedRealtime()+15_000L;
+                Button cancelStart=new Button(this);
+                cancelStart.setText("ยกเลิกเริ่มแชร์");
+                box.addView(cancelStart);
+                cancelStart.setOnClickListener(ignored->{
+                    cancelStart.setEnabled(false);
+                    PersonalLocationService.cancelStartFromApp(this,s.kind,s.vehicle,s.period,s.garage);
+                    detail.setText("กำลังยกเลิกการเริ่มแชร์");
+                });
+                long by=android.os.SystemClock.elapsedRealtime()+3_000L;
                 ui.post(new Runnable(){public void run(){
                     if(isFinishing()||isDestroyed()||getIntent()!=i)return;
                     if(!PersonalLocationService.isSharingFor(s.kind,s.vehicle,s.period,s.garage)){render();return;}
@@ -140,12 +148,26 @@ public final class PersonalLocationConsentActivity extends Activity {
             }
             if(PersonalLocationService.beginAfterUserConsent(this,s.kind,s.vehicle,s.period,s.garage,guest,s.watch)){
                 action.setEnabled(false); detail.setText("กำลังรอระบบยืนยันการแชร์ตำแหน่ง");
-                long by=android.os.SystemClock.elapsedRealtime()+15_000L;
+                Button cancelStart=new Button(this);
+                cancelStart.setText("ยกเลิกเริ่มแชร์");
+                box.addView(cancelStart);
+                cancelStart.setOnClickListener(ignored->{
+                    cancelStart.setEnabled(false);
+                    PersonalLocationService.cancelStartFromApp(this,s.kind,s.vehicle,s.period,s.garage);
+                    detail.setText("กำลังยกเลิกการเริ่มแชร์");
+                });
+                long by=android.os.SystemClock.elapsedRealtime()+3_000L;
                 ui.post(new Runnable(){public void run(){
                     if(isFinishing()||isDestroyed())return;
                     if(PersonalLocationService.confirmedFor(s.kind,s.vehicle,s.period,s.garage)){finish();return;}
-                    if(android.os.SystemClock.elapsedRealtime()<by){ui.postDelayed(this,250L);return;}
-                    detail.setText("ยังไม่ได้รับการยืนยันการแชร์ตำแหน่ง");
+                    if(PersonalLocationService.isSharingFor(s.kind,s.vehicle,s.period,s.garage)||
+                        android.os.SystemClock.elapsedRealtime()<by){
+                        if(cancelStart.isEnabled()&&PersonalLocationService.waitingForNetworkFor(s.kind,s.vehicle,s.period,s.garage))
+                            detail.setText("รอสัญญาณเพื่อเริ่มแชร์ตำแหน่ง");
+                        ui.postDelayed(this,250L);return;
+                    }
+                    box.removeView(cancelStart);
+                    detail.setText(cancelStart.isEnabled()?"ยังไม่ได้รับการยืนยันการแชร์ตำแหน่ง":"ยกเลิกการเริ่มแชร์แล้ว");
                     if(!PersonalLocationService.isSharing())action.setEnabled(true);
                 }});
             }else detail.setText("ยังเริ่มแชร์ตำแหน่งไม่ได้");

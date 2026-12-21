@@ -15,7 +15,7 @@ final class ProtectedTransport {
         final int code; final JSONObject data;
         Reply(int code,JSONObject data){this.code=code;this.data=data;}
         boolean ok(){return code==200&&"ready".equals(data.optString("status"));}
-        boolean retry(){return code>=500||code==429;}
+        boolean retry(){return ShareConnectivityPolicy.temporary(code);}
     }
     Reply claimDurableEnrollment(String body)throws Exception{
         return request("/api/b09/durable-device/claim",null,body);
@@ -58,7 +58,11 @@ final class ProtectedTransport {
             try(InputStream in=raw; ByteArrayOutputStream result=new ByteArrayOutputStream()){
                 byte[] chunk=new byte[1024];
                 for(int n;(n=in.read(chunk))!=-1;){if(result.size()+n>8192)throw new IOException("Invalid response");result.write(chunk,0,n);}
-                return new Reply(code,new JSONObject(result.toString("UTF-8")));
+                try{return new Reply(code,new JSONObject(result.toString("UTF-8")));}
+                catch(org.json.JSONException invalid){
+                    if(code==200)throw new IOException("Invalid success response",invalid);
+                    return new Reply(code,new JSONObject());
+                }
             }
         }finally{c.disconnect();synchronized(this){if(active==c)active=null;}}
     }

@@ -64,7 +64,7 @@ const routeAlignment=(line:unknown):line is [number,number][]=>Array.isArray(lin
 function readSavedRoutine(raw:unknown):SavedRoutine|null{
  const d=obj(raw);return d&&typeof d.id==='string'&&typeof d.name==='string'&&routeAlignment(d.alignment)&&num(d.estimatedGapCount,0,12)?{id:d.id,name:d.name,alignment:d.alignment,estimatedGapCount:d.estimatedGapCount}:null;
 }
-type DraftView={usableFixCount:number|null;excludedFixCount:number|null;alignment:[number,number][]|null;sampled:[number,number][][];inferred:[number,number][][];gaps:{from:string;to:string;routed:boolean}[];incomplete:boolean};
+type DraftView={usableFixCount:number|null;excludedFixCount:number|null;alignment:[number,number][]|null;sampled:[number,number][][];inferred:[number,number][][];gaps:{from:string;to:string;routed:boolean;kind:'low_accuracy'|'missing_fix'}[];incomplete:boolean};
 function readDraftView(raw:unknown,scope:VehicleLocationScope,roundKey:string):DraftView|null{
  const r=obj(raw),s=obj(r?.scope),round=obj(r?.round),d=obj(r?.draft),segments=d?.segments;
  if(r?.status!=='ready'||!s||fields.some(k=>s[k]!==scope[k])||!round||`${round.number}:${round.startedAt}`!==roundKey||
@@ -73,7 +73,7 @@ function readDraftView(raw:unknown,scope:VehicleLocationScope,roundKey:string):D
  for(const entry of segments){
   const x=obj(entry),line=x?.road;
   if(!x||(x.kind!=='sampled'&&x.kind!=='signal_gap')||!iso(x.from)||!iso(x.to)||x.to<x.from)return null;
-  if(x.kind==='signal_gap')result.gaps.push({from:x.from,to:x.to,routed:line!==null});
+  if(x.kind==='signal_gap')result.gaps.push({from:x.from,to:x.to,routed:line!==null,kind:x.reason==='low_accuracy'?'low_accuracy':'missing_fix'});
   if(line===null)continue;
   if(!Array.isArray(line)||line.length<2||line.length>384||
    !line.every(p=>Array.isArray(p)&&p.length===2&&num(p[0],-80,80)&&num(p[1],-180,180)))return null;
@@ -340,10 +340,10 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
     {shownDraft?.view&&<p role="status" className="text-sm">ร่างให้ตรวจเท่านั้น ยังไม่ได้บันทึกหรือเปิดเฝ้าระวัง{shownDraft.view.incomplete?' · ข้อมูลยังไม่ครบ':''}</p>}
     {shownDraft?.view?.usableFixCount!=null&&<p className="text-xs text-muted-foreground">ใช้หมุดจริง {shownDraft.view.usableFixCount} จุดเป็นข้อมูลอ้างอิง{shownDraft.view.excludedFixCount?' · ไม่ใช้ '+shownDraft.view.excludedFixCount+' จุดที่ความแม่นยำไม่พอ':''}</p>}
     {!!shownDraft?.view?.gaps.length&&<details>
-     <summary className="cursor-pointer text-sm">ปรับถนนช่วงอับสัญญาณ ({shownDraft.view.gaps.length})</summary>
+     <summary className="cursor-pointer text-sm">ตรวจหรือปรับช่วงที่ต้องประมาณ ({shownDraft.view.gaps.length})</summary>
      <ol className="space-y-1">
       {shownDraft.view.gaps.map((gap,i)=><li key={gap.from+':'+gap.to} className="rounded border border-border p-2 text-sm">
-       <p>ช่วง {i+1}: {roundClock.format(new Date(gap.from))} ถึง {roundClock.format(new Date(gap.to))}{gap.routed?'':' · ยังหาเส้นทางไม่ได้'}</p>
+       <p>ช่วง {i+1}: {roundClock.format(new Date(gap.from))} ถึง {roundClock.format(new Date(gap.to))}{gap.kind==='low_accuracy'?' · พิกัดไม่แม่นพอ':' · ช่วงขาดพิกัด'}{gap.routed?'':' · ยังหาเส้นทางไม่ได้'}</p>
        <button type="button" className="min-h-11 px-2 underline" aria-pressed={pickingGap===i} disabled={mapUnavailable||shownDraft.status==='loading'||(waypoints[i]?.length??0)>=3||manualPoints.length>=12}
         onClick={()=>setPickingGap(v=>v===i?null:i)}>{pickingGap===i?'ยกเลิกเลือกบนแผนที่':'เพิ่มจุดผ่านบนแผนที่'}</button>
        {!!waypoints[i]?.length&&<button type="button" className="min-h-11 px-2 underline" disabled={shownDraft.status==='loading'}
@@ -389,7 +389,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
    {!shownDraft?.view&&through&&(!shownRoad?<p role="status" className="text-xs text-muted-foreground">กำลังคำนวณเส้นตามถนน…</p>:
     (shownRoad.data?.lines.length??0)>0?<p className="text-xs text-violet-800">เส้นสีม่วงคือเส้นทางประมาณการตามถนน{shownRoad.data?.partial?' · แสดงเฉพาะช่วงที่คำนวณได้':''}</p>:
     <p className="text-xs text-muted-foreground">ยังแสดงเส้นตามถนนไม่ได้ ยังดูหมุดพิกัดจริงได้ตามเดิม</p>)}
-   {shownDraft?.view&&<p className="text-xs text-muted-foreground">หมุดคือพิกัดจริง · เส้นสีม่วงคือแนวประมาณจากช่วงที่มีพิกัด · เส้นประสีส้มคือช่วงที่ประมาณข้ามช่องว่าง ({shownDraft.view.gaps.length} ช่วงขาดข้อมูล)</p>}
+   {shownDraft?.view&&<p className="text-xs text-muted-foreground">หมุดคือพิกัดจริง · เส้นสีม่วงคือแนวประมาณจากช่วงที่มีพิกัด · เส้นประสีส้มคือช่วงที่ต้องประมาณ ({shownDraft.view.gaps.length} ช่วง) ไม่ได้แปลว่าสัญญาณหายทุกช่วง</p>}
    <p className="text-xs text-muted-foreground">{selectedShare?`แผนที่แสดงเฉพาะพิกัดของรอบที่ ${selectedShare.number}`:'แผนที่แสดงจุดพิกัดทั้งหมดใน 24 ชั่วโมงล่าสุด'} · หมุดสีเข้มคือจุดที่เลือก</p>
    {import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&!mapUnavailable?
      <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street key={scopeKey+':'+roundKey} point={highlight} fresh={true} source="osm-standard" historyPoints={markers} historyRoad={shownDraft?.view?.sampled??shownRoad?.data?.lines} routineGapRoad={shownDraft?.view?.inferred} anchors={manualPoints} onChoose={pickingGap!==null?pickWaypoint:undefined} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:

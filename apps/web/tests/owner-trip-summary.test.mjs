@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {selectTripPoint,summarizeTrip} from '../src/owner-trip-summary.ts';
+import {recordingWindows,selectTripPoint,summarizeTrip} from '../src/owner-trip-summary.ts';
 const t=Date.parse('2026-12-21T04:00:00Z');
 const p=(minute,longitude,options={})=>({latitude:15.7,longitude,accuracyMeters:12,segmentStart:false,
  occurredAt:new Date(t+60_000*minute).toISOString(),receivedAt:new Date(t+60_000*minute+500).toISOString(),...options});
@@ -24,4 +24,21 @@ test('rejects reversed or duplicate times and does not accumulate GPS drift',()=
  assert.deepEqual(selectTripPoint(points,[],3),[]);assert.equal(summarizeTrip(points,[0,2,1]),null);
  assert.equal(summarizeTrip(points,[1,2,3]),null);
  assert.equal(summarizeTrip(points,[0,1,3]).outbound.distanceMeters,0);
+});
+
+test('summarizes blocks automatically, without crossing a gap or inventing a return',()=>{
+ const windows=recordingWindows([p(0,100.10),p(1,100.103),p(2,100.107),p(3,100.103),p(4,100.10),
+  p(18,100.21,{segmentStart:true}),p(19,100.22),p(20,100.23)]);
+ assert.equal(windows.length,2);assert.equal(windows[0].start,5);assert.equal(windows[0].end,7);
+ assert.equal(windows[0].roundTrip,null);
+ assert.ok(windows[1].roundTrip);
+ assert.equal(windows[1].roundTrip.outbound.elapsedSeconds,120);
+ assert.equal(windows[1].roundTrip.returning.elapsedSeconds,120);
+});
+test('does not suggest a return with unreliable points or an ambiguous loop',()=>{
+ const quality=[p(0,100.1),p(1,100.103),p(2,100.107,{accuracyMeters:200}),p(3,100.103),p(4,100.1)];
+ assert.equal(recordingWindows(quality)[0].roundTrip,null);
+ const loop=[p(0,100.1),p(1,100.105),p(2,100.110),p(3,100.101),p(4,100.107),p(5,100.105),p(6,100.1)];
+ assert.equal(recordingWindows(loop)[0].roundTrip,null);
+ assert.equal(recordingWindows([p(0,100.1)])[0].totals.distanceMeters,null);
 });

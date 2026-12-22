@@ -24,3 +24,10 @@ export function personalRouteWatchStartLink(scope:PhoneLinkScope,result:{scope:P
  const link=personalPhoneLink(scope,'start');
  return link?link+'&watch=OWNER_WATCH_V1':null;
 }
+
+// This ID is a lookup hint, not consent or an authentication credential.
+// Android must claim the server record using its own current device authentication.
+export function homeShareRequestLink(requestId:string):string|null {
+ if(typeof requestId!=='string'||requestId.length!==36||!uuid.test(requestId))return null;
+ return 'https://smartcarconnect.vercel.app/gps/phone.html#home='+requestId;
+}

@@ -30,3 +30,9 @@ test('denied database claim never returns a command',async()=>{
  const x=await call('claim',auth,{requestId:key},null);
  assert.deepEqual(x.data,{status:'denied'});assert.equal(x.status,403);
 });
+
+test('context derives scoped parameters and does not leak extra database fields',async()=>{
+ const c={status:'ready',recipient:'Owner',deviceId:key,audienceOwnerId:null,sharingState:'stopped'};
+ const x=await call('context',web,{kind:'PERSONAL',vehicleId:key,periodId:key,scopeId:key},{...c,privateExtra:'not part of context'});
+ assert.equal(x.status,200);assert.deepEqual(x.data,c);assert.deepEqual(x.argumentsSeen,[key,key,'PERSONAL',key,key,key]);
+});

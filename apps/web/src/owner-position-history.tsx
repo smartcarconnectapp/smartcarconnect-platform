@@ -1,6 +1,7 @@
 import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import {History,MapPin} from 'lucide-react';
 import type {LocationPoint,VehicleLocationScope} from './vehicle-location-model';
+import type {HistoryMapSample} from './street-location-map';
 import {confirmedRoundSummary,recordingWindows,selectTripPoint,summarizeTrip,type TripLeg} from './owner-trip-summary';
 const Street=lazy(()=>import('./street-location-map').then(x=>({default:x.StreetLocationMap})));
 const thai=new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'medium',timeZone:'Asia/Bangkok'});
@@ -247,7 +248,9 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
   setWaypoints(old=>(old[picked]?.length??0)>=3?old:{...old,[picked]:[...(old[picked]??[]),point]});
   setPickingGap(null);setChangedVia(true);setReviewed(false);
  }
- const markers=useMemo(()=>latest?[]:(mapPoints).map(p=>[p.latitude,p.longitude] as [number,number]),[latest,mapPoints]);
+ // Preserve original chronological sequence numbers, including the gaps from hidden low-accuracy samples.
+ const historySamples=useMemo<HistoryMapSample[]>(()=>latest?[]:mapPoints.flatMap((p,i)=>p.accuracyMeters<=100?[{...p,sequence:i+1}]:[]),[latest,mapPoints]);
+ const lowAccuracyCount=latest?0:mapPoints.length-historySamples.length;
  const lines=useMemo(()=>latest?[]:historySegments(mapPoints),[latest,mapPoints]);
  const [road,setRoad]=useState<{token:string;scopeKey:string;attempt:number;through:string;roundKey:string;data:Road|null}|null>(null);
  const useRoad=!latest&&!mapUnavailable&&import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&
@@ -272,6 +275,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  },[through,roundKey,roundNumber,roundStart,token,scopeKey,attempt,vehicleId,periodId,scopeId,kind]);
  const shownRoad=through&&road?.token===token&&road.scopeKey===scopeKey&&road.attempt===attempt&&road.through===through&&road.roundKey===roundKey?road:null;
  const selectedIndex=selected??(mapPoints.length-1),highlight=mapPoints[selectedIndex]??null;
+ const mapHighlight=highlight&&highlight.accuracyMeters<=100?highlight:null;
  const tripRows=(entries:typeof roundRows)=><ol className="space-y-2">
   {entries.map(({round,stats})=>{
    const sameDay=thaiDay.format(new Date(round.startedAt))===thaiDay.format(new Date(round.endedAt??round.startedAt));
@@ -390,9 +394,11 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
     (shownRoad.data?.lines.length??0)>0?<p className="text-xs text-violet-800">เส้นสีม่วงคือเส้นทางประมาณการตามถนน{shownRoad.data?.partial?' · แสดงเฉพาะช่วงที่คำนวณได้':''}</p>:
     <p className="text-xs text-muted-foreground">ยังแสดงเส้นตามถนนไม่ได้ ยังดูหมุดพิกัดจริงได้ตามเดิม</p>)}
    {shownDraft?.view&&<p className="text-xs text-muted-foreground">หมุดคือพิกัดจริง · เส้นสีม่วงคือแนวประมาณจากช่วงที่มีพิกัด · เส้นประสีส้มคือช่วงที่ต้องประมาณ ({shownDraft.view.gaps.length} ช่วง) ไม่ได้แปลว่าสัญญาณหายทุกช่วง</p>}
-   <p className="text-xs text-muted-foreground">{selectedShare?`แผนที่แสดงเฉพาะพิกัดของรอบที่ ${selectedShare.number}`:'แผนที่แสดงจุดพิกัดทั้งหมดใน 24 ชั่วโมงล่าสุด'} · หมุดสีเข้มคือจุดที่เลือก</p>
-   {import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&!mapUnavailable?
-     <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street key={scopeKey+':'+roundKey} point={highlight} fresh={true} source="osm-standard" historyPoints={markers} historyRoad={shownDraft?.view?.sampled??shownRoad?.data?.lines} routineGapRoad={shownDraft?.view?.inferred} anchors={manualPoints} onChoose={pickingGap!==null?pickWaypoint:undefined} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
+   <p className="text-xs text-muted-foreground">{selectedShare?`แผนที่แสดงเฉพาะพิกัดของรอบที่ ${selectedShare.number}`:'แผนที่ประวัติใน 24 ชั่วโมงล่าสุด'} · แตะหมุดเพื่อดูเลขลำดับและเวลาที่บันทึกจริง</p>
+   {lowAccuracyCount>0&&<p className="text-xs text-muted-foreground">มี {lowAccuracyCount} จุดที่คลาดเคลื่อนเกิน 100 ม. ไม่แสดงบนแผนที่ แต่ยังอยู่ในรายละเอียด</p>}
+   {highlight&&!mapHighlight&&<p className="text-xs text-muted-foreground">จุดที่ {selectedIndex+1} คลาดเคลื่อนสูง ไม่แสดงตำแหน่งบนแผนที่</p>}
+   {historySamples.length===0?<p role="status">ยังไม่มีพิกัดที่แม่นพอสำหรับแผนที่</p>:import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&!mapUnavailable?
+     <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street key={scopeKey+':'+roundKey} point={mapHighlight} fresh={true} source="osm-standard" historySamples={historySamples} historyRoad={shownDraft?.view?.sampled??shownRoad?.data?.lines} routineGapRoad={shownDraft?.view?.inferred} anchors={manualPoints} onChoose={pickingGap!==null?pickWaypoint:undefined} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
      <p role="status">แผนที่ถนนไม่พร้อม ยังดูรายการพิกัดตามเวลาได้</p>}
    <details className="space-y-2">
     <summary className="cursor-pointer py-2 text-sm font-medium">ดูรายละเอียดจุดพิกัด</summary>
@@ -414,7 +420,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
      const i=mapPoints.length-1-j,p=mapPoints[i]!;
      return <li key={i} className="py-1">
        <button type="button" aria-pressed={i===selectedIndex} className={'min-h-11 w-full rounded-lg border border-border px-3 py-2 text-left text-sm'+(i===selectedIndex?' bg-accent':'')} onClick={()=>chooseHistoryPoint(i)}>
-        <time dateTime={p.occurredAt}>{thai.format(new Date(p.occurredAt))}</time> · คลาดเคลื่อนประมาณ {Math.ceil(p.accuracyMeters)} ม.
+        จุดที่ {i+1} · <time dateTime={p.occurredAt}>{thai.format(new Date(p.occurredAt))}</time> · คลาดเคลื่อนประมาณ {Math.ceil(p.accuracyMeters)} ม.{p.accuracyMeters>100&&" · ไม่แสดงบนแผนที่"}
        </button>
        {i>0&&p.segmentStart&&<p className="px-2 pt-1 text-xs text-muted-foreground">ช่วงขาดข้อมูลหรือคนละรอบแชร์ ไม่ทราบตำแหน่งระหว่างจุด</p>}
      </li>;

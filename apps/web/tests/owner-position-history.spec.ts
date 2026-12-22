@@ -31,7 +31,7 @@ test('owner sees measured dots and road estimates without dashed connections',as
   {occurredAt:'2026-12-21T04:00:00.000Z',receivedAt:'2026-12-21T04:00:01.000Z',latitude:15.7,longitude:100.13,accuracyMeters:12,segmentStart:true},
   {occurredAt:'2026-12-21T04:05:00.000Z',receivedAt:'2026-12-21T04:05:01.000Z',latitude:15.7,longitude:100.13,accuracyMeters:12,segmentStart:false},
   {occurredAt:'2026-12-21T04:10:00.000Z',receivedAt:'2026-12-21T04:10:01.000Z',latitude:15.701,longitude:100.131,accuracyMeters:12,segmentStart:false},
-  {occurredAt:'2026-12-21T04:22:00.000Z',receivedAt:'2026-12-21T04:22:01.000Z',latitude:15.703,longitude:100.132,accuracyMeters:40,segmentStart:false},
+  {occurredAt:'2026-12-21T04:22:00.000Z',receivedAt:'2026-12-21T04:22:01.000Z',latitude:15.703,longitude:100.132,accuracyMeters:300,segmentStart:false},
   {occurredAt:'2026-12-21T04:27:00.000Z',receivedAt:'2026-12-21T04:27:01.000Z',latitude:15.704,longitude:100.134,accuracyMeters:12,segmentStart:false},
   {occurredAt:'2026-12-21T04:32:00.000Z',receivedAt:'2026-12-21T04:32:01.000Z',latitude:15.707,longitude:100.137,accuracyMeters:12,segmentStart:true},
  ];
@@ -60,7 +60,16 @@ test('owner sees measured dots and road estimates without dashed connections',as
  await expect(times.first()).toHaveAttribute('datetime',points[5].occurredAt);
  await expect(history.getByText('ช่วงขาดข้อมูลหรือคนละรอบแชร์ ไม่ทราบตำแหน่งระหว่างจุด')).toHaveCount(2);
  const map=history.getByRole('img',{name:'แผนที่ประวัติจุดที่ได้รับจริง'});
- await expect(map.locator('path[fill="#2f7fa0"]')).toHaveCount(6);
+ await expect(map.locator('path[fill="#2f7fa0"]')).toHaveCount(5);
+ await expect(history.getByText('มี 1 จุดที่คลาดเคลื่อนเกิน 100 ม. ไม่แสดงบนแผนที่ แต่ยังอยู่ในรายละเอียด')).toBeVisible();
+ const unreliable=history.getByRole('list',{name:'รายการเวลาพิกัด'}).getByRole('button',{name:/จุดที่ 4 .*300.*ไม่แสดงบนแผนที่/});
+ await expect(unreliable).toBeVisible();
+ await unreliable.click();
+ await expect(history.getByText('จุดที่ 4 คลาดเคลื่อนสูง ไม่แสดงตำแหน่งบนแผนที่')).toBeVisible();
+ await expect(map.locator('path[fill="#2f7fa0"]')).toHaveCount(5);
+ await map.locator('path.scc-position-history-point').nth(2).click();
+ await expect(map.locator('.leaflet-popup-content')).toContainText('จุดที่ 3');
+ await expect(map.locator('.leaflet-popup-content')).toContainText('11:10');
  const dashed=map.locator('path.scc-position-history-line');
  await expect(dashed).toHaveCount(0);
  await expect(history.getByText(/เส้นประเชื่อมพิกัดตามเวลา/)).toHaveCount(0);

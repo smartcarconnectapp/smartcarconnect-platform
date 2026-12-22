@@ -1,16 +1,27 @@
 const appId='app.smartcarconnect.releasebridge';
 type RelatedAppNavigator={getInstalledRelatedApps?:()=>Promise<unknown>};
 type InstalledApp={version:string|null};
-export async function installedSmartCarAndroidApp(agent:Navigator|RelatedAppNavigator,timeoutMs=1500):Promise<InstalledApp|null>{
+export type AndroidInstallCheck =
+ | {status:'installed';app:InstalledApp} | {status:'missing'} | {status:'unknown'};
+
+// Only the canonical, configured install surface may treat a successful empty result as absent.
+// Unavailable API, timeouts and malformed results must never force a reinstall.
+export async function checkSmartCarAndroidApp(agent:Navigator|RelatedAppNavigator,associationVerified=false,timeoutMs=1500):Promise<AndroidInstallCheck>{
  const related=agent as RelatedAppNavigator;
- if(typeof related.getInstalledRelatedApps!=='function')return null;
+ if(typeof related.getInstalledRelatedApps!=='function')return {status:'unknown'};
  let timer:ReturnType<typeof setTimeout>|undefined;
  try {
   const result=await Promise.race([related.getInstalledRelatedApps(),new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),timeoutMs);})]);
-  const installed=Array.isArray(result)?result.find(value=>value&&typeof value==='object'&&value.platform==='play'&&value.id===appId):null;
-  return installed?{version:typeof installed.version==='string'?installed.version:null}:null;
- }catch{return null;}
+  if(!Array.isArray(result))return {status:'unknown'};
+  const installed=result.find(value=>value&&typeof value==='object'&&value.platform==='play'&&value.id===appId);
+  if(installed)return {status:'installed',app:{version:typeof installed.version==='string'?installed.version:null}};
+  return {status:associationVerified?'missing':'unknown'};
+ }catch{return {status:'unknown'};}
  finally{if(timer!==undefined)clearTimeout(timer);}
+}
+export async function installedSmartCarAndroidApp(agent:Navigator|RelatedAppNavigator,timeoutMs=1500):Promise<InstalledApp|null>{
+ const result=await checkSmartCarAndroidApp(agent,false,timeoutMs);
+ return result.status==='installed'?result.app:null;
 }
 export async function hasInstalledSmartCarAndroidApp(agent:Navigator|RelatedAppNavigator,timeoutMs=1500):Promise<boolean>{
  return (await installedSmartCarAndroidApp(agent,timeoutMs))!==null;

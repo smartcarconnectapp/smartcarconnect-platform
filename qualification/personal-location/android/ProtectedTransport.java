@@ -20,6 +20,10 @@ final class ProtectedTransport {
     Reply claimDurableEnrollment(String body)throws Exception{
         return request("/api/b09/durable-device/claim",null,body);
     }
+    Reply claimHomeShare(String id,String bearer)throws Exception{
+        if(!PersonalLocationLease.uuid(id)||DurableDeviceRenewal.prefix(bearer)==null)throw new IOException("Invalid home share request");
+        return request("/api/b09/home-share/claim",bearer,new JSONObject().put("requestId",id).toString());
+    }
     Reply phoneGps(PhoneLocationKind kind,String bearer,JSONObject body)throws Exception{
         return request(kind.endpoint,bearer,body.toString());
     }

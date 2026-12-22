@@ -53,7 +53,7 @@ for(const scenario of ['PERSONAL','COMPANY','COMPANY_DRIVER'] as const)test(scen
  let sample=iso(at-7*60_000-2000),latitude=15.70,reads=0,tiles=0,watchReads=0,accessDenied=false,sharing=true,savedReads=0;
  const sampleRow=(time:string,lat:number,segmentStart=false)=>({occurredAt:time,receivedAt:time,latitude:lat,longitude:100.13,accuracyMeters:8,segmentStart});
  const stored=[sampleRow(iso(at-11*60_000),15.697,true),sampleRow(iso(at-8*60_000),15.699,true)];
- const path=kind==='COMPANY'?'company-owner-location':'owner-location';
+ const path=kind==='COMPANY'?'company-owner-location':process.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true'?'personal-owner-guest-location':'owner-location';
  const ownerRequest={vehicleId:scope.vehicleId,periodId:scope.periodId,scopeId:scope.scopeId};
  await page.route('**/api/vehicles/owner-position-history',async r=>{
   savedReads++;
@@ -75,7 +75,21 @@ for(const scenario of ['PERSONAL','COMPANY','COMPANY_DRIVER'] as const)test(scen
  });
  sharing=false;
  await page.goto(withSwitch?'https://smartcarconnect.vercel.app/':'/');
- if(kind==='COMPANY')await page.getByRole('button',{name:driver?'รถที่ได้รับมอบหมาย':'รถบริษัท',exact:true}).click();
+ if(kind==='COMPANY'){
+  const personal=page.getByRole('region',{name:'โรงรถส่วนตัว'});
+  const tabs=personal.getByRole('navigation',{name:'มุมมองรถ'});
+  const add=personal.getByRole('button',{name:'เพิ่มรถ',exact:true});
+  await expect(tabs).toBeVisible();await expect(tabs.getByRole('button',{name:'รถส่วนตัว',exact:true})).toHaveAttribute('aria-current','page');
+  await expect(page.getByRole('navigation',{name:'มุมมองรถ'})).toHaveCount(1);
+  if(!driver)await personal.locator('[data-front-list-header]').screenshot({path:test.info().outputPath('compact-home-header.png')});
+  const a=await tabs.boundingBox(),b=await add.boundingBox();
+  expect(a&&b&&Math.abs(a.y+a.height/2-b.y-b.height/2)<18).toBeTruthy();
+  await tabs.getByRole('button',{name:driver?'รถที่ได้รับมอบหมาย':'รถบริษัท',exact:true}).click();
+  const fleet=page.getByRole('region',{name:'รถบริษัท',exact:true});
+  await expect(fleet.getByRole('navigation',{name:'มุมมองรถ'}).getByRole('button',{name:driver?'รถที่ได้รับมอบหมาย':'รถบริษัท',exact:true})).toHaveAttribute('aria-current','page');
+  await expect(page.getByRole('navigation',{name:'มุมมองรถ'})).toHaveCount(1);
+  await expect(page.getByRole('button',{name:'เพิ่มรถ',exact:true})).toHaveCount(0);
+ }
  if(driver){
   const company=page.getByRole('region',{name:'รถบริษัท',exact:true});
   await expect(company.getByRole('button',{name:/เลือกรถบริษัท รถทดสอบรอบ/})).toBeVisible();

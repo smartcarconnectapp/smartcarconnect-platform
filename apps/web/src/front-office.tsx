@@ -1,6 +1,6 @@
 import {companyAccessEnabled} from './company-access';
 import {companyDriverGrantChanged} from './driver-invitation-links';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import type {GarageAccess} from './identity';
 export type FrontContext={kind:'personal'}|{kind:'fleet'|'partner';id:string;name:string;role?:string}|{kind:'invitations'};
 type Business=Extract<FrontContext,{kind:'fleet'|'partner'}>;
@@ -44,22 +44,33 @@ export function useFrontOffice(access:GarageAccess|null,enabled:boolean){
  },[access?.accountId,access?.token,enabled,retry]);
  return {context,current,choose:(c:FrontContext)=>{if(access){const key=contextKey(c);setChoice({account:access.accountId,key});writeChoice(access.accountId,key);}},refresh:()=>setRetry(n=>n+1)};
 }
-export function FrontContextBar({current,context,onChoose,onRefresh}:{current:Discovery|null;context:FrontContext;onChoose:(c:FrontContext)=>void;onRefresh:()=>void}){
- if(!current)return null;
- if(!current.contexts.length&&!current.pending&&!current.driving&&!companyAccessEnabled)return current.complete?null:<div className="rounded-xl border border-border bg-surface p-3 text-xs text-muted-foreground">ยังตรวจสอบพื้นที่บริษัทหรือสถานบริการไม่ครบ <button type="button" className="underline text-action-ink" onClick={onRefresh}>ตรวจสอบอีกครั้ง</button></div>;
- const fleets=current.contexts.filter(c=>c.kind==='fleet');
- const partners=current.contexts.filter(c=>c.kind==='partner');
+/** List title and context tabs occupy one heading row, not a second navigation card. */
+export function FrontContextBar({current,context,onChoose,onRefresh,action}:{current:Discovery|null;context:FrontContext;onChoose:(c:FrontContext)=>void;onRefresh:()=>void;action?:ReactNode}){
+ const fleets=current?.contexts.filter(c=>c.kind==='fleet')??[];
+ const partners=current?.contexts.filter(c=>c.kind==='partner')??[];
  const tabs=[{label:'รถส่วนตัว',context:personal},...(fleets.length?[{label:fleets.every(x=>x.role==='DRIVER')?'รถที่ได้รับมอบหมาย':'รถบริษัท',context:fleets[0]}]:[]),...(partners.length?[{label:'รถลูกค้า',context:partners[0]}]:[])];
  const choices=context.kind==='fleet'?fleets:context.kind==='partner'?partners:[];
- return <section aria-label="พื้นที่ทำงานหน้าบ้าน" className="scc-home-only space-y-2 rounded-2xl border border-border bg-surface p-3">
- {tabs.length>1&&<nav aria-label="มุมมองรถ" className="flex flex-wrap gap-2">{tabs.map(tab=><button key={tab.context.kind}
-   type="button" aria-current={tab.context.kind===context.kind?'page':undefined}
-   className="min-h-11 flex-1 rounded-xl border border-border px-3 py-2 text-sm font-medium aria-[current=page]:bg-accent aria-[current=page]:text-action-ink"
-   onClick={()=>{if(context.kind!==tab.context.kind)onChoose(tab.context);}}>{tab.label}</button>)}</nav>}
+ const title=context.kind==='invitations'?'คำเชิญและสิทธิ์ขับรถ':tabs.find(tab=>tab.context.kind===context.kind)?.label??'รถส่วนตัว';
+ return <section aria-label="พื้นที่ทำงานหน้าบ้าน" data-front-list-header className="scc-home-only space-y-1">
+ <div className="flex min-w-0 items-center justify-between gap-2" data-front-title-row>
+  <div className="min-w-0 flex-1">
+   {context.kind==='invitations'&&<h1 className="text-xl font-bold">{title}</h1>}
+   {tabs.length>1?<nav aria-label="มุมมองรถ" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+    {tabs.map(tab=>{
+     const active=tab.context.kind===context.kind;
+     const button=<button type="button" aria-current={active?'page':undefined}
+       className={'min-h-11 whitespace-nowrap border-b-2 px-0.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 '+(active?'border-primary text-base font-bold text-action-ink sm:text-lg':'border-transparent text-muted-foreground hover:text-action-ink')}
+       onClick={()=>{if(!active)onChoose(tab.context);}}>{tab.label}</button>;
+     return active?<h1 key={tab.context.kind} className="shrink-0">{button}</h1>:<div key={tab.context.kind} className="shrink-0">{button}</div>;
+    })}
+   </nav>:context.kind!=='invitations'&&<h1 className="text-2xl font-bold">{title}</h1>}
+  </div>
+  {action&&<div className="shrink-0">{action}</div>}
+ </div>
  {choices.length>1&&<label className="block text-xs font-semibold text-muted-foreground">{context.kind==='fleet'?'เลือกบริษัท':'เลือกสถานบริการ'}
  <select className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground" value={contextKey(context)} onChange={e=>{const c=choices.find(x=>contextKey(x)===e.target.value);if(c)onChoose(c);}}>
  {choices.map(c=><option key={contextKey(c)} value={contextKey(c)}>{c.name}</option>)}</select></label>}
- {(current.pending>0||current.driving>0||companyAccessEnabled)&&<button type="button" aria-current={context.kind==='invitations'?'page':undefined} className="min-h-11 px-2 text-xs text-action-ink underline" onClick={()=>onChoose(context.kind==='invitations'?personal:{kind:'invitations'})}>{context.kind==='invitations'?'กลับรถส่วนตัว':current.pending?'คำเชิญบริษัท ('+current.pending+')':'คำเชิญและสิทธิ์ขับรถ'}</button>}
- {!current.complete&&<button type="button" onClick={onRefresh} className="min-h-11 px-2 text-xs text-action-ink underline">ตรวจสอบพื้นที่เพิ่มเติมอีกครั้ง</button>}
+ {current&&(current.pending>0||current.driving>0||companyAccessEnabled)&&<button type="button" aria-current={context.kind==='invitations'?'page':undefined} className="min-h-11 text-xs text-action-ink underline" onClick={()=>onChoose(context.kind==='invitations'?personal:{kind:'invitations'})}>{context.kind==='invitations'?'กลับรถส่วนตัว':current.pending?'คำเชิญบริษัท ('+current.pending+')':'คำเชิญและสิทธิ์ขับรถ'}</button>}
+ {current&&!current.complete&&<button type="button" onClick={onRefresh} className="min-h-11 px-2 text-xs text-action-ink underline">ตรวจสอบพื้นที่เพิ่มเติมอีกครั้ง</button>}
  </section>;
 }

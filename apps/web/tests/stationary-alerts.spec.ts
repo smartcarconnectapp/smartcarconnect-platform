@@ -4,7 +4,7 @@ test('owner sees stationary notices without viewing a map and can change a vehic
  const origin='https://dlgqnjsyseshrsetdvte.supabase.co';
  const id=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
  const scope={kind:'PERSONAL',vehicleId:id(4),periodId:id(5),scopeId:id(6)};
- const updates:unknown[]=[];
+ const updates:unknown[]=[],acks:unknown[]=[];const seen=new Set<string>();let newNotice=false,failAck=false;
  await page.route('**/api/**',r=>r.fulfill({status:404,json:{status:'unavailable'}}));
  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  await page.route('**/api/identity/config',r=>r.fulfill({json:{url:origin,publishableKey:'sb_publishable_fixture_only',providers:['google'],manualLinking:true}}));
@@ -22,17 +22,38 @@ test('owner sees stationary notices without viewing a map and can change a vehic
  await page.route('**/api/vehicles/owner-location',r=>r.fulfill({json:{status:'ready',view:'owner',scope,sharingState:'stopped',latest:null}}));
  await page.route('**/api/vehicles/owner-stationary-alerts',r=>{
   const p=r.request().postDataJSON();
-  if(p.action==='inbox')return r.fulfill({json:{status:'ready',events:[{id:id(8),kind:'stationary',label:'รถทดสอบ',observedMinutes:20,observedAt:'2026-12-21T06:10:00.000Z'},{id:id(9),kind:'signal_lost',label:'รถทดสอบ',observedMinutes:20,observedAt:'2026-12-21T06:09:00.000Z'}]}});
+  if(p.action==='inbox'){
+   const rows=[...(newNotice?[{id:id(10),kind:'signal_lost',label:'รถทดสอบ',observedMinutes:20,observedAt:'2026-12-21T06:11:00.000Z'}]:[]),{id:id(8),kind:'stationary',label:'รถทดสอบ',observedMinutes:20,observedAt:'2026-12-21T06:10:00.000Z'},{id:id(9),kind:'signal_lost',label:'รถทดสอบ',observedMinutes:20,observedAt:'2026-12-21T06:09:00.000Z'}];
+   return r.fulfill({json:{status:'ready',events:rows.map(e=>({...e,acknowledgedAt:seen.has(e.id)?'2026-12-21T06:15:00.000Z':null}))}});
+  }
+  if(p.action==='acknowledge'){acks.push(p);if(failAck)return r.fulfill({status:503,json:{status:'unavailable'}});seen.add(p.noticeId);return r.fulfill({json:{status:'ready',noticeId:p.noticeId,noticeKind:p.noticeKind,acknowledgedAt:'2026-12-21T06:15:00.000Z'}});}
   if(p.action==='set'){updates.push(p);return r.fulfill({json:{status:'ready',thresholdMinutes:p.thresholdMinutes,enabled:p.enabled}});}
   return r.fulfill({json:{status:'ready',thresholdMinutes:20,enabled:true}});
  });
  await page.goto('/');
  const inbox=page.getByRole('region',{name:'แจ้งเตือนตำแหน่งรถ',exact:true});
  await expect(inbox.getByRole('status')).toHaveText('รถทดสอบ: อยู่บริเวณเดิมอย่างน้อย 20 นาที');
- await expect(page.getByRole('button',{name:'ตำแหน่งรถ',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'ตำแหน่งรถ',exact:true})).toBeVisible();
+ await expect(page.getByRole('img',{name:'แผนที่ถนนแสดงตำแหน่งรถล่าสุด'})).toHaveCount(0);
+ failAck=true;
+ await inbox.getByRole('button',{name:'รับทราบ',exact:true}).click();
+ await expect(inbox.getByRole('alert')).toBeVisible();
+ await expect(inbox.getByRole('status')).toHaveText('รถทดสอบ: อยู่บริเวณเดิมอย่างน้อย 20 นาที');
+ failAck=false;
+ await inbox.getByRole('button',{name:'รับทราบ',exact:true}).click();
+ await expect(inbox.getByRole('status')).toContainText('ยังไม่ได้รับตำแหน่ง');
+ await inbox.getByRole('button',{name:'รับทราบ',exact:true}).click();
+ await expect(inbox.getByRole('status')).toHaveCount(0);
+ await page.reload();
+ await expect(inbox.getByText('ดูแจ้งเตือนย้อนหลัง')).toBeVisible();
+ await expect(inbox.getByRole('status')).toHaveCount(0);
  await inbox.getByText('ดูแจ้งเตือนย้อนหลัง').click();
- await expect(inbox.getByText(/ยังไม่ได้รับตำแหน่งจากโทรศัพท์อย่างน้อย 20 นาที/)).toBeVisible();
+ await expect(inbox.getByText('· รับทราบแล้ว',{exact:true})).toHaveCount(2);
+ newNotice=true;await page.evaluate(()=>dispatchEvent(new Event('pageshow')));
+ await expect(inbox.getByRole('status')).toContainText('ยังไม่ได้รับตำแหน่ง');
+ expect(acks.at(-1)).toEqual({action:'acknowledge',noticeId:id(9),noticeKind:'signal_lost'});
  await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
+ await page.getByText('ตำแหน่งและประวัติ',{exact:true}).click();
  await page.getByRole('button',{name:'ตั้งค่าแจ้งเตือนจอดนาน'}).click();
  const settings=page.getByRole('region',{name:'ตั้งค่าแจ้งเตือนรถอยู่บริเวณเดิม'});
  await expect(settings.getByRole('spinbutton')).toHaveValue('20');

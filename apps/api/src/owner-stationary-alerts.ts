@@ -2,9 +2,12 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {Identity} from './identity.js';
 type Row=Record<string,unknown>;
 type Query=(sql:string,params:unknown[])=>Promise<{rows:{result?:unknown}[]}>;
-type Input={action:'inbox'|'get'|'set';kind?:'PERSONAL'|'COMPANY';vehicleId?:string;periodId?:string;scopeId?:string;thresholdMinutes?:number;enabled?:boolean};
+type Input={action:'inbox'|'get'|'set'|'acknowledge';noticeId?:string;noticeKind?:'stationary'|'signal_lost';kind?:'PERSONAL'|'COMPANY';vehicleId?:string;periodId?:string;scopeId?:string;thresholdMinutes?:number;enabled?:boolean};
 export type OwnerStationaryAlerts=(subject:string,session:string,input:Input)=>Promise<unknown>;
 export const createOwnerStationaryAlerts=(query:Query):OwnerStationaryAlerts=>async(subject,session,input)=>
+ (input.action==='inbox'||input.action==='acknowledge')?
+ (await query('SELECT scc.owner_location_notice_inbox($1::uuid,$2::uuid,$3::uuid,$4::text) AS result',
+ [subject,session,input.noticeId??null,input.noticeKind??null])).rows[0]?.result:
  (await query('SELECT scc.owner_stationary_alerts($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::text,$8::integer,$9::boolean) AS result',
  [subject,session,input.kind??null,input.vehicleId??null,input.periodId??null,input.scopeId??null,input.action,input.thresholdMinutes??null,input.enabled??null])).rows[0]?.result;
 const object=(x:unknown)=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Row:null;
@@ -14,6 +17,8 @@ const validTime=(x:unknown):x is string=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2
 function parse(b:Row|null):Input|null{
  if(!b)return null;
  if(b.action==='inbox'&&Object.keys(b).length===1)return {action:'inbox'};
+ if(b.action==='acknowledge'&&Object.keys(b).length===3&&uuid(b.noticeId)&&(b.noticeKind==='stationary'||b.noticeKind==='signal_lost'))
+  return {action:'acknowledge',noticeId:b.noticeId,noticeKind:b.noticeKind};
  if((b.action!=='get'&&b.action!=='set')||(b.kind!=='PERSONAL'&&b.kind!=='COMPANY')||!uuid(b.vehicleId)||!uuid(b.periodId)||!uuid(b.scopeId))return null;
  const scope={kind:b.kind,vehicleId:b.vehicleId,periodId:b.periodId,scopeId:b.scopeId} as const;
  if(b.action==='get'&&Object.keys(b).length===5)return {action:'get',...scope};
@@ -42,9 +47,14 @@ export async function handleOwnerStationaryAlerts(req:IncomingMessage,res:Server
     const e=object(q);
     if(!e||(e.kind!=='stationary'&&e.kind!=='signal_lost')||!uuid(e.id)||!validTime(e.observedAt)||typeof e.label!=='string'||typeof e.observedMinutes!=='number'||
      !Number.isInteger(e.observedMinutes)||e.observedMinutes<5||e.observedMinutes>480)return [];
-    return [{id:e.id,kind:e.kind,observedAt:e.observedAt,label:e.label.slice(0,100),observedMinutes:e.observedMinutes}];
+    return [{id:e.id,kind:e.kind,observedAt:e.observedAt,label:e.label.slice(0,100),observedMinutes:e.observedMinutes,
+     ...(e.acknowledgedAt===null||validTime(e.acknowledgedAt)?{acknowledgedAt:e.acknowledgedAt}:{})}];
    });
    return send(200,{status:'ready',events});
+  }
+  if(input.action==='acknowledge'){
+   if(r.noticeId!==input.noticeId||r.noticeKind!==input.noticeKind||!validTime(r.acknowledgedAt))return send(503,{status:'unavailable'});
+   return send(200,{status:'ready',noticeId:r.noticeId,noticeKind:r.noticeKind,acknowledgedAt:r.acknowledgedAt});
   }
   if(!threshold(r.thresholdMinutes)||typeof r.enabled!=='boolean')return send(503,{status:'unavailable'});
   return send(200,{status:'ready',thresholdMinutes:r.thresholdMinutes,enabled:r.enabled});

@@ -1,0 +1,23 @@
+-- Synthetic, isolated schema with the exact M65 owner-scope and M66 owner inbox bodies loaded separately.
+CREATE ROLE scc_migration_login NOLOGIN;
+CREATE ROLE scc_app_login NOLOGIN;
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE service_role NOLOGIN;
+CREATE SCHEMA scc AUTHORIZATION scc_migration_login;
+CREATE SCHEMA scc_auth_private AUTHORIZATION scc_migration_login;
+GRANT USAGE ON SCHEMA scc TO scc_app_login;
+SET ROLE scc_migration_login;
+CREATE FUNCTION scc_auth_private.is_live_session(uuid,uuid) RETURNS boolean LANGUAGE sql STABLE AS 'SELECT $1 IS NOT NULL AND $1=$2';
+CREATE TABLE scc."AppUser"(id uuid PRIMARY KEY,"authSubject" uuid UNIQUE,status text);
+CREATE TABLE scc."Garage"(id uuid PRIMARY KEY,kind text);
+CREATE TABLE scc."Vehicle"(id uuid PRIMARY KEY,"garageId" uuid,status text,nickname text,"enteredMake" text,"enteredModel" text);
+CREATE TABLE scc."VehicleOwnershipPeriod"(id uuid PRIMARY KEY,"vehicleId" uuid,"garageId" uuid,"startedAt" timestamptz,"endedAt" timestamptz);
+CREATE TABLE scc."GarageMembership"("garageId" uuid,"userId" uuid,role text,status text,"revokedAt" timestamptz);
+CREATE TABLE scc."FleetOrganization"(id uuid PRIMARY KEY,"garageId" uuid,status text);
+CREATE TABLE scc."FleetMembership"("garageId" uuid,"userId" uuid,role text,status text,"revokedAt" timestamptz);
+CREATE TABLE scc."DurableAndroidDevice"(id uuid PRIMARY KEY,"revokedAt" timestamptz);
+CREATE TABLE scc."PersonalLocationShare"(id uuid PRIMARY KEY,"vehicleId" uuid,"periodId" uuid,"garageId" uuid,"deviceId" uuid,"guestInvitationId" uuid,"guestAudienceOwnerId" uuid);
+CREATE TABLE scc.stationary_pref(period_id uuid PRIMARY KEY,threshold_minutes smallint,enabled boolean,changed_at timestamptz);
+CREATE TABLE scc.stationary_notice(id uuid PRIMARY KEY,share_id uuid REFERENCES scc."PersonalLocationShare"(id) ON DELETE CASCADE,observed_at timestamptz,observed_minutes integer);
+CREATE TABLE scc.location_gap_notice(id uuid PRIMARY KEY,share_id uuid REFERENCES scc."PersonalLocationShare"(id) ON DELETE CASCADE,observed_at timestamptz,observed_minutes integer);

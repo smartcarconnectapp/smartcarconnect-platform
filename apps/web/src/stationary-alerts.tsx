@@ -1,9 +1,9 @@
-import {useEffect,useState,type FormEvent} from 'react';
+import {useEffect,useRef,useState,type FormEvent} from 'react';
 import type {VehicleLocationScope} from './vehicle-location-model';
 
 const endpoint='/api/vehicles/owner-stationary-alerts';
 const enabled=import.meta.env.VITE_SCC_OWNER_STATIONARY_ALERTS_ENABLED==='true';
-type Notice={id:string;kind:'stationary'|'signal_lost';label:string;observedAt:string;observedMinutes:number};
+type Notice={id:string;kind:'stationary'|'signal_lost';label:string;observedAt:string;observedMinutes:number;acknowledgedAt?:string|null};
 type Pref={enabled:boolean;thresholdMinutes:number};
 const description=(e:Notice)=>e.kind==='signal_lost'
  ? 'ยังไม่ได้รับตำแหน่งจากโทรศัพท์อย่างน้อย '+e.observedMinutes+' นาที'
@@ -16,6 +16,21 @@ async function call(token:string,input:Record<string,unknown>,signal:AbortSignal
 }
 export function StationaryInbox({token}:{token:string}){
  const [result,setResult]=useState<{token:string;events:Notice[]}|null>(null);
+ const [confirmed,setConfirmed]=useState<{token:string;keys:Record<string,string>}|null>(null);
+ const [pending,setPending]=useState<string|null>(null),[ackError,setAckError]=useState(false);
+ const ack=useRef<AbortController|null>(null);
+ const noticeKey=(e:Notice)=>e.kind+':'+e.id;
+ useEffect(()=>{setPending(null);setAckError(false);setConfirmed(null);return()=>{ack.current?.abort();ack.current=null;};},[token]);
+ async function acknowledge(e:Notice){
+  if(ack.current||e.acknowledgedAt!==null)return;
+  const c=new AbortController();ack.current=c;setPending(noticeKey(e));setAckError(false);
+  try{
+   const r=await call(token,{action:'acknowledge',noticeId:e.id,noticeKind:e.kind},AbortSignal.any([c.signal,AbortSignal.timeout(8000)]));
+   if(r.status!=='ready'||r.noticeId!==e.id||r.noticeKind!==e.kind||typeof r.acknowledgedAt!=='string'||!Number.isFinite(Date.parse(r.acknowledgedAt)))throw Error();
+   if(!c.signal.aborted)setConfirmed(previous=>({token,keys:{...(previous?.token===token?previous.keys:{}),[noticeKey(e)]:r.acknowledgedAt}}));
+  }catch{if(!c.signal.aborted)setAckError(true);}
+  finally{if(ack.current===c){ack.current=null;setPending(null);}}
+ }
  useEffect(()=>{
   if(!enabled)return;
   let alive=true,timer:number|undefined,ctrl:AbortController|undefined;
@@ -33,12 +48,18 @@ export function StationaryInbox({token}:{token:string}){
   document.addEventListener('visibilitychange',refresh);window.addEventListener('pageshow',refresh);void load();
   return()=>{alive=false;stop();document.removeEventListener('visibilitychange',refresh);window.removeEventListener('pageshow',refresh);};
  },[token]);
- const events=result?.token===token?result.events:[];
+ const events=result?.token===token?result.events.map(e=>({...e,acknowledgedAt:(confirmed?.token===token?confirmed.keys[noticeKey(e)]:undefined)??e.acknowledgedAt})):[];
  if(!enabled||!events.length)return null;
- return <section aria-label="แจ้งเตือนตำแหน่งรถ" className="space-y-2 rounded-xl border border-border p-3">
-  <p className="text-sm" role="status">{events[0]!.label}: {description(events[0]!)}</p>
+ const latest=events.find(e=>!e.acknowledgedAt);
+ return <section aria-label="แจ้งเตือนตำแหน่งรถ" className={latest?'space-y-2 rounded-xl border border-border p-3':'space-y-1 px-1'}>
+  {latest&&<div className="flex items-start justify-between gap-2">
+   <p className="min-w-0 flex-1 text-sm" role="status">{latest.label}: {description(latest)}</p>
+   {latest.acknowledgedAt===null&&<button type="button" onClick={()=>void acknowledge(latest)} disabled={pending!==null}
+    className="min-h-11 shrink-0 rounded-lg border border-border bg-surface px-3 text-sm font-semibold text-action-ink disabled:opacity-60">{pending===noticeKey(latest)?'กำลังบันทึก':'รับทราบ'}</button>}
+  </div>}
+  {ackError&&<p role="alert" className="text-xs text-muted-foreground">ยังบันทึกรับทราบไม่ได้ ลองอีกครั้ง</p>}
   <details><summary className="cursor-pointer text-sm">ดูแจ้งเตือนย้อนหลัง</summary>
-   <ol className="space-y-2 pt-2">{events.map(e=><li key={e.id} className="text-sm">{e.label}: {description(e)} · <time dateTime={e.observedAt}>{format.format(new Date(e.observedAt))}</time></li>)}</ol>
+   <ol className="space-y-2 pt-2">{events.map(e=><li key={noticeKey(e)} className="text-sm">{e.label}: {description(e)} · <time dateTime={e.observedAt}>{format.format(new Date(e.observedAt))}</time>{e.acknowledgedAt&&<span className="text-xs text-muted-foreground"> · รับทราบแล้ว</span>}</li>)}</ol>
   </details>
  </section>;
 }

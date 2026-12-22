@@ -46,9 +46,9 @@ public final class PersonalLocationService extends Service {
         @Override public synchronized void onLost(Network net){if(net.equals(validated))validated=null;}
     }
     private static volatile boolean active;
-    private static volatile String activeScope,confirmedScope;
+    private static volatile String activeScope,confirmedScope,activeShareId;
     private static volatile boolean waitingForNetwork;
-    private static final String RESUME="confirmedResume";
+    private static final String RESUME="confirmedResume", EXPLICIT_STOP="explicitStopShare";
     private static final Object RESUME_LOCK=new Object();
     private static long stopEpoch;
 
@@ -75,6 +75,7 @@ public final class PersonalLocationService extends Service {
     }
     static boolean cancelStartFromApp(Activity a,PhoneLocationKind kind,String vehicle,String period,String scope){
         if(active&&!isSharingFor(kind,vehicle,period,scope))return false;
+        if(active)return requestExplicitStop(a,kind,vehicle,period,scope);
         invalidateResume(a);
         return a.stopService(new Intent(a,PersonalLocationService.class));
     }
@@ -106,9 +107,60 @@ public final class PersonalLocationService extends Service {
     static boolean isSharingFor(PhoneLocationKind kind,String vehicle,String period,String scope){return active&&kind.scopeKey(vehicle,period,scope).equals(activeScope);}
     static boolean confirmedFor(PhoneLocationKind kind,String vehicle,String period,String scope){return active&&kind.scopeKey(vehicle,period,scope).equals(confirmedScope);}
     static boolean stopFromApp(Activity a,PhoneLocationKind kind,String vehicle,String period,String scope){
-        if(!isSharingFor(kind,vehicle,period,scope))return false;
-        invalidateResume(a);
-        return a.stopService(new Intent(a,PersonalLocationService.class));
+        return requestExplicitStop(a,kind,vehicle,period,scope);
+    }
+    /** Persist the user's stop against one exact share before cancelling the sender. */
+    static boolean requestExplicitStop(Context context,PhoneLocationKind kind,String vehicle,String period,String scope){
+        if(active&&!isSharingFor(kind,vehicle,period,scope))return false;
+        String shareId=active?activeShareId:null;
+        var prefs=context.getSharedPreferences(PREFS,MODE_PRIVATE);
+        if(shareId==null)try{
+            JSONObject journal=new JSONObject(prefs.getString(PENDING,"{}"));
+            if(matchesPendingStop(journal,kind,vehicle,period,scope))shareId=journal.optString("shareId");
+        }catch(Exception malformed){return false;}
+        if(!PersonalLocationLease.uuid(shareId))return false;
+        boolean saved=recordExplicitStop(context,shareId);
+        if(active&&isSharingFor(kind,vehicle,period,scope))context.stopService(new Intent(context,PersonalLocationService.class));
+        return saved;
+    }
+    private static boolean recordExplicitStop(Context context,String shareId){
+        if(!PersonalLocationLease.uuid(shareId))return false;
+        boolean saved;
+        synchronized(RESUME_LOCK){
+            stopEpoch++;
+            saved=context.getSharedPreferences(PREFS,MODE_PRIVATE).edit()
+                .remove(RESUME).putString(EXPLICIT_STOP,shareId).commit();
+        }
+        if(saved)ExplicitStopJob.ensureScheduled(context);
+        return saved;
+    }
+    static boolean hasExplicitStop(Context context){
+        return PersonalLocationLease.uuid(context.getSharedPreferences(PREFS,MODE_PRIVATE).getString(EXPLICIT_STOP,null));
+    }
+    private static void clearExplicitStop(Context context,String shareId){
+        synchronized(RESUME_LOCK){
+            var prefs=context.getSharedPreferences(PREFS,MODE_PRIVATE);
+            if(ExplicitStopIntent.matches(shareId,prefs.getString(EXPLICIT_STOP,null)))prefs.edit().remove(EXPLICIT_STOP).commit();
+        }
+    }
+    /** Stop-only recovery; no location service, Start, permit or GPS. */
+    static StopRecovery recoverExplicitStop(Context context){
+        synchronized(ProtectedDeviceVault.ACCESS_LOCK){
+            var prefs=context.getSharedPreferences(PREFS,MODE_PRIVATE);
+            String requested=prefs.getString(EXPLICIT_STOP,null);
+            if(!PersonalLocationLease.uuid(requested))return StopRecovery.NO_MATCH;
+            if(active)return StopRecovery.PENDING;
+            try{
+                JSONObject journal=new JSONObject(prefs.getString(PENDING,"{}"));
+                if(!ExplicitStopIntent.matches(requested,journal.optString("shareId"))){
+                    clearExplicitStop(context,requested);return StopRecovery.NO_MATCH;
+                }
+                PhoneLocationKind kind=PhoneLocationKind.fromJournal(journal.has(PhoneLocationKind.JOURNAL_FIELD),journal.opt(PhoneLocationKind.JOURNAL_FIELD));
+                StopRecovery result=recoverPendingStop(context,kind,journal.optString("vehicleId"),journal.optString("periodId"),journal.optString("scopeId"),requested);
+                if(result==StopRecovery.CONFIRMED||result==StopRecovery.NO_MATCH)clearExplicitStop(context,requested);
+                return result;
+            }catch(Exception unavailable){return StopRecovery.PENDING;}
+        }
     }
     static boolean hasRecentConfirmedStop(PhoneLocationKind kind,String vehicle,String period,String scope){
         PersonalStopReceipt receipt=lastStop;
@@ -153,6 +205,9 @@ public final class PersonalLocationService extends Service {
     }
     /** Only called from an explicit Stop confirmation. No foreground service, GPS, Start, or permit. */
     static StopRecovery recoverPendingStop(Context context,PhoneLocationKind kind,String vehicle,String period,String scope){
+        return recoverPendingStop(context,kind,vehicle,period,scope,null);
+    }
+    private static StopRecovery recoverPendingStop(Context context,PhoneLocationKind kind,String vehicle,String period,String scope,String expectedShare){
         synchronized(ProtectedDeviceVault.ACCESS_LOCK){
             if(active)return StopRecovery.PENDING;
             var prefs=context.getSharedPreferences(PREFS,MODE_PRIVATE);
@@ -161,7 +216,7 @@ public final class PersonalLocationService extends Service {
                 String saved=prefs.getString(PENDING,null);
                 if(saved==null)return StopRecovery.NO_MATCH;
                 JSONObject journal=new JSONObject(saved);
-                if(!matchesPendingStop(journal,kind,vehicle,period,scope))return StopRecovery.NO_MATCH;
+                if(!matchesPendingStop(journal,kind,vehicle,period,scope)||(expectedShare!=null&&!ExplicitStopIntent.matches(expectedShare,journal.optString("shareId"))))return StopRecovery.NO_MATCH;
                 invalidateResume(context);
                 String token=new ProtectedDeviceVault(context).readDurable(),prefix=DurableDeviceRenewal.prefix(token);
                 if(prefix==null||!prefix.equals(journal.optString("devicePrefix")))return StopRecovery.PENDING;
@@ -178,7 +233,7 @@ public final class PersonalLocationService extends Service {
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int startId){
         if(i!=null&&STOP.equals(i.getAction())){
-            invalidateResume(this);cancel();stopSelf();return START_NOT_STICKY;
+            if(activeShareId!=null)recordExplicitStop(this,activeShareId);else invalidateResume(this);cancel();stopSelf();return START_NOT_STICKY;
         }
         if(active)return START_STICKY;
         final JSONObject selection;
@@ -196,7 +251,7 @@ public final class PersonalLocationService extends Service {
                 selection=new JSONObject(journal);
                 resumeDeadline=saved.getLong("deadline");
                 resumeFixDue=LocationIngestDecision.restoreDue(SystemClock.elapsedRealtime(),saved.optLong("nextFixDue",0));
-                if(!ConfirmedShareResume.usable(selection.optString("shareId"),saved.optString("shareId"),boot(this),
+                if(!ExplicitStopIntent.mayResume(prefs.getString(EXPLICIT_STOP,null),selection.optString("shareId"))||!ConfirmedShareResume.usable(selection.optString("shareId"),saved.optString("shareId"),boot(this),
                     saved.optInt("boot",-1),SystemClock.elapsedRealtime(),resumeDeadline)){
                     invalidateResume(this);stopSelf();return START_NOT_STICKY;
                 }
@@ -235,7 +290,7 @@ public final class PersonalLocationService extends Service {
         catch(RuntimeException bad){invalidateResume(this);stopSelf();return START_NOT_STICKY;}
         lastStop=null;
         activeScope=kind.scopeKey(selection.optString("vehicleId"),selection.optString("periodId"),selection.optString("scopeId"));
-        active=true;
+        activeShareId=selection.optString("shareId");active=true;
         worker=new Thread(()->run(kind,selection,audienceOwnerId,routeWatch,resumeDeadline,resumeFixDue,epoch),"scc-phone-location");worker.start();
         return START_STICKY;
     }
@@ -264,13 +319,17 @@ public final class PersonalLocationService extends Service {
     private String credential()throws Exception{
         synchronized(ProtectedDeviceVault.ACCESS_LOCK){String c=new ProtectedDeviceVault(this).readDurable();return DurableDeviceRenewal.prefix(c)!=null?c:null;}
     }
-    private boolean reconcile(ProtectedTransport t,String token,JSONObject s)throws Exception{
+    private boolean reconcile(ProtectedTransport t,String token,JSONObject s,boolean priorToNewConsent)throws Exception{
         if(!s.optString("devicePrefix").equals(DurableDeviceRenewal.prefix(token)))return false;
         PhoneLocationKind priorKind=PhoneLocationKind.fromJournal(s.has(PhoneLocationKind.JOURNAL_FIELD),s.opt(PhoneLocationKind.JOURNAL_FIELD));
         ProtectedTransport.Reply r=t.phoneGps(priorKind,token,action(s,"stop"));
         if(r.retry())throw new java.io.IOException("Stop confirmation temporarily unavailable");
         // Valid handset credential was attached; server denies a no-longer-authorized share, or confirms Stop.
-        return rememberStop(priorKind,s,r)||(r.code==403&&"denied".equals(r.data.optString("status")));
+        boolean confirmed=rememberStop(priorKind,s,r);
+        // A finalizer may not discard a user's explicit stop on a denial. The next
+        // explicitly consented start can reconcile independently before requesting a fresh lease.
+        boolean explicit=ExplicitStopIntent.matches(getSharedPreferences(PREFS,MODE_PRIVATE).getString(EXPLICIT_STOP,null),s.optString("shareId"));
+        return confirmed||((!explicit||priorToNewConsent)&&r.code==403&&"denied".equals(r.data.optString("status")));
     }
     private static long left(ProtectedTransport.Reply r){
         return PersonalLocationLease.remaining(r.code,r.data.optString("sharingState"),r.data.optString("endsAt"),r.data.optString("serverNow"));
@@ -321,7 +380,7 @@ public final class PersonalLocationService extends Service {
                         if(token==null){exitReason="credential_missing";return;}
                         stage="prior_stop";
                         String prior=prefs.getString(PENDING,null);
-                        if(prior!=null&&(!reconcile(http,token,new JSONObject(prior))||!prefs.edit().remove(PENDING).commit())){
+                        if(prior!=null&&(!reconcile(http,token,new JSONObject(prior),true)||!prefs.edit().remove(PENDING).commit())){
                             exitReason="prior_stop_unconfirmed";return;
                         }
                         if(!ShareConnectivityPolicy.mayStart(cancelled,permission(),SystemClock.elapsedRealtime(),startBy))break;
@@ -481,10 +540,10 @@ public final class PersonalLocationService extends Service {
             invalidateResume(this);
             if(pendingThisRun){
                 ProtectedTransport closer=new ProtectedTransport();
-                try{String token=credential();if(token!=null&&reconcile(closer,token,selected))prefs.edit().remove(PENDING).commit();}
+                try{String token=credential();if(token!=null&&reconcile(closer,token,selected,false)&&prefs.edit().remove(PENDING).commit())clearExplicitStop(this,selected.optString("shareId"));}
                 catch(Exception ignored){}finally{closer.close();}
             }
-            clearDeliveryWarning();confirmedScope=null;activeScope=null;active=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
+            clearDeliveryWarning();confirmedScope=null;activeScope=null;activeShareId=null;active=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
         }
     }
     private Location freshFix(long cycleBegan,long deadline,int cycle)throws InterruptedException{

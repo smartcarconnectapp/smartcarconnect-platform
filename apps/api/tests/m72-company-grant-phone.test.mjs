@@ -85,12 +85,12 @@ test('new company grant APK read uses the exact scope with no membership and doe
  assert.equal(seen,undefined);
 });
 
-test('grant-only download check is available for the existing RC14 artifact but not RC13',async()=>{
+test('grant-only download check is available for the RC14 and RC15 artifacts but not RC13',async()=>{
  const flags=['SCC_HOME_SHARE_AUTHORIZED_ACCOUNTS_ENABLED','SCC_COMPANY_GRANT_GPS_ENABLED','SCC_B09_COMPANY_PHONE_LOCATION_ENABLED'];
  const originals=flags.map(name=>process.env[name]);flags.forEach(name=>{process.env[name]='true';});
  let queries=0;
  try{
-  for(const [bytes,expected] of [[49561,403],[53657,200]]){
+  for(const [bytes,expected] of [[49561,403],[53657,200],[53655,200]]){
    let code,data;
    await handleOwnerAndroidDownload({method:'POST',url:'/api/vehicles/android-app',headers:web},
     {setHeader(){},writeHead(n){code=n},end(s){data=JSON.parse(s)}},who(subject),undefined,undefined,
@@ -98,9 +98,9 @@ test('grant-only download check is available for the existing RC14 artifact but 
       queries++;return {rows:[{result:true}]};
     });
    assert.equal(code,expected);
-   if(expected===200)assert.deepEqual(data,{status:'ready',release:'rc14'});
+   if(expected===200)assert.deepEqual(data,{status:'ready',release:bytes===53655?'rc15':'rc14'});
   }
-  assert.equal(queries,1);
+  assert.equal(queries,2);
  }finally{flags.forEach((name,i)=>{if(originals[i]===undefined)delete process.env[name];else process.env[name]=originals[i];});}
 });
 

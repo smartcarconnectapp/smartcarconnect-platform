@@ -26,3 +26,10 @@ test('authorized RC13 can be offered as an update without a duplicate install',a
  const installed=await checkSmartCarAndroidApp({getInstalledRelatedApps:async()=>[{platform:'play',id,version:'0.1.0-rc14'}]});
  assert.equal(androidOffer(true,'rc14',installed,true),null);
 });
+test('RC15 offers the signed update only for a proven older installed version',()=>{
+ for(const version of ['14','0.1.0-rc14','13'])assert.equal(androidOffer(true,'rc15',{status:'installed',app:{version}}),'update');
+ for(const version of ['15','0.1.0-rc15','16',null])assert.equal(androidOffer(true,'rc15',{status:'installed',app:{version}}),null);
+ assert.equal(androidOffer(false,'rc15',{status:'installed',app:{version:'14'}}),null);
+ assert.equal(androidOffer(true,'rc15',{status:'unknown'}),null);
+ assert.equal(androidOffer(true,'rc15',{status:'missing'}),'install');
+});

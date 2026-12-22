@@ -38,6 +38,7 @@ test('owner gets street detail on opening the position panel without background 
  });
  await page.goto('/');
  await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
+ await page.getByText('ตำแหน่งและประวัติ',{exact:true}).click();
  const access=page.getByRole('region',{name:'การแชร์ตำแหน่งรถ'});
  const watch=access.getByRole('region',{name:'เฝ้าระวังเส้นทางรถ'});
  await expect(watch.getByRole('alert')).toContainText('พบพิกัดนอกเส้นทาง');

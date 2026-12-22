@@ -30,7 +30,7 @@ export function OwnerVehicleLocationStatus({state='closed'}:{state?:keyof typeof
   <p role="status" className="text-xs text-muted-foreground">{inactiveLabel[state]}</p>
  </section>;
 }
-export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAlert=false,compact}:{token:string;scope:VehicleLocationScope;accountId:string;pilot?:boolean;fromAlert?:boolean;compact?:CompactOwnerLocation}){
+export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAlert=false,compact,hideShareControls=false}:{token:string;scope:VehicleLocationScope;accountId:string;pilot?:boolean;fromAlert?:boolean;compact?:CompactOwnerLocation;hideShareControls?:boolean}){
  const [expanded,setOpen]=useState(fromAlert);
  const open=compact?.open??expanded,card=Boolean(compact);
  const visibilityRef=useRef<HTMLElement>(null);
@@ -86,7 +86,7 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
  const showSaved=!fromAlert&&state?.kind==='off'&&!fleetUseId&&import.meta.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED==='true';
  const reporter=current?.raw&&typeof current.raw==='object'&&'reporterRole' in current.raw?current.raw.reporterRole:null;
  const guestSharing=personalGuestCanonical&&on&&reporter==='guest';
- const canLink=!card&&!fromAlert&&freshOwner&&!guestSharing&&kind==='PERSONAL'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent)&&(pilot||import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true');
+ const canLink=!hideShareControls&&!card&&!fromAlert&&freshOwner&&!guestSharing&&kind==='PERSONAL'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent)&&(pilot||import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true');
  const appLink=canLink?personalPhoneLink(scope,on?'stop':'start'):null;
  const button='inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
  const panel=showSaved?<OwnerSavedPosition key={scopeKey} token={token} scope={scope}/>:
@@ -111,7 +111,7 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
     {!pilot&&canLink&&<ConnectPersonalPhone key={scopeKey} scope={scope} accountId={accountId}/>}
     {appLink&&<a className={button+(on?' bg-accent':'')} href={appLink} rel="noreferrer" referrerPolicy="no-referrer"><LocateFixed size={16} aria-hidden="true"/>{on?'ปิดแชร์ตำแหน่ง':'เปิดแชร์ตำแหน่ง'}</a>}
    </div>
-   {kind==='PERSONAL'&&state?.kind!=='unavailable'&&state&&<p className="text-xs text-muted-foreground">{on?'เปิดแชร์ตำแหน่งอยู่':'ปิดแชร์ตำแหน่งอยู่'}</p>}
+   {!hideShareControls&&kind==='PERSONAL'&&state?.kind!=='unavailable'&&state&&<p className="text-xs text-muted-foreground">{on?'เปิดแชร์ตำแหน่งอยู่':'ปิดแชร์ตำแหน่งอยู่'}</p>}
    {!fromAlert&&import.meta.env.VITE_SCC_OWNER_ROUTE_WATCH_ENABLED==='true'&&<OwnerRouteWatch key={scopeKey+':'+accountId} scope={scope} token={token} point={state?.point??null} onOpenMap={()=>setOpen(true)}/>}
    {!pilot&&!fromAlert&&!fleetUseId&&freshOwner&&<StationaryPreference token={token} scope={scope}/>}
    {!open&&state?.kind==='stale'&&<p role="alert" className="text-sm text-error">ยังไม่ได้รับตำแหน่งใหม่จากโทรศัพท์</p>}

@@ -14,6 +14,19 @@ export function HomeShareCard({scope,vehicleName,token,accountId,download,offlin
  const [status,setStatus]=useState<Status|null>(null),[online,setOnline]=useState(navigator.onLine);
  const [unavailable,setUnavailable]=useState(false),[pending,setPending]=useState<'start'|'stop'|null>(null);
  const [setup,setSetup]=useState<'install'|'pair'|'unknown'|null>(null),[href,setHref]=useState<string|null>(null),[message,setMessage]=useState('');
+ const [disclose,setDisclose]=useState(false);
+ const approvedRecipient=useRef<string|null>(null);
+ const recipientKey=JSON.stringify([accountId,kind,vehicleId,periodId,scopeId,status?.audienceOwnerId,status?.recipient]);
+ const needsDisclosure=kind!=='PERSONAL';
+ function acknowledged(){
+  if(approvedRecipient.current===recipientKey)return true;
+  try{return localStorage.getItem('scc:home-share:recipient:'+scopeId)===recipientKey;}catch{return false;}
+ }
+ function acknowledge(){
+  approvedRecipient.current=recipientKey;
+  try{localStorage.setItem('scc:home-share:recipient:'+scopeId,recipientKey);}catch{/* session-only fallback */}
+  setDisclose(false);void change(true);
+ }
  const poll=useRef<AbortController|null>(null),gesture=useRef<AbortController|null>(null);
  const post=useCallback(async (action:string,params:object,c:AbortController)=>{
   const r=await fetch('/api/b09/home-share/'+action,{method:'POST',cache:'no-store',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
@@ -46,9 +59,11 @@ export function HomeShareCard({scope,vehicleName,token,accountId,download,offlin
   const t=window.setTimeout(()=>{setPending(null);setHref(null);setMessage('ยังไม่ได้รับการยืนยันจากโทรศัพท์');},26_000);
   return()=>window.clearTimeout(t);
  },[pending,status?.sharingState]);
- async function change(){
+ async function change(confirmedRecipient=false){
   if(!status||pending||gesture.current||!online||unavailable||(status.deviceId&&status.sharingState==='unavailable'))return;
-  const action=status.sharingState==='sharing'?'stop':'start';const c=new AbortController();gesture.current=c;setSetup(null);setHref(null);setMessage('');
+  const action=status.sharingState==='sharing'?'stop':'start';
+  if(action==='start'&&needsDisclosure&&!confirmedRecipient&&!acknowledged()){setDisclose(true);return;}
+  const c=new AbortController();gesture.current=c;setSetup(null);setHref(null);setMessage('');
   try{
    if(action==='start'){
     const checked=await checkSmartCarAndroidApp(navigator,import.meta.env.VITE_SCC_HOME_SHARE_ANDROID_ASSOCIATION_VERIFIED==='true');
@@ -64,19 +79,25 @@ export function HomeShareCard({scope,vehicleName,token,accountId,download,offlin
   }catch{if(!c.signal.aborted){setPending(null);setHref(null);setMessage('ยังส่งคำสั่งไม่ได้ ลองอีกครั้งเมื่อเชื่อมต่อได้');}}
   finally{if(gesture.current===c)gesture.current=null;}
  }
- if(!status)return unavailable?null:<p className="px-3 text-sm" role="status">กำลังตรวจสถานะแชร์ตำแหน่ง</p>;
+ if(!status)return null;
  const on=status.sharingState==='sharing';
- return <div className="space-y-2 border-t border-border px-3 py-2">
-  <p className="text-sm">เมื่อเปิด จะแชร์ตำแหน่งให้ {status.recipient}</p>
-  <button type="button" role="switch" aria-label={'แชร์ตำแหน่ง '+vehicleName} aria-checked={on} className={btn+' w-full justify-between gap-3'}
+ return <div className="relative shrink-0 self-start">
+  <button type="button" role="switch" aria-label={'แชร์ตำแหน่ง '+vehicleName} aria-checked={on} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-1.5 text-sm font-semibold text-action-ink disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2"
    disabled={!online||unavailable||pending!==null||(status.deviceId!==null&&status.sharingState==='unavailable')} onClick={()=>void change()}>
-   <span>{pending==='start'?'กำลังเริ่มแชร์…':pending==='stop'?'กำลังหยุดแชร์…':on?'หยุดแชร์ตำแหน่ง':'เปิดแชร์ตำแหน่ง'}</span>
+   <span>แชร์</span>
    <span aria-hidden="true" className={'flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 '+(on?'justify-end bg-emerald-700':'justify-start bg-slate-500')}><span className="h-5 w-5 rounded-full bg-white"/></span>
   </button>
+  {(disclose||setup||href||message||(!online&&on&&offlineStopLink))&&<div className="absolute right-0 top-full z-20 mt-1 grid w-52 max-w-[calc(100vw-2rem)] gap-2 rounded-xl border border-border bg-surface p-3 shadow-lg">
+  {disclose&&<><p className="text-sm">แชร์ตำแหน่งรถคันนี้ให้ {status.recipient} เมื่อกดเปิด</p>
+   <button type="button" className={btn} onClick={acknowledge}>ยืนยันและแชร์</button>
+   <button type="button" className={btn} onClick={()=>setDisclose(false)}>ยกเลิก</button></>}
   {href&&<a className={btn} href={href} rel="noreferrer" referrerPolicy="no-referrer">เปิด SmartCarConnect บน Android</a>}
   {!online&&on&&offlineStopLink&&<a className={btn} href={offlineStopLink} rel="noreferrer" referrerPolicy="no-referrer">เปิดแอปเพื่อหยุดบนเครื่อง</a>}
   {(setup==='pair'||setup==='unknown')&&<ConnectPersonalPhone scope={scope} accountId={accountId}/>}
   {(setup==='install'||setup==='unknown')&&download}
-  <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{message||(!online||unavailable?'ตรวจสถานะล่าสุดไม่ได้':pending?'รอโทรศัพท์ยืนยัน':on?'กำลังแชร์ตำแหน่ง':status.sharingState==='stopped'?'ไม่ได้แชร์ตำแหน่ง':'ยังระบุโทรศัพท์หรือรอบแชร์ไม่ได้')}</p>
+  {message&&<p role="alert" className="text-sm">{message}</p>}
+  {!disclose&&<button type="button" className="min-h-11 text-sm text-action-ink" onClick={()=>{setMessage('');setSetup(null);setHref(null);}}>ปิด</button>}
+  </div>}
+  <p role="status" aria-live="polite" className="sr-only">{message||(!online||unavailable?'ตรวจสถานะล่าสุดไม่ได้':pending?'รอโทรศัพท์ยืนยัน':on?'กำลังแชร์ตำแหน่ง':status.sharingState==='stopped'?'ไม่ได้แชร์ตำแหน่ง':'ยังระบุโทรศัพท์หรือรอบแชร์ไม่ได้')}</p>
  </div>;
 }

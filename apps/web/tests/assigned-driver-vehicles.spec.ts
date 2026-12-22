@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 
-test('an approved driver finds the authorized vehicle on home without the invitation link',async({page})=>{
+for(const direct of [false,true])test('an '+(direct?'directly confirmed':'owner approved')+' driver finds the authorized vehicle on home without the invitation link',async({page})=>{
  const id='00000000-0000-4000-8000-000000000002';
  await page.route('**/api/**',r=>r.fulfill({status:404,json:{status:'unavailable'}}));
  await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
@@ -27,20 +27,21 @@ test('an approved driver finds the authorized vehicle on home without the invita
   expect(r.request().postDataJSON()).toEqual({action:'list-invited'});
   return r.fulfill({json:{status:'ready',vehicles:admitted?[invitation,{...invitation,invitationId:'30000000-0000-4000-8000-000000000135'},{...invitation,vehicleId:'invalid',vehicle:'NOT AUTHORIZED'}]:[]}});
  });
- await page.route('**/api/vehicles/driver-invitation-links',r=>{const body=r.request().postDataJSON();if(body.action==='link-request'){expect(confirmed).toBe(false);confirmed=true;}else expect(body.action).toBe('link-preview');return r.fulfill({json:{status:'ready',state:admitted?'approved':confirmed?'pending':'new',days:1,...(admitted?{...invitation,endsAt:null}:{})}});});
+ await page.route('**/api/vehicles/driver-invitation-links',r=>{const body=r.request().postDataJSON();if(body.action==='link-request'){expect(confirmed).toBe(false);confirmed=true;if(direct)admitted=true;}else expect(body.action).toBe('link-preview');return r.fulfill({json:{status:'ready',state:admitted?'approved':confirmed?'pending':'new',days:1,...(direct&&!confirmed?{direct:true}:{}),...(admitted?{...invitation,endsAt:null}:{})}});});
  await page.goto('/#scc-drive-invite=50000000-0000-4000-8000-000000000134');
  const invite=page.getByRole('region',{name:'คำเชิญขับรถ'});
  await expect(invite.getByText(/คุณได้รับคำเชิญให้ขับรถ 1 วัน/)).toBeVisible();
  await expect(invite.getByRole('button',{name:'ขอสิทธิ์ขับรถ'})).toHaveCount(0);
  await expect(invite.getByText(/การยืนยันจะไม่เปิดแชร์ตำแหน่ง/)).toBeVisible();
  await invite.getByRole('button',{name:'ยืนยันรับคำเชิญ',exact:true}).click();
- await expect(invite.getByText(/ยืนยันรับคำเชิญแล้ว รอเจ้าของรถยืนยันสิทธิ์/)).toBeVisible();
- expect(confirmed).toBe(true);
  const region=page.getByRole('region',{name:'รถที่ได้รับสิทธิ์ขับ'});
- await expect(page.getByText('ยังไม่มีรถส่วนตัวของคุณ')).toBeVisible();
- await expect(region).toHaveCount(0);
- admitted=true;
- await invite.getByRole('button',{name:'ตรวจสถานะ'}).click();
+ if(!direct){
+  await expect(invite.getByText(/ยืนยันรับคำเชิญแล้ว รอเจ้าของรถยืนยันสิทธิ์/)).toBeVisible();
+  await expect(page.getByText('ยังไม่มีรถส่วนตัวของคุณ')).toBeVisible();
+  await expect(region).toHaveCount(0);
+  admitted=true;
+  await invite.getByRole('button',{name:'ตรวจสถานะ'}).click();
+ }
  await expect(invite).toHaveCount(0);
  await expect(region.getByText('Mitsubishi Tritron',{exact:true})).toHaveCount(1);
  await expect(region.getByText('ได้รับสิทธิ์ขับรถ',{exact:true})).toBeVisible();

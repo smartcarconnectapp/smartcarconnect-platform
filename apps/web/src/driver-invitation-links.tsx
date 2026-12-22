@@ -27,7 +27,7 @@ export const driverAccountLabel=(value?:string|null)=>{const name=value?.trim();
 const label='rounded-xl border border-border bg-surface px-3 py-2';
 type Scope={vehicleId:string;periodId:string};
 type Request={requestId:string;name:string;suffix:string;state:'pending'|'approved';days?:number|null};
-type Reply={open?:boolean;requests?:Request[];token?:string;state?:'new'|'pending'|'approved';days?:number|null;invitationId?:string;vehicleId?:string;periodId?:string;endsAt?:string|null};
+type Reply={open?:boolean;direct?:boolean;directEnabled?:boolean;openDirect?:boolean;requests?:Request[];token?:string;state?:'new'|'pending'|'approved';days?:number|null;invitationId?:string;vehicleId?:string;periodId?:string;endsAt?:string|null};
 class LinkError extends Error{constructor(readonly status:number){super(status===403?'ลิงก์ไม่พร้อมใช้งาน หรือบัญชีนี้ไม่มีสิทธิ์':status===409?'มีรายการเดิมที่ยังใช้งานอยู่ กรุณาตรวจสอบอีกครั้ง':'เชื่อมต่อไม่สำเร็จ กรุณาลองอีกครั้ง');}}
 async function send(access:GarageAccess,body:Record<string,unknown>,signal:AbortSignal){
  const r=await fetch('/api/vehicles/driver-invitation-links',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+access.token},body:JSON.stringify(body),cache:'no-store',signal});
@@ -45,10 +45,10 @@ export function DriverInvitationOwner({access,vehicle,company=false}:{access:Gar
    if(c.signal.aborted)return;
    if(action==='link-create'&&data.token){setUrl(window.location.origin+'/'+hashPrefix+data.token);setMessage('ลิงก์พร้อมแชร์');}
    if(action==='link-close'||action==='link-approve')setUrl('');
-   if(action==='link-approve'){setMessage('ยืนยันสิทธิ์คนขับแล้ว');if(company)window.dispatchEvent(new Event(companyDriverGrantChanged));}
+   if(action==='link-approve')setMessage('ยืนยันสิทธิ์คนขับแล้ว');
    if(action==='link-revoke')setMessage('ยกเลิกสิทธิ์คนขับแล้ว');
    const status=action==='link-list'?data:await send(access,{action:'link-list',...vehicle},c.signal);
-   if(!c.signal.aborted){setResult(status);if(!status.open)setUrl('');}
+   if(!c.signal.aborted){setResult(status);if(!status.open)setUrl('');if(company&&(action==='link-approve'||(action==='link-list'&&result!==null)))window.dispatchEvent(new Event(companyDriverGrantChanged));}
   }catch(e){if(!c.signal.aborted){if(e instanceof LinkError&&e.status===403){setResult(null);setUrl('');}else setError(e instanceof Error?e.message:'เชื่อมต่อไม่สำเร็จ');}}
   finally{if(op.current===c){op.current=null;setBusy(false);}}
  }
@@ -63,8 +63,9 @@ export function DriverInvitationOwner({access,vehicle,company=false}:{access:Gar
   {result&&!result.open&&<form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();void run('link-create',{days:days==='no-expiry'?null:Number(days)});}}>
    <label className="grid gap-1 text-sm">ให้สิทธิ์ขับรถหลังยืนยัน<select className={label} value={days} onChange={e=>setDays(e.target.value)}>{[1,3,7,14,30].map(d=><option key={d} value={d}>{d} วัน</option>)}<option value="no-expiry">ไม่กำหนดวันหมดอายุ</option></select></label>
    <Button type="submit" disabled={busy}>สร้างลิงก์คำเชิญ</Button>
+   {result.directEnabled&&<p className="w-full text-xs text-muted-foreground">ส่งลิงก์ให้คนที่ต้องการเชิญเท่านั้น ผู้รับคนแรกที่ยืนยันจะได้รับสิทธิ์ทันที</p>}
   </form>}
-  {result?.open&&<><p className="text-sm">ลิงก์รับคำขอได้ 24 ชม. และให้สิทธิ์ได้หนึ่งบัญชีเมื่อคุณยืนยัน</p>
+  {result?.open&&<><p className="text-sm">{result.openDirect?'ลิงก์ใช้ได้ 1 บัญชี ภายใน 24 ชม. ผู้รับยืนยันแล้วได้รับสิทธิ์ทันที':'ลิงก์เดิมรับคำขอได้ 24 ชม. และให้สิทธิ์ได้หนึ่งบัญชีเมื่อคุณยืนยัน'}</p>
    {url&&<><Button type="button" onClick={()=>void share()}>แชร์ลิงก์</Button><input className={label+' w-full'} aria-label="ลิงก์สำหรับแชร์" value={url} readOnly onFocus={e=>e.target.select()}/></>}
    <Button type="button" disabled={busy} onClick={()=>{if(window.confirm('ปิดลิงก์และยกเลิกคำขอที่ยังไม่อนุมัติ?'))void run('link-close');}}>ปิดลิงก์</Button>
   </>}
@@ -105,7 +106,7 @@ export function DriverInvitationEntry({access}:{access:GarageAccess|null}){
   <h2 className="font-semibold">คำเชิญขับรถ</h2>
   {!access&&<p>ลงชื่อเข้าใช้ SmartCarConnect ด้วยบัญชีของคุณเพื่อเปิดคำเชิญ ถ้าล็อกอินใน LINE ไม่ได้ ให้เปิดลิงก์นี้ใน Chrome หรือ Safari</p>}
   {access&&!data&&busy&&<p role="status">กำลังตรวจคำเชิญ</p>}
-  {access&&data?.state==='new'&&<><p>คุณได้รับคำเชิญให้ขับรถ{data.days===null?'แบบไม่กำหนดวันหมดอายุ':' '+data.days+' วัน'} กดยืนยันเพื่อให้เจ้าของรถตรวจสอบบัญชีของคุณ การยืนยันจะไม่เปิดแชร์ตำแหน่ง</p><Button type="button" disabled={busy} onClick={()=>void run('link-request')}>ยืนยันรับคำเชิญ</Button></>}
+  {access&&data?.state==='new'&&<><p>คุณได้รับคำเชิญให้ขับรถ{data.days===null?'แบบไม่กำหนดวันหมดอายุ':' '+data.days+' วัน'} {data.direct?'กดยืนยันเพื่อรับสิทธิ์ขับรถ':'กดยืนยันเพื่อให้เจ้าของรถตรวจสอบบัญชีของคุณ'} การยืนยันจะไม่เปิดแชร์ตำแหน่ง</p><Button type="button" disabled={busy} onClick={()=>void run('link-request')}>ยืนยันรับคำเชิญ</Button></>}
   {access&&data?.state==='pending'&&<><p role="status">ยืนยันรับคำเชิญแล้ว รอเจ้าของรถยืนยันสิทธิ์ · บัญชีของคุณลงท้าย {access.accountId.slice(-8)}</p><Button type="button" disabled={busy} onClick={()=>void run()}>ตรวจสถานะ</Button></>}
   {error&&<><p role="alert">{error}</p><Button type="button" disabled={busy} onClick={()=>void run()}>ลองใหม่</Button></>}
   <Button type="button" disabled={busy} onClick={dismiss}>ปิดคำเชิญ</Button>

@@ -13,4 +13,8 @@ test('company link SQL is selected only with all-mode plus company gate',async()
   assert.deepEqual(call.args,['u','s','approve','v','p',null,'r',null,pilot]);
  }
  assert.equal(createDriverInvitationLinks('off',q,true),undefined);
+ for(const [mode,enabled,expected] of [['all',true,'vehicle_driver_invitation_link_direct_action'],['all',false,'driver_invitation_link_action'],['pilot',true,'driver_invitation_link_action']]){
+  await createDriverInvitationLinks(mode,q,enabled,true)('u','s','link-request',{token:'t'});
+  assert.ok(calls.pop().sql.startsWith('SELECT scc.'+expected+'('));
+ }
 });

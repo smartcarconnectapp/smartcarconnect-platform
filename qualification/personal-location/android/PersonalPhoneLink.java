@@ -18,6 +18,13 @@ final class PersonalPhoneLink {
         String attempt=input.substring(prefix.length());
         return PersonalLocationLease.uuid(attempt)?attempt:null;
     }
+    // Only an opaque request ID. It grants no authority and never enters parse().
+    static String homeShareRequestId(String input){
+        String prefix=ROOT+PATH+"#home=";
+        if(input==null||input.length()!=prefix.length()+36||!input.startsWith(prefix))return null;
+        String id=input.substring(prefix.length());
+        return PersonalLocationLease.uuid(id)?id:null;
+    }
     static PersonalPhoneLink parse(String input){
         if(input==null||input.length()>260)return null;
         try{

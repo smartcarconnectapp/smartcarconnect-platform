@@ -110,3 +110,25 @@ test('RC13 signed artifact is pinned and an installed-device check remains priva
  assert.equal(response.headers.get('content-disposition'),'attachment; filename="SmartCarConnect-Android-0.1.0-rc13.apk"');
  assert.deepEqual(Buffer.from(await response.arrayBuffer()),raw);
 });
+test('RC15 exact Huawei-tested signed artifact is pinned; owner and invited guest retain scoped downloads',async t=>{
+ const path=process.env.TEST_SIGNED_ANDROID_RC15;
+ if(!path){t.skip('Signed RC15 fixture not supplied');return;}
+ const raw=readFileSync(path),b64=raw.toString('base64');
+ const env={SCC_ENV:'production',SCC_OWNER_ANDROID_DOWNLOAD_ENABLED:'true',SCC_ANDROID_DOWNLOAD_RELEASE:'rc15'};
+ for(let i=0;i<11;i++)env['SCC_ANDROID_RC15_B64_'+(i+1)]=b64.slice(i*7000,(i+1)*7000);
+ const apk=readOwnerAndroidArtifact(env);assert.deepEqual(apk,raw);
+ assert.equal(readOwnerAndroidArtifact({...env,SCC_ANDROID_RC15_B64_11:'AAAA'}),undefined);
+ assert.equal(readOwnerAndroidArtifact({...env,SCC_OWNER_ANDROID_DOWNLOAD_ENABLED:'false'}),undefined);
+ const request=await serve(t,{apk,personal:async()=>({status:'ready',garageId:scope.scopeId,vehicles:[car]}),
+  invited:async()=>[{invitationId:scope.scopeId,vehicleId:scope.vehicleId,periodId:scope.periodId,vehicle:'fixture'}]});
+ for(const kind of ['PERSONAL','PERSONAL_GUEST']){
+  const q={...scope,kind,action:'check'};
+  assert.equal((await request(q,'')).status,401);
+  assert.equal((await request({...q,periodId:id(99)})).status,403);
+  assert.deepEqual(await (await request(q)).json(),{status:'ready',release:'rc15'});
+  const response=await request({...q,action:'download'});
+  assert.equal(response.headers.get('content-disposition'),'attachment; filename="SmartCarConnect-Android-0.1.0-rc15.apk"');
+  assert.equal(response.headers.get('content-length'),String(raw.length));
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()),raw);
+ }
+});

@@ -30,8 +30,8 @@ export function androidOffer(allowed:boolean,release:unknown,check:AndroidInstal
  if(!allowed)return null;
  if(check.status==='missing')return 'install';
  if(check.status==='unknown')return onDemand?'unknown':null;
- if(release!=='rc13'&&release!=='rc14')return null;
+ if(release!=='rc13'&&release!=='rc14'&&release!=='rc15')return null;
  const code=check.app.version?.match(/^(?:0\.1\.0-rc)?(\d+)$/)?.[1];
  // Missing version evidence is not evidence that the APK is outdated.
- return code&&Number(code)<(release==='rc14'?14:13)?'update':null;
+ return code&&Number(code)<(release==='rc15'?15:release==='rc14'?14:13)?'update':null;
 }

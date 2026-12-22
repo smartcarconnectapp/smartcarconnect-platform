@@ -10,6 +10,7 @@ const releases={
  rc6:{prefix:'SCC_ANDROID_RC6_B64_',filename:'SmartCarConnect-Android-0.1.0-rc6.apk',size:41369,parts:8,digest:'09b5dd1fed950feea1949d2a55f314bbb835a5e79f46d9699de61d1133666363'},
  rc13:{prefix:'SCC_ANDROID_RC13_B64_',filename:'SmartCarConnect-Android-0.1.0-rc13.apk',size:49561,parts:10,digest:'efc3cb4f24407780274234fa05ce336b23c7f2ab08005f3a3ab13c2ba870a8e6'},
  rc14:{prefix:'SCC_ANDROID_RC14_B64_',filename:'SmartCarConnect-Android-0.1.0-rc14.apk',size:53657,parts:11,digest:'2deb614cc621040637368bdb4495e5a3b6310c286fe10e2aa04cf89fbfbd1f26'},
+ rc15:{prefix:'SCC_ANDROID_RC15_B64_',filename:'SmartCarConnect-Android-0.1.0-rc15.apk',size:53655,parts:11,digest:'0865209a84e0162a266898139cf92a6befb1fb791220824bccd3cfb107769259'},
 } as const;
 const mime='application/vnd.android.package-archive';
 type Scope={kind:'PERSONAL'|'COMPANY'|'PERSONAL_GUEST';vehicleId:string;periodId:string;scopeId:string};
@@ -37,7 +38,7 @@ const record=(x:unknown):Record<string,unknown>|null=>x!==null&&typeof x==='obje
 export function readOwnerAndroidArtifact(env:NodeJS.ProcessEnv):Buffer|undefined{
  if(env.SCC_OWNER_ANDROID_DOWNLOAD_ENABLED!=='true'||!['dev','production'].includes(env.SCC_ENV??''))return;
  const selected=env.SCC_ANDROID_DOWNLOAD_RELEASE??'rc3';
- if(selected!=='rc3'&&selected!=='rc6'&&selected!=='rc13'&&selected!=='rc14')return;
+ if(selected!=='rc3'&&selected!=='rc6'&&selected!=='rc13'&&selected!=='rc14'&&selected!=='rc15')return;
  const release=releases[selected];
  const parts=Array.from({length:release.parts},(_,i)=>env[release.prefix+(i+1)]??'');
  if(parts.some(p=>!p||p.length>7000||!/^[A-Za-z0-9+/]+={0,2}$/.test(p)))return;
@@ -92,11 +93,11 @@ export async function handleOwnerAndroidDownload(req:IncomingMessage,res:ServerR
   if(!p||Object.keys(p).length!==5||(p.action!=='check'&&p.action!=='download')||
     (p.kind!=='PERSONAL'&&p.kind!=='COMPANY'&&p.kind!=='PERSONAL_GUEST')||!isId(p.vehicleId)||!isId(p.periodId)||!isId(p.scopeId))return send(400,'invalid');
   const release=(Object.keys(releases) as Array<keyof typeof releases>).find(k=>releases[k].size===apk.length);
-  const companyGrant=release==='rc14'?createAuthorizedCompanyAndroidDownload(companyGrantQuery):undefined;
+  const companyGrant=(release==='rc14'||release==='rc15')?createAuthorizedCompanyAndroidDownload(companyGrantQuery):undefined;
   if(!await canDownloadAndroid(garage,fleet,who.subject,who.sessionId,p as Scope,invited,companyGrant))return send(403,'denied');
   if(!release)return send(404,'unavailable');
   if(p.action==='check'){
-   if(release!=='rc13'&&release!=='rc14')return send(200,'ready');
+   if(release!=='rc13'&&release!=='rc14'&&release!=='rc15')return send(200,'ready');
    res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({status:'ready',release}));return true;
   }
   const filename=releases[release].filename;

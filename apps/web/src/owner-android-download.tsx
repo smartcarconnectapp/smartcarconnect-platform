@@ -1,4 +1,6 @@
 import {useEffect,useState} from 'react';
+import {HomeShareCard,homeShareEnabled} from './home-share-card';
+import {personalGuestPhoneLink} from './personal-phone-link';
 import {CarFront,ChevronDown,Download} from 'lucide-react';
 import type {VehicleLocationScope} from './vehicle-location-model';
 import {androidOffer,installedSmartCarAndroidApp} from './android-install-detection';
@@ -23,7 +25,7 @@ function assignedVehicles(value:unknown):Invitation[]{
  }
  return [...byVehicle.values()];
 }
-export function InvitedDrivingVehicles({token}:{token:string}){
+export function InvitedDrivingVehicles({token,accountId}:{token:string;accountId:string}){
  const [items,setItems]=useState<Invitation[]>([]);
  useEffect(()=>{
   setItems([]);
@@ -53,7 +55,7 @@ export function InvitedDrivingVehicles({token}:{token:string}){
  if(!items.length)return null;
  return <section className="space-y-2" aria-label="รถที่ได้รับสิทธิ์ขับ">
   <h2 className="text-xl font-bold">รถที่ได้รับสิทธิ์ขับ</h2>
-  {items.map(i=><details key={i.invitationId} className="rounded-xl border border-border bg-surface">
+  {items.map(i=><article key={i.invitationId} className="rounded-xl border border-border bg-surface"><details>
    <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-3 py-2 [&::-webkit-details-marker]:hidden focus-visible:outline-2 focus-visible:outline-offset-2">
     <CarFront className="shrink-0 text-action-ink" size={21} aria-hidden="true"/>
     <span className="min-w-0 flex-1"><span className="block break-words font-semibold">{i.vehicle}</span><span className="text-sm text-muted-foreground">ได้รับสิทธิ์ขับรถ</span></span>
@@ -63,7 +65,12 @@ export function InvitedDrivingVehicles({token}:{token:string}){
     <p className="text-sm">คุณได้รับสิทธิ์ขับรถคันนี้ ไม่ได้เป็นเจ้าของรถ</p>
     <OwnerAndroidDownload token={token} scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}/>
    </div>
-  </details>)}
+  </details>
+  {homeShareEnabled()&&<HomeShareCard key={accountId+':'+i.periodId+':'+i.invitationId} token={token} accountId={accountId}
+   scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}
+   offlineStopLink={personalGuestPhoneLink({scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId},'stop')}
+   download={<OwnerAndroidDownload token={token} scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}/>}/>}
+  </article>)}
  </section>;
 }
 

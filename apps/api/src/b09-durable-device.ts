@@ -112,6 +112,8 @@ export function createClosedGpsDurableDeviceStore(env:NodeJS.ProcessEnv,query:De
     'SCC_B09_COMPANY_PHONE_LOCATION_ENABLED','SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED',
     'SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED','SCC_B09_PERSONAL_GUEST_ENROLLMENT_ENABLED'].some(k=>env[k]==='true')))return;
  const guestScoped=env.SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true'&&env.SCC_B09_PERSONAL_GUEST_ENROLLMENT_ENABLED==='true';
+ const companyGrantScoped=env.SCC_HOME_SHARE_AUTHORIZED_ACCOUNTS_ENABLED==='true'&&env.SCC_COMPANY_GRANT_GPS_ENABLED==='true'&&
+   env.SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED==='true'&&env.SCC_B09_COMPANY_PHONE_LOCATION_ENABLED==='true';
  const first=async(statement:string,args:Array<string|null>)=>(await query(statement,args)).rows[0]?.result;
  const store:DurableDeviceStore={
    list:async(subject,session)=>{const items=await first('select scc.b09_durable_android_list($1::uuid,$2::uuid) as result',[subject,session]);return Array.isArray(items)?items:null;},
@@ -123,16 +125,20 @@ export function createClosedGpsDurableDeviceStore(env:NodeJS.ProcessEnv,query:De
    enrollment:{
     companyScoped:env.SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED==='true',personalGuestScoped:guestScoped,
     issue:async(subject,session,scope,attempt,proof)=>scope.kind==='PERSONAL_GUEST'?guestScoped&&await first('select scc.b09_personal_guest_issue_scope($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::text) as result',[subject,session,scope.vehicle,scope.scope,scope.period,attempt,proof])===true:scope.kind==='COMPANY'?
-      env.SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED==='true'&&await first('select scc.b09_company_driver_issue_scope($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::text) as result',
+      env.SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED==='true'&&await first(companyGrantScoped?
+        'select scc.b09_m72_company_driver_issue_scope($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::text) as result':
+        'select scc.b09_company_driver_issue_scope($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::text) as result',
         [subject,session,scope.vehicle,scope.scope,scope.period,attempt,proof])===true:
       await first('select scc.b09_durable_android_issue_scope($1::uuid,$2::uuid,$3::uuid,$4::text,$5::uuid,$6::uuid,$7::uuid,$8::uuid,$9::text) as result',
         [subject,session,scope.vehicle,scope.kind,scope.scope,scope.period,scope.fleetUse,attempt,proof])===true,
     status:async(subject,session,attempt)=>{
-      const state=await first(guestScoped?'select scc.b09_guest_aware_enrollment_status($1::uuid,$2::uuid,$3::uuid) as result':'select scc.b09_durable_android_enrollment_status($1::uuid,$2::uuid,$3::uuid) as result',[subject,session,attempt]);
+      const state=companyGrantScoped?await first('select scc.b09_m72_android_enrollment_status($1::uuid,$2::uuid,$3::uuid,$4::boolean) as result',[subject,session,attempt,String(guestScoped)]):
+        await first(guestScoped?'select scc.b09_guest_aware_enrollment_status($1::uuid,$2::uuid,$3::uuid) as result':'select scc.b09_durable_android_enrollment_status($1::uuid,$2::uuid,$3::uuid) as result',[subject,session,attempt]);
       return typeof state==='string'?state:null;
     },
     claim:async(attempt,proof,device,digest)=>
-      await first(guestScoped?'select scc.b09_guest_aware_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result':'select scc.b09_durable_android_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result',[attempt,proof,device,digest])===device
+      (companyGrantScoped?await first('select scc.b09_m72_android_claim($1::uuid,$2::text,$3::uuid,$4::text,$5::boolean) as result',[attempt,proof,device,digest,String(guestScoped)]):
+      await first(guestScoped?'select scc.b09_guest_aware_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result':'select scc.b09_durable_android_claim_route($1::uuid,$2::text,$3::uuid,$4::text) as result',[attempt,proof,device,digest]))===device
    }
  };
  return pilot?restrictToPersonalPilot(store,pilot):store;

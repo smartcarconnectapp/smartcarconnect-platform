@@ -51,7 +51,7 @@ export function createApi(db:{homeShareQuery?:HomeShareQuery;homeSharePilotSubje
  return createServer(async(req,res)=>{
   const home=req.url==='/api/b09/home-share/context'?'context':req.url==='/api/b09/home-share/issue'?'issue':req.url==='/api/b09/home-share/claim'?'claim':null;
   if(home){await handleHomeShareHandoff(req,res,home,identity,db.homeShareQuery,readCuratedBody,db.homeSharePilotSubject);return;}
-  if(await handleOwnerAndroidDownload(req,res,identity,db.personalGarage,db.fleet,db.ownerAndroidApk,readCuratedBody,db.androidDownloadInvitations))return;
+  if(await handleOwnerAndroidDownload(req,res,identity,db.personalGarage,db.fleet,db.ownerAndroidApk,readCuratedBody,db.androidDownloadInvitations,db.homeShareQuery))return;
   if(await handlePersonalNotifications(req,res,identity,db.personalNotifications,readCuratedBody))return;
   if(await handleCompanyDriverLocation(req,res,identity,db.companyDriverLocation,readCuratedBody))return;
   if(await handleCompanyDriverLocation(req,res,identity,db.personalGuestLocation,readCuratedBody,'personal-guest'))return;

@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import type { HomeShareQuery } from './home-share-handoff.js';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {GarageAction,GarageResult,TransferResult} from './database.js';
 import type {Identity} from './identity.js';
@@ -15,6 +16,14 @@ type Scope={kind:'PERSONAL'|'COMPANY'|'PERSONAL_GUEST';vehicleId:string;periodId
 type Garage=(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;
 type Fleet=(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;
 export type InvitedAndroidVehicles=(subject:string,session:string)=>Promise<unknown>;
+type CompanyGrantDownload=(subject:string,session:string,vehicle:string,period:string,organization:string)=>Promise<boolean>;
+export function createAuthorizedCompanyAndroidDownload(query:HomeShareQuery|undefined,env:NodeJS.ProcessEnv=process.env):CompanyGrantDownload|undefined{
+ if(!query||env.SCC_HOME_SHARE_AUTHORIZED_ACCOUNTS_ENABLED!=='true'||env.SCC_COMPANY_GRANT_GPS_ENABLED!=='true'||
+   env.SCC_B09_COMPANY_PHONE_LOCATION_ENABLED!=='true')return;
+ return async(subject,session,vehicle,period,organization)=>(await query(
+   'SELECT scc.b09_m72_company_grant_android_download($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result',
+   [subject,session,vehicle,period,organization])).rows[0]?.result===true;
+}
 function invitationRows(value:unknown){
  return !Array.isArray(value)?null:value.flatMap(x=>{
   const r=record(x);return r&&isId(r.invitationId)&&isId(r.vehicleId)&&isId(r.periodId)&&typeof r.vehicle==='string'?
@@ -41,7 +50,7 @@ function previousUuid(id:string):string|null {
  const n=BigInt('0x'+id.replaceAll('-',''));if(n===0n)return null;
  return (n-1n).toString(16).padStart(32,'0').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,'$1-$2-$3-$4-$5');
 }
-export async function canDownloadAndroid(garage:Garage|undefined,fleet:Fleet|undefined,subject:string,session:string,s:Scope,invited?:InvitedAndroidVehicles):Promise<boolean>{
+export async function canDownloadAndroid(garage:Garage|undefined,fleet:Fleet|undefined,subject:string,session:string,s:Scope,invited?:InvitedAndroidVehicles,companyGrant?:CompanyGrantDownload):Promise<boolean>{
  if(s.kind==='PERSONAL_GUEST'){
   const rows=invitationRows(await invited?.(subject,session));
   return rows?.some(x=>x.invitationId===s.scopeId&&x.vehicleId===s.vehicleId&&x.periodId===s.periodId)===true;
@@ -52,6 +61,7 @@ export async function canDownloadAndroid(garage:Garage|undefined,fleet:Fleet|und
    const c=record(v);return c?.id===s.vehicleId&&c.periodId===s.periodId&&c.status==='ACTIVE';
   });
  }
+ if(await companyGrant?.(subject,session,s.vehicleId,s.periodId,s.scopeId))return true;
  // The existing live fleet policy checks role/revocation and current ownership. A cursor
  // just below the requested UUID avoids scanning large fleets; a linked private car
  // can be used by an assigned driver, but only its real owner can use an owner path for it.
@@ -61,7 +71,7 @@ export async function canDownloadAndroid(garage:Garage|undefined,fleet:Fleet|und
  });
 }
 export async function handleOwnerAndroidDownload(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,
- garage:Garage|undefined,fleet:Fleet|undefined,apk:Buffer|undefined,body:(req:IncomingMessage)=>Promise<Record<string,unknown>|null>,invited?:InvitedAndroidVehicles){
+ garage:Garage|undefined,fleet:Fleet|undefined,apk:Buffer|undefined,body:(req:IncomingMessage)=>Promise<Record<string,unknown>|null>,invited?:InvitedAndroidVehicles,companyGrantQuery?:HomeShareQuery){
  if(req.url?.split('?')[0]!==path)return false;
  res.setHeader('Cache-Control','private, no-store');
  res.setHeader('Vary','Authorization');
@@ -81,8 +91,9 @@ export async function handleOwnerAndroidDownload(req:IncomingMessage,res:ServerR
   }
   if(!p||Object.keys(p).length!==5||(p.action!=='check'&&p.action!=='download')||
     (p.kind!=='PERSONAL'&&p.kind!=='COMPANY'&&p.kind!=='PERSONAL_GUEST')||!isId(p.vehicleId)||!isId(p.periodId)||!isId(p.scopeId))return send(400,'invalid');
-  if(!await canDownloadAndroid(garage,fleet,who.subject,who.sessionId,p as Scope,invited))return send(403,'denied');
   const release=(Object.keys(releases) as Array<keyof typeof releases>).find(k=>releases[k].size===apk.length);
+  const companyGrant=release==='rc14'?createAuthorizedCompanyAndroidDownload(companyGrantQuery):undefined;
+  if(!await canDownloadAndroid(garage,fleet,who.subject,who.sessionId,p as Scope,invited,companyGrant))return send(403,'denied');
   if(!release)return send(404,'unavailable');
   if(p.action==='check'){
    if(release!=='rc13'&&release!=='rc14')return send(200,'ready');

@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {bridgeMarkerKey,bridgePrefix,decodeEnrollmentCallback,nativeEnrollmentLink,releasePhoneOrigin} from './device-enrollment-link';
+import {bridgeMarkerKey,bridgePrefix,decodeEnrollmentCallback,nativeEnrollmentIntentLink,releasePhoneOrigin} from './device-enrollment-link';
 import type {VehicleLocationScope} from './vehicle-location-model';
 
 const canonical=()=>location.origin===releasePhoneOrigin&&location.pathname==='/';
@@ -10,7 +10,7 @@ type ConnectionScope=VehicleLocationScope|{kind:'PERSONAL_GUEST';vehicleId:strin
 const endpoint='/api/b09/durable-device/';
 export function ConnectPersonalPhone({scope,accountId}:{scope:ConnectionScope;accountId:string}){
  const [attempt,setAttempt]=useState(()=>crypto.randomUUID()),[problem,setProblem]=useState(false);
- const href=nativeEnrollmentLink(attempt);
+ const href=nativeEnrollmentIntentLink(attempt,navigator.userAgent);
  const company=scope.kind==='COMPANY';
  if(!(scope.kind==='PERSONAL_GUEST'?guestEnabled():company?companyEnabled():personalEnabled())||(company&&scope.fleetUseId)||!/Android/i.test(navigator.userAgent)||!href)return null;
  return <span className="inline-flex flex-col gap-1">

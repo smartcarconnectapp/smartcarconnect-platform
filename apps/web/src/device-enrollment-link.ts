@@ -8,6 +8,14 @@ export type PendingDeviceLink={attempt:string;accountId:string;vehicle:string;sc
 export function nativeEnrollmentLink(attempt:string) {
  return attemptPattern.test(attempt)?releasePhoneOrigin+'/gps/phone.html#connect='+attempt:null;
 }
+ // The enrollment gesture can explicitly launch the signed release package in Chrome.
+ // Only the opaque attempt is carried; the existing server/device challenge still applies.
+export function nativeEnrollmentIntentLink(attempt:string, userAgent:string) {
+ const https=nativeEnrollmentLink(attempt);
+ if(!https||!/Android/i.test(userAgent)||!/Chrome\//i.test(userAgent))return https;
+ return 'intent://smartcarconnect.vercel.app/gps/phone.html#connect='+attempt+
+  '#Intent;scheme=https;package=app.smartcarconnect.releasebridge;S.browser_fallback_url='+encodeURIComponent(https)+';end';
+}
 export function decodeEnrollmentCallback(hash:string,storage:string|null,accountId:string,now:number) {
  if(!hash.startsWith(bridgePrefix)||!Number.isFinite(now))return null;
  try{

@@ -9,7 +9,7 @@ const valid=(v:unknown):v is string=>typeof v==='string'&&v.length===36&&/^[a-f0
 const btn='inline-flex min-h-11 items-center rounded-lg border border-border px-3 py-2 text-sm font-semibold text-action-ink';
 export const homeShareEnabled=()=>import.meta.env.VITE_SCC_HOME_SHARE_ENABLED==='true'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent);
 
-export function HomeShareCard({scope,token,accountId,download,offlineStopLink}:{scope:Scope;token:string;accountId:string;download:ReactNode;offlineStopLink:string|null}){
+export function HomeShareCard({scope,vehicleName,token,accountId,download,offlineStopLink}:{scope:Scope;vehicleName:string;token:string;accountId:string;download:ReactNode;offlineStopLink:string|null}){
  const {kind,vehicleId,periodId,scopeId}=scope;
  const [status,setStatus]=useState<Status|null>(null),[online,setOnline]=useState(navigator.onLine);
  const [unavailable,setUnavailable]=useState(false),[pending,setPending]=useState<'start'|'stop'|null>(null);
@@ -68,9 +68,10 @@ export function HomeShareCard({scope,token,accountId,download,offlineStopLink}:{
  const on=status.sharingState==='sharing';
  return <div className="space-y-2 border-t border-border px-3 py-2">
   <p className="text-sm">เมื่อเปิด จะแชร์ตำแหน่งให้ {status.recipient}</p>
-  <button type="button" role="switch" aria-label="แชร์ตำแหน่งรถคันนี้" aria-checked={on} className={btn}
+  <button type="button" role="switch" aria-label={'แชร์ตำแหน่ง '+vehicleName} aria-checked={on} className={btn+' w-full justify-between gap-3'}
    disabled={!online||unavailable||pending!==null||(status.deviceId!==null&&status.sharingState==='unavailable')} onClick={()=>void change()}>
-   {pending==='start'?'กำลังเริ่มแชร์…':pending==='stop'?'กำลังหยุดแชร์…':on?'หยุดแชร์ตำแหน่ง':'เปิดแชร์ตำแหน่ง'}
+   <span>{pending==='start'?'กำลังเริ่มแชร์…':pending==='stop'?'กำลังหยุดแชร์…':on?'หยุดแชร์ตำแหน่ง':'เปิดแชร์ตำแหน่ง'}</span>
+   <span aria-hidden="true" className={'flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 '+(on?'justify-end bg-emerald-700':'justify-start bg-slate-500')}><span className="h-5 w-5 rounded-full bg-white"/></span>
   </button>
   {href&&<a className={btn} href={href} rel="noreferrer" referrerPolicy="no-referrer">เปิด SmartCarConnect บน Android</a>}
   {!online&&on&&offlineStopLink&&<a className={btn} href={offlineStopLink} rel="noreferrer" referrerPolicy="no-referrer">เปิดแอปเพื่อหยุดบนเครื่อง</a>}

@@ -1,0 +1,52 @@
+import {createHash} from 'node:crypto';
+import type {IncomingMessage,ServerResponse} from 'node:http';
+type Fields=Record<string,unknown>;
+type Identity={verify(header:string|undefined):Promise<{kind:string;subject?:string;sessionId?:string}>};
+type Query=(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>;
+const id=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const handset=/^Bearer (sccad1\.([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.[A-Za-z0-9_-]{43})$/;
+const uuid=(v:unknown):v is string=>typeof v==='string'&&v.length===36&&id.test(v);
+const sameKeys=(p:Fields,keys:string[])=>Object.keys(p).length===keys.length&&keys.every(k=>Object.hasOwn(p,k));
+type Kind='PERSONAL'|'PERSONAL_GUEST'|'COMPANY';
+const kind=(v:unknown):v is Kind=>v==='PERSONAL'||v==='PERSONAL_GUEST'||v==='COMPANY';
+const action=(v:unknown):v is 'start'|'stop'=>v==='start'||v==='stop';
+
+/** Deliberately not mounted; the SQL candidate has no hosted runtime grants. */
+export async function handleHomeShareHandoff(
+ req:IncomingMessage,res:ServerResponse,mode:'issue'|'claim',identity:Identity|undefined,query:Query|undefined,
+ readBody:(req:IncomingMessage)=>Promise<Fields|null>,
+){
+ function send(status:number,result:Fields){
+  res.writeHead(status,{'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8'});
+  res.end(JSON.stringify(result));
+ }
+ if(!query||req.method!=='POST')return send(404,{status:'unavailable'});
+ try{
+  if(mode==='issue'){
+   if(req.headers.origin!=='https://smartcarconnect.vercel.app')return send(403,{status:'denied'});
+   const who=await identity?.verify(req.headers.authorization);
+   if(!who||who.kind==='unavailable')return send(503,{status:'unavailable'});
+   if(who.kind!=='verified'||!uuid(who.subject)||!uuid(who.sessionId))return send(401,{status:'denied'});
+   const p=await readBody(req);
+   if(!p||!sameKeys(p,['deviceId','kind','vehicleId','periodId','scopeId','action','audienceOwnerId','consent'])||
+      !uuid(p.deviceId)||!kind(p.kind)||!uuid(p.vehicleId)||!uuid(p.periodId)||!uuid(p.scopeId)||!action(p.action)||
+      (p.kind==='PERSONAL_GUEST'?!uuid(p.audienceOwnerId):p.audienceOwnerId!==null)||
+      (p.action==='start'?p.consent!==true:p.consent!==false))return send(400,{status:'invalid'});
+   const {rows}=await query('SELECT scc.home_share_issue($1::uuid,$2::uuid,$3::uuid,$4::text,$5::uuid,$6::uuid,$7::uuid,$8::text,$9::uuid,$10::boolean) AS result',
+    [who.subject,who.sessionId,p.deviceId,p.kind,p.vehicleId,p.periodId,p.scopeId,p.action,p.audienceOwnerId,p.consent]);
+   const requestId=rows[0]?.result;
+   return uuid(requestId)?send(200,{status:'ready',requestId}):send(403,{status:'denied'});
+  }
+  const auth=req.headers.authorization;
+  const match=typeof auth==='string'&&!/[\r\n]/.test(auth)?handset.exec(auth):null;
+  if(!match)return send(401,{status:'denied'});
+  const p=await readBody(req);
+  if(!p||!sameKeys(p,['requestId'])||!uuid(p.requestId))return send(400,{status:'invalid'});
+  const digest=createHash('sha256').update(match[1],'utf8').digest('hex');
+  const {rows}=await query('SELECT scc.home_share_claim($1::uuid,$2::uuid,$3::text) AS result',[p.requestId,match[2],digest]);
+  const c=rows[0]?.result as Fields|null|undefined;
+  if(!c||!kind(c.kind)||!uuid(c.vehicleId)||!uuid(c.periodId)||!uuid(c.scopeId)||!action(c.action)||
+     (c.kind==='PERSONAL_GUEST'?!uuid(c.audienceOwnerId):c.audienceOwnerId!==null))return send(403,{status:'denied'});
+  return send(200,{status:'ready',command:{kind:c.kind,vehicleId:c.vehicleId,periodId:c.periodId,scopeId:c.scopeId,action:c.action,audienceOwnerId:c.audienceOwnerId}});
+ }catch{return send(503,{status:'unavailable'});}
+}

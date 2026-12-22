@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 type Fields=Record<string,unknown>;
 type Identity={verify(header:string|undefined):Promise<{kind:string;subject?:string;sessionId?:string}>};
-type Query=(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>;
+export type HomeShareQuery=(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>;
 const id=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const handset=/^Bearer (sccad1\.([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.[A-Za-z0-9_-]{43})$/;
 const uuid=(v:unknown):v is string=>typeof v==='string'&&v.length===36&&id.test(v);
@@ -13,7 +13,7 @@ const action=(v:unknown):v is 'start'|'stop'=>v==='start'||v==='stop';
 
 /** Deliberately not mounted; the SQL candidate has no hosted runtime grants. */
 export async function handleHomeShareHandoff(
- req:IncomingMessage,res:ServerResponse,mode:'issue'|'claim',identity:Identity|undefined,query:Query|undefined,
+ req:IncomingMessage,res:ServerResponse,mode:'context'|'issue'|'claim',identity:Identity|undefined,query:HomeShareQuery|undefined,
  readBody:(req:IncomingMessage)=>Promise<Fields|null>,
 ){
  function send(status:number,result:Fields){
@@ -22,12 +22,23 @@ export async function handleHomeShareHandoff(
  }
  if(!query||req.method!=='POST')return send(404,{status:'unavailable'});
  try{
-  if(mode==='issue'){
+  if(mode==='issue'||mode==='context'){
    if(req.headers.origin!=='https://smartcarconnect.vercel.app')return send(403,{status:'denied'});
    const who=await identity?.verify(req.headers.authorization);
    if(!who||who.kind==='unavailable')return send(503,{status:'unavailable'});
    if(who.kind!=='verified'||!uuid(who.subject)||!uuid(who.sessionId))return send(401,{status:'denied'});
    const p=await readBody(req);
+   if(mode==='context'){
+    if(!p||!sameKeys(p,['kind','vehicleId','periodId','scopeId'])||!kind(p.kind)||!uuid(p.vehicleId)||!uuid(p.periodId)||!uuid(p.scopeId))
+      return send(400,{status:'invalid'});
+    const {rows}=await query('SELECT scc.home_share_context($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid) AS result',
+      [who.subject,who.sessionId,p.kind,p.vehicleId,p.periodId,p.scopeId]);
+    const c=rows[0]?.result as Fields|null|undefined;
+    if(!c||c.status!=='ready'||typeof c.recipient!=='string'||c.recipient.length<1||c.recipient.length>120||
+       (c.deviceId!==null&&!uuid(c.deviceId))||(p.kind==='PERSONAL_GUEST'?!uuid(c.audienceOwnerId):c.audienceOwnerId!==null)||
+       (c.sharingState!=='sharing'&&c.sharingState!=='stopped'&&c.sharingState!=='unavailable'))return send(403,{status:'denied'});
+    return send(200,{status:'ready',recipient:c.recipient,deviceId:c.deviceId,audienceOwnerId:c.audienceOwnerId,sharingState:c.sharingState});
+   }
    if(!p||!sameKeys(p,['deviceId','kind','vehicleId','periodId','scopeId','action','audienceOwnerId','consent'])||
       !uuid(p.deviceId)||!kind(p.kind)||!uuid(p.vehicleId)||!uuid(p.periodId)||!uuid(p.scopeId)||!action(p.action)||
       (p.kind==='PERSONAL_GUEST'?!uuid(p.audienceOwnerId):p.audienceOwnerId!==null)||

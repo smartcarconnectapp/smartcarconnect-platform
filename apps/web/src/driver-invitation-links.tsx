@@ -1,5 +1,5 @@
 import {AccountantInviteOwner} from './accountant-invitation';
-import {HandoffOwnerSettings} from './vehicle-handoff-owner';
+import {HandoffOwnerSettings,evidencePermissionsEnabled} from './vehicle-handoff-owner';
 import {useEffect,useRef,useState} from 'react';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
@@ -67,7 +67,7 @@ export function DriverInvitationOwner({access,vehicle,company=false}:{access:Gar
    {url&&<><Button type="button" onClick={()=>void share()}>แชร์ลิงก์</Button><input className={label+' w-full'} aria-label="ลิงก์สำหรับแชร์" value={url} readOnly onFocus={e=>e.target.select()}/></>}
    <Button type="button" disabled={busy} onClick={()=>{if(window.confirm('ปิดลิงก์และยกเลิกคำขอที่ยังไม่อนุมัติ?'))void run('link-close');}}>ปิดลิงก์</Button>
   </>}
-  {result&&!company&&<><HandoffOwnerSettings access={access} vehicle={vehicle}/><details className="rounded-lg border border-border px-3 py-2"><summary className="cursor-pointer text-sm font-medium">เชิญพนักงานบัญชี</summary><AccountantInviteOwner access={access} vehicle={vehicle}/></details></>}
+  {result&&!company&&<><HandoffOwnerSettings access={access} vehicle={vehicle}/>{evidencePermissionsEnabled&&<AccountantInviteOwner access={access} vehicle={vehicle}/>}</>}
   {result?.requests?.filter(r=>!company||r.state==='pending').map(r=><article key={r.requestId} className="space-y-2 rounded-xl border border-border p-2">
    <p className="break-words">{r.name} · บัญชีลงท้าย {r.suffix}</p><p className="text-sm">{r.days===null?'ไม่กำหนดวันหมดอายุ':r.days===undefined?'':r.days+' วัน'}</p>
    {r.state==='pending'?<Button type="button" disabled={busy} onClick={()=>{if(window.confirm('ยืนยันว่าเป็นพนักงานที่คุณส่งลิงก์ให้? หากไม่แน่ใจ ให้ตรวจสอบรหัสบัญชี 8 ตัวท้ายกับพนักงานก่อน'))void run('link-approve',{requestId:r.requestId});}}>ยืนยันคนขับ</Button>

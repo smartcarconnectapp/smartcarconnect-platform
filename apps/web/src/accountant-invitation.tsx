@@ -76,7 +76,7 @@ export function AccountantInviteOwner({access,vehicle}:{access:GarageAccess;vehi
   catch(e){if(!(e instanceof DOMException&&e.name==='AbortError'))setNotice('คัดลอกลิงก์จากช่องด้านล่างได้');}
  }
  if(!evidencePermissionsEnabled||(!result&&!notice))return null;
- return <section aria-label="คำเชิญพนักงานบัญชี" className="space-y-2 rounded-xl border border-border bg-surface p-3">
+ return <details className="rounded-lg border border-border px-3 py-2"><summary className="cursor-pointer text-sm font-medium">เชิญพนักงานบัญชี</summary><section aria-label="คำเชิญพนักงานบัญชี" className="space-y-2 rounded-xl border border-border bg-surface p-3">
   <h3 className="font-semibold">เชิญพนักงานบัญชี</h3>
   <p className="text-sm">เฉพาะรถคันนี้ ต้องอนุมัติผู้ขอก่อน ไม่เพิ่มสิทธิ์ขับรถ ลิงก์หมดอายุใน 24 ชั่วโมง</p>
   {result&&<Button type="button" disabled={busy} onClick={()=>{if(!result.open||window.confirm('ยกเลิกลิงก์เดิมและสร้างลิงก์ใหม่หรือไม่?'))void run('account-issue');}}>
@@ -95,7 +95,7 @@ export function AccountantInviteOwner({access,vehicle}:{access:GarageAccess;vehi
   </div>)}
   <Button type="button" variant="secondary" disabled={busy} onClick={()=>void run('account-list')}>รีเฟรชคำขอ</Button>
   {notice&&<p role="status">{notice}</p>}
- </section>;
+ </section></details>;
 }
 export function AccountantInviteEntry({access}:{access:GarageAccess|null}){
  const [token,setToken]=useState(initialToken),[state,setState]=useState<Result['state']>(),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');

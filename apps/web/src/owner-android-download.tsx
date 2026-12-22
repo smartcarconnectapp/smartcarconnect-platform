@@ -66,7 +66,7 @@ export function InvitedDrivingVehicles({token,accountId}:{token:string;accountId
     <OwnerAndroidDownload token={token} scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}/>
    </div>
   </details>
-  {homeShareEnabled()&&<HomeShareCard key={accountId+':'+i.periodId+':'+i.invitationId} token={token} accountId={accountId}
+  {homeShareEnabled()&&<HomeShareCard key={accountId+':'+i.periodId+':'+i.invitationId} token={token} accountId={accountId} vehicleName={i.vehicle}
    scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}
    offlineStopLink={personalGuestPhoneLink({scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId},'stop')}
    download={<OwnerAndroidDownload token={token} scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}/>}/>}

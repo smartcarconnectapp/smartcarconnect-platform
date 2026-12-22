@@ -62,6 +62,7 @@ for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances
  await page.goto('/');
  if(kind==='COMPANY')await page.getByRole('button',{name:'รถบริษัท',exact:true}).click();
  const cardStatus=page.getByRole('region',{name:kind==='COMPANY'?/^สถานะตำแหน่ง รถทดสอบรอบ/:/^สถานะตำแหน่ง Toyota Fortuner/});
+ await cardStatus.scrollIntoViewIfNeeded();
  await expect(cardStatus.getByText('ยังไม่ได้รับพิกัดใหม่',{exact:true})).toBeVisible();
  expect(tiles).toBe(0);
  expect(savedReads).toBe(0);

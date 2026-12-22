@@ -4,6 +4,8 @@ import {DriverInvitationOwner,driverLinksEnabled} from './driver-invitation-link
 import {OwnerVehicleLocation,OwnerVehicleLocationStatus} from './owner-vehicle-location';
 import {OwnerPositionHistory} from './owner-position-history';
 import {InvitedDrivingVehicles,OwnerAndroidDownload} from './owner-android-download';
+import {HomeShareCard,homeShareEnabled} from './home-share-card';
+import {personalPhoneLink} from './personal-phone-link';
 import {PendingCapturePanel,type CaptureTargetKind,type CaptureWork} from './pending-capture';
 import {ActivityWorkspaceMenu} from './activity-workspace-menu';
 import {FamilyPanel} from './family';
@@ -117,7 +119,13 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
  function back(){if(!canLeave())return;if(captureReview){return;}if(work&&selected){remember(selected,null);setWork(null);}else{clearWorkLocation();setChosen(null);}scrollTop();}
  const catalog=snapshot?.catalog??noCatalog;
  const inputClass='w-full rounded-xl border border-border bg-surface px-3 py-3 text-sm text-foreground';
- function renderOwnedCard(id:string){const v=snapshot?.vehicles.find(x=>x.id===id&&x.status==='ACTIVE');if(!v)return null;return <article key={v.id+':'+v.periodId}><button type="button" disabled={busy} aria-label={'เลือกรถ '+carTitle(v)} onClick={()=>void choose(v)} className="w-full rounded-2xl border border-border bg-surface px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2"><span className="flex min-w-0 items-center gap-2"><span role="heading" aria-level={2} className="min-w-0 flex-1 break-words text-base font-semibold sm:text-lg">{carTitle(v)}</span>{(v.modelYear||knownFuel(v))&&<span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{[v.modelYear,knownFuel(v)].filter(Boolean).join(' · ')}</span>}<ChevronRight className="shrink-0 text-action-ink" size={17}/></span><VehicleSummary access={access} vehicleId={v.id} periodId={v.periodId}/></button></article>;}
+ function renderOwnedCard(id:string){const v=snapshot?.vehicles.find(x=>x.id===id&&x.status==='ACTIVE');if(!v)return null;return <article key={v.id+':'+v.periodId}><button type="button" disabled={busy} aria-label={'เลือกรถ '+carTitle(v)} onClick={()=>void choose(v)} className="w-full rounded-2xl border border-border bg-surface px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2"><span className="flex min-w-0 items-center gap-2"><span role="heading" aria-level={2} className="min-w-0 flex-1 break-words text-base font-semibold sm:text-lg">{carTitle(v)}</span>{(v.modelYear||knownFuel(v))&&<span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{[v.modelYear,knownFuel(v)].filter(Boolean).join(' · ')}</span>}<ChevronRight className="shrink-0 text-action-ink" size={17}/></span><VehicleSummary access={access} vehicleId={v.id} periodId={v.periodId}/></button>
+ {snapshot?.garageId&&homeShareEnabled()&&<HomeShareCard key={access.accountId+':'+v.id+':'+v.periodId}
+  vehicleName={carTitle(v)} token={access.token} accountId={access.accountId}
+  scope={{kind:'PERSONAL',vehicleId:v.id,periodId:v.periodId,scopeId:snapshot.garageId}}
+  offlineStopLink={personalPhoneLink({kind:'PERSONAL',vehicleId:v.id,periodId:v.periodId,scopeId:snapshot.garageId},'stop')}
+  download={<OwnerAndroidDownload token={access.token} scope={{kind:'PERSONAL',vehicleId:v.id,periodId:v.periodId,scopeId:snapshot.garageId}}/>}/>}
+ </article>;}
  return <section aria-label="โรงรถส่วนตัว" className="space-y-4">
   {selected&&!form&&!privateForm&&<ScreenHeader title={carTitle(selected)} backLabel={captureReview?'ใช้ปุ่มกลับรายการรอบันทึกด้านล่าง':work?'กลับเมนูรถ':'กลับรายการรถ'} disabled={captureReview} onBack={back}/>}
   {message&&<ScreenStatus>{message}</ScreenStatus>}

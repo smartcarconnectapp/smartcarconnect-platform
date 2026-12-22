@@ -31,3 +31,11 @@ export function homeShareRequestLink(requestId:string):string|null {
  if(typeof requestId!=='string'||requestId.length!==36||!uuid.test(requestId))return null;
  return 'https://smartcarconnect.vercel.app/gps/phone.html#home='+requestId;
 }
+// Explicit release package avoids the PWA capturing its own same-origin URL.
+// Keep the opaque, short-lived request and authenticated native claim unchanged.
+export function nativeHomeShareIntentLink(requestId:string,userAgent:string):string|null {
+ const https=homeShareRequestLink(requestId);
+ if(!https||!/Android/i.test(userAgent)||!/Chrome\//i.test(userAgent))return https;
+ return 'intent://smartcarconnect.vercel.app/gps/phone.html#home='+requestId+
+  '#Intent;scheme=https;package=app.smartcarconnect.releasebridge;S.browser_fallback_url='+encodeURIComponent(https)+';end';
+}

@@ -1,0 +1,4 @@
+ALTER TABLE scc."PersonalLocationShare" ADD COLUMN "companyDriverAssignmentId" uuid, ADD COLUMN "companyOwnerMembershipId" uuid, ADD COLUMN "guestInvitationId" uuid;
+CREATE FUNCTION scc.b09_vehicle_drive_admission(u uuid,v uuid,g uuid) RETURNS TABLE(period_id uuid,scope_kind text,access_basis text)
+LANGUAGE sql AS $$ SELECT scc.f(4),'COMPANY','ASSIGNED_DRIVER' WHERE EXISTS(SELECT 1 FROM scc."FleetMembership" m WHERE m."userId"=u AND m."garageId"=g) $$;
+INSERT INTO scc.company_vehicle_driver_grant VALUES(scc.f(80),scc.f(30),scc.f(3),scc.f(4),scc.f(1),scc.f(31),now()-interval '1 hour',now()+interval '1 hour',NULL,now()-interval '30 minutes',NULL);

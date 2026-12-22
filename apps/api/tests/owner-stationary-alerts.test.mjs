@@ -36,3 +36,22 @@ test('sets preference only for an exact vehicle scope and validates 5–120 minu
  });
  assert.deepEqual(requests.at(-1),[id(1),id(2),{...scope,action:'set',enabled:false,thresholdMinutes:20}]);
 });
+
+test('acknowledgement requires the authenticated actor and exact notice type, with no scope override',async()=>{
+ const requests=[];const received='2026-12-22T12:00:00.000Z';
+ await serve(async(s,session,p)=>{requests.push([s,session,p]);return p.noticeId===id(8)?{status:'ready',noticeId:id(8),noticeKind:'stationary',acknowledgedAt:received}:{status:'denied'};},async call=>{
+  const ack={action:'acknowledge',noticeId:id(8),noticeKind:'stationary'};
+  assert.equal((await call(ack)).status,401);
+  assert.equal((await call({...ack,subject:id(9)},'fixture')).status,400);
+  assert.equal((await call({...ack,noticeKind:'bad'},'fixture')).status,400);
+  assert.equal((await call({...ack,noticeId:id(9)},'fixture')).status,403);
+  assert.deepEqual(await (await call(ack,'fixture')).json(),{status:'ready',noticeId:id(8),noticeKind:'stationary',acknowledgedAt:received});
+ });
+ assert.deepEqual(requests.at(-1),[id(1),id(2),{action:'acknowledge',noticeId:id(8),noticeKind:'stationary'}]);
+});
+test('inbox exposes only the server-verified acknowledgement timestamp',async()=>{
+ const value='2026-12-22T12:00:00.000Z';
+ await serve(async()=>({status:'ready',events:[{...fixed,acknowledgedAt:value,actorId:id(9)}]}),async call=>{
+  assert.deepEqual(await (await call({action:'inbox'},'fixture')).json(),{status:'ready',events:[{...fixed,acknowledgedAt:value}]});
+ });
+});

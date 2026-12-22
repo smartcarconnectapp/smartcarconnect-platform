@@ -28,7 +28,22 @@ h1{font-size:1.4rem;line-height:1.4}p{line-height:1.65}
  const match=/^#(?:connect|home)=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(hash);
  if(!match||location.origin!=='https://smartcarconnect.vercel.app'||location.pathname!=='/gps/phone.html'||location.search||!/Android/i.test(navigator.userAgent))return;
  const launch=document.getElementById('open-app');
- launch.href='intent://smartcarconnect.vercel.app/gps/phone.html'+hash+'#Intent;scheme=https;package=app.smartcarconnect.releasebridge;end';
+ const https=location.origin+location.pathname+hash;
+ launch.href='intent://smartcarconnect.vercel.app/gps/phone.html'+hash+'#Intent;scheme=https;package=app.smartcarconnect.releasebridge;S.browser_fallback_url='+encodeURIComponent(https)+';end';
+ // This fallback page should never become a second home screen. Only return
+ // after a real user launch was attempted and the document actually left the foreground.
+ // Enrollment retains its existing callback flow; no automatic launch or consent.
+ if(hash.startsWith('#home=')){
+  let tapped=false,left=false;
+  launch.addEventListener('click',()=>{tapped=true;left=false;});
+  const returned=()=>{
+   if(!tapped)return;
+   if(document.visibilityState==='hidden'){left=true;return;}
+   if(left&&document.visibilityState==='visible'){tapped=false;left=false;location.replace('/');}
+  };
+  document.addEventListener('visibilitychange',returned);
+  window.addEventListener('pageshow',returned);
+ }
  launch.hidden=false;
  document.getElementById('message').textContent='หากแอปยังไม่เปิด ให้แตะปุ่มด้านล่าง';
 })();

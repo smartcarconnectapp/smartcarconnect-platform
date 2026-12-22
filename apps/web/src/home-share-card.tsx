@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import {checkSmartCarAndroidApp} from './android-install-detection';
-import {homeShareRequestLink} from './personal-phone-link';
+import {nativeHomeShareIntentLink} from './personal-phone-link';
 import {ConnectPersonalPhone} from './personal-device-enrollment';
 import {releasePhoneOrigin} from './device-enrollment-link';
 type Scope={kind:'PERSONAL'|'PERSONAL_GUEST'|'COMPANY';vehicleId:string;periodId:string;scopeId:string};
@@ -74,8 +74,8 @@ export function HomeShareCard({scope,vehicleName,token,accountId,download,offlin
    setPending(action);
    const x=await post('issue',{action,deviceId:status.deviceId,audienceOwnerId:status.audienceOwnerId,consent:action==='start'},c);
    if(c.signal.aborted)return;
-   const link=x?.status==='ready'?homeShareRequestLink(x.requestId):null;if(!link)throw Error();
-   setHref(link);location.assign(link);
+   const link=x?.status==='ready'?nativeHomeShareIntentLink(x.requestId,navigator.userAgent):null;if(!link)throw Error();
+   setHref(link);try{location.assign(link);}catch{/* Keep the explicit tap fallback on this same card. */}
   }catch{if(!c.signal.aborted){setPending(null);setHref(null);setMessage('ยังส่งคำสั่งไม่ได้ ลองอีกครั้งเมื่อเชื่อมต่อได้');}}
   finally{if(gesture.current===c)gesture.current=null;}
  }

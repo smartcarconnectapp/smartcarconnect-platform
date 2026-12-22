@@ -1,4 +1,5 @@
 import {companyAccessEnabled} from './company-access';
+import {companyDriverGrantChanged} from './driver-invitation-links';
 import {useEffect,useRef,useState} from 'react';
 import type {GarageAccess} from './identity';
 export type FrontContext={kind:'personal'}|{kind:'fleet'|'partner';id:string;name:string;role?:string}|{kind:'invitations'};
@@ -14,6 +15,7 @@ export function useFrontOffice(access:GarageAccess|null,enabled:boolean){
  const [data,setData]=useState<Discovery|null>(null),[choice,setChoice]=useState<{account:string;key:string}|null>(null),[retry,setRetry]=useState(0);
  const priorAccount=useRef<string|null>(null);
  useEffect(()=>{if(priorAccount.current!==(access?.accountId??null)){if(!access||priorAccount.current!==null){try{sessionStorage.removeItem(storageKey);}catch{}}const key=access?readChoice(access.accountId):null;setChoice(access&&key?{account:access.accountId,key}:null);setData(null);priorAccount.current=access?.accountId??null;}},[access?.accountId]);
+ useEffect(()=>{const refresh=()=>setRetry(n=>n+1);window.addEventListener(companyDriverGrantChanged,refresh);return()=>window.removeEventListener(companyDriverGrantChanged,refresh);},[]);
  const current=data&&data.account===access?.accountId?data:null;
  const choices=current?.contexts??[];
  const selected=choice?.account===access?.accountId?choice?.key:null;

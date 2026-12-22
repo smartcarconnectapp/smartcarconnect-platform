@@ -1,6 +1,7 @@
 import {expect,test} from '@playwright/test';
 
 test('M53 owner sets staff capabilities and driver accepts one vehicle without accepting another',async({page})=>{
+ test.skip(process.env.VITE_SCC_COMPANY_DRIVER_LINKS_ENABLED==='true','Legacy direct-account invite fixture; link mode has a separate test');
  test.skip(process.env.VITE_SCC_COMPANY_ACCESS_GRANTS_ENABLED!=='true'||process.env.VITE_SCC_COMPANY_LEDGER_PERMISSIONS_ENABLED!=='true','Requires a web build with both company flags enabled');
  const org='20000000-0000-4000-8000-000000000531',staff='40000000-0000-4000-8000-000000000531',recipient='50000000-0000-4000-8000-000000000532';
  const a={id:'30000000-0000-4000-8000-000000000531',periodId:'31000000-0000-4000-8000-000000000531',nickname:'รถทดสอบ A'};
@@ -89,6 +90,7 @@ test('M53 owner sets staff capabilities and driver accepts one vehicle without a
  await page.getByRole('button',{name:'รถ',exact:true}).click();
  for(const [i,v] of [a,b].entries()){
   await page.getByRole('button',{name:'เลือกรถบริษัท '+v.nickname}).click();
+  await page.getByRole('button',{name:'คนขับและสิทธิ์',exact:true}).click();
   const panel=page.getByRole('region',{name:'คำเชิญขับรถคันนี้',exact:true});
   await panel.getByLabel('รหัสบัญชีคนขับ').fill(recipient);
   await panel.getByRole('button',{name:'ส่งคำเชิญขับรถคันนี้'}).click();

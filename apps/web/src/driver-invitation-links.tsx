@@ -7,6 +7,8 @@ import {assignedVehicleRefresh} from './owner-android-download';
 import {useNavigationGuard} from './navigation';
 
 export const driverLinksEnabled=import.meta.env.VITE_SCC_DRIVER_INVITATION_LINKS_ENABLED==='true';
+export const companyDriverLinksEnabled=driverLinksEnabled&&import.meta.env.VITE_SCC_COMPANY_DRIVER_LINKS_ENABLED==='true';
+export const companyDriverGrantChanged='scc:company-driver-grant-changed';
 const tokenPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const storageKey='scc.driver-invite.v1';
 const hashPrefix='#scc-drive-invite=';
@@ -32,7 +34,7 @@ async function send(access:GarageAccess,body:Record<string,unknown>,signal:Abort
  const j=await r.json();if(j.status!=='ready')throw new LinkError(503);
  return j as Reply;
 }
-export function DriverInvitationOwner({access,vehicle}:{access:GarageAccess;vehicle:Scope}){
+export function DriverInvitationOwner({access,vehicle,company=false}:{access:GarageAccess;vehicle:Scope;company?:boolean}){
  const [result,setResult]=useState<Reply|null>(null),[url,setUrl]=useState(''),[days,setDays]=useState('1'),[message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const op=useRef<AbortController|null>(null);useNavigationGuard(busy);
  async function run(action='link-list',extra:Record<string,unknown>={}){
@@ -42,7 +44,7 @@ export function DriverInvitationOwner({access,vehicle}:{access:GarageAccess;vehi
    if(c.signal.aborted)return;
    if(action==='link-create'&&data.token){setUrl(window.location.origin+'/'+hashPrefix+data.token);setMessage('ลิงก์พร้อมแชร์');}
    if(action==='link-close'||action==='link-approve')setUrl('');
-   if(action==='link-approve')setMessage('ยืนยันสิทธิ์คนขับแล้ว');
+   if(action==='link-approve'){setMessage('ยืนยันสิทธิ์คนขับแล้ว');if(company)window.dispatchEvent(new Event(companyDriverGrantChanged));}
    if(action==='link-revoke')setMessage('ยกเลิกสิทธิ์คนขับแล้ว');
    const status=action==='link-list'?data:await send(access,{action:'link-list',...vehicle},c.signal);
    if(!c.signal.aborted){setResult(status);if(!status.open)setUrl('');}
@@ -54,7 +56,7 @@ export function DriverInvitationOwner({access,vehicle}:{access:GarageAccess;vehi
   try{if(navigator.share){await navigator.share({title:'คำเชิญเป็นคนขับรถ SmartCarConnect',url});return;}await navigator.clipboard.writeText(url);setMessage('คัดลอกลิงก์แล้ว ส่งทาง LINE ได้เลย');}
   catch(e){if(!(e instanceof DOMException&&e.name==='AbortError'))setMessage('เลือกและคัดลอกลิงก์จากช่องด้านล่างได้เลย');}
  }
- if(!driverLinksEnabled||(!result&&!error))return null;
+ if(!driverLinksEnabled||(company&&!companyDriverLinksEnabled)||(!result&&!error))return null;
  return <section className="space-y-2 rounded-xl border border-border bg-surface p-3" aria-label="เชิญคนขับ">
   <h3 className="font-semibold">เชิญคนขับ</h3>
   {result&&!result.open&&<form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();void run('link-create',{days:days==='no-expiry'?null:Number(days)});}}>
@@ -65,8 +67,8 @@ export function DriverInvitationOwner({access,vehicle}:{access:GarageAccess;vehi
    {url&&<><Button type="button" onClick={()=>void share()}>แชร์ลิงก์</Button><input className={label+' w-full'} aria-label="ลิงก์สำหรับแชร์" value={url} readOnly onFocus={e=>e.target.select()}/></>}
    <Button type="button" disabled={busy} onClick={()=>{if(window.confirm('ปิดลิงก์และยกเลิกคำขอที่ยังไม่อนุมัติ?'))void run('link-close');}}>ปิดลิงก์</Button>
   </>}
-  {result&&<><HandoffOwnerSettings access={access} vehicle={vehicle}/><AccountantInviteOwner access={access} vehicle={vehicle}/></>}
-  {result?.requests?.map(r=><article key={r.requestId} className="space-y-2 rounded-xl border border-border p-2">
+  {result&&!company&&<><HandoffOwnerSettings access={access} vehicle={vehicle}/><details className="rounded-lg border border-border px-3 py-2"><summary className="cursor-pointer text-sm font-medium">เชิญพนักงานบัญชี</summary><AccountantInviteOwner access={access} vehicle={vehicle}/></details></>}
+  {result?.requests?.filter(r=>!company||r.state==='pending').map(r=><article key={r.requestId} className="space-y-2 rounded-xl border border-border p-2">
    <p className="break-words">{r.name} · บัญชีลงท้าย {r.suffix}</p><p className="text-sm">{r.days===null?'ไม่กำหนดวันหมดอายุ':r.days===undefined?'':r.days+' วัน'}</p>
    {r.state==='pending'?<Button type="button" disabled={busy} onClick={()=>{if(window.confirm('ยืนยันว่าเป็นพนักงานที่คุณส่งลิงก์ให้? หากไม่แน่ใจ ให้ตรวจสอบรหัสบัญชี 8 ตัวท้ายกับพนักงานก่อน'))void run('link-approve',{requestId:r.requestId});}}>ยืนยันคนขับ</Button>
    :<Button type="button" disabled={busy} onClick={()=>{if(window.confirm('ยกเลิกสิทธิ์ขับรถของบัญชีนี้?'))void run('link-revoke',{requestId:r.requestId});}}>ยกเลิกสิทธิ์</Button>}
@@ -89,7 +91,7 @@ export function DriverInvitationEntry({access}:{access:GarageAccess|null}){
     if(r.state==='approved'){
      setBusy(false);
      dismiss();
-     window.dispatchEvent(new Event(assignedVehicleRefresh));
+     window.dispatchEvent(new Event(assignedVehicleRefresh));window.dispatchEvent(new Event(companyDriverGrantChanged));
     }else setData(r);
    }
   }

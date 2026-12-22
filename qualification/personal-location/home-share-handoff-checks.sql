@@ -1,9 +1,20 @@
 DO $$
-DECLARE usr uuid:='10000000-0000-4000-a000-000000000001'; subj uuid:='10000000-0000-4000-a000-000000000002'; sid uuid:='10000000-0000-4000-a000-000000000003'; car uuid:='10000000-0000-4000-a000-000000000004'; per uuid:='10000000-0000-4000-a000-000000000005'; sc uuid:='10000000-0000-4000-a000-000000000006'; d1 uuid:=gen_random_uuid(); d2 uuid:=gen_random_uuid(); rid uuid; newer uuid;
+DECLARE usr uuid:='10000000-0000-4000-a000-000000000001'; subj uuid:='10000000-0000-4000-a000-000000000002'; sid uuid:='10000000-0000-4000-a000-000000000003'; car uuid:='10000000-0000-4000-a000-000000000004'; per uuid:='10000000-0000-4000-a000-000000000005'; sc uuid:='10000000-0000-4000-a000-000000000006'; org uuid:=gen_random_uuid(); garage uuid:=gen_random_uuid(); assignment uuid:=gen_random_uuid(); d1 uuid:=gen_random_uuid(); d2 uuid:=gen_random_uuid(); rid uuid; newer uuid;
 BEGIN
- INSERT INTO scc."AppUser" VALUES(usr,subj,'ACTIVE');
+ INSERT INTO scc."AppUser" VALUES(usr,subj,'ACTIVE','Test owner');
  INSERT INTO scc.fixture_session VALUES(sid);
  INSERT INTO scc."DurableAndroidDevice" VALUES(d1,usr,repeat('a',64),NULL,now()+interval '1 day'),(d2,usr,repeat('b',64),NULL,now()+interval '1 day');
+ IF (scc.home_share_context(subj,sid,'PERSONAL',car,per,sc)->>'deviceId') IS NOT NULL THEN RAISE 'Multiple handsets resolved silently'; END IF;
+ UPDATE scc."DurableAndroidDevice" SET "revokedAt"=now() WHERE id=d2;
+ IF (scc.home_share_context(subj,sid,'PERSONAL',car,per,sc)->>'deviceId') IS DISTINCT FROM d1::text THEN RAISE 'Unique device not resolved'; END IF;
+ INSERT INTO scc."PersonalLocationShare" VALUES(d1,usr,car,per,sc,NULL,NULL,NULL,now()-interval '1 min',now()+interval '1 hour',NULL);
+ IF (scc.home_share_context(subj,sid,'PERSONAL',car,per,sc)->>'sharingState') IS DISTINCT FROM 'sharing' THEN RAISE 'Card active state not scoped'; END IF;
+ INSERT INTO scc."FleetOrganization" VALUES(org,garage);
+ INSERT INTO scc."FleetDriverAssignment" VALUES(assignment,garage);
+ UPDATE scc."PersonalLocationShare" SET "companyDriverAssignmentId"=assignment,"garageId"=garage WHERE "deviceId"=d1;
+ IF (scc.home_share_context(subj,sid,'COMPANY',car,per,org)->>'sharingState') IS DISTINCT FROM 'sharing' THEN RAISE 'Company card must use organization scope'; END IF;
+ IF scc.home_share_context(subj,sid,'COMPANY',car,per,assignment) IS NOT NULL THEN RAISE 'Assignment ID accepted in organization scope'; END IF;
+ UPDATE scc."DurableAndroidDevice" SET "revokedAt"=NULL WHERE id=d2;
  IF scc.home_share_issue(subj,sid,d1,'PERSONAL',car,per,sc,'start',NULL,false) IS NOT NULL THEN RAISE 'Started without consent'; END IF;
  IF scc.home_share_issue(subj,sid,d1,'PERSONAL',gen_random_uuid(),per,sc,'start',NULL,true) IS NOT NULL THEN RAISE 'Wrong vehicle'; END IF;
  rid:=scc.home_share_issue(subj,sid,d1,'PERSONAL',car,per,sc,'start',NULL,true);

@@ -14,17 +14,19 @@ export const isAuthorizedCompanyHomeShareEnabled=(env:NodeJS.ProcessEnv=process.
  env.SCC_HOME_SHARE_AUTHORIZED_ACCOUNTS_ENABLED==='true'&&env.SCC_COMPANY_GRANT_GPS_ENABLED==='true'&&
  env.SCC_B09_COMPANY_PHONE_LOCATION_ENABLED==='true';
 
-/** The existing allowlisted pilot remains the default. Other accounts require the explicit grant-only gate. */
+/** The allowlisted pilot is the default; expanded access still uses exact SQL authority and a linked device. */
 export async function handleHomeShareHandoff(
  req:IncomingMessage,res:ServerResponse,mode:'context'|'issue'|'claim',identity:Identity|undefined,query:HomeShareQuery|undefined,
  readBody:(req:IncomingMessage)=>Promise<Fields|null>,pilotSubject:string|undefined,
- authorizedAccountsEnabled=isAuthorizedCompanyHomeShareEnabled(),
+ authorizedAccountsEnabled=process.env.SCC_HOME_SHARE_AUTHORIZED_ACCOUNTS_ENABLED==='true',
+ companyGrantEnabled=isAuthorizedCompanyHomeShareEnabled(),
 ){
  function send(status:number,result:Fields){
   res.writeHead(status,{'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8'});
   res.end(JSON.stringify(result));
  }
  const pilotConfigured=uuid(pilotSubject);
+ const authorizedCompany=authorizedAccountsEnabled&&companyGrantEnabled;
  if(!query||(!pilotConfigured&&!authorizedAccountsEnabled)||req.method!=='POST')return send(404,{status:'unavailable'});
  try{
   if(mode==='issue'||mode==='context'){
@@ -35,17 +37,18 @@ export async function handleHomeShareHandoff(
    const isPilot=pilotConfigured&&who.subject===pilotSubject;
    if(!isPilot&&!authorizedAccountsEnabled)return send(403,{status:'denied'});
    const p=await readBody(req);
-   if(!isPilot&&p?.kind!=='COMPANY')return send(403,{status:'denied'});
+   if(!isPilot&&p?.kind==='COMPANY'&&!authorizedCompany)return send(403,{status:'denied'});
+   const legacyAllowed=isPilot||(authorizedAccountsEnabled&&(p?.kind==='PERSONAL'||p?.kind==='PERSONAL_GUEST'));
    if(mode==='context'){
     if(!p||!sameKeys(p,['kind','vehicleId','periodId','scopeId'])||!kind(p.kind)||!uuid(p.vehicleId)||!uuid(p.periodId)||!uuid(p.scopeId))
       return send(400,{status:'invalid'});
     let c:Fields|null|undefined;
-    if(authorizedAccountsEnabled&&p.kind==='COMPANY'){
+    if(authorizedCompany&&p.kind==='COMPANY'){
       const {rows}=await query('SELECT scc.home_share_company_grant_context($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result',
         [who.subject,who.sessionId,p.vehicleId,p.periodId,p.scopeId]);
       c=rows[0]?.result as Fields|null|undefined;
     }
-    if(!c&&isPilot){
+    if(!c&&legacyAllowed){
       const {rows}=await query('SELECT scc.home_share_context($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid) AS result',
         [who.subject,who.sessionId,p.kind,p.vehicleId,p.periodId,p.scopeId]);
       c=rows[0]?.result as Fields|null|undefined;
@@ -60,12 +63,12 @@ export async function handleHomeShareHandoff(
       (p.kind==='PERSONAL_GUEST'?!uuid(p.audienceOwnerId):p.audienceOwnerId!==null)||
       (p.action==='start'?p.consent!==true:p.consent!==false))return send(400,{status:'invalid'});
    let requestId:unknown;
-   if(authorizedAccountsEnabled&&p.kind==='COMPANY'){
+   if(authorizedCompany&&p.kind==='COMPANY'){
     const {rows}=await query('SELECT scc.home_share_company_grant_issue($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::text,$8::boolean) AS result',
       [who.subject,who.sessionId,p.deviceId,p.vehicleId,p.periodId,p.scopeId,p.action,p.consent]);
     requestId=rows[0]?.result;
    }
-   if(!uuid(requestId)&&isPilot){
+   if(!uuid(requestId)&&legacyAllowed){
     const {rows}=await query('SELECT scc.home_share_issue($1::uuid,$2::uuid,$3::uuid,$4::text,$5::uuid,$6::uuid,$7::uuid,$8::text,$9::uuid,$10::boolean) AS result',
      [who.subject,who.sessionId,p.deviceId,p.kind,p.vehicleId,p.periodId,p.scopeId,p.action,p.audienceOwnerId,p.consent]);
     requestId=rows[0]?.result;
@@ -79,14 +82,16 @@ export async function handleHomeShareHandoff(
   if(!p||!sameKeys(p,['requestId'])||!uuid(p.requestId))return send(400,{status:'invalid'});
   const digest=createHash('sha256').update(match[1],'utf8').digest('hex');
   let c:Fields|null|undefined;
-  if(authorizedAccountsEnabled){
+  if(authorizedCompany){
    const {rows}=await query('SELECT scc.home_share_company_grant_claim($1::uuid,$2::uuid,$3::text) AS result',[p.requestId,match[2],digest]);
    c=rows[0]?.result as Fields|null|undefined;
    if(c&&(c.kind!=='COMPANY'||c.audienceOwnerId!==null))return send(403,{status:'denied'});
   }
-  if(!c&&pilotConfigured){
+  if(!c&&(pilotConfigured||authorizedAccountsEnabled)){
    const {rows}=await query('SELECT scc.home_share_claim($1::uuid,$2::uuid,$3::text) AS result',[p.requestId,match[2],digest]);
    c=rows[0]?.result as Fields|null|undefined;
+   // Legacy company requests are only issued by the separately configured pilot.
+   if(c?.kind==='COMPANY'&&!pilotConfigured)return send(403,{status:'denied'});
   }
   if(!c||!kind(c.kind)||!uuid(c.vehicleId)||!uuid(c.periodId)||!uuid(c.scopeId)||!action(c.action)||
      (c.kind==='PERSONAL_GUEST'?!uuid(c.audienceOwnerId):c.audienceOwnerId!==null))return send(403,{status:'denied'});

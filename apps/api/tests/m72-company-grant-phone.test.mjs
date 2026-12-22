@@ -10,18 +10,18 @@ const issue={...body,deviceId:device,action:'start',consent:true,audienceOwnerId
 const web={origin:'https://smartcarconnect.vercel.app',authorization:'Bearer verified'};
 const handset={authorization:'Bearer sccad1.'+device+'.'+'a'.repeat(43)};
 const who=(subject)=>({verify:async()=>({kind:'verified',subject,sessionId:session})});
-async function request(action,headers,body,result,enabled=false,i=who(subject),pilotSetting=pilot){
+async function request(action,headers,body,result,enabled=false,i=who(subject),pilotSetting=pilot,company=enabled){
  const called=[];let code,data;
  await handleHomeShareHandoff({method:'POST',headers},
    {writeHead(n){code=n},end(s){data=JSON.parse(s)}},action,i,
    async (sql,args)=>{called.push({sql,args});return {rows:[{result:typeof result==='function'?result(sql):result}]}},
-   async()=>body,pilotSetting,enabled);
+   async()=>body,pilotSetting,enabled,company);
  return {code,data,called};
 }
-test('M72 keeps the existing pilot-only default, and broad mode is company-only and authenticated',async()=>{
+test('M72 keeps pilot-only defaults; company expansion additionally requires its own gates and authentication',async()=>{
  assert.equal((await request('context',web,body,null)).code,403);
  assert.equal((await request('context',web,body,null,false,who(subject),'')).code,404);
- let r=await request('issue',web,{...issue,kind:'PERSONAL'},id,true);
+ let r=await request('issue',web,issue,id,true,who(subject),'',false);
  assert.equal(r.code,403);assert.deepEqual(r.called,[]);
  r=await request('issue',web,{...issue,action:'stop'},id,true);
  assert.equal(r.code,400);assert.deepEqual(r.called,[]);
@@ -49,6 +49,8 @@ test('RC14 bearer claim retains exact opaque request body and response; no pilot
  assert.equal(r.code,403);assert.equal(r.called.length,1);
  r=await request('claim',handset,{requestId:id},sql=>sql.includes('company_grant_claim')?null:{...body,action:'stop',audienceOwnerId:null},true);
  assert.equal(r.code,200);assert.equal(r.called.length,2);assert.match(r.called[1].sql,/scc.home_share_claim/);
+ r=await request('claim',handset,{requestId:id},sql=>sql.includes('company_grant_claim')?null:{...body,action:'stop',audienceOwnerId:null},true,who(subject),'');
+ assert.equal(r.code,403);assert.equal(r.called.length,2);
 });
 test('first-time durable issue/claim opts into M72 only with all specific gates',async()=>{
  const opts={SCC_DURABLE_ANDROID_ENROLLMENT_ENABLED:'true',SCC_B09_COMPANY_DRIVER_ENROLLMENT_ENABLED:'true',
@@ -100,4 +102,27 @@ test('grant-only download check is available for the existing RC14 artifact but 
   }
   assert.equal(queries,1);
  }finally{flags.forEach((name,i)=>{if(originals[i]===undefined)delete process.env[name];else process.env[name]=originals[i];});}
+});
+
+test('nonpilot personal and invited guest use the exact existing M69 admission independently of company flags',async()=>{
+ const ownerId=U(19),guestInvite=U(23);
+ for(const [personalKind,scopeId,audienceOwnerId] of [['PERSONAL',org,null],['PERSONAL_GUEST',guestInvite,ownerId]]){
+  const scope={...body,kind:personalKind,scopeId};
+  const intent={...issue,...scope,audienceOwnerId};
+  let r=await request('context',web,scope,{status:'ready',recipient:'Owner',deviceId:device,audienceOwnerId,sharingState:'stopped'},true,who(subject),'',false);
+  assert.equal(r.code,200);assert.match(r.called[0].sql,/scc.home_share_context/);
+  assert.deepEqual(r.called[0].args,[subject,session,personalKind,veh,per,scopeId]);
+  r=await request('issue',web,intent,id,true,who(subject),'',false);
+  assert.equal(r.code,200);assert.match(r.called[0].sql,/scc.home_share_issue/);
+  assert.deepEqual(r.called[0].args,[subject,session,device,personalKind,veh,per,scopeId,'start',audienceOwnerId,true]);
+  r=await request('issue',web,intent,null,true,who(subject),'',false);
+  assert.equal(r.code,403);assert.equal(r.called.length,1);
+  r=await request('issue',web,{...intent,audienceOwnerId:audienceOwnerId?null:ownerId},id,true,who(subject),'',false);
+  assert.equal(r.code,400);assert.deepEqual(r.called,[]);
+  r=await request('claim',handset,{requestId:id},{...scope,action:'start',audienceOwnerId},true,who(subject),'',false);
+  assert.equal(r.code,200);assert.match(r.called[0].sql,/scc.home_share_claim/);
+  assert.deepEqual(r.data,{status:'ready',command:{...scope,action:'start',audienceOwnerId}});
+  r=await request('context',web,scope,null,false,who(subject),pilot,false);
+  assert.equal(r.code,403);assert.deepEqual(r.called,[]);
+ }
 });

@@ -14,19 +14,20 @@ const action=(v:unknown):v is 'start'|'stop'=>v==='start'||v==='stop';
 /** Deliberately not mounted; the SQL candidate has no hosted runtime grants. */
 export async function handleHomeShareHandoff(
  req:IncomingMessage,res:ServerResponse,mode:'context'|'issue'|'claim',identity:Identity|undefined,query:HomeShareQuery|undefined,
- readBody:(req:IncomingMessage)=>Promise<Fields|null>,
+ readBody:(req:IncomingMessage)=>Promise<Fields|null>,pilotSubject:string|undefined,
 ){
  function send(status:number,result:Fields){
   res.writeHead(status,{'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8'});
   res.end(JSON.stringify(result));
  }
- if(!query||req.method!=='POST')return send(404,{status:'unavailable'});
+ if(!query||!uuid(pilotSubject)||req.method!=='POST')return send(404,{status:'unavailable'});
  try{
   if(mode==='issue'||mode==='context'){
    if(req.headers.origin!=='https://smartcarconnect.vercel.app')return send(403,{status:'denied'});
    const who=await identity?.verify(req.headers.authorization);
    if(!who||who.kind==='unavailable')return send(503,{status:'unavailable'});
    if(who.kind!=='verified'||!uuid(who.subject)||!uuid(who.sessionId))return send(401,{status:'denied'});
+   if(who.subject!==pilotSubject)return send(403,{status:'denied'});
    const p=await readBody(req);
    if(mode==='context'){
     if(!p||!sameKeys(p,['kind','vehicleId','periodId','scopeId'])||!kind(p.kind)||!uuid(p.vehicleId)||!uuid(p.periodId)||!uuid(p.scopeId))

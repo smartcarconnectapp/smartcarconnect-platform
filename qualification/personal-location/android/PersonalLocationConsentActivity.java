@@ -12,20 +12,33 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** No launcher, no automatic start. Android only opens a confirmation screen. */
+/** Legacy links confirm locally. A Home command must be claimed by this paired phone. */
 public final class PersonalLocationConsentActivity extends Activity {
     private static final String STOP_CONFIRMED="หยุดแชร์ตำแหน่งแล้ว (เซิร์ฟเวอร์ยืนยัน)";
     private static final String STOP_UNKNOWN="เครื่องนี้ไม่ได้แชร์ตำแหน่งของรถคันนี้อยู่ แต่ยังยืนยันการหยุดจากเซิร์ฟเวอร์ไม่ได้ ดูสถานะล่าสุดที่หน้ารถ";
     private final PersonalDeviceEnrollment enrollment=new PersonalDeviceEnrollment();
     private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
-    @Override public void onDestroy(){ui.removeCallbacksAndMessages(null);enrollment.close();super.onDestroy();}
+    private static final int HOME_LOCATION_PERMISSION=183, HOME_NOTIFICATION_PERMISSION=184;
+    private ProtectedTransport homeTransport;
+    private HomeShareCommand pendingHome;
+    private GuestLocationAudience homeAudience;
+    private boolean homeWaitingPermission;
+    private long homeDeadline;
+    private TextView homeDetail;
+    private LinearLayout homeBox;
+
+    private void clearHome(){
+        if(homeTransport!=null){homeTransport.close();homeTransport=null;}
+        pendingHome=null;homeAudience=null;homeWaitingPermission=false;homeDetail=null;homeBox=null;
+    }
+    @Override public void onDestroy(){ui.removeCallbacksAndMessages(null);enrollment.close();clearHome();super.onDestroy();}
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         DeviceMaintenanceJob.ensureScheduled(this);
         render();
     }
-    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);ui.removeCallbacksAndMessages(null);enrollment.close();setIntent(i);render();}
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);ui.removeCallbacksAndMessages(null);enrollment.close();clearHome();setIntent(i);render();}
     private void render(){
         Intent i=getIntent();
         final PersonalPhoneLink s=i!=null&&Intent.ACTION_VIEW.equals(i.getAction())&&i.getData()!=null
@@ -36,6 +49,9 @@ public final class PersonalLocationConsentActivity extends Activity {
         TextView title=new TextView(this);title.setTextSize(22);title.setText("แชร์ตำแหน่งรถส่วนตัว");box.addView(title);
         TextView detail=new TextView(this);detail.setTextSize(16);box.addView(detail);
         Button done=new Button(this);done.setText("กลับ SmartCarConnect");done.setOnClickListener(v->finish());
+        String home=i!=null&&Intent.ACTION_VIEW.equals(i.getAction())&&i.getData()!=null
+            ?PersonalPhoneLink.homeShareRequestId(i.getData().toString()):null;
+        if(home!=null){renderHome(home,i,box,title,detail,done);return;}
         String attempt=i!=null&&Intent.ACTION_VIEW.equals(i.getAction())&&i.getData()!=null
             ?PersonalPhoneLink.enrollmentAttempt(i.getData().toString()):null;
         if(attempt!=null){
@@ -174,5 +190,115 @@ public final class PersonalLocationConsentActivity extends Activity {
         });
         box.addView(done);setContentView(box);
         if(guestStart)loadAudience.run();
+    }
+    private void renderHome(String id,Intent target,LinearLayout box,TextView title,TextView detail,Button done){
+        title.setText("แชร์ตำแหน่ง SmartCarConnect");
+        detail.setText("กำลังตรวจคำสั่งจากหน้ารถ");
+        box.addView(done);setContentView(box);
+        homeBox=box;homeDetail=detail;
+        ProtectedTransport wire=new ProtectedTransport();homeTransport=wire;
+        final android.content.Context context=getApplicationContext();
+        new Thread(()->{
+            HomeShareCommand command=null;GuestLocationAudience audience=null;
+            try{
+                String credential;
+                synchronized(ProtectedDeviceVault.ACCESS_LOCK){credential=new ProtectedDeviceVault(context).readDurable();}
+                if(DurableDeviceRenewal.prefix(credential)!=null){
+                    ProtectedTransport.Reply reply=wire.claimHomeShare(id,credential);
+                    org.json.JSONObject data=reply.ok()?reply.data.optJSONObject("command"):null;
+                    if(data!=null){
+                        command=HomeShareCommand.parse(data.opt("kind"),data.opt("vehicleId"),data.opt("periodId"),
+                            data.opt("scopeId"),data.opt("action"),data.isNull("audienceOwnerId")?null:data.opt("audienceOwnerId"));
+                        if(command!=null&&"start".equals(command.action)&&command.kind==PhoneLocationKind.PERSONAL_GUEST)
+                            audience=PersonalLocationService.queryGuestAudience(context,command.vehicle,command.period,command.scope);
+                    }
+                }
+            }catch(Exception rejected){command=null;}
+            finally{wire.close();}
+            final HomeShareCommand verified=command;
+            final GuestLocationAudience disclosed=audience;
+            ui.post(()->{
+                if(isFinishing()||isDestroyed()||getIntent()!=target||homeTransport!=wire)return;
+                homeTransport=null;
+                if(verified==null){detail.setText("ยังยืนยันคำสั่งไม่ได้ กลับไปที่การ์ดรถแล้วลองใหม่");return;}
+                if("stop".equals(verified.action)){
+                    PersonalLocationService.stopFromApp(this,verified.kind,verified.vehicle,verified.period,verified.scope);
+                    detail.setText("ยังไม่ได้รับการยืนยันการหยุดแชร์จากเซิร์ฟเวอร์");
+                    awaitHomeStop(verified,target,detail,android.os.SystemClock.elapsedRealtime()+4000L);
+                    return;
+                }
+                if(!verified.matchesAudience(disclosed,android.os.SystemClock.elapsedRealtime())){
+                    detail.setText("ยังยืนยันผู้รับตำแหน่งไม่ได้ กลับไปที่การ์ดรถ");return;
+                }
+                pendingHome=verified;homeAudience=disclosed;homeDeadline=android.os.SystemClock.elapsedRealtime()+30_000L;
+                continueHomeStart();
+            });
+        },"scc-home-share-claim").start();
+    }
+    private void awaitHomeStop(HomeShareCommand c,Intent target,TextView detail,long until){
+        if(isFinishing()||isDestroyed()||getIntent()!=target)return;
+        if(PersonalLocationService.hasRecentConfirmedStop(c.kind,c.vehicle,c.period,c.scope)){finish();return;}
+        if(android.os.SystemClock.elapsedRealtime()<until)ui.postDelayed(()->awaitHomeStop(c,target,detail,until),250);
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(focused)continueHomeStart();
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants){
+        super.onRequestPermissionsResult(code,permissions,grants);
+        if((code!=HOME_LOCATION_PERMISSION&&code!=HOME_NOTIFICATION_PERMISSION)||!homeWaitingPermission||pendingHome==null)return;
+        homeWaitingPermission=false;
+        if((code==HOME_LOCATION_PERMISSION&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED)||
+           (code==HOME_NOTIFICATION_PERMISSION&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)){
+            pendingHome=null;homeAudience=null;homeDetail.setText("ยังไม่ได้อนุญาต จึงยังไม่ได้แชร์ตำแหน่ง");return;
+        }
+        continueHomeStart();
+    }
+    private void continueHomeStart(){
+        final HomeShareCommand c=pendingHome;
+        if(c==null||homeWaitingPermission||isFinishing()||isDestroyed()||!hasWindowFocus())return;
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(now>=homeDeadline||!c.matchesAudience(homeAudience,now)){
+            pendingHome=null;homeAudience=null;homeDetail.setText("คำสั่งหมดอายุ กลับไปที่การ์ดรถแล้วลองใหม่");return;
+        }
+        if(PersonalLocationService.isSharing()){
+            pendingHome=null;homeAudience=null;
+            if(PersonalLocationService.confirmedFor(c.kind,c.vehicle,c.period,c.scope)){finish();return;}
+            homeDetail.setText("มีการแชร์ตำแหน่งอยู่แล้ว ตรวจที่การ์ดรถก่อนเริ่มใหม่");return;
+        }
+        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){
+            homeWaitingPermission=true;
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},HOME_LOCATION_PERMISSION);return;
+        }
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+            homeWaitingPermission=true;requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},HOME_NOTIFICATION_PERMISSION);return;
+        }
+        GuestLocationAudience audience=homeAudience;pendingHome=null;homeAudience=null;
+        if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){
+            homeDetail.setText("เปิดการแจ้งเตือนของ SmartCarConnect เพื่อให้กดหยุดแชร์ได้");return;
+        }
+        if(!PersonalLocationService.beginAfterUserConsent(this,c.kind,c.vehicle,c.period,c.scope,audience,false)){
+            homeDetail.setText("ยังเริ่มแชร์ไม่ได้ กลับไปที่การ์ดรถ");return;
+        }
+        final Intent target=getIntent();
+        final TextView detail=homeDetail;
+        detail.setText("กำลังรอระบบยืนยันการแชร์ตำแหน่ง");
+        final Button cancel=new Button(this);cancel.setText("ยกเลิกเริ่มแชร์");homeBox.addView(cancel);
+        cancel.setOnClickListener(v->{
+            cancel.setEnabled(false);PersonalLocationService.cancelStartFromApp(this,c.kind,c.vehicle,c.period,c.scope);
+            detail.setText("กำลังยกเลิกการเริ่มแชร์");
+        });
+        long until=now+4_000L;
+        ui.post(new Runnable(){public void run(){
+            if(isFinishing()||isDestroyed()||getIntent()!=target)return;
+            if(PersonalLocationService.confirmedFor(c.kind,c.vehicle,c.period,c.scope)){finish();return;}
+            if(PersonalLocationService.isSharingFor(c.kind,c.vehicle,c.period,c.scope)||android.os.SystemClock.elapsedRealtime()<until){
+                if(cancel.isEnabled()&&PersonalLocationService.waitingForNetworkFor(c.kind,c.vehicle,c.period,c.scope))
+                    detail.setText("รอสัญญาณเพื่อเริ่มแชร์ตำแหน่ง");
+                ui.postDelayed(this,250L);return;
+            }
+            cancel.setVisibility(android.view.View.GONE);
+            detail.setText(cancel.isEnabled()?"ยังไม่ได้รับการยืนยันการแชร์ตำแหน่ง":"ยกเลิกการเริ่มแชร์แล้ว");
+        }});
     }
 }

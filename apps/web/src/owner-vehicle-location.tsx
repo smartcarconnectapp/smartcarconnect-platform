@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {MapPin, LocateFixed} from 'lucide-react';
 import {VehicleLocationPanel} from './vehicle-location-panel';
 import {OwnerRouteWatch} from './owner-route-watch';
@@ -8,7 +8,7 @@ import {personalPhoneLink} from './personal-phone-link';
 import {ConnectPersonalPhone} from './personal-device-enrollment';
 import {readOwnerLocation,type VehicleLocationScope} from './vehicle-location-model';
 import {releasePhoneOrigin} from './device-enrollment-link';
-type CompactOwnerLocation={vehicleName:string;open:boolean;onToggle:()=>void};
+type CompactOwnerLocation={vehicleName:string;open:boolean;onToggle:()=>void;header?:(control:ReactNode)=>ReactNode};
 const compactLabels={
  pending:'กำลังตรวจสอบ',off:'ไม่ได้แชร์',waiting:'รอพิกัดแรก',
  fresh:'กำลังแชร์',stale:'ยังไม่ได้รับพิกัดใหม่',unavailable:'ตรวจสอบสถานะไม่ได้',
@@ -91,18 +91,19 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
  const button='inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
  const panel=showSaved?<OwnerSavedPosition key={scopeKey} token={token} scope={scope}/>:
     current?<VehicleLocationPanel key={scopeKey} snapshot={current.raw} scope={scope} now={current.at} token={token}/>:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>;
- if(compact)return <section ref={visibilityRef} className="relative z-10 space-y-2" aria-label={'สถานะตำแหน่ง '+compact.vehicleName}>
-   <div className="flex flex-wrap items-center justify-between gap-x-2">
-    <p className={'text-xs '+(state?.kind==='stale'?'text-error':'text-muted-foreground')} role="status">
-     {compactLabels[state?.kind??'pending']}
-     {state?.kind==='fresh'&&state.point&&<> · พิกัด <time dateTime={state.point.occurredAt}>{compactTime.format(new Date(state.point.occurredAt))}</time></>}
-    </p>
-    <button type="button" className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-medium text-action-ink" aria-expanded={open} onClick={()=>{setMapConfirmed(false);compact.onToggle();}}>
-     <MapPin size={16} aria-hidden="true"/>{open?'ปิดแผนที่':'ดูตำแหน่ง'}
-    </button>
-   </div>
+ if(compact){
+  const control=<button type="button" className={'relative z-10 inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-offset-2'+(open?' bg-accent':'')} aria-label={open?'ปิดแผนที่':'ตำแหน่งรถ'} title={open?'ปิดแผนที่':'ตำแหน่งรถ'} aria-expanded={open} onClick={()=>{setMapConfirmed(false);compact.onToggle();}}>
+   <MapPin size={18} aria-hidden="true"/>
+  </button>;
+  return <section ref={visibilityRef} className="relative z-10 space-y-1" aria-label={'สถานะตำแหน่ง '+compact.vehicleName}>
+   {compact.header?compact.header(control):<div className="flex justify-end">{control}</div>}
+   <p className={'text-xs '+(state?.kind==='stale'?'text-error':'text-muted-foreground')} role="status">
+    {compactLabels[state?.kind??'pending']}
+    {state?.kind==='fresh'&&state.point&&<> · พิกัด <time dateTime={state.point.occurredAt}>{compactTime.format(new Date(state.point.occurredAt))}</time></>}
+   </p>
    {open&&(mapConfirmed?panel:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>)}
- </section>;
+  </section>;
+ }
  if(pilot&&!freshOwner)return <OwnerVehicleLocationStatus state={current?'unavailable':'pending'}/>;
  return <section className="space-y-2" aria-label="การแชร์ตำแหน่งรถ">
    <div className="flex flex-wrap items-center gap-2">

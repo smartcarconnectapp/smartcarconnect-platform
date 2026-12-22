@@ -55,6 +55,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
  const [chosen,setChosen]=useState<string|null>(null),[work,setWork]=useState<Work|null>(null),[pendingGuideWork,setPendingGuideWork]=useState<Work|null>(null);
  const handledGuideRequest=useRef(0);
  // One optional next action after a confirmed first creation; never persisted.
+ const [locationCard,setLocationCard]=useState<string|null>(null);
  const [firstCreated,setFirstCreated]=useState<{id:string;periodId:string}|null>(null);
  const {canLeave}=useContext(NavigationContext);
  const [latestActualKm,setLatestActualKm]=useState<number|null>(null);
@@ -115,7 +116,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
  },[guideWork?.id,snapshot?.selectedVehicleId,busy,moreMode,morePage]);
  useEffect(()=>{setLatestActualKm(null);if(!selected||work||!navigator.onLine)return;const c=new AbortController();const vehicleId=selected.id,periodId=selected.periodId;void (async()=>{try{const r=await fetch('/api/usage/list',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{action:'list'}}),cache:'no-store',signal:c.signal});if(!r.ok)return;const d=await r.json(),km=d.latestActual?.valueKm;if(!c.signal.aborted&&d.status==='ready'&&d.vehicleId===vehicleId&&d.periodId===periodId&&typeof km==='number'&&Number.isFinite(km)&&km>=0)setLatestActualKm(km);}catch{/* Unknown is not zero. */}})();return()=>c.abort();},[access.token,selected?.id,selected?.periodId,work,usageRevision,expenseRevision]);
  function remember(v:Vehicle,w:Work|null){rememberWorkLocation({accountId:access.accountId,vehicleId:v.id,periodId:v.periodId,work:w});}
- async function choose(v:Vehicle,w?:Work|null){if(!canLeave()||pending.current)return false;if(!snapshot?.vehicles.some(x=>x.id===v.id&&x.periodId===v.periodId&&x.status==='ACTIVE'))return false;if(snapshot.selectedVehicleId!==v.id&&!await call('select',v.id))return false;const destination=w===undefined?(pendingGuideWork??null):w;setFirstCreated(null);remember(v,destination);setChosen(v.id);setWork(destination);setPendingGuideWork(null);scrollTop();return true;}
+ async function choose(v:Vehicle,w?:Work|null){if(!canLeave()||pending.current)return false;if(!snapshot?.vehicles.some(x=>x.id===v.id&&x.periodId===v.periodId&&x.status==='ACTIVE'))return false;if(snapshot.selectedVehicleId!==v.id&&!await call('select',v.id))return false;setLocationCard(null);const destination=w===undefined?(pendingGuideWork??null):w;setFirstCreated(null);remember(v,destination);setChosen(v.id);setWork(destination);setPendingGuideWork(null);scrollTop();return true;}
  function back(){if(!canLeave())return;if(captureReview){return;}if(work&&selected){remember(selected,null);setWork(null);}else{clearWorkLocation();setChosen(null);}scrollTop();}
  const catalog=snapshot?.catalog??noCatalog;
  const inputClass='w-full rounded-xl border border-border bg-surface px-3 py-3 text-sm text-foreground';
@@ -137,6 +138,9 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
      offlineStopLink={personalPhoneLink({kind:'PERSONAL',vehicleId:v.id,periodId:v.periodId,scopeId:garageId},'stop')}
      download={<OwnerAndroidDownload token={access.token} scope={{kind:'PERSONAL',vehicleId:v.id,periodId:v.periodId,scopeId:garageId}}/>}/>}
    </div>
+   {ownerLiveLocation&&garageId&&<OwnerVehicleLocation key={access.accountId+':overview:'+v.id+':'+v.periodId}
+    token={access.token} accountId={access.accountId} scope={{kind:'PERSONAL',scopeId:garageId,vehicleId:v.id,periodId:v.periodId}}
+    compact={{vehicleName:carTitle(v),open:locationCard===v.periodId,onToggle:()=>setLocationCard(current=>current===v.periodId?null:v.periodId)}}/>}
    <VehicleSummary access={access} vehicleId={v.id} periodId={v.periodId}/>
   </article>;
  }

@@ -60,14 +60,21 @@ for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances
   await r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9wko0AAAAASUVORK5CYII=','base64')});
  });
  await page.goto('/');
- if(kind==='COMPANY'){
-  await page.getByRole('button',{name:'รถบริษัท',exact:true}).click();
-  await page.getByRole('button',{name:/เลือกรถบริษัท รถทดสอบรอบ/}).click();
- }else await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
- const owner=page.getByRole('region',{name:'การแชร์ตำแหน่งรถ'});
- if(kind==='PERSONAL')await expect(owner.getByText('เปิดแชร์ตำแหน่งอยู่')).toBeVisible();
+ if(kind==='COMPANY')await page.getByRole('button',{name:'รถบริษัท',exact:true}).click();
+ const cardStatus=page.getByRole('region',{name:kind==='COMPANY'?/^สถานะตำแหน่ง รถทดสอบรอบ/:/^สถานะตำแหน่ง Toyota Fortuner/});
+ await cardStatus.scrollIntoViewIfNeeded();
+ await expect(cardStatus.getByText('ยังไม่ได้รับพิกัดใหม่',{exact:true})).toBeVisible();
  expect(tiles).toBe(0);
  expect(savedReads).toBe(0);
+ await cardStatus.getByRole('button',{name:'ดูตำแหน่ง',exact:true}).click();
+ await expect(cardStatus.getByRole('img',{name:'แผนที่ถนนแสดงตำแหน่งรถล่าสุด'})).toBeVisible();
+ await cardStatus.getByRole('button',{name:'ปิดแผนที่',exact:true}).click();
+ await expect(cardStatus.getByRole('img',{name:'แผนที่ถนนแสดงตำแหน่งรถล่าสุด'})).toHaveCount(0);
+ tiles=0;
+ if(kind==='COMPANY')await page.getByRole('button',{name:/เลือกรถบริษัท รถทดสอบรอบ/}).click();
+ else await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
+ const owner=page.getByRole('region',{name:'การแชร์ตำแหน่งรถ'});
+ if(kind==='PERSONAL')await expect(owner.getByText('เปิดแชร์ตำแหน่งอยู่')).toBeVisible();
  await owner.getByRole('button',{name:'ตำแหน่งรถ',exact:true}).click();
  const panel=owner.getByRole('region',{name:'ตำแหน่งรถ',exact:true});
  const map=panel.getByRole('img',{name:'แผนที่ถนนแสดงตำแหน่งรถล่าสุด'});

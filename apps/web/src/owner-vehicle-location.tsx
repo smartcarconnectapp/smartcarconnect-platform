@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {MapPin, LocateFixed} from 'lucide-react';
 import {VehicleLocationPanel} from './vehicle-location-panel';
 import {OwnerRouteWatch} from './owner-route-watch';
@@ -8,6 +8,12 @@ import {personalPhoneLink} from './personal-phone-link';
 import {ConnectPersonalPhone} from './personal-device-enrollment';
 import {readOwnerLocation,type VehicleLocationScope} from './vehicle-location-model';
 import {releasePhoneOrigin} from './device-enrollment-link';
+type CompactOwnerLocation={vehicleName:string;open:boolean;onToggle:()=>void};
+const compactLabels={
+ pending:'กำลังตรวจสอบ',off:'ไม่ได้แชร์',waiting:'รอพิกัดแรก',
+ fresh:'กำลังแชร์',stale:'ยังไม่ได้รับพิกัดใหม่',unavailable:'ตรวจสอบสถานะไม่ได้',
+} as const;
+const compactTime=new Intl.DateTimeFormat('th-TH',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Bangkok'});
 type Snapshot={scopeKey:string; token:string; at:number; raw:unknown};
 const inactiveLabel={
  closed:'ปิดการแชร์ตำแหน่ง',
@@ -24,15 +30,25 @@ export function OwnerVehicleLocationStatus({state='closed'}:{state?:keyof typeof
   <p role="status" className="text-xs text-muted-foreground">{inactiveLabel[state]}</p>
  </section>;
 }
-export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAlert=false}:{token:string;scope:VehicleLocationScope;accountId:string;pilot?:boolean;fromAlert?:boolean}){
- const [open,setOpen]=useState(fromAlert);
+export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAlert=false,compact}:{token:string;scope:VehicleLocationScope;accountId:string;pilot?:boolean;fromAlert?:boolean;compact?:CompactOwnerLocation}){
+ const [expanded,setOpen]=useState(fromAlert);
+ const open=compact?.open??expanded,card=Boolean(compact);
+ const visibilityRef=useRef<HTMLElement>(null);
+ const [visible,setVisible]=useState(false);
+ const [mapConfirmed,setMapConfirmed]=useState(false);
+ useEffect(()=>{
+  const el=visibilityRef.current;
+  if(!card||!el)return;
+  const observer=new IntersectionObserver(([entry])=>setVisible(entry.isIntersecting));
+  observer.observe(el);return()=>observer.disconnect();
+ },[card]);
  const [value,setValue]=useState<Snapshot|null>(null);
  const {vehicleId,periodId,scopeId,kind,fleetUseId}=scope.kind==='COMPANY'?scope:{...scope,fleetUseId:undefined};
  const personalGuestCanonical=kind==='PERSONAL'&&import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true';
  const companyCanonical=kind==='COMPANY'&&import.meta.env.VITE_SCC_B09_COMPANY_OWNER_LOCATION_ENABLED==='true';
  const scopeKey=[kind,scopeId,vehicleId,periodId,fleetUseId??''].join(':');
  useEffect(()=>{
-  if(!token||(!open&&kind!=='PERSONAL'))return;
+  if(!token||(!open&&(card?!visible:kind!=='PERSONAL')))return;
   let active=true;
   let request:AbortController|undefined,timer:number|undefined;
   const pause=()=>{
@@ -52,6 +68,7 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
     if(!active||c.signal.aborted||request!==c)return;
     request=undefined;
     setValue({scopeKey,token,at:Date.now(),raw});
+    if(card&&open)setMapConfirmed(true);
     if(document.visibilityState==='visible')timer=window.setTimeout(()=>{timer=undefined;void load();},open?5000:60000);
   };
   const resume=()=>{if(timer!==undefined){window.clearTimeout(timer);timer=undefined;}void load();};
@@ -59,7 +76,7 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
   window.addEventListener('pageshow',resume);window.addEventListener('pagehide',pause);
   document.addEventListener('visibilitychange',visibility);void load();
   return()=>{active=false;pause();window.removeEventListener('pageshow',resume);window.removeEventListener('pagehide',pause);document.removeEventListener('visibilitychange',visibility);};
- },[open,kind,token,scopeKey,vehicleId,periodId,scopeId,companyCanonical,personalGuestCanonical]);
+ },[open,kind,token,scopeKey,vehicleId,periodId,scopeId,companyCanonical,personalGuestCanonical,card,visible]);
  const current=value&&value.scopeKey===scopeKey&&value.token===token?value:null;
  const state=current?readOwnerLocation(current.raw,scope,current.at):null;
  const freshOwner=state!==null&&state.kind!=='unavailable';
@@ -69,9 +86,23 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
  const showSaved=!fromAlert&&state?.kind==='off'&&!fleetUseId&&import.meta.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED==='true';
  const reporter=current?.raw&&typeof current.raw==='object'&&'reporterRole' in current.raw?current.raw.reporterRole:null;
  const guestSharing=personalGuestCanonical&&on&&reporter==='guest';
- const canLink=!fromAlert&&freshOwner&&!guestSharing&&kind==='PERSONAL'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent)&&(pilot||import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true');
+ const canLink=!card&&!fromAlert&&freshOwner&&!guestSharing&&kind==='PERSONAL'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent)&&(pilot||import.meta.env.VITE_SCC_PERSONAL_ANDROID_LINK_ENABLED==='true');
  const appLink=canLink?personalPhoneLink(scope,on?'stop':'start'):null;
  const button='inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
+ const panel=showSaved?<OwnerSavedPosition key={scopeKey} token={token} scope={scope}/>:
+    current?<VehicleLocationPanel key={scopeKey} snapshot={current.raw} scope={scope} now={current.at} token={token}/>:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>;
+ if(compact)return <section ref={visibilityRef} className="relative z-10 space-y-2" aria-label={'สถานะตำแหน่ง '+compact.vehicleName}>
+   <div className="flex flex-wrap items-center justify-between gap-x-2">
+    <p className={'text-xs '+(state?.kind==='stale'?'text-error':'text-muted-foreground')} role="status">
+     {compactLabels[state?.kind??'pending']}
+     {state?.kind==='fresh'&&state.point&&<> · พิกัด <time dateTime={state.point.occurredAt}>{compactTime.format(new Date(state.point.occurredAt))}</time></>}
+    </p>
+    <button type="button" className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-medium text-action-ink" aria-expanded={open} onClick={()=>{setMapConfirmed(false);compact.onToggle();}}>
+     <MapPin size={16} aria-hidden="true"/>{open?'ปิดแผนที่':'ดูตำแหน่ง'}
+    </button>
+   </div>
+   {open&&(mapConfirmed?panel:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>)}
+ </section>;
  if(pilot&&!freshOwner)return <OwnerVehicleLocationStatus state={current?'unavailable':'pending'}/>;
  return <section className="space-y-2" aria-label="การแชร์ตำแหน่งรถ">
    <div className="flex flex-wrap items-center gap-2">
@@ -83,7 +114,6 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
    {!fromAlert&&import.meta.env.VITE_SCC_OWNER_ROUTE_WATCH_ENABLED==='true'&&<OwnerRouteWatch key={scopeKey+':'+accountId} scope={scope} token={token} point={state?.point??null} onOpenMap={()=>setOpen(true)}/>}
    {!pilot&&!fromAlert&&!fleetUseId&&freshOwner&&<StationaryPreference token={token} scope={scope}/>}
    {!open&&state?.kind==='stale'&&<p role="alert" className="text-sm text-error">ยังไม่ได้รับตำแหน่งใหม่จากโทรศัพท์</p>}
-   {open&&(showSaved?<OwnerSavedPosition key={scopeKey} token={token} scope={scope}/>:
-    current?<VehicleLocationPanel key={scopeKey} snapshot={current.raw} scope={scope} now={current.at} token={token}/>:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>)}
+   {open&&panel}
  </section>;
 }

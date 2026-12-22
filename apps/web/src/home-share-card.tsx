@@ -81,11 +81,11 @@ export function HomeShareCard({scope,vehicleName,token,accountId,download,offlin
  }
  if(!status)return null;
  const on=status.sharingState==='sharing';
- return <div className="relative shrink-0 self-start">
-  <button type="button" role="switch" aria-label={'แชร์ตำแหน่ง '+vehicleName} aria-checked={on} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-1.5 text-sm font-semibold text-action-ink disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2"
+ return <div className="relative z-10 shrink-0 self-start">
+  <button type="button" role="switch" aria-label={'แชร์ตำแหน่ง '+vehicleName} aria-checked={on} className="inline-flex min-h-11 items-center gap-1 rounded-lg px-1 text-xs font-semibold text-action-ink disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2"
    disabled={!online||unavailable||pending!==null||(status.deviceId!==null&&status.sharingState==='unavailable')} onClick={()=>void change()}>
    <span>แชร์</span>
-   <span aria-hidden="true" className={'flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 '+(on?'justify-end bg-emerald-700':'justify-start bg-slate-500')}><span className="h-5 w-5 rounded-full bg-white"/></span>
+   <span aria-hidden="true" className={'flex h-4 w-8 shrink-0 items-center rounded-full p-0.5 '+(on?'justify-end bg-emerald-700':'justify-start bg-slate-500')}><span className="h-3 w-3 rounded-full bg-white"/></span>
   </button>
   {(disclose||setup||href||message||(!online&&on&&offlineStopLink))&&<div className="absolute right-0 top-full z-20 mt-1 grid w-52 max-w-[calc(100vw-2rem)] gap-2 rounded-xl border border-border bg-surface p-3 shadow-lg">
   {disclose&&<><p className="text-sm">แชร์ตำแหน่งรถคันนี้ให้ {status.recipient} เมื่อกดเปิด</p>

@@ -137,7 +137,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
      vehicleName={carTitle(v)} token={access.token} accountId={access.accountId}
      scope={{kind:'PERSONAL',vehicleId:v.id,periodId:v.periodId,scopeId:garageId}}
      offlineStopLink={personalPhoneLink({kind:'PERSONAL',vehicleId:v.id,periodId:v.periodId,scopeId:garageId},'stop')}
-     download={<OwnerAndroidDownload token={access.token} scope={{kind:'PERSONAL',vehicleId:v.id,periodId:v.periodId,scopeId:garageId}}/>}/>}
+     download={<OwnerAndroidDownload onDemand token={access.token} scope={{kind:'PERSONAL',vehicleId:v.id,periodId:v.periodId,scopeId:garageId}}/>}/>}
     {control}</div>;
   return <article key={v.id+':'+v.periodId} className="relative rounded-2xl border border-border bg-surface px-3 pb-2.5 pt-1.5">
    {ownerLiveLocation&&garageId?<OwnerVehicleLocation key={access.accountId+':overview:'+v.id+':'+v.periodId}

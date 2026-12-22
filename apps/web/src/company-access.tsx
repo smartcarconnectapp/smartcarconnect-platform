@@ -137,7 +137,7 @@ export function CompanyGrantedDrivingVehicles({access}:{access:GarageAccess}){
      </summary>
      <div className="space-y-2 border-t border-border p-3"><OwnerAndroidDownload token={access.token} scope={scope}/><Button type="button" variant="secondary" disabled={busy} onClick={()=>void revoke(g)}>ยกเลิกสิทธิ์ขับของฉัน</Button></div>
     </details>
-    {homeShareEnabled()&&<HomeShareCard key={access.accountId+':'+g.invitationId} scope={scope} vehicleName={g.vehicleName} token={access.token} accountId={access.accountId} offlineStopLink={companyDriverPhoneLink(scope,'stop')} download={<OwnerAndroidDownload token={access.token} scope={scope}/>}/>}
+    {homeShareEnabled()&&<HomeShareCard key={access.accountId+':'+g.invitationId} scope={scope} vehicleName={g.vehicleName} token={access.token} accountId={access.accountId} offlineStopLink={companyDriverPhoneLink(scope,'stop')} download={<OwnerAndroidDownload onDemand token={access.token} scope={scope}/>}/>}
    </article>;
   })}
   {error&&<p role="alert">{error}</p>}

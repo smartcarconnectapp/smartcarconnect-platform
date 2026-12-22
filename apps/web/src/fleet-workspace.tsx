@@ -149,7 +149,7 @@ function Company({access,workspace,onInvalid,frontOffice=false,onOpenOwnedVehicl
   vehicleName={carLabel(v)} token={access.token} accountId={access.accountId}
   scope={{kind:'COMPANY',vehicleId:v.id,periodId:v.periodId,scopeId:workspace.id}}
   offlineStopLink={companyDriverPhoneLink({kind:'COMPANY',vehicleId:v.id,periodId:v.periodId,scopeId:workspace.id},'stop')}
-  download={<OwnerAndroidDownload token={access.token} scope={{kind:'COMPANY',vehicleId:v.id,periodId:v.periodId,scopeId:workspace.id}}/>}/>}
+  download={<OwnerAndroidDownload onDemand token={access.token} scope={{kind:'COMPANY',vehicleId:v.id,periodId:v.periodId,scopeId:workspace.id}}/>}/>}
  </article>)}{nextCars&&(!frontOffice||!selectedCar)&&<Button disabled={busy} onClick={()=>void more('vehicles',nextCars)}>โหลดรถเพิ่มเติม</Button>}
   {workspace.role==='OWNER'&&(!frontOffice||settings&&!selectedCar)&&<section aria-label="รถส่วนตัวที่ใช้ร่วมกับบริษัท" className="space-y-3 border-t border-border pt-3"><h4 className="font-semibold">รถส่วนตัวที่ใช้ร่วมกับบริษัท</h4>
     {linkedCars.filter(v=>v.state!=='ACTIVE').map(v=><article key={v.linkId} className="space-y-2 rounded-xl border border-border p-3"><p className="font-medium">{carLabel(v)}</p><p className="text-xs">{v.state==='ACTIVE'?'ผูกรถแล้ว':'สิทธิ์ไม่ใช้งาน'}</p><Button disabled={busy} onClick={()=>{if(window.confirm('ยกเลิกการผูกกับบริษัท? รถและประวัติส่วนตัวจะยังอยู่'))void mutate({action:'unlinkVehicle',linkId:v.linkId});}}>ยกเลิกการผูก</Button></article>)}

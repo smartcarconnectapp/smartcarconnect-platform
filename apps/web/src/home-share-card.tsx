@@ -56,7 +56,7 @@ export function HomeShareCard({scope,vehicleName,token,accountId,download,offlin
  useEffect(()=>{
   if(!pending)return;
   if(status?.sharingState===(pending==='start'?'sharing':'stopped')){setPending(null);setHref(null);setMessage('');return;}
-  const t=window.setTimeout(()=>{setPending(null);setHref(null);setMessage('ยังไม่ได้รับการยืนยันจากโทรศัพท์');},26_000);
+  const t=window.setTimeout(()=>{setPending(null);setHref(null);if(pending==='start')setSetup('unknown');setMessage('ยังไม่ได้รับการยืนยันจากโทรศัพท์');},26_000);
   return()=>window.clearTimeout(t);
  },[pending,status?.sharingState]);
  async function change(confirmedRecipient=false){

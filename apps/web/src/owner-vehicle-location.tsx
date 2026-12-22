@@ -97,10 +97,10 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
   </button>;
   return <section ref={visibilityRef} className="relative z-10 space-y-1" aria-label={'สถานะตำแหน่ง '+compact.vehicleName}>
    {compact.header?compact.header(control):<div className="flex justify-end">{control}</div>}
-   <p className={'text-xs '+(state?.kind==='stale'?'text-error':'text-muted-foreground')} role="status">
+   {state?.kind!=='off'&&<p className={'text-xs '+(state?.kind==='stale'?'text-error':'text-muted-foreground')} role="status">
     {compactLabels[state?.kind??'pending']}
     {state?.kind==='fresh'&&state.point&&<> · พิกัด <time dateTime={state.point.occurredAt}>{compactTime.format(new Date(state.point.occurredAt))}</time></>}
-   </p>
+   </p>}
    {open&&(mapConfirmed?panel:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>)}
   </section>;
  }

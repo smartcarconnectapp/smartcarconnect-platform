@@ -16,7 +16,11 @@ test('an approved driver finds the authorized vehicle on home without the invita
  await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:null,selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
  const invitation={invitationId:'30000000-0000-4000-8000-000000000134',vehicleId:'20000000-0000-4000-8000-000000000134',periodId:'10000000-0000-4000-8000-000000000134',vehicle:'Mitsubishi Tritron'};
  let admitted=false;
- let ownerDetailCalls=0;
+ let ownerDetailCalls=0,ownerMapCalls=0;
+ await page.route('**/api/vehicles/*owner-location',r=>{ownerMapCalls++;return r.fulfill({status:403,json:{status:'denied'}});});
+ await page.route('**/api/vehicles/personal-owner-guest-location',r=>{ownerMapCalls++;return r.fulfill({status:403,json:{status:'denied'}});});
+ await page.route('**/api/vehicles/owner-position-history',r=>{ownerMapCalls++;return r.fulfill({status:403,json:{status:'denied'}});});
+
  await page.route('**/api/garage/vehicles/**',r=>{ownerDetailCalls++;return r.fulfill({status:403,json:{status:'denied'}});});
  await page.route('**/api/vehicles/android-app',r=>{
   expect(r.request().headers().authorization).toMatch(/^Bearer /);
@@ -39,7 +43,8 @@ test('an approved driver finds the authorized vehicle on home without the invita
  await region.locator('summary').click();
  await expect(region.getByText('คุณได้รับสิทธิ์ขับรถคันนี้ ไม่ได้เป็นเจ้าของรถ')).toBeVisible();
  await expect(region.getByText(/แก้ไขรถ|เลขไมล์|ตำแหน่ง|เลขทะเบียน/)).toHaveCount(0);
- expect(ownerDetailCalls).toBe(0);
+ await expect(region.getByRole('button',{name:'ตำแหน่งรถ',exact:true})).toHaveCount(0);
+ expect(ownerDetailCalls).toBe(0);expect(ownerMapCalls).toBe(0);
  await page.reload();
  await expect(region.getByText('Mitsubishi Tritron',{exact:true})).toBeVisible();
  await expect(invite).toHaveCount(0);

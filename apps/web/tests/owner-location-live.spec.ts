@@ -3,7 +3,8 @@ test.use({serviceWorkers:'block'});
 
 test.skip(process.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED!=='true'||process.env.VITE_SCC_MAP_TILE_PROVIDER!=='osm-standard','Requires a local owner position build with street tiles');
 
-for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances, falls back after stop, and hides on denial',async({page,isMobile,baseURL})=>{
+for(const scenario of ['PERSONAL','COMPANY','COMPANY_DRIVER'] as const)test(scenario+' owner-only map and card status',async({page,isMobile,baseURL})=>{
+ const driver=scenario==='COMPANY_DRIVER',kind=scenario==='PERSONAL'?'PERSONAL':'COMPANY';
  test.skip(kind==='COMPANY'&&process.env.VITE_SCC_B09_COMPANY_OWNER_LOCATION_ENABLED!=='true','Requires company owner position');
  test.skip(process.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED!=='true','Requires owner-only saved position');
  await page.route('**/api/**',r=>r.fulfill({status:404,json:{error:'not_in_fixture'}}));
@@ -42,9 +43,9 @@ for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances
  const org='50000000-0000-4000-8000-000000000001';
  if(kind==='COMPANY')await page.route('**/api/fleet/workspace',r=>{
   const {action}=r.request().postDataJSON();
-  const workspaces=[{id:org,name:'บริษัททดสอบตำแหน่ง',role:'OWNER',state:'ACTIVE'}];
+  const workspaces=[{id:org,name:'บริษัททดสอบตำแหน่ง',role:driver?'DRIVER':'OWNER',state:'ACTIVE'}];
   return r.fulfill({json:action==='workspaces'?{status:'ready',workspaces,eligibleGarages:[]}:
-    action==='vehicles'?{status:'ready',role:'OWNER',vehicles:[car]}:{status:'ready',items:[],linkedVehicles:[],eligibleVehicles:[]}});
+    action==='vehicles'?{status:'ready',role:driver?'DRIVER':'OWNER',vehicles:[car]}:{status:'ready',items:[],linkedVehicles:[],eligibleVehicles:[]}});
  });
  const scope={kind,vehicleId:vehicle,periodId:period,scopeId:kind==='COMPANY'?org:garage.garageId};
  const iso=(ms:number)=>new Date(ms).toISOString(), at=Date.now();
@@ -72,10 +73,27 @@ for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances
   tiles++;
   await r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9wko0AAAAASUVORK5CYII=','base64')});
  });
+ sharing=false;
  await page.goto(withSwitch?'https://smartcarconnect.vercel.app/':'/');
- if(kind==='COMPANY')await page.getByRole('button',{name:'รถบริษัท',exact:true}).click();
+ if(kind==='COMPANY')await page.getByRole('button',{name:driver?'รถที่ได้รับมอบหมาย':'รถบริษัท',exact:true}).click();
+ if(driver){
+  const company=page.getByRole('region',{name:'รถบริษัท',exact:true});
+  await expect(company.getByRole('button',{name:/เลือกรถบริษัท รถทดสอบรอบ/})).toBeVisible();
+  await expect(company.getByRole('button',{name:'ตำแหน่งรถ',exact:true})).toHaveCount(0);
+  await company.getByRole('button',{name:/เลือกรถบริษัท รถทดสอบรอบ/}).click();
+  await expect(company.getByRole('button',{name:'ตำแหน่งรถ',exact:true})).toHaveCount(0);
+  await expect(company.getByRole('region',{name:/^สถานะตำแหน่ง |ประวัติตำแหน่งรถ|การแชร์ตำแหน่งรถ/})).toHaveCount(0);
+  expect(reads).toBe(0);expect(savedReads).toBe(0);expect(tiles).toBe(0);
+  return;
+ }
  const cardStatus=page.getByRole('region',{name:kind==='COMPANY'?/^สถานะตำแหน่ง รถทดสอบรอบ/:/^สถานะตำแหน่ง Toyota Fortuner/});
  await cardStatus.scrollIntoViewIfNeeded();
+ await expect.poll(()=>reads).toBeGreaterThan(0);
+ await expect(cardStatus.getByText('กำลังตรวจสอบ',{exact:true})).toHaveCount(0);
+ await expect(cardStatus.getByText('ไม่ได้แชร์',{exact:true})).toHaveCount(0);
+ sharing=true;
+ await page.evaluate(()=>dispatchEvent(new Event('pageshow')));
+
  await expect(cardStatus.getByText('ยังไม่ได้รับพิกัดใหม่',{exact:true})).toBeVisible();
  expect(tiles).toBe(0);
  expect(savedReads).toBe(0);

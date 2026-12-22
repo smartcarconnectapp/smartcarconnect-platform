@@ -15,7 +15,7 @@ import {OwnerIntakeInbox} from './partner-intake';
 import {FleetWorkspace} from './fleet-workspace';
 import {LifecycleHistory} from './lifecycle-history';
 import {VehicleTransferPanel,ReceivedVehicleHistory} from './vehicle-transfer';
-import {useContext,useEffect,useRef,useState} from 'react';
+import {useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import {NotificationPanel} from './notifications';
 import {Bell,CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck,ChartNoAxesCombined} from 'lucide-react';
 import {NavigationContext,useNavigationGuard,readWorkLocation,rememberWorkLocation,clearWorkLocation} from './navigation';
@@ -124,8 +124,7 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
   const v=snapshot?.vehicles.find(x=>x.id===id&&x.status==='ACTIVE');
   if(!v)return null;
   const garageId=snapshot?.garageId;
-  return <article key={v.id+':'+v.periodId} className="relative rounded-2xl border border-border bg-surface px-3 pb-2.5 pt-1.5">
-   <div className="flex min-h-11 min-w-0 items-center gap-2">
+  const header=(control:ReactNode)=><div className="flex min-h-11 min-w-0 items-center gap-1">
     <button type="button" disabled={busy} aria-label={'เลือกรถ '+carTitle(v)} onClick={()=>void choose(v)}
      className="flex min-h-11 min-w-0 flex-1 items-center gap-1.5 rounded-lg text-left after:absolute after:inset-0 after:rounded-2xl after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2">
      <span role="heading" aria-level={2} className="min-w-0 flex-1 truncate text-base font-semibold sm:text-lg">{carTitle(v)}</span>
@@ -137,10 +136,11 @@ export function GaragePanel({access,moreMode=false,onExitMore,onOpenProfile,onOp
      scope={{kind:'PERSONAL',vehicleId:v.id,periodId:v.periodId,scopeId:garageId}}
      offlineStopLink={personalPhoneLink({kind:'PERSONAL',vehicleId:v.id,periodId:v.periodId,scopeId:garageId},'stop')}
      download={<OwnerAndroidDownload token={access.token} scope={{kind:'PERSONAL',vehicleId:v.id,periodId:v.periodId,scopeId:garageId}}/>}/>}
-   </div>
-   {ownerLiveLocation&&garageId&&<OwnerVehicleLocation key={access.accountId+':overview:'+v.id+':'+v.periodId}
+    {control}</div>;
+  return <article key={v.id+':'+v.periodId} className="relative rounded-2xl border border-border bg-surface px-3 pb-2.5 pt-1.5">
+   {ownerLiveLocation&&garageId?<OwnerVehicleLocation key={access.accountId+':overview:'+v.id+':'+v.periodId}
     token={access.token} accountId={access.accountId} scope={{kind:'PERSONAL',scopeId:garageId,vehicleId:v.id,periodId:v.periodId}}
-    compact={{vehicleName:carTitle(v),open:locationCard===v.periodId,onToggle:()=>setLocationCard(current=>current===v.periodId?null:v.periodId)}}/>}
+    compact={{vehicleName:carTitle(v),open:locationCard===v.periodId,onToggle:()=>setLocationCard(current=>current===v.periodId?null:v.periodId),header}}/>:header(null)}
    <VehicleSummary access={access} vehicleId={v.id} periodId={v.periodId}/>
   </article>;
  }

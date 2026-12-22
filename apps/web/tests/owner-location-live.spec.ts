@@ -1,11 +1,24 @@
 import {test,expect} from '@playwright/test';
+test.use({serviceWorkers:'block'});
 
 test.skip(process.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED!=='true'||process.env.VITE_SCC_MAP_TILE_PROVIDER!=='osm-standard','Requires a local owner position build with street tiles');
 
-for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances, falls back after stop, and hides on denial',async({page})=>{
+for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances, falls back after stop, and hides on denial',async({page,isMobile,baseURL})=>{
  test.skip(kind==='COMPANY'&&process.env.VITE_SCC_B09_COMPANY_OWNER_LOCATION_ENABLED!=='true','Requires company owner position');
  test.skip(process.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED!=='true','Requires owner-only saved position');
  await page.route('**/api/**',r=>r.fulfill({status:404,json:{error:'not_in_fixture'}}));
+ const withSwitch=kind==='PERSONAL'&&isMobile&&process.env.VITE_SCC_HOME_SHARE_ENABLED==='true';
+ if(withSwitch){
+  // Keep the phone's production-origin checks, but fulfill every resource from the local fixture.
+  await page.route('https://smartcarconnect.vercel.app/**',async r=>{
+   const u=new URL(r.request().url());
+   if(u.pathname.startsWith('/api/'))return r.fallback();
+   const response=await r.fetch({url:new URL(u.pathname+u.search,baseURL).href});
+   return r.fulfill({response});
+  });
+  await page.route('**/api/b09/home-share/context',r=>r.fulfill({json:{status:'ready',recipient:'owner fixture',deviceId:'00000000-0000-4000-8000-000000000011',audienceOwnerId:null,sharingState:'stopped'}}));
+  await page.route('**/api/b09/home-share/issue',()=>{throw Error('Map button must never issue a share command');});
+ }
  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  // Isolated UI fixture: no real OAuth credentials or live account writes.
  await page.route('**/api/identity/config',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true})}));
@@ -59,14 +72,29 @@ for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner map advances
   tiles++;
   await r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9wko0AAAAASUVORK5CYII=','base64')});
  });
- await page.goto('/');
+ await page.goto(withSwitch?'https://smartcarconnect.vercel.app/':'/');
  if(kind==='COMPANY')await page.getByRole('button',{name:'รถบริษัท',exact:true}).click();
  const cardStatus=page.getByRole('region',{name:kind==='COMPANY'?/^สถานะตำแหน่ง รถทดสอบรอบ/:/^สถานะตำแหน่ง Toyota Fortuner/});
  await cardStatus.scrollIntoViewIfNeeded();
  await expect(cardStatus.getByText('ยังไม่ได้รับพิกัดใหม่',{exact:true})).toBeVisible();
  expect(tiles).toBe(0);
  expect(savedReads).toBe(0);
- await cardStatus.getByRole('button',{name:'ดูตำแหน่ง',exact:true}).click();
+ const icon=cardStatus.getByRole('button',{name:'ตำแหน่งรถ',exact:true});
+ await expect(icon).toBeVisible();
+ await expect(icon).toHaveText('');
+ const title=cardStatus.getByRole('button',{name:kind==='COMPANY'?/เลือกรถบริษัท รถทดสอบรอบ/:/เลือกรถ Toyota Fortuner/});
+ const titleBox=await title.boundingBox(),iconBox=await icon.boundingBox();
+ expect(titleBox&&iconBox&&Math.abs(titleBox.y+titleBox.height/2-iconBox.y-iconBox.height/2)<3).toBeTruthy();
+ expect(titleBox&&iconBox&&iconBox.x>=titleBox.x+titleBox.width).toBeTruthy();
+ if(withSwitch){
+  const toggle=cardStatus.getByRole('switch');
+  await expect(toggle).toBeVisible();
+  const toggleBox=await toggle.boundingBox(),mapBox=await icon.boundingBox();
+  expect(toggleBox&&mapBox&&Math.abs(toggleBox.y+toggleBox.height/2-mapBox.y-mapBox.height/2)<3).toBeTruthy();
+  expect(toggleBox&&mapBox&&mapBox.x>=toggleBox.x+toggleBox.width).toBeTruthy();
+  await expect(toggle).not.toBeChecked();
+ }
+ await icon.click();
  await expect(cardStatus.getByRole('img',{name:'แผนที่ถนนแสดงตำแหน่งรถล่าสุด'})).toBeVisible();
  await cardStatus.getByRole('button',{name:'ปิดแผนที่',exact:true}).click();
  await expect(cardStatus.getByRole('img',{name:'แผนที่ถนนแสดงตำแหน่งรถล่าสุด'})).toHaveCount(0);

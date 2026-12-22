@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {HomeShareCard,homeShareEnabled} from './home-share-card';
 import {personalGuestPhoneLink} from './personal-phone-link';
-import {CarFront,ChevronDown,Download} from 'lucide-react';
+import {ChevronDown,Download} from 'lucide-react';
 import type {VehicleLocationScope} from './vehicle-location-model';
 import {androidOffer,installedSmartCarAndroidApp} from './android-install-detection';
 const supportedDownloads=[{filename:'SmartCarConnect-Android-0.1.0-rc3.apk',bytes:37272},{filename:'SmartCarConnect-Android-0.1.0-rc6.apk',bytes:41369},{filename:'SmartCarConnect-Android-0.1.0-rc13.apk',bytes:49561},{filename:'SmartCarConnect-Android-0.1.0-rc14.apk',bytes:53657}] as const;
@@ -55,10 +55,9 @@ export function InvitedDrivingVehicles({token,accountId}:{token:string;accountId
  if(!items.length)return null;
  return <section className="space-y-2" aria-label="รถที่ได้รับสิทธิ์ขับ">
   <h2 className="text-xl font-bold">รถที่ได้รับสิทธิ์ขับ</h2>
-  {items.map(i=><article key={i.invitationId} className="flex items-start gap-2 rounded-xl border border-border bg-surface pr-2"><details className="min-w-0 flex-1">
-   <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-3 py-2 [&::-webkit-details-marker]:hidden focus-visible:outline-2 focus-visible:outline-offset-2">
-    <CarFront className="shrink-0 text-action-ink" size={21} aria-hidden="true"/>
-    <span className="min-w-0 flex-1"><span className="block break-words font-semibold">{i.vehicle}</span><span className="text-sm text-muted-foreground">ได้รับสิทธิ์ขับรถ</span></span>
+  {items.map(i=><article key={i.invitationId} className="relative flex items-start gap-1 rounded-2xl border border-border bg-surface px-3 pb-2.5 pt-1.5"><details className="min-w-0 flex-1">
+   <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-left [&::-webkit-details-marker]:hidden focus-visible:outline-2 focus-visible:outline-offset-2">
+    <span className="min-w-0 flex-1 truncate text-base font-semibold sm:text-lg">{i.vehicle}</span>
     <ChevronDown className="shrink-0 text-action-ink" size={18} aria-hidden="true"/>
    </summary>
    <div className="space-y-2 border-t border-border p-3">

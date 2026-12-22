@@ -105,8 +105,8 @@ export function DriverInvitationEntry({access}:{access:GarageAccess|null}){
   <h2 className="font-semibold">คำเชิญขับรถ</h2>
   {!access&&<p>ลงชื่อเข้าใช้ SmartCarConnect ด้วยบัญชีของคุณเพื่อเปิดคำเชิญ ถ้าล็อกอินใน LINE ไม่ได้ ให้เปิดลิงก์นี้ใน Chrome หรือ Safari</p>}
   {access&&!data&&busy&&<p role="status">กำลังตรวจคำเชิญ</p>}
-  {access&&data?.state==='new'&&<><p>ขอสิทธิ์ขับรถ{data.days===null?'แบบไม่กำหนดวันหมดอายุ':' '+data.days+' วัน'} เมื่อเจ้าของยืนยัน เจ้าของรถจะเห็นชื่อบัญชีของคุณ การขอสิทธิ์ไม่เปิดการแชร์ตำแหน่ง</p><Button type="button" disabled={busy} onClick={()=>void run('link-request')}>ขอสิทธิ์ขับรถ</Button></>}
-  {access&&data?.state==='pending'&&<><p role="status">ส่งคำขอแล้ว รอเจ้าของรถยืนยัน · บัญชีของคุณลงท้าย {access.accountId.slice(-8)}</p><Button type="button" disabled={busy} onClick={()=>void run()}>ตรวจสถานะ</Button></>}
+  {access&&data?.state==='new'&&<><p>คุณได้รับคำเชิญให้ขับรถ{data.days===null?'แบบไม่กำหนดวันหมดอายุ':' '+data.days+' วัน'} กดยืนยันเพื่อให้เจ้าของรถตรวจสอบบัญชีของคุณ การยืนยันจะไม่เปิดแชร์ตำแหน่ง</p><Button type="button" disabled={busy} onClick={()=>void run('link-request')}>ยืนยันรับคำเชิญ</Button></>}
+  {access&&data?.state==='pending'&&<><p role="status">ยืนยันรับคำเชิญแล้ว รอเจ้าของรถยืนยันสิทธิ์ · บัญชีของคุณลงท้าย {access.accountId.slice(-8)}</p><Button type="button" disabled={busy} onClick={()=>void run()}>ตรวจสถานะ</Button></>}
   {error&&<><p role="alert">{error}</p><Button type="button" disabled={busy} onClick={()=>void run()}>ลองใหม่</Button></>}
   <Button type="button" disabled={busy} onClick={dismiss}>ปิดคำเชิญ</Button>
  </section>;

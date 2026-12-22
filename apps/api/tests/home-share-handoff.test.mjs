@@ -4,9 +4,9 @@ import {handleHomeShareHandoff} from '../src/home-share-handoff.ts';
 const key='10000000-0000-4000-a000-000000000001', scope={kind:'PERSONAL',vehicleId:key,periodId:key,scopeId:key,action:'start',audienceOwnerId:null};
 const identity={verify:async()=>({kind:'verified',subject:key,sessionId:key})};
 const valid={...scope,deviceId:key,consent:true};
-async function call(mode,headers,body,result=key,verify=identity){
+async function call(mode,headers,body,result=key,verify=identity,pilotSubject=key){
  let status, data, argumentsSeen, cache;
- await handleHomeShareHandoff({method:'POST',headers},{writeHead(code,h){status=code;cache=h['Cache-Control']},end(s){data=JSON.parse(s)}},mode,verify,async(sql,args)=>{argumentsSeen=args;return {rows:[{result}]}},async()=>body);
+ await handleHomeShareHandoff({method:'POST',headers},{writeHead(code,h){status=code;cache=h['Cache-Control']},end(s){data=JSON.parse(s)}},mode,verify,async(sql,args)=>{argumentsSeen=args;return {rows:[{result}]}},async()=>body,pilotSubject);
  return {status,data,argumentsSeen,cache};
 }
 const web={origin:'https://smartcarconnect.vercel.app',authorization:'Bearer example'};
@@ -35,4 +35,12 @@ test('context derives scoped parameters and does not leak extra database fields'
  const c={status:'ready',recipient:'Owner',deviceId:key,audienceOwnerId:null,sharingState:'stopped'};
  const x=await call('context',web,{kind:'PERSONAL',vehicleId:key,periodId:key,scopeId:key},{...c,privateExtra:'not part of context'});
  assert.equal(x.status,200);assert.deepEqual(x.data,c);assert.deepEqual(x.argumentsSeen,[key,key,'PERSONAL',key,key,key]);
+});
+
+test('no configured pilot cannot use either action, and another signed-in account cannot request a command',async()=>{
+ const inactive=await call('issue',web,valid,key,identity,'');
+ assert.equal(inactive.status,404);assert.equal(inactive.argumentsSeen,undefined);
+ const another={verify:async()=>({kind:'verified',subject:'10000000-0000-4000-a000-000000000099',sessionId:key})};
+ const denied=await call('issue',web,valid,key,another);
+ assert.equal(denied.status,403);assert.equal(denied.argumentsSeen,undefined);
 });

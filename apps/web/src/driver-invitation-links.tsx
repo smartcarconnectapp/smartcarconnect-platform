@@ -23,6 +23,7 @@ if(driverLinksEnabled&&window.location.pathname==='/'&&window.location.hash.star
 } else if(driverLinksEnabled&&window.location.pathname==='/'){
  try{const saved=JSON.parse(sessionStorage.getItem(storageKey)??'null');if(saved?.until>Date.now()&&tokenPattern.test(saved.token))pendingToken=saved.token;}catch{/* malformed or unavailable storage */}
 }
+export const driverAccountLabel=(value?:string|null)=>{const name=value?.trim();return !name||/^\?+\s*SmartCarConnect$/i.test(name)||/^\?+$/.test(name)?'บัญชี SmartCarConnect':name;};
 const label='rounded-xl border border-border bg-surface px-3 py-2';
 type Scope={vehicleId:string;periodId:string};
 type Request={requestId:string;name:string;suffix:string;state:'pending'|'approved';days?:number|null};
@@ -69,7 +70,7 @@ export function DriverInvitationOwner({access,vehicle,company=false}:{access:Gar
   </>}
   {result&&!company&&<><HandoffOwnerSettings access={access} vehicle={vehicle}/>{evidencePermissionsEnabled&&<AccountantInviteOwner access={access} vehicle={vehicle}/>}</>}
   {result?.requests?.filter(r=>!company||r.state==='pending').map(r=><article key={r.requestId} className="space-y-2 rounded-xl border border-border p-2">
-   <p className="break-words">{r.name} · บัญชีลงท้าย {r.suffix}</p><p className="text-sm">{r.days===null?'ไม่กำหนดวันหมดอายุ':r.days===undefined?'':r.days+' วัน'}</p>
+   <p className="break-words">{driverAccountLabel(r.name)} · บัญชีลงท้าย {r.suffix}</p><p className="text-sm">{r.days===null?'ไม่กำหนดวันหมดอายุ':r.days===undefined?'':r.days+' วัน'}</p>
    {r.state==='pending'?<Button type="button" disabled={busy} onClick={()=>{if(window.confirm('ยืนยันว่าเป็นพนักงานที่คุณส่งลิงก์ให้? หากไม่แน่ใจ ให้ตรวจสอบรหัสบัญชี 8 ตัวท้ายกับพนักงานก่อน'))void run('link-approve',{requestId:r.requestId});}}>ยืนยันคนขับ</Button>
    :<Button type="button" disabled={busy} onClick={()=>{if(window.confirm('ยกเลิกสิทธิ์ขับรถของบัญชีนี้?'))void run('link-revoke',{requestId:r.requestId});}}>ยกเลิกสิทธิ์</Button>}
    {r.state==='approved'&&<HandoffOwnerSettings access={access} vehicle={vehicle} requestId={r.requestId}/>}

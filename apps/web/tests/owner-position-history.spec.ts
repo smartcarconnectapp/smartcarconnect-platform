@@ -49,6 +49,7 @@ test('owner sees measured dots and road estimates without dashed connections',as
  page.on('request',r=>{if(/\/api\/vehicles\/(owner-location|personal-phone-location|personal-owner-guest-location|company-owner-location)/.test(r.url()))liveRequests.push(r.url());});
  await page.goto('/');
  await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
+ await page.getByText('ตำแหน่งและประวัติ',{exact:true}).click();
  const history=page.getByRole('region',{name:'ประวัติตำแหน่งรถ'});
  expect(historyReads).toBe(0);expect(tileReads).toBe(0);expect(roadReads).toBe(0);
  await history.getByRole('button',{name:'ดูประวัติตำแหน่ง'}).click();

@@ -25,6 +25,7 @@ test('closed sharing leaves a passive status on an owned car',async({page})=>{
  await page.route('https://tile.openstreetmap.org/**',r=>{tiles++;return r.abort();});
  await page.goto('/');
  await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
+ await page.getByText('ตำแหน่งและประวัติ',{exact:true}).click();
  const section=page.getByRole('region',{name:'การแชร์ตำแหน่งรถ',exact:true});
  await expect(section.getByRole('heading',{name:'ตำแหน่งรถ',exact:true})).toBeVisible();
  await expect(section.getByRole('status')).toHaveText('ปิดการแชร์ตำแหน่ง');

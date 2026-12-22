@@ -51,7 +51,7 @@ export function FrontContextBar({current,context,onChoose,onRefresh}:{current:Di
  const partners=current.contexts.filter(c=>c.kind==='partner');
  const tabs=[{label:'รถส่วนตัว',context:personal},...(fleets.length?[{label:fleets.every(x=>x.role==='DRIVER')?'รถที่ได้รับมอบหมาย':'รถบริษัท',context:fleets[0]}]:[]),...(partners.length?[{label:'รถลูกค้า',context:partners[0]}]:[])];
  const choices=context.kind==='fleet'?fleets:context.kind==='partner'?partners:[];
- return <section aria-label="พื้นที่ทำงานหน้าบ้าน" className="space-y-2 rounded-2xl border border-border bg-surface p-3">
+ return <section aria-label="พื้นที่ทำงานหน้าบ้าน" className="scc-home-only space-y-2 rounded-2xl border border-border bg-surface p-3">
  {tabs.length>1&&<nav aria-label="มุมมองรถ" className="flex flex-wrap gap-2">{tabs.map(tab=><button key={tab.context.kind}
    type="button" aria-current={tab.context.kind===context.kind?'page':undefined}
    className="min-h-11 flex-1 rounded-xl border border-border px-3 py-2 text-sm font-medium aria-[current=page]:bg-accent aria-[current=page]:text-action-ink"

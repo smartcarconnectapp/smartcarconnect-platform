@@ -34,7 +34,7 @@ for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner enters one d
   const b=r.request().postDataJSON();expect(b).toMatchObject(scope);
   if(b.action==='link-create'){expect(b.days).toBeNull();open=true;mutations.push(b);return r.fulfill({json:{status:'ready',token}});}
   if(b.action==='link-approve'){expect(b.requestId).toBe(requestId);approved=true;open=false;mutations.push(b);return r.fulfill({json:{status:'ready'}});}
-  return r.fulfill({json:{status:'ready',open,requests:pending?[{requestId,name:'คนขับทดสอบ',suffix:'00000015',state:approved?'approved':'pending',days:null}]:[]}});
+  return r.fulfill({json:{status:'ready',open,requests:pending?[{requestId,name:approved?'คนขับทดสอบ':'????? SmartCarConnect',suffix:'00000015',state:approved?'approved':'pending',days:null}]:[]}});
  });
  await page.route('**/api/vehicles/evidence-permissions',r=>{
   const b=r.request().postDataJSON();
@@ -55,6 +55,8 @@ for(const kind of ['PERSONAL','COMPANY'] as const)test(kind+' owner enters one d
  expect(mutations[0]).toMatchObject({action:'link-create',...scope,days:null});
  await expect(page.getByLabel('รหัสบัญชีคนขับ')).toHaveCount(0);
  pending=true;await invite.getByRole('button',{name:'ตรวจคำขอล่าสุด'}).click();
+ await expect(invite.getByText('บัญชี SmartCarConnect · บัญชีลงท้าย 00000015')).toBeVisible();
+ await expect(invite.getByText('????? SmartCarConnect',{exact:false})).toHaveCount(0);
  page.once('dialog',d=>void d.accept());
  await invite.getByRole('button',{name:'ยืนยันคนขับ'}).click();
  const grant=kind==='COMPANY'?page.getByRole('region',{name:'คำเชิญขับรถคันนี้'}):invite;

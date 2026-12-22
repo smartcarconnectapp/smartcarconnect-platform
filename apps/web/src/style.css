@@ -76,3 +76,6 @@ html{scroll-padding-block-end:calc(7rem + env(safe-area-inset-bottom,0px));scrol
  .scc-home-brand-mark{width:2rem;height:2rem;}
  .scc-home-brand-title{font-size:1rem;}
 }
+
+/* Vehicle detail is a focused screen; context and install controls belong to the list. */
+main:has([data-vehicle-detail]) .scc-home-only{display:none;}

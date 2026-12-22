@@ -119,8 +119,13 @@ for(const scenario of ['PERSONAL','COMPANY','COMPANY_DRIVER'] as const)test(scen
  tiles=0;
  if(kind==='COMPANY')await page.getByRole('button',{name:/เลือกรถบริษัท รถทดสอบรอบ/}).click();
  else await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
+ await expect(page.locator('[data-vehicle-detail]')).toBeVisible();
+ await expect(page.getByRole('navigation',{name:'มุมมองรถ'})).not.toBeVisible();
+ await expect(page.getByRole('region',{name:'การแชร์ตำแหน่งรถ'})).toHaveCount(0);
+ await page.getByText('ตำแหน่งและประวัติ',{exact:true}).click();
  const owner=page.getByRole('region',{name:'การแชร์ตำแหน่งรถ'});
- if(kind==='PERSONAL')await expect(owner.getByText('เปิดแชร์ตำแหน่งอยู่')).toBeVisible();
+ if(kind==='PERSONAL'&&!withSwitch)await expect(owner.getByText('เปิดแชร์ตำแหน่งอยู่')).toBeVisible();
+ if(kind==='PERSONAL'&&withSwitch)await expect(owner.getByText(/เปิดแชร์ตำแหน่ง|เชื่อมโทรศัพท์/)).toHaveCount(0);
  await owner.getByRole('button',{name:'ตำแหน่งรถ',exact:true}).click();
  const panel=owner.getByRole('region',{name:'ตำแหน่งรถ',exact:true});
  const map=panel.getByRole('img',{name:'แผนที่ถนนแสดงตำแหน่งรถล่าสุด'});

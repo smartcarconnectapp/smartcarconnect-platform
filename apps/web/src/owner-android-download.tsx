@@ -55,7 +55,7 @@ export function InvitedDrivingVehicles({token,accountId}:{token:string;accountId
  if(!items.length)return null;
  return <section className="space-y-2" aria-label="รถที่ได้รับสิทธิ์ขับ">
   <h2 className="text-xl font-bold">รถที่ได้รับสิทธิ์ขับ</h2>
-  {items.map(i=><article key={i.invitationId} className="rounded-xl border border-border bg-surface"><details>
+  {items.map(i=><article key={i.invitationId} className="flex items-start gap-2 rounded-xl border border-border bg-surface pr-2"><details className="min-w-0 flex-1">
    <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-3 py-2 [&::-webkit-details-marker]:hidden focus-visible:outline-2 focus-visible:outline-offset-2">
     <CarFront className="shrink-0 text-action-ink" size={21} aria-hidden="true"/>
     <span className="min-w-0 flex-1"><span className="block break-words font-semibold">{i.vehicle}</span><span className="text-sm text-muted-foreground">ได้รับสิทธิ์ขับรถ</span></span>

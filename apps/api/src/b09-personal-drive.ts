@@ -71,11 +71,11 @@ export async function handleB09PersonalDrive(req:IncomingMessage,res:ServerRespo
 }
 
 const linkActions=['link-list','link-create','link-close','link-approve','link-revoke','link-preview','link-request'] as const;
-export function createDriverInvitationLinks(mode:unknown,q:Query,companyEnabled=false):B09PersonalDrive|undefined{
+export function createDriverInvitationLinks(mode:unknown,q:Query,companyEnabled=false,directEnabled=false):B09PersonalDrive|undefined{
  if(mode!=='pilot'&&mode!=='all')return;
  return async(subject,session,action,b)=>{
   if(!linkActions.some(x=>x===action))return {status:'invalid'};
-  const fn=mode==='all'&&companyEnabled?'vehicle_driver_invitation_link_action':'driver_invitation_link_action';
+  const fn=mode==='all'&&companyEnabled?(directEnabled?'vehicle_driver_invitation_link_direct_action':'vehicle_driver_invitation_link_action'):'driver_invitation_link_action';
   const {rows}=await q('SELECT scc.'+fn+'($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::int,$9::boolean) AS result',
    [subject,session,action.slice(5),b.vehicleId??null,b.periodId??null,b.token??null,b.requestId??null,b.days??null,mode==='pilot']);
   return rows[0]?.result as Body|undefined;
@@ -110,19 +110,19 @@ export async function handleDriverInvitationLinks(req:IncomingMessage,res:Server
   if(r?.status==='invalid')return reply(400,{status:'invalid'});
   if(r?.status!=='ready')return reply(503,{status:'unavailable'});
   const ok={status:'ready'};
-  if(a==='link-create')return uuid(r.token)?reply(200,{...ok,token:r.token}):reply(503,{status:'unavailable'});
+  if(a==='link-create')return uuid(r.token)?reply(200,{...ok,token:r.token,...(r.direct===true?{direct:true}:{})}):reply(503,{status:'unavailable'});
   if(a==='link-list'){
    if(!Array.isArray(r.requests)||typeof r.open!=='boolean')return reply(503,{status:'unavailable'});
    const requests=(r.requests as Body[]).filter(x=>x&&uuid(x.requestId)&&typeof x.name==='string'&&typeof x.suffix==='string'
     &&/^[0-9a-f]{8}$/i.test(x.suffix)&&(x.state==='pending'||x.state==='approved'))
     .slice(0,50).map(x=>({requestId:x.requestId,name:String(x.name).slice(0,120),suffix:x.suffix,state:x.state,days:validLinkDays(x.days)?x.days:undefined}));
-   return reply(200,{...ok,open:r.open,requests});
+   return reply(200,{...ok,open:r.open,requests,...(r.directEnabled===true?{directEnabled:true,openDirect:r.openDirect===true}:{})});
   }
   if(a==='link-preview'||a==='link-request'){
    if(r.state==='approved'&&uuid(r.invitationId)&&uuid(r.vehicleId)&&uuid(r.periodId)&&(r.endsAt===null||typeof r.endsAt==='string'&&Number.isFinite(Date.parse(r.endsAt))))
     return reply(200,{...ok,state:r.state,invitationId:r.invitationId,vehicleId:r.vehicleId,periodId:r.periodId,endsAt:r.endsAt});
    if((r.state==='new'||r.state==='pending')&&validLinkDays(r.days))
-    return reply(200,{...ok,state:r.state,days:r.days});
+    return reply(200,{...ok,state:r.state,days:r.days,...(r.state==='new'&&r.direct===true?{direct:true}:{})});
    return reply(503,{status:'unavailable'});
   }
   return reply(200,ok);

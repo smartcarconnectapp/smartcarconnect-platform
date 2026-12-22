@@ -26,10 +26,12 @@ export async function installedSmartCarAndroidApp(agent:Navigator|RelatedAppNavi
 export async function hasInstalledSmartCarAndroidApp(agent:Navigator|RelatedAppNavigator,timeoutMs=1500):Promise<boolean>{
  return (await installedSmartCarAndroidApp(agent,timeoutMs))!==null;
 }
-export function androidOffer(allowed:boolean,release:unknown,installed:InstalledApp|null):'install'|'update'|null{
+export function androidOffer(allowed:boolean,release:unknown,check:AndroidInstallCheck,onDemand=false):'install'|'update'|'unknown'|null{
  if(!allowed)return null;
- if(!installed)return 'install';
+ if(check.status==='missing')return 'install';
+ if(check.status==='unknown')return onDemand?'unknown':null;
  if(release!=='rc13'&&release!=='rc14')return null;
- const code=installed.version?.match(/^(?:0\.1\.0-rc)?(\d+)$/)?.[1];
- return code&&Number(code)>=(release==='rc14'?14:13)?null:'update';
+ const code=check.app.version?.match(/^(?:0\.1\.0-rc)?(\d+)$/)?.[1];
+ // Missing version evidence is not evidence that the APK is outdated.
+ return code&&Number(code)<(release==='rc14'?14:13)?'update':null;
 }

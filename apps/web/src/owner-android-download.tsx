@@ -3,7 +3,7 @@ import {HomeShareCard,homeShareEnabled} from './home-share-card';
 import {personalGuestPhoneLink} from './personal-phone-link';
 import {ChevronDown,Download} from 'lucide-react';
 import type {VehicleLocationScope} from './vehicle-location-model';
-import {androidOffer,installedSmartCarAndroidApp} from './android-install-detection';
+import {androidOffer,checkSmartCarAndroidApp} from './android-install-detection';
 const supportedDownloads=[{filename:'SmartCarConnect-Android-0.1.0-rc3.apk',bytes:37272},{filename:'SmartCarConnect-Android-0.1.0-rc6.apk',bytes:41369},{filename:'SmartCarConnect-Android-0.1.0-rc13.apk',bytes:49561},{filename:'SmartCarConnect-Android-0.1.0-rc14.apk',bytes:53657}] as const;
 const mime='application/vnd.android.package-archive';
 type Scope=VehicleLocationScope|{kind:'PERSONAL_GUEST';vehicleId:string;periodId:string;scopeId:string};
@@ -68,19 +68,19 @@ export function InvitedDrivingVehicles({token,accountId}:{token:string;accountId
   {homeShareEnabled()&&<HomeShareCard key={accountId+':'+i.periodId+':'+i.invitationId} token={token} accountId={accountId} vehicleName={i.vehicle}
    scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}
    offlineStopLink={personalGuestPhoneLink({scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId},'stop')}
-   download={<OwnerAndroidDownload token={token} scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}/>}/>}
+   download={<OwnerAndroidDownload onDemand token={token} scope={{kind:'PERSONAL_GUEST',scopeId:i.invitationId,vehicleId:i.vehicleId,periodId:i.periodId}}/>}/>}
   </article>)}
  </section>;
 }
 
-export function OwnerAndroidDownload({scope,token}:{scope:Scope;token:string}){
+export function OwnerAndroidDownload({scope,token,onDemand=false}:{scope:Scope;token:string;onDemand?:boolean}){
  const {kind,vehicleId,periodId,scopeId}=scope;
- const [offer,setOffer]=useState<'install'|'update'|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(false);
+ const [offer,setOffer]=useState<'install'|'update'|'unknown'|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(false),[requestedInstall,setRequestedInstall]=useState(false);
  const enabled=downloadEnabled();
  const request=(action:'check'|'download',signal:AbortSignal)=>fetch('/api/vehicles/android-app',{method:'POST',cache:'no-store',redirect:'error',signal,
   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,kind,vehicleId,periodId,scopeId})});
  useEffect(()=>{
-  setOffer(null);setError(false);
+  setOffer(null);setError(false);setRequestedInstall(false);
   if(!enabled)return;
   let active:AbortController|undefined;
   const refresh=()=>{
@@ -88,20 +88,21 @@ export function OwnerAndroidDownload({scope,token}:{scope:Scope;token:string}){
    active?.abort();
    const c=new AbortController();active=c;
    void (async()=>{
-    const installed=await installedSmartCarAndroidApp(navigator);
+    const installed=await checkSmartCarAndroidApp(navigator,import.meta.env.VITE_SCC_HOME_SHARE_ANDROID_ASSOCIATION_VERIFIED==='true');
     if(c.signal.aborted)return;
+    if(installed.status==='unknown'&&!onDemand){setOffer(null);return;}
     try{
      const r=await request('check',AbortSignal.any([c.signal,AbortSignal.timeout(8000)]));
      const info=r.ok?await r.json():null;
      if(c.signal.aborted)return;
-     setOffer(androidOffer(info?.status==='ready',info?.release,installed));
+     setOffer(androidOffer(info?.status==='ready',info?.release,installed,onDemand));
     }catch{if(!c.signal.aborted)setOffer(null);}
    })();
   };
   refresh();
   document.addEventListener('visibilitychange',refresh);window.addEventListener('pageshow',refresh);
   return()=>{active?.abort();document.removeEventListener('visibilitychange',refresh);window.removeEventListener('pageshow',refresh);};
- },[enabled,kind,vehicleId,periodId,scopeId,token]);
+ },[enabled,kind,vehicleId,periodId,scopeId,token,onDemand]);
  async function download(){
   setBusy(true);setError(false);
   try{
@@ -112,11 +113,12 @@ export function OwnerAndroidDownload({scope,token}:{scope:Scope;token:string}){
    const apk=await r.blob();if(apk.size!==release.bytes)throw Error('Invalid APK');
    const url=URL.createObjectURL(apk);
    const link=document.createElement('a');link.href=url;link.download=release.filename;
-   document.body.appendChild(link);link.click();link.remove();
+   document.body.appendChild(link);link.click();link.remove();setRequestedInstall(false);
    window.setTimeout(()=>URL.revokeObjectURL(url),30_000);
   }catch{setError(true);}finally{setBusy(false);}
  }
  if(!enabled||!offer)return null;
+ if(offer==='unknown'&&!requestedInstall)return <button type="button" className="min-h-11 text-xs text-action-ink underline" onClick={()=>setRequestedInstall(true)}>ยังไม่มีแอป Android?</button>;
  return <div className="space-y-1">
    <button type="button" disabled={busy} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink" onClick={()=>void download()}>
     <Download size={16} aria-hidden="true"/>{busy?'กำลังดาวน์โหลด…':offer==='update'?'อัปเดตแอป Android':'ดาวน์โหลดแอปสำหรับ Android'}

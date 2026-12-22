@@ -3,6 +3,7 @@ test.use({serviceWorkers:'block'});
 
 for(const direct of [false,true])test('an '+(direct?'directly confirmed':'owner approved')+' driver finds the authorized vehicle on home without the invitation link',async({page,isMobile,baseURL})=>{
  const withSwitch=isMobile&&process.env.VITE_SCC_HOME_SHARE_ENABLED==='true';
+ if(withSwitch)await page.addInitScript(installed=>{Object.defineProperty(navigator,'getInstalledRelatedApps',{value:async()=>installed?[{platform:'play',id:'app.smartcarconnect.releasebridge',version:'0.1.0-rc14'}]:[]});},direct);
  if(withSwitch)await page.route('https://smartcarconnect.vercel.app/**',async r=>{const u=new URL(r.request().url());if(u.pathname.startsWith('/api/'))return r.fallback();const response=await r.fetch({url:new URL(u.pathname+u.search,baseURL).href});return r.fulfill({response});});
  const id='00000000-0000-4000-8000-000000000002';
  await page.route('**/api/**',r=>r.fulfill({status:404,json:{status:'unavailable'}}));
@@ -60,13 +61,17 @@ for(const direct of [false,true])test('an '+(direct?'directly confirmed':'owner 
   expect(a&&b&&Math.abs((a.y+a.height/2)-(b.y+b.height/2))<3).toBeTruthy();
   await toggle.click();await expect(region.getByText(/แชร์ตำแหน่งรถคันนี้ให้ เจ้าของรถ · บัญชีลงท้าย/)).toBeVisible();
   await region.getByRole('button',{name:'ยืนยันและแชร์'}).click();
-  await expect(region.getByRole('button',{name:'ดาวน์โหลดแอปสำหรับ Android'}).filter({visible:true})).toBeVisible();
+  await expect(region.getByRole('link',{name:'เชื่อมโทรศัพท์'})).toBeVisible();
+  await expect(region.getByRole('button',{name:'ดาวน์โหลดแอปสำหรับ Android'}).filter({visible:true})).toHaveCount(0);
+  if(direct){await expect(region.getByRole('button',{name:'ยังไม่มีแอป Android?'})).toHaveCount(0);}
+  else{await region.getByRole('button',{name:'ยังไม่มีแอป Android?'}).click();await expect(region.getByRole('button',{name:'ดาวน์โหลดแอปสำหรับ Android'}).filter({visible:true})).toBeVisible();}
   expect(shareIssues).toBe(0);
   await region.getByRole('button',{name:'ปิด',exact:true}).click();
  }
  await expect(region.getByText('NOT AUTHORIZED')).toHaveCount(0);
  await region.locator('summary').click();
  await expect(region.getByText('คุณได้รับสิทธิ์ขับรถคันนี้ ไม่ได้เป็นเจ้าของรถ')).toBeVisible();
+ if(withSwitch)await expect(region.getByRole('button',{name:'ดาวน์โหลดแอปสำหรับ Android'})).toHaveCount(0);
  await expect(region.getByText(/แก้ไขรถ|เลขไมล์|เลขทะเบียน/)).toHaveCount(0);
  await expect(region.getByRole('button',{name:'ตำแหน่งรถ',exact:true})).toHaveCount(0);
  expect(ownerDetailCalls).toBe(0);expect(ownerMapCalls).toBe(0);

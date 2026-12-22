@@ -248,7 +248,7 @@ owner_scope AS MATERIALIZED (
 ),
 authorized_shares AS MATERIALIZED (
  SELECT h.id,h."startedAt",h."endsAt",h."stoppedAt",least(h."endsAt",h."stoppedAt",i.ends_at,a."endsAt",cg.ends_at,cg.closed_at,d."expiresAt",n.t) AS end_at,
-  CASE WHEN cg.id IS NULL THEN n.t-interval '24 hours' ELSE n.t-interval '7 days' END AS lower_bound,
+  n.t-interval '24 hours' AS lower_bound,
   least(cg.ends_at,cg.closed_at) AS company_grant_cutoff
  FROM owner_scope s
  JOIN scc."PersonalLocationShare" h ON h."vehicleId"=s.vehicle_id AND h."periodId"=s.period_id AND h."garageId"=s.garage_id
@@ -272,7 +272,7 @@ authorized_shares AS MATERIALIZED (
   AND cg.accepted_at IS NOT NULL AND cg.accepted_at<=h."startedAt"
   AND (cg.ends_at IS NULL OR h."startedAt"<cg.ends_at) AND (cg.closed_at IS NULL OR h."startedAt"<cg.closed_at)
  CROSS JOIN instant n
- WHERE h."startedAt"<=n.t AND least(h."endsAt",h."stoppedAt",cg.ends_at,cg.closed_at)>CASE WHEN cg.id IS NULL THEN n.t-interval '24 hours' ELSE n.t-interval '7 days' END
+ WHERE h."startedAt"<=n.t AND least(h."endsAt",h."stoppedAt",cg.ends_at,cg.closed_at)>n.t-interval '24 hours'
  AND ((p_kind='PERSONAL' AND h."companyDriverAssignmentId" IS NULL AND h."companyOwnerMembershipId" IS NULL AND h."companyVehicleDriverGrantId" IS NULL
    AND ((h."userId"=s.owner_id AND h."guestInvitationId" IS NULL) OR i.id IS NOT NULL))
   OR (p_kind='COMPANY' AND h."guestInvitationId" IS NULL AND num_nonnulls(m.id,om.id,cg.id)=1))

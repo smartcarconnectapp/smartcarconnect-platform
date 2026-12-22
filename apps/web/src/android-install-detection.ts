@@ -29,7 +29,7 @@ export async function hasInstalledSmartCarAndroidApp(agent:Navigator|RelatedAppN
 export function androidOffer(allowed:boolean,release:unknown,installed:InstalledApp|null):'install'|'update'|null{
  if(!allowed)return null;
  if(!installed)return 'install';
- if(release!=='rc13')return null;
+ if(release!=='rc13'&&release!=='rc14')return null;
  const code=installed.version?.match(/^(?:0\.1\.0-rc)?(\d+)$/)?.[1];
- return code&&Number(code)>=13?null:'update';
+ return code&&Number(code)>=(release==='rc14'?14:13)?null:'update';
 }

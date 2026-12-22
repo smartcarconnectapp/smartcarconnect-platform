@@ -7,7 +7,8 @@ const id=i=>'00000000-0000-4000-8000-'+String(i).padStart(12,'0');
 const scope={kind:'PERSONAL',vehicleId:id(3),periodId:id(4),scopeId:id(5)};
 const car={id:scope.vehicleId,periodId:scope.periodId,status:'ACTIVE'};
 const originAuth={verify:async h=>h==='Bearer test'?{kind:'verified',subject:id(1),sessionId:id(2)}:{kind:'denied'}};
-async function serve(t,{apk=Buffer.from('signed candidate stub'),personal,company,invited}={}){
+const rc3RouteFixture=Buffer.alloc(37272);rc3RouteFixture.write('signed candidate stub');
+async function serve(t,{apk=rc3RouteFixture,personal,company,invited}={}){
  const app=createServer((req,res)=>void handleOwnerAndroidDownload(req,res,originAuth,personal,company,apk===null?undefined:apk,async req=>{
   const chunks=[];for await(const c of req)chunks.push(c);return JSON.parse(Buffer.concat(chunks));
  },invited));
@@ -32,7 +33,7 @@ test('personal owner receives attachment, but wrong scope, period, archived or u
  assert.equal(r.status,200);assert.match(r.headers.get('content-disposition'),/attachment; filename="SmartCarConnect-Android-0.1.0-rc3.apk"/);
  assert.equal(r.headers.get('content-type'),'application/vnd.android.package-archive');
  assert.equal(r.headers.get('cache-control'),'private, no-store');
- assert.equal(r.headers.get('vary'),'Authorization');assert.equal(await r.text(),'signed candidate stub');
+ assert.equal(r.headers.get('vary'),'Authorization');assert.deepEqual(Buffer.from(await r.arrayBuffer()),rc3RouteFixture);
  for(const other of [{vehicleId:id(33)},{periodId:id(44)},{scopeId:id(55)}])assert.equal((await request({...scope,...other,action:'download'})).status,403);
  vehicles=[{...car,status:'ARCHIVED'}];assert.equal((await request({...scope,action:'download'})).status,403);
 });

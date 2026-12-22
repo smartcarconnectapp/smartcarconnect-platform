@@ -71,11 +71,12 @@ export async function handleB09PersonalDrive(req:IncomingMessage,res:ServerRespo
 }
 
 const linkActions=['link-list','link-create','link-close','link-approve','link-revoke','link-preview','link-request'] as const;
-export function createDriverInvitationLinks(mode:unknown,q:Query):B09PersonalDrive|undefined{
+export function createDriverInvitationLinks(mode:unknown,q:Query,companyEnabled=false):B09PersonalDrive|undefined{
  if(mode!=='pilot'&&mode!=='all')return;
  return async(subject,session,action,b)=>{
   if(!linkActions.some(x=>x===action))return {status:'invalid'};
-  const {rows}=await q('SELECT scc.driver_invitation_link_action($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::int,$9::boolean) AS result',
+  const fn=mode==='all'&&companyEnabled?'vehicle_driver_invitation_link_action':'driver_invitation_link_action';
+  const {rows}=await q('SELECT scc.'+fn+'($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::int,$9::boolean) AS result',
    [subject,session,action.slice(5),b.vehicleId??null,b.periodId??null,b.token??null,b.requestId??null,b.days??null,mode==='pilot']);
   return rows[0]?.result as Body|undefined;
  };

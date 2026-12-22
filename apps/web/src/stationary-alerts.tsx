@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {createPortal} from 'react-dom';
 import type {VehicleLocationScope} from './vehicle-location-model';
 
 const endpoint='/api/vehicles/owner-stationary-alerts';
@@ -14,7 +15,7 @@ async function call(token:string,input:Record<string,unknown>,signal:AbortSignal
  if(!r.ok)throw Error('Unavailable');
  return await r.json();
 }
-export function StationaryInbox({token}:{token:string}){
+export function StationaryInbox({token,historyTarget}:{token:string;historyTarget:HTMLElement|null}){
  const [result,setResult]=useState<{token:string;events:Notice[]}|null>(null);
  const [confirmed,setConfirmed]=useState<{token:string;keys:Record<string,string>}|null>(null);
  const [pending,setPending]=useState<string|null>(null),[ackError,setAckError]=useState(false);
@@ -51,17 +52,18 @@ export function StationaryInbox({token}:{token:string}){
  const events=result?.token===token?result.events.map(e=>({...e,acknowledgedAt:(confirmed?.token===token?confirmed.keys[noticeKey(e)]:undefined)??e.acknowledgedAt})):[];
  if(!enabled||!events.length)return null;
  const latest=events.find(e=>!e.acknowledgedAt);
- return <section aria-label="แจ้งเตือนตำแหน่งรถ" className={latest?'space-y-2 rounded-xl border border-border p-3':'space-y-1 px-1'}>
+ return <>
+ {latest&&<section aria-label="แจ้งเตือนตำแหน่งรถ" className="space-y-2 rounded-xl border border-border p-3">
   {latest&&<div className="flex items-start justify-between gap-2">
    <p className="min-w-0 flex-1 text-sm" role="status">{latest.label}: {description(latest)}</p>
    {latest.acknowledgedAt===null&&<button type="button" onClick={()=>void acknowledge(latest)} disabled={pending!==null}
     className="min-h-11 shrink-0 rounded-lg border border-border bg-surface px-3 text-sm font-semibold text-action-ink disabled:opacity-60">{pending===noticeKey(latest)?'กำลังบันทึก':'รับทราบ'}</button>}
   </div>}
-  {ackError&&<p role="alert" className="text-xs text-muted-foreground">ยังบันทึกรับทราบไม่ได้ ลองอีกครั้ง</p>}
-  <details><summary className="cursor-pointer text-sm">ดูแจ้งเตือนย้อนหลัง</summary>
+  {ackError&&<p role="alert" className="text-xs text-muted-foreground">ยังบันทึกรับทราบไม่ได้ ลองอีกครั้ง</p>} </section>}
+ {historyTarget&&createPortal(<details><summary className="cursor-pointer py-3 text-xs text-action-ink underline">ดูแจ้งเตือนย้อนหลัง</summary>
    <ol className="space-y-2 pt-2">{events.map(e=><li key={noticeKey(e)} className="text-sm">{e.label}: {description(e)} · <time dateTime={e.observedAt}>{format.format(new Date(e.observedAt))}</time>{e.acknowledgedAt&&<span className="text-xs text-muted-foreground"> · รับทราบแล้ว</span>}</li>)}</ol>
-  </details>
- </section>;
+  </details>,historyTarget)}
+ </>;
 }
 export function StationaryPreference({token,scope}:{token:string;scope:VehicleLocationScope}){
  const {kind,vehicleId,periodId,scopeId}=scope;

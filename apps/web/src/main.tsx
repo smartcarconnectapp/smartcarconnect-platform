@@ -10,7 +10,7 @@ import {ScreenHeader,ScreenStatus,SkipToContent} from './components/ui/screen';
 import {IdentityPanel,type GarageAccess,type Phase} from './identity';
 import {usePersonalPhoneEnrollmentReturn} from './personal-device-enrollment';
 import {RouteLoading} from './route-loading';
-import {useFrontOffice,FrontContextBar,contextKey,type FrontContext} from './front-office';
+import {useFrontOffice,FrontContextBar,FrontInvitationLink,contextKey,type FrontContext} from './front-office';
 import {SavedProducts,clearSavedProductPending} from './saved-products';
 import type {CareContext} from './care-context';
 import {AdminWorkspace,AdminEntryShortcut,discoverWorkspaceRole,roleName,type Role} from './admin-workspace';
@@ -45,6 +45,7 @@ function App(){
  const [identityPhase,setIdentityPhase]=useState<Phase>('loading');
  const [updateActive,setUpdateActive]=useState(false),[updateNotice,setUpdateNotice]=useState('');
  const updateRequested=useRef(false);
+ const [alertHistoryTarget,setAlertHistoryTarget]=useState<HTMLDivElement|null>(null);
  const [garageAccess,setGarageAccess]=useState<GarageAccess|null>(null);
  const phoneEnrollmentStatus=usePersonalPhoneEnrollmentReturn(garageAccess?.accountId??null,garageAccess?.token??null);
  const [homeRevision,setHomeRevision]=useState(0),[navNotice,setNavNotice]=useState('');
@@ -155,7 +156,7 @@ function App(){
    <div className="scc-home-only contents"><InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen))} openSignal={installGuideSignal}/></div>
    <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
    {garageAccess&&!selectWorkspace&&!savedOpen&&!moreOpen&&<OwnerRoutePush key={garageAccess.accountId} access={garageAccess} onClose={()=>{if(location.hash==='#scc-route-alerts')history.replaceState(history.state,'',location.pathname+location.search);}}/>}
-   {garageAccess&&!selectWorkspace&&<StationaryInbox key={garageAccess.accountId} token={garageAccess.token}/>}
+   {garageAccess&&!selectWorkspace&&<StationaryInbox key={garageAccess.accountId} token={garageAccess.token} historyTarget={alertHistoryTarget}/>}
    {phoneEnrollmentStatus&&<p role="status" className="rounded-lg border border-border p-3 text-sm">{phoneEnrollmentStatus}</p>}
    {profileOpen&&garageAccess&&!selectWorkspace&&<><AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/><RouteLoading key={garageAccess.accountId}><SupportCases key={garageAccess.accountId} access={garageAccess}/></RouteLoading></>}
    {selectWorkspace&&<section aria-label="เลือกพื้นที่ใช้งาน" className="space-y-4 rounded-2xl border border-border bg-surface p-5">
@@ -171,6 +172,10 @@ function App(){
    {garageAccess?(<>{!moreOpen&&(savedOpen||front.context.kind==='personal')&&<SavedProducts key={garageAccess.accountId+(activeCare?':care:'+activeCare.periodId+':'+activeCare.taskCode:'')} careContext={activeCare??undefined} onCloseCare={()=>navigate(false)} compact={!savedOpen} access={garageAccess} initialUrl={priorAccount.current&&priorAccount.current!==garageAccess.accountId?'':sharedUrl} shareError={sharedError&&(!priorAccount.current||priorAccount.current===garageAccess.accountId)} onShareConsumed={()=>{setSharedUrl('');setSharedError(false);}}/>}{!savedOpen&&(moreOpen||front.context.kind==='personal'?<RouteLoading key={garageAccess.accountId+':'+homeRevision+':'+moreOpen}><GaragePanel access={garageAccess} listHeader={moreOpen?undefined:listHeader} moreMode={moreOpen} onExitMore={()=>{navigate(false,true);front.refresh();}} onOpenProfile={()=>navigate(true)} onOpenCare={openCare} guideWork={guideWork} onGuideWorkHandled={()=>setGuideWork(null)}/></RouteLoading>:<RouteLoading key={garageAccess.accountId+':'+contextKey(front.context)+':'+homeRevision}>{front.context.kind==='partner'?<PartnerWorkspace access={garageAccess} initialProviderId={front.context.id} frontOffice listHeader={listHeader()}/>:<FleetWorkspace access={garageAccess} listHeader={listHeader()} initialOrganizationId={front.context.kind==='fleet'?front.context.id:undefined} invitationOnly={front.context.kind==='invitations'} frontOffice onScopesChanged={front.refresh} onOpenOwnedVehicle={(vehicleId,periodId)=>{if(!canLeave())return;switchFront({kind:'personal'});setGuideWork({id:++guideRequestId.current,work:'details',target:{vehicleId,periodId}});}}/>}</RouteLoading>)}</>):<section className="rounded-3xl border border-border bg-accent p-6"><CarFront className="text-action-ink" size={42} strokeWidth={1.5}/><h2 className="mt-4 text-xl font-semibold">โรงรถของคุณ</h2><p className="mt-2 text-sm text-muted-foreground">เข้าสู่ระบบและเชื่อมต่ออินเทอร์เน็ตเพื่อเพิ่มหรือจัดการรถของคุณ</p></section>}
    </>}
    {(profileOpen||(!garageAccess&&!resolving))&&<section aria-label="สถานะการเชื่อมต่อ" className="rounded-2xl border border-border bg-surface p-4"><div className="flex items-start gap-3"><div className="rounded-xl bg-accent p-3 text-action-ink">{status==='offline'?<WifiOff/>:<ShieldCheck/>}</div><div className="min-w-0 flex-1"><h2 className="font-semibold">สถานะระบบ</h2><p role="status" className="mt-1 text-sm text-muted-foreground">{copy[status]}</p>{revision&&<p className="mt-1 text-xs text-muted-foreground">API {revision}</p>}</div></div><Button className="mt-4 w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={status==='checking'} onClick={()=>setAttempt(a=>a+1)}><RefreshCw size={16}/> ตรวจสอบอีกครั้ง</Button></section>}
+   {garageAccess&&!resolving&&!selectWorkspace&&!profileOpen&&!savedOpen&&!moreOpen&&<div data-home-secondary-actions className="scc-home-only flex flex-wrap items-start gap-x-4 px-1">
+    <div ref={setAlertHistoryTarget} className="empty:hidden"/>
+    <FrontInvitationLink current={front.current} context={front.context} onChoose={switchFront}/>
+   </div>}
   </main><footer className="scc-bottom-nav border-t border-border bg-surface px-2 py-2"><nav aria-label="การนำทางหลัก" className="flex min-w-0">
    <button type="button" aria-current={!profileOpen&&!savedOpen&&!moreOpen?'page':undefined} onClick={()=>navigate(false,true)} className="flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-xs font-semibold text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-action-ink"><Home size={22}/> หน้าหลัก</button>
    {garageAccess&&!selectWorkspace&&<><button type="button" aria-current={!profileOpen&&savedOpen?'page':undefined} onClick={()=>{if(canLeave()){setCareContext(null);setProfileOpen(false);setMoreOpen(false);setSavedOpen(true);window.scrollTo(0,0);}}} className="flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-center text-xs font-semibold text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-action-ink"><Bookmark size={22}/> สินค้าที่บันทึก</button>

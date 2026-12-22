@@ -70,7 +70,11 @@ export function FrontContextBar({current,context,onChoose,onRefresh,action}:{cur
  {choices.length>1&&<label className="block text-xs font-semibold text-muted-foreground">{context.kind==='fleet'?'เลือกบริษัท':'เลือกสถานบริการ'}
  <select className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground" value={contextKey(context)} onChange={e=>{const c=choices.find(x=>contextKey(x)===e.target.value);if(c)onChoose(c);}}>
  {choices.map(c=><option key={contextKey(c)} value={contextKey(c)}>{c.name}</option>)}</select></label>}
- {current&&(current.pending>0||current.driving>0||companyAccessEnabled)&&<button type="button" aria-current={context.kind==='invitations'?'page':undefined} className="min-h-11 text-xs text-action-ink underline" onClick={()=>onChoose(context.kind==='invitations'?personal:{kind:'invitations'})}>{context.kind==='invitations'?'กลับรถส่วนตัว':current.pending?'คำเชิญบริษัท ('+current.pending+')':'คำเชิญและสิทธิ์ขับรถ'}</button>}
  {current&&!current.complete&&<button type="button" onClick={onRefresh} className="min-h-11 px-2 text-xs text-action-ink underline">ตรวจสอบพื้นที่เพิ่มเติมอีกครั้ง</button>}
  </section>;
+}
+
+/** Secondary invitation management stays below the vehicle list. */
+export function FrontInvitationLink({current,context,onChoose}:{current:Discovery|null;context:FrontContext;onChoose:(c:FrontContext)=>void}){
+ return <>{current&&(current.pending>0||current.driving>0||companyAccessEnabled)&&<button type="button" aria-current={context.kind==='invitations'?'page':undefined} className="min-h-11 text-xs text-action-ink underline" onClick={()=>onChoose(context.kind==='invitations'?personal:{kind:'invitations'})}>{context.kind==='invitations'?'กลับรถส่วนตัว':current.pending?'คำเชิญบริษัท ('+current.pending+')':'คำเชิญและสิทธิ์ขับรถ'}</button>}</>;
 }

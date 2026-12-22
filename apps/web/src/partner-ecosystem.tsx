@@ -1,4 +1,4 @@
-import {useContext,useEffect,useRef,useState} from 'react';
+import {useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import {Button} from './components/ui/button';
 import {CarFront,ChevronRight,ArrowLeft} from 'lucide-react';
 import {useNavigationGuard} from './navigation';
@@ -85,7 +85,7 @@ export function VehicleConnections({access,vehicleId}:{access:GarageAccess;vehic
   <details><summary>รหัสรถสำหรับส่งให้ผู้ให้บริการที่คุณเลือก</summary><p className="break-all text-xs select-all">{vehicleId}</p><p className="text-xs">การส่งรหัสไม่ให้สิทธิ์ทันที คุณต้องอนุมัติคำขอในหน้านี้</p></details></>}
  </section>;
 }
-export function PartnerWorkspace({access,initialProviderId,frontOffice=false}:{access:GarageAccess;initialProviderId?:string;frontOffice?:boolean}){
+export function PartnerWorkspace({access,initialProviderId,frontOffice=false,listHeader}:{access:GarageAccess;initialProviderId?:string;frontOffice?:boolean;listHeader?:ReactNode}){
  const {busy,error,request}=usePartnerRequest(access);const {canLeave}=useContext(NavigationContext);
  const [activeLink,setActiveLink]=useState<string|null>(null);
  const [workspaces,setWorkspaces]=useState<Workspace[]>([]),[selected,setSelected]=useState(''),[name,setName]=useState(''),[links,setLinks]=useState<Link[]>([]),[vehicle,setVehicle]=useState(''),[next,setNext]=useState<string|null>(null),[ready,setReady]=useState(false);
@@ -98,7 +98,7 @@ export function PartnerWorkspace({access,initialProviderId,frontOffice=false}:{a
  const visibleLinks=links.filter(l=>!frontOffice||!activeLink||l.id===activeLink);
  const customerGroups=frontOffice&&!activeLink?groupCustomerVehicles(visibleLinks):[{label:null,items:visibleLinks}];
  return <section aria-label={frontOffice?'รถลูกค้า':'สถานบริการ'} className="space-y-3 rounded-2xl border border-border bg-surface p-4">
- <h2 className="text-lg font-semibold">{frontOffice?'รถลูกค้า':'สถานบริการและผู้ดูแลรถ'}</h2><p className="text-sm text-muted-foreground">สำหรับอู่ ร้านยาง สำนักงานประกัน และผู้ประกอบการอื่น ๆ ใช้เฉพาะข้อมูลที่เจ้าของรถอนุญาต</p>
+ {frontOffice&&listHeader?listHeader:<h2 className="text-lg font-semibold">{frontOffice?'รถลูกค้า':'สถานบริการและผู้ดูแลรถ'}</h2>}<p className="text-sm text-muted-foreground">สำหรับอู่ ร้านยาง สำนักงานประกัน และผู้ประกอบการอื่น ๆ ใช้เฉพาะข้อมูลที่เจ้าของรถอนุญาต</p>
  {error&&<p role="alert">{error}</p>}
  {!frontOffice&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();void request('workspace',{action:'register',providerId:registerId.current,name}).then(async j=>{if(j){setName('');registerId.current=crypto.randomUUID();await loadWorkspaces();}});}}><label className="block">ชื่อสถานบริการ<input className={field} required value={name} maxLength={120} onChange={e=>{setName(e.target.value);registerId.current=crypto.randomUUID();}}/></label><Button disabled={busy} type="submit">สร้างสถานบริการ</Button></form>}
  {!frontOffice&&<label className="block">เลือกสถานบริการ<select className={field} disabled={busy} value={selected} onChange={e=>{const id=e.target.value;setSelected(id);setVehicle('');inviteId.current=crypto.randomUUID();void loadPortfolio(id);}}><option value="">เลือก</option>{workspaces.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>}

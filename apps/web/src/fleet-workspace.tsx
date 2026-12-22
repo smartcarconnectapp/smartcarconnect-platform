@@ -57,7 +57,7 @@ function useFleet(access:GarageAccess){
  }
  return {request,busy,error};
 }
-export function FleetWorkspace({access,initialOrganizationId,frontOffice=false,invitationOnly=false,onOpenOwnedVehicle,onScopesChanged}:{onOpenOwnedVehicle?:(vehicleId:string,periodId:string)=>void;access:GarageAccess;initialOrganizationId?:string;frontOffice?:boolean;invitationOnly?:boolean;onScopesChanged?:()=>void}){
+export function FleetWorkspace({access,initialOrganizationId,frontOffice=false,invitationOnly=false,onOpenOwnedVehicle,onScopesChanged,listHeader}:{onOpenOwnedVehicle?:(vehicleId:string,periodId:string)=>void;access:GarageAccess;initialOrganizationId?:string;frontOffice?:boolean;invitationOnly?:boolean;onScopesChanged?:()=>void;listHeader?:ReactNode}){
  const {request,busy,error}=useFleet(access);const {canLeave}=useContext(NavigationContext);
  const [workspaces,setWorkspaces]=useState<Workspace[]>([]),[eligible,setEligible]=useState<Garage[]>([]),[account,setAccount]=useState(''),[selected,setSelected]=useState(initialOrganizationId??''),[ready,setReady]=useState(false),[name,setName]=useState(''),[reuse,setReuse]=useState('');
  const createId=useRef(crypto.randomUUID());
@@ -67,7 +67,7 @@ export function FleetWorkspace({access,initialOrganizationId,frontOffice=false,i
  async function respond(w:Workspace,action:'accept'|'decline'){if(action==='decline'&&!window.confirm('ปฏิเสธคำเชิญนี้?'))return;const r=await request({action,organizationId:w.id,invitationId:w.invitationId});if(r){await load();onScopesChanged?.();}}
  const current=workspaces.find(w=>w.id===selected&&w.state==='ACTIVE');
  return <section aria-label="รถบริษัท" className="space-y-4 rounded-2xl border border-border bg-surface p-4">
-  <h2 className="text-lg font-bold">รถบริษัท</h2><p className="text-sm text-muted-foreground">จัดการรถบริษัทและรถส่วนตัวที่ใช้ร่วมกัน ใช้บัญชีเดิมได้ทุกบทบาท</p>
+  {frontOffice&&listHeader?<>{listHeader}<h2 className="hidden scc-detail-only text-lg font-bold">รถบริษัท</h2></>:<h2 className="text-lg font-bold">รถบริษัท</h2>}<p className="text-sm text-muted-foreground">จัดการรถบริษัทและรถส่วนตัวที่ใช้ร่วมกัน ใช้บัญชีเดิมได้ทุกบทบาท</p>
   <Button type="button" disabled={busy} onClick={()=>{if(canLeave())void load();}}>ตรวจสอบบริษัทและคำเชิญ</Button>{error&&<p role="alert">{error}</p>}
   {ready&&<><details><summary className="text-sm">รหัสบัญชีสำหรับรับคำเชิญ</summary><p className="break-all select-all text-xs">{account}</p><p className="text-xs">ต้องตอบรับคำเชิญด้วยตนเองก่อนจึงจะมีสิทธิ์</p></details>
   {workspaces.filter(w=>w.state==='PENDING').map(w=><article key={w.id} className="space-y-2 rounded-xl bg-accent p-3"><p className="font-medium">คำเชิญจาก {w.name}</p><p className="text-sm">{roles[w.role]??w.role}</p><p className="text-xs text-muted-foreground">{w.role==='DRIVER'?'การเข้าร่วมยังไม่ให้สิทธิ์ขับรถ ต้องได้รับสิทธิ์แยกตามรถแต่ละคัน':'ตอบรับครั้งเดียวเพื่อเข้าทำงานในบริษัทตามสิทธิ์ที่ได้รับ ไม่ใช่การยืนยันความเป็นเจ้าของรถและไม่ได้สิทธิ์ขับรถ'}</p><Button disabled={busy} onClick={()=>void respond(w,'accept')}>ตอบรับคำเชิญบริษัท</Button> <Button disabled={busy} onClick={()=>void respond(w,'decline')}>ปฏิเสธคำเชิญ</Button></article>)}

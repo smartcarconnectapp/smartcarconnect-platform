@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {homeShareControl} from '../src/home-share-control.mjs';
+
+const scope={accountId:'tester',kind:'PERSONAL_GUEST',vehicleId:'vehicle',periodId:'period',scopeId:'invitation'};
+const input = {scope,canShare:true,device:'ready',isOnline:true,receipt:{scope,state:'stopped'}};
+const check = (name, value, expected) => test(name, () => assert.deepEqual(homeShareControl({...input,...value}),expected));
+const view=(state,primary,checked=false)=>({visible:true,state,primary,checked});
+check('hides action when the driver cannot share',{canShare:false},{visible:false});
+check('starts directly from the card once paired',{},view('off','start'));
+check('offers install only if APK absence is known',{device:'missing'},view('off','install'));
+check('unknown APK state offers open or install, not install only',{device:'unknown'},view('off','open-or-install'));
+check('one-time pairing remains separate from sharing',{device:'unpaired'},view('off','pair'));
+check('rejects a receipt for another vehicle',{receipt:{scope:{...scope,vehicleId:'other'},state:'sharing'}},view('checking',null));
+check('rejects a receipt for an old ownership period',{receipt:{scope:{...scope,periodId:'old'},state:'stopped'}},view('checking',null));
+check('rejects a receipt for a different account',{receipt:{scope:{...scope,accountId:'other'},state:'sharing'}},view('checking',null));
+check('a start intent is not confirmation',{pending:{scope,action:'start'}},view('starting','cancel-start'));
+check('a start can wait for Internet',{pending:{scope,action:'start'},isOnline:false},view('waiting-to-start','cancel-start'));
+check('keeps stop available while the active phone waits for Internet',{receipt:{scope,state:'sharing'},isOnline:false},view('waiting-to-send','stop',true));
+check('does not display sharing after a local stop pending confirmation',{receipt:{scope,state:'sharing'},pending:{scope,action:'stop'},isOnline:false},view('stopping',null));
+check('unknown server state does not trigger start',{receipt:{scope,state:'unavailable'}},view('checking',null));

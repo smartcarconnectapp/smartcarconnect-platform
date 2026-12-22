@@ -35,7 +35,7 @@ public final class PersonalLocationConsentActivity extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        DeviceMaintenanceJob.ensureScheduled(this);
+        DeviceMaintenanceJob.ensureScheduled(this);ExplicitStopJob.ensureScheduled(this);
         render();
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);ui.removeCallbacksAndMessages(null);enrollment.close();clearHome();setIntent(i);render();}
@@ -73,9 +73,10 @@ public final class PersonalLocationConsentActivity extends Activity {
                 detail.setText("เครื่องนี้ไม่ได้ส่งตำแหน่งของรถคันนี้แล้ว แต่เซิร์ฟเวอร์ยังไม่ได้ยืนยันคำสั่งหยุด");
                 Button recover=new Button(this);recover.setText("ส่งคำสั่งหยุดอีกครั้ง");box.addView(recover);
                 recover.setOnClickListener(v->{
+                    if(!PersonalLocationService.requestExplicitStop(this,s.kind,s.vehicle,s.period,s.garage)){detail.setText(STOP_UNKNOWN);return;}
                     recover.setEnabled(false);detail.setText("กำลังขอยืนยันการหยุดแชร์จากเซิร์ฟเวอร์");
                     new Thread(()->{
-                        var result=PersonalLocationService.recoverPendingStop(getApplicationContext(),s.kind,s.vehicle,s.period,s.garage);
+                        var result=PersonalLocationService.recoverExplicitStop(getApplicationContext());
                         ui.post(()->{
                             if(isFinishing()||isDestroyed()||getIntent()!=i)return;
                             if(result==PersonalLocationService.StopRecovery.CONFIRMED||
@@ -222,9 +223,12 @@ public final class PersonalLocationConsentActivity extends Activity {
                 homeTransport=null;
                 if(verified==null){detail.setText("ยังยืนยันคำสั่งไม่ได้ กลับไปที่การ์ดรถแล้วลองใหม่");return;}
                 if("stop".equals(verified.action)){
-                    PersonalLocationService.stopFromApp(this,verified.kind,verified.vehicle,verified.period,verified.scope);
-                    detail.setText("ยังไม่ได้รับการยืนยันการหยุดแชร์จากเซิร์ฟเวอร์");
-                    awaitHomeStop(verified,target,detail,android.os.SystemClock.elapsedRealtime()+4000L);
+                    if(PersonalLocationService.hasRecentConfirmedStop(verified.kind,verified.vehicle,verified.period,verified.scope)){finish();return;}
+                    if(!PersonalLocationService.requestExplicitStop(this,verified.kind,verified.vehicle,verified.period,verified.scope)){
+                        detail.setText(STOP_UNKNOWN);return;
+                    }
+                    detail.setText("กำลังรอยืนยันการหยุดแชร์จากเซิร์ฟเวอร์");
+                    awaitHomeStop(verified,target,detail,android.os.SystemClock.elapsedRealtime()+15000L);
                     return;
                 }
                 if(!verified.matchesAudience(disclosed,android.os.SystemClock.elapsedRealtime())){
@@ -238,7 +242,22 @@ public final class PersonalLocationConsentActivity extends Activity {
     private void awaitHomeStop(HomeShareCommand c,Intent target,TextView detail,long until){
         if(isFinishing()||isDestroyed()||getIntent()!=target)return;
         if(PersonalLocationService.hasRecentConfirmedStop(c.kind,c.vehicle,c.period,c.scope)){finish();return;}
-        if(android.os.SystemClock.elapsedRealtime()<until)ui.postDelayed(()->awaitHomeStop(c,target,detail,until),250);
+        if(android.os.SystemClock.elapsedRealtime()>=until){
+            detail.setText("กำลังรอส่งคำสั่งหยุดให้เซิร์ฟเวอร์เมื่อเชื่อมต่อได้");
+            return;
+        }
+        final android.content.Context context=getApplicationContext();
+        new Thread(()->{
+            var result=PersonalLocationService.recoverExplicitStop(context);
+            ui.postDelayed(()->{
+                if(isFinishing()||isDestroyed()||getIntent()!=target)return;
+                if(result==PersonalLocationService.StopRecovery.NO_MATCH&&
+                    !PersonalLocationService.hasRecentConfirmedStop(c.kind,c.vehicle,c.period,c.scope)){
+                    detail.setText(STOP_UNKNOWN);return;
+                }
+                awaitHomeStop(c,target,detail,until);
+            },500);
+        },"scc-home-stop-recovery").start();
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);

@@ -11,6 +11,8 @@ import {CompanyDriverLocationStatus} from './company-driver-location-status';
 import {OwnerVehicleLocation} from './owner-vehicle-location';
 import {OwnerPositionHistory} from './owner-position-history';
 import {OwnerAndroidDownload} from './owner-android-download';
+import {HomeShareCard,homeShareEnabled} from './home-share-card';
+import {companyDriverPhoneLink} from './personal-phone-link';
 import {B01OwnerEnrollment} from './b01-owner-enrollment';
 
 import {useContext,useEffect,useRef,useState} from 'react';
@@ -126,7 +128,13 @@ function Company({access,workspace,onInvalid,frontOffice=false,onOpenOwnedVehicl
  {(!v.fleetUseId||v.vehicleOwner)&&opened===v.id&&openedMode==='connections'&&workspace.role==='OWNER'&&<><Button onClick={()=>{if(canLeave())setOpened(null);}}>ปิดผู้ให้บริการ</Button><VehicleConnections key={access.accountId+':'+v.id+':'+v.periodId} access={access} vehicleId={v.id}/></>}
  {opened===v.id&&openedMode==='service'&&workspace.role==='OWNER'&&<><Button onClick={()=>{if(canLeave())setOpened(null);}}>ปิดประวัติซ่อม</Button><ServicePanel access={access} vehicleId={v.id} vehicleName={carLabel(v)} refreshRevision={0} fleetUseId={v.fleetUseId} onSaved={()=>{}}/></>}
  {opened===v.id&&canManage&&(['plan','tax','insurance'] as const).some(mode=>mode===openedMode)&&<><Button onClick={()=>{if(canLeave())setOpened(null);}}>ปิดข้อมูลดูแลรถ</Button>{workspace.role==='OWNER'&&(!v.fleetUseId||v.vehicleOwner)?<MaintenancePanel key={v.id+openedMode+(v.fleetUseId??'owned')} fleetUseId={v.fleetUseId} access={access} vehicleId={v.id} vehicleName={carLabel(v)} refreshRevision={0} onSaved={()=>{}} mode={openedMode as 'plan'|'tax'|'insurance'}/>:<FleetCareSummary key={v.id+openedMode+(v.fleetUseId??'owned')} access={access} vehicleId={v.id} periodId={v.periodId} fleetUseId={v.fleetUseId} mode={openedMode as 'plan'|'tax'|'insurance'}/>}</>}
- {opened===v.id&&openedMode==='expense'&&canOpenExpense(v)&&<><Button onClick={()=>{if(canLeave())setOpened(null);}}>ปิดรายงานค่าใช้จ่าย</Button><ExpensePanel access={access} vehicleId={v.id} vehicleName={carLabel(v)} refreshRevision={0} readOnly={!companyLedger} companyPolicy={companyLedger} fleet fleetUseId={v.fleetUseId}/></>}</>}</article>)}{nextCars&&(!frontOffice||!selectedCar)&&<Button disabled={busy} onClick={()=>void more('vehicles',nextCars)}>โหลดรถเพิ่มเติม</Button>}
+ {opened===v.id&&openedMode==='expense'&&canOpenExpense(v)&&<><Button onClick={()=>{if(canLeave())setOpened(null);}}>ปิดรายงานค่าใช้จ่าย</Button><ExpensePanel access={access} vehicleId={v.id} vehicleName={carLabel(v)} refreshRevision={0} readOnly={!companyLedger} companyPolicy={companyLedger} fleet fleetUseId={v.fleetUseId}/></>}</>}
+ {workspace.role==='DRIVER'&&!v.fleetUseId&&homeShareEnabled()&&<HomeShareCard key={access.accountId+':'+workspace.id+':'+v.id+':'+v.periodId}
+  vehicleName={carLabel(v)} token={access.token} accountId={access.accountId}
+  scope={{kind:'COMPANY',vehicleId:v.id,periodId:v.periodId,scopeId:workspace.id}}
+  offlineStopLink={companyDriverPhoneLink({kind:'COMPANY',vehicleId:v.id,periodId:v.periodId,scopeId:workspace.id},'stop')}
+  download={<OwnerAndroidDownload token={access.token} scope={{kind:'COMPANY',vehicleId:v.id,periodId:v.periodId,scopeId:workspace.id}}/>}/>}
+ </article>)}{nextCars&&(!frontOffice||!selectedCar)&&<Button disabled={busy} onClick={()=>void more('vehicles',nextCars)}>โหลดรถเพิ่มเติม</Button>}
   {workspace.role==='OWNER'&&(!frontOffice||settings&&!selectedCar)&&<section aria-label="รถส่วนตัวที่ใช้ร่วมกับบริษัท" className="space-y-3 border-t border-border pt-3"><h4 className="font-semibold">รถส่วนตัวที่ใช้ร่วมกับบริษัท</h4>
     {linkedCars.filter(v=>v.state!=='ACTIVE').map(v=><article key={v.linkId} className="space-y-2 rounded-xl border border-border p-3"><p className="font-medium">{carLabel(v)}</p><p className="text-xs">{v.state==='ACTIVE'?'ผูกรถแล้ว':'สิทธิ์ไม่ใช้งาน'}</p><Button disabled={busy} onClick={()=>{if(window.confirm('ยกเลิกการผูกกับบริษัท? รถและประวัติส่วนตัวจะยังอยู่'))void mutate({action:'unlinkVehicle',linkId:v.linkId});}}>ยกเลิกการผูก</Button></article>)}
     <details><summary className="font-medium">เลือกรถที่มีอยู่</summary><form className="space-y-3 py-2" onSubmit={e=>{e.preventDefault();const v=eligibleCars.find(x=>x.id===existingCar);if(!v||!window.confirm('ยืนยันให้บริษัทเข้าถึงประวัติรถและค่าใช้จ่ายของรถตามสิทธิ์ โดยไม่เปลี่ยนเจ้าของรถ?'))return;void mutate({action:'linkVehicle',vehicleId:v.id,periodId:v.periodId,linkId:linkKey.current,confirmed:true},()=>{setExistingCar('');linkKey.current=crypto.randomUUID();});}}>

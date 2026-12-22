@@ -247,7 +247,9 @@ owner_scope AS MATERIALIZED (
      AND m.status='ACTIVE' AND m.role='OWNER' AND m."revokedAt" IS NULL)))
 ),
 authorized_shares AS MATERIALIZED (
- SELECT h.id,h."startedAt",h."endsAt",h."stoppedAt",least(h."endsAt",h."stoppedAt",i.ends_at,a."endsAt",cg.ends_at,d."expiresAt",n.t) AS end_at
+ SELECT h.id,h."startedAt",h."endsAt",h."stoppedAt",least(h."endsAt",h."stoppedAt",i.ends_at,a."endsAt",cg.ends_at,cg.closed_at,d."expiresAt",n.t) AS end_at,
+  CASE WHEN cg.id IS NULL THEN n.t-interval '24 hours' ELSE n.t-interval '7 days' END AS lower_bound,
+  least(cg.ends_at,cg.closed_at) AS company_grant_cutoff
  FROM owner_scope s
  JOIN scc."PersonalLocationShare" h ON h."vehicleId"=s.vehicle_id AND h."periodId"=s.period_id AND h."garageId"=s.garage_id
  JOIN scc."DurableAndroidDevice" d ON d.id=h."deviceId" AND d."userId"=h."userId" AND d."revokedAt" IS NULL AND d."enrolledAt"<=h."startedAt"
@@ -264,18 +266,21 @@ authorized_shares AS MATERIALIZED (
   AND m.role='DRIVER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL AND m."joinedAt"<=h."startedAt"
  LEFT JOIN scc."FleetMembership" om ON om.id=h."companyOwnerMembershipId" AND om."garageId"=s.garage_id AND om."userId"=h."userId"
   AND om.role='OWNER' AND om.status='ACTIVE' AND om."revokedAt" IS NULL AND om."joinedAt"<=h."startedAt"
- LEFT JOIN scc.company_vehicle_driver_grant cg ON cg.id=h."companyVehicleDriverGrantId"
-  AND cg.id=scc.b09_company_grant_only(h."userId",h."vehicleId",h."periodId",h."garageId")
-  AND cg.accepted_at<=h."startedAt"
+ LEFT JOIN scc."FleetOrganization" co ON co.id=p_scope AND co."garageId"=s.garage_id AND co.status='ACTIVE' AND p_kind='COMPANY'
+ LEFT JOIN scc.company_vehicle_driver_grant cg ON cg.id=h."companyVehicleDriverGrantId" AND cg.organization_id=co.id
+  AND cg.recipient_id=h."userId" AND cg.vehicle_id=h."vehicleId" AND cg.period_id=h."periodId"
+  AND cg.accepted_at IS NOT NULL AND cg.accepted_at<=h."startedAt"
+  AND (cg.ends_at IS NULL OR h."startedAt"<cg.ends_at) AND (cg.closed_at IS NULL OR h."startedAt"<cg.closed_at)
  CROSS JOIN instant n
- WHERE h."startedAt"<=n.t AND least(h."endsAt",h."stoppedAt")>n.t-interval '24 hours'
+ WHERE h."startedAt"<=n.t AND least(h."endsAt",h."stoppedAt",cg.ends_at,cg.closed_at)>CASE WHEN cg.id IS NULL THEN n.t-interval '24 hours' ELSE n.t-interval '7 days' END
  AND ((p_kind='PERSONAL' AND h."companyDriverAssignmentId" IS NULL AND h."companyOwnerMembershipId" IS NULL AND h."companyVehicleDriverGrantId" IS NULL
    AND ((h."userId"=s.owner_id AND h."guestInvitationId" IS NULL) OR i.id IS NOT NULL))
   OR (p_kind='COMPANY' AND h."guestInvitationId" IS NULL AND num_nonnulls(m.id,om.id,cg.id)=1))
 ),
 limited AS MATERIALIZED (
  SELECT p.* FROM authorized_shares s JOIN scc."PersonalLocationPoint" p ON p."shareId"=s.id CROSS JOIN instant n
- WHERE p."expiresAt">n.t AND p."occurredAt">=n.t-interval '24 hours'
+ WHERE p."expiresAt">n.t AND p."occurredAt">=s.lower_bound
+ AND (s.company_grant_cutoff IS NULL OR (p."occurredAt"<s.company_grant_cutoff AND p."receivedAt"<s.company_grant_cutoff))
  AND p."occurredAt">=s."startedAt" AND p."occurredAt"<=s.end_at
  AND p."occurredAt"<=p."receivedAt" AND p."receivedAt"<=n.t
  ORDER BY p."occurredAt" DESC,p."receivedAt" DESC,p."eventId" DESC LIMIT 1500
@@ -301,7 +306,7 @@ SELECT CASE WHEN (SELECT count(*) FROM owner_scope)<>1 THEN '{"status":"denied"}
    'state',CASE WHEN c."stoppedAt"=c.end_at AND c."stoppedAt"<c."endsAt" THEN 'stopped'
                 WHEN c.end_at<n.t OR c."endsAt"<=n.t THEN 'ended_without_stop'
                 ELSE 'active' END,
-   'partial',c."startedAt"<n.t-interval '24 hours' OR (SELECT count(*) FROM limited)=1500)
+   'partial',c."startedAt"<c.lower_bound OR (SELECT count(*) FROM limited)=1500)
    ORDER BY c.ordinal) FROM round_catalog c CROSS JOIN instant n),'[]'::jsonb),
  'points',coalesce((SELECT jsonb_agg(jsonb_build_object(
    'latitude',p.latitude,'longitude',p.longitude,'accuracyMeters',p."accuracyMeters",

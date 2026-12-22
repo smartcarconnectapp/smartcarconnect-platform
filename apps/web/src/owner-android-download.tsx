@@ -4,7 +4,7 @@ import {personalGuestPhoneLink} from './personal-phone-link';
 import {CarFront,ChevronDown,Download} from 'lucide-react';
 import type {VehicleLocationScope} from './vehicle-location-model';
 import {androidOffer,installedSmartCarAndroidApp} from './android-install-detection';
-const supportedDownloads=[{filename:'SmartCarConnect-Android-0.1.0-rc3.apk',bytes:37272},{filename:'SmartCarConnect-Android-0.1.0-rc6.apk',bytes:41369},{filename:'SmartCarConnect-Android-0.1.0-rc13.apk',bytes:49561}] as const;
+const supportedDownloads=[{filename:'SmartCarConnect-Android-0.1.0-rc3.apk',bytes:37272},{filename:'SmartCarConnect-Android-0.1.0-rc6.apk',bytes:41369},{filename:'SmartCarConnect-Android-0.1.0-rc13.apk',bytes:49561},{filename:'SmartCarConnect-Android-0.1.0-rc14.apk',bytes:53657}] as const;
 const mime='application/vnd.android.package-archive';
 type Scope=VehicleLocationScope|{kind:'PERSONAL_GUEST';vehicleId:string;periodId:string;scopeId:string};
 type Invitation={invitationId:string;vehicleId:string;periodId:string;vehicle:string};

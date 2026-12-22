@@ -18,6 +18,7 @@
     }
   ],
   "headers": [
+    { "source": "/gps/phone.html", "headers": [{ "key": "Cache-Control", "value": "no-store" }, { "key": "Referrer-Policy", "value": "no-referrer" }] },
     { "source": "/route-watch-push/sw.js", "headers": [{ "key": "Cache-Control", "value": "no-store" }] },
     {
       "source": "/b09/android-return",

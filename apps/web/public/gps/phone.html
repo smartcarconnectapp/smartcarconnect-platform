@@ -4,14 +4,34 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>เปิดการแชร์ตำแหน่งใน SmartCarConnect</title>
+<title>เปิด SmartCarConnect</title>
+<style>
+body{margin:0;background:#f2fcf9;color:#17352e;font-family:system-ui,sans-serif}
+main{max-width:30rem;margin:3rem auto;padding:1.4rem}
+h1{font-size:1.4rem;line-height:1.4}p{line-height:1.65}
+#open-app{display:block;background:#008c71;color:white;text-decoration:none;text-align:center;padding:.85rem 1rem;border-radius:.75rem;font-weight:600;margin:1rem 0}
+#open-app[hidden]{display:none}
+.back{color:#006b58;display:inline-block;padding:.7rem 0}
+</style>
 </head>
 <body>
 <main>
-<h1>ยังไม่ได้เปิดหน้าตั้งค่าบนโทรศัพท์</h1>
-<p>ใช้ Android ที่ติดตั้งและเชื่อม SmartCarConnect แล้ว จากนั้นเปิดหน้ารถคันเดิมและกดปุ่มแชร์ตำแหน่งอีกครั้ง หากยังไม่เปิดแอป ให้ตรวจการตั้งค่าเปิดลิงก์ที่รองรับของแอปในโทรศัพท์</p>
-<p>หน้านี้ไม่ได้เริ่มการแชร์ตำแหน่ง</p>
-<a href="/" rel="noreferrer">กลับ SmartCarConnect</a>
+<h1>เปิด SmartCarConnect บนโทรศัพท์</h1>
+<p id="message">กลับไปหน้ารถ แล้วลองกดสวิตช์แชร์อีกครั้ง</p>
+<a id="open-app" hidden rel="noreferrer" referrerpolicy="no-referrer">เปิดแอป SmartCarConnect</a>
+<p>หน้านี้ยังไม่ได้เริ่มแชร์ตำแหน่ง</p>
+<a class="back" href="/" rel="noreferrer">กลับ SmartCarConnect</a>
 </main>
+<script>
+(function(){
+ const hash=location.hash;
+ const match=/^#(?:connect|home)=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(hash);
+ if(!match||location.origin!=='https://smartcarconnect.vercel.app'||location.pathname!=='/gps/phone.html'||location.search||!/Android/i.test(navigator.userAgent))return;
+ const launch=document.getElementById('open-app');
+ launch.href='intent://smartcarconnect.vercel.app/gps/phone.html'+hash+'#Intent;scheme=https;package=app.smartcarconnect.releasebridge;end';
+ launch.hidden=false;
+ document.getElementById('message').textContent='หากแอปยังไม่เปิด ให้แตะปุ่มด้านล่าง';
+})();
+</script>
 </body>
 </html>

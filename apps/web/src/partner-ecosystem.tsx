@@ -1,7 +1,8 @@
 import {useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import {Button} from './components/ui/button';
 import {CarFront,ChevronRight,ArrowLeft} from 'lucide-react';
-import {useNavigationGuard} from './navigation';
+import {usePartnerRequest} from './partner-request';
+export {usePartnerRequest} from './partner-request';
 import type {GarageAccess} from './identity';
 import {ProviderIntakes,ProviderFactEntry} from './partner-intake';
 import {CustomerVehicleWorkspace} from './customer-vehicle-workspace';
@@ -11,32 +12,14 @@ import {NavigationContext} from './navigation';
 const categories=[['BASIC','ข้อมูลพื้นฐานรถและชื่อเจ้าของ'],['ODOMETER','เลขไมล์'],['SERVICE','ซ่อมบำรุงและอะไหล่'],['FUEL','เติมน้ำมัน / ชาร์จไฟ'],['COMPLIANCE','ภาษี พ.ร.บ. ประกันภัย']] as const;
 type Category=typeof categories[number][0];
 const defaultProviderRead:Category[]=['BASIC','COMPLIANCE'];
-type Link={id:string;serviceHistory?:{id:string;performedAt:string;workType:string;parts:{description:string;quantity?:string|null;brand?:string|null}[]}[]|null;writeCategories?:Category[];customerGroup?:string|null;providerId?:string;name?:string;state:string;categories:Category[];custom?:boolean;awaiting?:string;vehicleId?:string;basic?:{make?:string;model?:string;year?:number;nickname?:string;ownerName?:string}|null;odometer?:number|null;lastService?:string|null;lastFuel?:{litres?:string|null;occurredAt?:string}|null;compliance?:{id:string;type:string;expiresOn?:string|null;own?:boolean}[]|null};
+type Link={id:string;serviceHistory?:{id:string;performedAt:string;workType:string;parts:{description:string;quantity?:string|null;brand?:string|null}[]}[]|null;writeCategories?:Category[];customerGroup?:string|null;providerId?:string;name?:string;state:string;categories:Category[];custom?:boolean;ownerNameConsent?:boolean;awaiting?:string;vehicleId?:string;basic?:{make?:string;model?:string;year?:number;nickname?:string;ownerName?:string}|null;odometer?:number|null;lastService?:string|null;lastFuel?:{litres?:string|null;occurredAt?:string}|null;compliance?:{id:string;type:string;expiresOn?:string|null;own?:boolean}[]|null};
 type Person={id:string;name:string;role:string;state:string};
 type Workspace={id:string;name:string;verification:string;providerKind?:string|null};
 const providerKinds=[['INSPECTION_STATION','สถานตรวจสภาพรถเอกชน (ตรอ.)'],['INSURANCE_OFFICE','สำนักงานประกันภัย'],['REPAIR_SHOP','อู่ซ่อมรถ'],['SERVICE_CENTER','ศูนย์บริการ'],['OTHER','สถานบริการอื่น']] as const;
 const field='w-full rounded-xl border border-border bg-surface px-3 py-3 text-sm';
 const stateLabel=(s:string)=>(({ACTIVE:'เชื่อมโยงแล้ว',PENDING:'รอตอบรับ',REVOKED:'ยกเลิกแล้ว',EXPIRED:'หมดอายุ',UNAVAILABLE:'ไม่สามารถเข้าถึงได้'} as Record<string,string>)[s]??s);
 const complianceLabel=(s:string)=>(({ROAD_TAX:'ภาษี',COMPULSORY_INSURANCE:'พ.ร.บ.',VOLUNTARY_INSURANCE:'ประกันภัย',INSPECTION:'ตรวจสภาพ'} as Record<string,string>)[s]??s);
-export function usePartnerRequest(access:GarageAccess){
- const [busy,setBusy]=useState(false),[error,setError]=useState('');
- const lock=useRef(false),alive=useRef(true),abort=useRef<AbortController|null>(null);
- useEffect(()=>{alive.current=true;return()=>{alive.current=false;abort.current?.abort();};},[access.token]);
- useNavigationGuard(busy);
- async function request(path:'links'|'workspace'|'intake'|'write'|'fleet',payload:Record<string,unknown>){
-  if(lock.current)return null;
-  lock.current=true;setBusy(true);setError('');const ctrl=new AbortController();abort.current=ctrl;
-  try{
-   const r=await fetch(path==='fleet'?'/api/fleet/workspace':'/api/partners/'+path,{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store',signal:ctrl.signal});
-   if(!r.ok)throw Error(r.status===403?'ไม่มีสิทธิ์เข้าถึงข้อมูลนี้':r.status===400?'ตรวจสอบข้อมูลอีกครั้ง':r.status===409?'ข้อมูลเปลี่ยนหรือมีคำขออยู่แล้ว กรุณาโหลดใหม่':'ยังไม่สามารถยืนยันผลได้ กรุณาโหลดใหม่');
-   const j=await r.json();if(j.status!=='ready')throw Error('ข้อมูลไม่พร้อม');
-   return alive.current&&!ctrl.signal.aborted?j:null;
-  }catch(e){if(alive.current&&!ctrl.signal.aborted)setError(e instanceof Error?e.message:'ไม่สามารถโหลดข้อมูลได้');return null;}
-  finally{lock.current=false;if(alive.current)setBusy(false);}
- }
- return {busy,error,request};
-}
-function Scope({selected}:{selected:Category[]}){return <p className="text-xs text-muted-foreground">ข้อมูลที่แบ่งปัน: {categories.filter(([id])=>selected.includes(id)).map(([,name])=>name).join(' · ')||'ไม่แบ่งปันข้อมูลทั่วไป'}</p>;}
+function Scope({selected,ownerNameConsent}:{selected:Category[];ownerNameConsent?:boolean}){return <p className="text-xs text-muted-foreground">ข้อมูลที่แบ่งปัน: {categories.filter(([id])=>selected.includes(id)).map(([id,name])=>id==='BASIC'&&ownerNameConsent===false?'ข้อมูลพื้นฐานรถ':name).join(' · ')||'ไม่แบ่งปันข้อมูลทั่วไป'}</p>;}
 type FleetConnection={linkId:string;organizationId:string;name:string;state:string;drivers:{assignmentId:string;name:string;role:string}[]};
 function MixedFleetConnections({access,vehicleId}:{access:GarageAccess;vehicleId:string}){
  const {busy,error,request}=usePartnerRequest(access);
@@ -78,7 +61,7 @@ export function VehicleConnections({access,vehicleId}:{access:GarageAccess;vehic
   {ready&&<><div className="rounded-xl bg-accent p-3"><p className="font-medium">เจ้าของรถ: คุณ</p>{people.map(person=><p key={person.id} className="text-sm">{person.name} · ครอบครัว / ผู้ร่วมดูแล · {person.role} · {stateLabel(person.state)}</p>)}</div>
   <MixedFleetConnections key={access.accountId+':'+vehicleId} access={access} vehicleId={vehicleId}/>
   <h3 className="font-semibold">ผู้ให้บริการ</h3>{links.length===0&&<p className="text-sm">ยังไม่มีผู้ให้บริการเชื่อมโยงในระบบ</p>}
-  {links.map(l=><article key={l.id} className="space-y-2 rounded-xl border border-border p-3"><b>{l.name||'ผู้ให้บริการ'}</b><p className="text-sm">{stateLabel(l.state)}</p><Scope selected={l.state==='PENDING'&&l.awaiting==='OWNER'?(edit?.id===l.id?edit.categories:defaultProviderRead):l.categories}/>
+  {links.map(l=><article key={l.id} className="space-y-2 rounded-xl border border-border p-3"><b>{l.name||'ผู้ให้บริการ'}</b><p className="text-sm">{stateLabel(l.state)}</p><Scope selected={l.state==='PENDING'&&l.awaiting==='OWNER'?(edit?.id===l.id?edit.categories:defaultProviderRead):l.categories} ownerNameConsent={l.state==='ACTIVE'?l.ownerNameConsent:undefined}/>
    {l.state==='PENDING'&&l.awaiting==='OWNER'&&<><Button disabled={busy} onClick={()=>{if(window.confirm('ยืนยันเชื่อมโยงตามขอบเขตที่แสดง?'))void change({action:'accept',linkId:l.id,categories:edit?.id===l.id?edit.categories:defaultProviderRead,ownerNameConsent:(edit?.id===l.id?edit.categories:defaultProviderRead).includes('BASIC')});}}>อนุมัติ</Button><Button disabled={busy} onClick={()=>setEdit({id:l.id,categories:[...defaultProviderRead]})}>กำหนดข้อมูลก่อนอนุมัติ</Button>{edit?.id===l.id&&<div className="space-y-2">{categories.map(([id,label])=><label key={id} className="flex gap-2"><input type="checkbox" checked={edit.categories.includes(id)} onChange={e=>setEdit(x=>x?{...x,categories:e.target.checked?[...x.categories,id]:x.categories.filter(y=>y!==id)}:null)}/>{label}</label>)}</div>}</>}
    {l.state==='ACTIVE'&&<><Button disabled={busy} onClick={()=>setEdit({id:l.id,categories:[...l.categories]})}>กำหนดข้อมูลที่แบ่งปัน</Button>{edit?.id===l.id&&<div className="space-y-2">{categories.map(([id,label])=><label className="flex gap-2" key={id}><input type="checkbox" checked={edit.categories.includes(id)} onChange={e=>setEdit(x=>x?{...x,categories:e.target.checked?[...x.categories,id]:x.categories.filter(y=>y!==id)}:null)}/>{label}</label>)}<Button disabled={busy} onClick={()=>void change({action:'policy',linkId:l.id,categories:edit.categories,ownerNameConsent:edit.categories.includes('BASIC')})}>บันทึกสิทธิ์</Button><Button disabled={busy} onClick={()=>void change({action:'policy',linkId:l.id,categories:defaultProviderRead,ownerNameConsent:true})}>ใช้ค่าเริ่มต้น</Button></div>}</>}
    {l.state==='ACTIVE'&&<details><summary className="text-sm font-medium">สิทธิ์บันทึกข้อมูล (แยกจากสิทธิ์ดู)</summary>{(['SERVICE','COMPLIANCE'] as const).map(id=><label key={id} className="flex gap-2 py-2"><input type="checkbox" disabled={busy||!l.categories.includes(id)} checked={(l.writeCategories??[]).includes(id)&&l.categories.includes(id)} onChange={e=>void change({action:'writePolicy',linkId:l.id,categories:e.target.checked?[...(l.writeCategories??[]).filter(x=>x!==id),id]:(l.writeCategories??[]).filter(x=>x!==id)})}/>{categories.find(x=>x[0]===id)?.[1]}</label>)}<p className="text-xs">ไม่รวมสิทธิ์แก้ค่าใช้จ่ายส่วนตัวหรือข้อมูลของผู้ให้บริการอื่น</p></details>}

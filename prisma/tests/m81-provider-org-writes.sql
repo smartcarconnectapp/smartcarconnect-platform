@@ -32,6 +32,7 @@ BEGIN
  q2:=jsonb_build_object('action','orgService','grantId',gid,'vehicleId',v,'details',jsonb_build_object('action','record','requestId','72000000-0000-4000-8000-000000000791','performedAt',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'workType','Fixture inspection','lines','[]'::jsonb,'tasks','[]'::jsonb));
  r:=scc.provider_org_vehicle(b,sb,q2); IF r->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'service write %',r; END IF; r:=scc.provider_org_vehicle(b,sb,q2); IF r->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'service replay %',r; END IF;
  IF (SELECT count(*) FROM scc."ServiceRecord" WHERE id='72000000-0000-4000-8000-000000000791' AND "vehicleId"=v)<>1 THEN RAISE EXCEPTION 'canonical service';END IF;
+ IF NOT EXISTS(SELECT 1 FROM scc."AuditEvent" WHERE "entityRef"='72000000-0000-4000-8000-000000000791' AND "safeMetadata"->>'organizationGrantId'=gid::text) THEN RAISE EXCEPTION 'service organization provenance';END IF;
  IF EXISTS(SELECT 1 FROM scc."Expense" WHERE "vehicleId"=v) THEN RAISE EXCEPTION 'unexpected expense';END IF;
  IF scc.a17_fleet(a,sa,jsonb_build_object('action','addVehicle','organizationId',org,'vehicleId',v2,'make','Fixture','nickname','Company 2'))->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'future vehicle';END IF;
  IF jsonb_array_length(scc.provider_customer_rows(b,sb,q)->'rows')<>2 THEN RAISE EXCEPTION 'future row';END IF;

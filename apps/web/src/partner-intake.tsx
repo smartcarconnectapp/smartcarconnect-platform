@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {toggleIntakeReadScope} from './partner-intake-read-scope';
 import {Button} from './components/ui/button';
-import {usePartnerRequest} from './partner-ecosystem';
+import {usePartnerRequest} from './partner-request';
 import type {GarageAccess} from './identity';
 const input='w-full rounded-xl border border-border bg-surface px-3 py-3 text-sm';
 const fields=[['vehicleName','ชื่อรถ'],['ownerName','ชื่อเจ้าของรถ'],['make','ยี่ห้อ'],['model','รุ่น'],['modelYear','ปีรถ ค.ศ.'],['customerGroup','กลุ่มลูกค้า (ไม่บังคับ)'],['insuranceExpiresOn','วันหมดอายุประกัน'],['compulsoryExpiresOn','วันหมดอายุ พ.ร.บ.'],['taxExpiresOn','วันหมดอายุภาษี']] as const;

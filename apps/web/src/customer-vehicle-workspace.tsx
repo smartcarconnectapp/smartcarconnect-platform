@@ -2,7 +2,7 @@ import {useContext,useEffect,useState,type FormEvent,type ReactNode} from 'react
 import {ArrowLeft,Plus,Printer,Search} from 'lucide-react';
 import {Button} from './components/ui/button';
 import {ProviderOrgLinks} from './provider-org-links';
-import {usePartnerRequest} from './partner-ecosystem';
+import {usePartnerRequest} from './partner-request';
 import {ProviderFactEntry,ProviderIntakes} from './partner-intake';
 import {NavigationContext} from './navigation';
 import type {GarageAccess} from './identity';

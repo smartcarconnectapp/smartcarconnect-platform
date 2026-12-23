@@ -545,7 +545,7 @@ test('A16 owner reviews proposed service history and explicitly chooses existing
   await r.fulfill({json:{status:'ready',accountCode:'owner-fixture',intakes:claimed?[]:[{id:intake,providerName:'Fixture workshop',make:'Fixture',model:'Existing car',serviceProposals:[{id:'proposal-fixture',performedAt:'2025-03-01T00:00:00Z',workType:'Brake service fixture',part:'Brake pads'}]}]}});
  });
  await page.goto('/');
- await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'รับข้อมูลรถจากสถานบริการ',exact:true})).toHaveCount(0);
  const moreTab=page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true});
  await expect(page.locator('footer').getByRole('button')).toHaveCount(2);
@@ -557,7 +557,7 @@ test('A16 owner reviews proposed service history and explicitly chooses existing
  await expect(moreTab).toHaveAttribute('aria-pressed','true');
  await expect(page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'หน้าหลัก',exact:true})).not.toHaveAttribute('aria-current','page');
- await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toHaveCount(0);
  await expect(page.getByRole('region',{name:'โรงรถครอบครัว',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'รับข้อมูลรถจากสถานบริการ',exact:true}).click();
  const box=page.getByRole('region',{name:'รับข้อมูลรถจากสถานบริการ'});
@@ -567,16 +567,17 @@ test('A16 owner reviews proposed service history and explicitly chooses existing
  await box.getByLabel('เลือกรถของคุณ').selectOption(car);
  await box.getByLabel('ยืนยันรับประวัติซ่อมที่แสดงทั้งหมด (1 รายการ)').check();
  await box.getByText('กำหนดหมวดข้อมูลที่แบ่งปัน (ไม่บังคับ)',{exact:true}).click();
- await box.getByLabel('เติมน้ำมัน / ชาร์จไฟ',{exact:true}).uncheck();
+ await expect(box.getByLabel('เติมน้ำมัน / ชาร์จไฟ',{exact:true})).not.toBeChecked();
+ await box.getByLabel('ซ่อมบำรุง',{exact:true}).check();
  page.once('dialog',d=>d.accept());
  await confirm.click();
  await expect.poll(()=>claims.length).toBe(1);
- expect(claims[0]).toMatchObject({action:'claim',intakeId:intake,vehicleId:car,newVehicle:false,importDates:false,importServices:true,categories:['BASIC','ODOMETER','SERVICE','COMPLIANCE']});
+ expect(claims[0]).toMatchObject({action:'claim',intakeId:intake,vehicleId:car,newVehicle:false,importDates:false,importServices:true,categories:['BASIC','COMPLIANCE','SERVICE'],ownerNameConsent:true});
  await expect(box.getByText('ไม่มีคำเชิญรอยืนยัน')).toBeVisible();
  await page.getByRole('button',{name:'กลับเมนูเพิ่มเติม',exact:true}).click();
  await expect(box).toHaveCount(0);
  await page.getByRole('button',{name:'กลับรายการรถ',exact:true}).click();
- await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'หน้าหลัก',exact:true})).toHaveAttribute('aria-current','page');
  for(const name of ['ประวัติการครอบครอง','ส่งต่อรถ / รับรถ','เพิ่มหรือจัดการบริษัท / หน่วยงาน','เพิ่มหรือจัดการสถานบริการ','รับข้อมูลรถจากสถานบริการ'])await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0);
  await page.setViewportSize({width:360,height:780});

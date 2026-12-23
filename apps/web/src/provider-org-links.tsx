@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {Button} from './components/ui/button';
-import {usePartnerRequest} from './partner-ecosystem';
+import {usePartnerRequest} from './partner-request';
 import type {GarageAccess} from './identity';
 type Grant={id:string;organizationName:string;providerName:string;state:string;readCategories:string[];writeCategories:string[]};
 export function ProviderOrgLinks({access,mode,id,onChanged}:{access:GarageAccess;mode:'owner'|'provider';id:string;onChanged?:()=>void}){

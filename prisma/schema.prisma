@@ -182,6 +182,7 @@ enum RequestState {
 }
 // D01
 model AppUser {
+  issuedProviderOrgGrants ProviderOrganizationGrant[]
   companyStaffEdits CompanyStaffCapability[] @relation("M53CompanyStaffEditor")
   companyDrivingInvitesReceived CompanyVehicleDriverGrant[] @relation("M53CompanyDriverRecipient")
   companyDrivingInvitesIssued CompanyVehicleDriverGrant[] @relation("M53CompanyDriverIssuer")
@@ -909,7 +910,18 @@ model PartLubricantSpecification {
   @@schema("scc")
 }
 // D14
+enum ServiceProviderKind {
+  INSPECTION_STATION
+  INSURANCE_OFFICE
+  REPAIR_SHOP
+  SERVICE_CENTER
+  OTHER
+  @@schema("scc")
+}
+
 model ServiceProvider {
+  organizationGrants ProviderOrganizationGrant[]
+  providerKind ServiceProviderKind?
   id String @id @default(uuid()) @db.Uuid
   name String
   organizationGarageId String? @db.Uuid
@@ -1164,6 +1176,8 @@ model Attachment {
 }
 // D08
 model VehicleDocumentExpiry {
+  providerOrganizationGrantId String? @db.Uuid
+  providerOrganizationGrant ProviderOrganizationGrant? @relation(fields: [providerOrganizationGrantId], references: [id], onDelete: Restrict)
   id String @id @default(uuid()) @db.Uuid
   vehicleId String @db.Uuid
   periodId String @db.Uuid
@@ -2721,6 +2735,7 @@ model InsurancePayoutAllocation {
 
 // fleet extension
 model FleetOrganization {
+  providerGrants ProviderOrganizationGrant[]
   companyDrivingInvites CompanyVehicleDriverGrant[]
   id String @id @default(uuid()) @db.Uuid
   garageId String @db.Uuid
@@ -3067,6 +3082,8 @@ enum ProviderReadCategory {
 }
 
 model ProviderVehicleLink {
+  ownerNameConsent Boolean @default(false)
+  customerOwnerName String?
   id String @id @default(uuid()) @db.Uuid
   providerId String @db.Uuid
   vehicleId String @db.Uuid
@@ -3105,6 +3122,8 @@ enum ProviderIntakeState {
 
 // Provisional proposal, not a Vehicle or a legal ownership period.
 model ProviderVehicleIntake {
+  vehicleName String?
+  ownerName String?
   id String @id @default(uuid()) @db.Uuid
   providerId String @db.Uuid
   createdById String @db.Uuid
@@ -3530,5 +3549,27 @@ model CompanyVehicleDriverGrant {
   issuer AppUser @relation("M53CompanyDriverIssuer", fields: [issuedBy], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "company_vehicle_driver_grant_issued_by_fkey")
   @@index([recipientId, issuedAt(sort: Desc), id], map: "company_driver_recipient_idx")
   @@map("company_vehicle_driver_grant")
+  @@schema("scc")
+}
+
+model ProviderOrganizationGrant {
+  expiryRecords VehicleDocumentExpiry[]
+  id String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  providerId String @db.Uuid
+  invitedById String @db.Uuid
+  status MembershipStatus @default(PENDING)
+  readCategories ProviderReadCategory[] @default([BASIC, COMPLIANCE])
+  writeCategories ProviderReadCategory[] @default([])
+  expiresAt DateTime @db.Timestamptz(3)
+  acceptedAt DateTime? @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  organization FleetOrganization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  provider ServiceProvider @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  invitedBy AppUser @relation(fields: [invitedById], references: [id], onDelete: Restrict)
+  @@index([providerId, status])
+  @@index([organizationId, status])
   @@schema("scc")
 }

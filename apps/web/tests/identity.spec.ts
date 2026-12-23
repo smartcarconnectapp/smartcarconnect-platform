@@ -578,7 +578,7 @@ test('A16 owner reviews proposed service history and explicitly chooses existing
  await page.getByRole('button',{name:'กลับรายการรถ',exact:true}).click();
  await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'หน้าหลัก',exact:true})).toHaveAttribute('aria-current','page');
- for(const name of ['ประวัติการครอบครอง','ส่งต่อรถ / รับรถ','รถบริษัทและพนักงานขับรถ','สถานบริการและผู้ดูแลรถ','รับข้อมูลรถจากสถานบริการ'])await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0);
+ for(const name of ['ประวัติการครอบครอง','ส่งต่อรถ / รับรถ','เพิ่มหรือจัดการบริษัท / หน่วยงาน','เพิ่มหรือจัดการสถานบริการ','รับข้อมูลรถจากสถานบริการ'])await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0);
  await page.setViewportSize({width:360,height:780});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
@@ -594,7 +594,7 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
  const provider='80000000-0000-4000-8000-000000000171',providerLink='81000000-0000-4000-8000-000000000171';
  let providerActive=false;
- await page.route('**/api/partners/workspace',r=>{const p=r.request().postDataJSON();return r.fulfill({json:p.action==='workspaces'?{status:'ready',workspaces:providerActive?[{id:provider,name:'Fixture Workshop',verification:'UNVERIFIED'}]:[]}:p.action==='portfolio'&&p.providerId===provider&&providerActive?{status:'ready',links:[{id:providerLink,state:'ACTIVE',categories:['BASIC','SERVICE'],writeCategories:['SERVICE'],basic:{make:'Fixture',model:'Partner car',year:2010},serviceHistory:[]}]}:{status:'denied'}});});
+ await page.route('**/api/partners/workspace',r=>{const p=r.request().postDataJSON();return r.fulfill({json:p.action==='workspaces'?{status:'ready',workspaces:providerActive?[{id:provider,name:'Fixture Workshop',verification:'UNVERIFIED'}]:[]}:p.action==='customerRows'&&p.providerId===provider&&providerActive?{status:'ready',today:'2026-12-23',rows:[{key:'L:'+providerLink,id:providerLink,kind:'LINK',state:'ACTIVE',vehicleName:'Fixture Partner car 2010',ownerName:'Fixture Owner',tax:'2026-12-25',compulsory:null,insurance:null}],next:null}:p.action==='portfolio'&&p.providerId===provider&&providerActive?{status:'ready',links:[{id:providerLink,state:'ACTIVE',categories:['BASIC','SERVICE'],writeCategories:['SERVICE'],basic:{make:'Fixture',model:'Partner car',year:2010},serviceHistory:[]}]}:{status:'denied'}});});
  await page.route('**/api/partners/intake',r=>r.fulfill({json:{status:'ready',intakes:[]}}));
  await page.addInitScript(()=>{
   const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
@@ -626,11 +626,11 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  });
  await page.goto('/');
  await page.getByRole('button',{name:'เพิ่มเติม',exact:true}).click();
- await page.getByRole('button',{name:'รถบริษัทและพนักงานขับรถ',exact:true}).click();
+ await page.getByRole('button',{name:'เพิ่มหรือจัดการบริษัท / หน่วยงาน',exact:true}).click();
  const box=page.getByRole('region',{name:'รถบริษัท',exact:true});
- await box.getByText('สร้างพื้นที่รถบริษัท',{exact:true}).click();
+ await box.locator('summary').filter({hasText:'เพิ่มบริษัท / หน่วยงาน'}).click();
  await box.getByLabel('ชื่อบริษัท',{exact:true}).fill('Fixture Company');
- await box.getByRole('button',{name:'สร้างพื้นที่บริษัท',exact:true}).click();
+ await box.getByRole('button',{name:'เพิ่มบริษัท / หน่วยงาน',exact:true}).click();
  await box.getByText('เลือกรถที่มีอยู่',{exact:true}).click();
  await box.getByLabel('เลือกรถส่วนตัว',{exact:true}).selectOption(personalCar.id);
  page.once('dialog',d=>void d.accept());
@@ -730,6 +730,8 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  expect(records[3]).toEqual(records[2]);
  expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('scc-fleet-pending-v1:')))).toEqual([]);
  await entry.getByRole('button',{name:'กลับรายการรถบริษัท',exact:true}).click();
+ // The first back closes the task form; the second returns from the selected car.
+ await box.getByRole('button',{name:'กลับรายการรถบริษัท',exact:true}).click();
  const personalTab=page.getByRole('button',{name:'รถส่วนตัว',exact:true});
  await personalTab.click();
  await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();
@@ -744,12 +746,15 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await providerTab.click();
  const partnerBox=page.getByRole('region',{name:'รถลูกค้า',exact:true});
  await expect(partnerBox.getByRole('button',{name:/Fixture Partner car 2010/})).toBeVisible();
+ await expect(partnerBox.getByLabel('ระยะวันครบกำหนด')).toHaveValue('DUE90');
+ await expect(partnerBox.getByRole('columnheader',{name:'เจ้าของรถ'})).toBeVisible();
+ await expect(partnerBox.getByText('Fixture Owner',{exact:true})).toBeVisible();
  await expect(partnerBox.getByRole('button',{name:'บันทึกประวัติซ่อมบำรุง'})).toHaveCount(0);
  await expect(partnerBox.getByLabel('รหัสรถที่เจ้าของส่งให้')).not.toBeVisible();
  await partnerBox.getByRole('button',{name:/Fixture Partner car 2010/}).click();
  await expect(partnerBox.getByRole('button',{name:'บันทึกประวัติซ่อมบำรุง'})).toBeVisible();
  await expect(partnerBox.getByRole('button',{name:'บันทึกวันหมดอายุ'})).toHaveCount(0);
- await partnerBox.getByRole('button',{name:'กลับรายการรถในความดูแล'}).click();
+ await partnerBox.getByRole('button',{name:'กลับรายการรถลูกค้า'}).click();
  await page.reload();
  await expect(providerTab).toHaveAttribute('aria-current','page');
  await expect(partnerBox.getByRole('button',{name:/Fixture Partner car 2010/})).toBeVisible();

@@ -1,0 +1,45 @@
+import {test,expect} from '@playwright/test';
+test('Provider ecosystem compact table, scoped filters, provisional form and organization invite',async({page})=>{
+ const origin='https://dlgqnjsyseshrsetdvte.supabase.co',provider='80000000-0000-4000-8000-000000000831';
+ const calls:Record<string,unknown>[]=[];
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:origin,publishableKey:'sb_publishable_fixture_only',providers:['google'],manualLinking:true}}));
+ await page.route(origin+'/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'provider-fixture',providers:['google']}}));
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:'garage-fixture',selectedVehicleId:null,vehicles:[],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.route('**/api/family',r=>r.fulfill({json:{status:'ready',incoming:[],outgoing:[],shared:[]}}));
+ await page.route('**/api/fleet/workspace',r=>r.fulfill({json:{status:'ready',workspaces:[],items:[],eligibleGarages:[]}}));
+ await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
+ const intake='81000000-0000-4000-8000-000000000831',link='82000000-0000-4000-8000-000000000831',grant='83000000-0000-4000-8000-000000000831';
+ let newDraft:Record<string,unknown>|null=null,accepted=false;
+ const baseRows=[{key:'I:'+intake,id:intake,kind:'INTAKE',state:'DRAFT',vehicleName:'รถตัวอย่าง A',ownerName:'ลูกค้า A',tax:'2026-12-21',compulsory:null,insurance:null},{key:'L:'+link,id:link,kind:'LINK',state:'ACTIVE',vehicleName:'รถตัวอย่าง B',ownerName:'ลูกค้า B',tax:'2026-12-25',compulsory:null,insurance:null}];
+ await page.route('**/api/partners/workspace',r=>{const p=r.request().postDataJSON();calls.push(p);let data:Record<string,unknown>={status:'ready'};
+ if(p.action==='workspaces')data.workspaces=[{id:provider,name:'สถานบริการจำลอง',verification:'UNVERIFIED'}];
+ else if(p.action==='customerRows'){const rows=[...baseRows,...(newDraft?[{key:'I:'+newDraft.intakeId,id:newDraft.intakeId,kind:'INTAKE',state:'DRAFT',vehicleName:newDraft.vehicleName,ownerName:newDraft.ownerName,tax:newDraft.taxExpiresOn,compulsory:null,insurance:null}]:[])];data.rows=rows.filter(x=>(!p.query||String(x.vehicleName).includes(p.query))&&(p.due!=='OVERDUE'||String(x.tax)<'2026-12-23'));data.today='2026-12-23';data.next=null;}
+ else if(p.action==='providerOrgList')data.grants=[{id:grant,organizationName:'เทศบาลจำลอง',providerName:'สถานบริการจำลอง',state:accepted?'ACTIVE':'PENDING',readCategories:['BASIC','COMPLIANCE'],writeCategories:['COMPLIANCE']}];
+ else if(p.action==='acceptOrg'){accepted=true;data.state='ACTIVE';}
+ else if(p.action==='portfolio')data.links=[{id:link,state:'ACTIVE',basic:{nickname:'รถตัวอย่าง B',ownerName:'ลูกค้า B'},categories:['BASIC','COMPLIANCE'],writeCategories:['COMPLIANCE'],compliance:[]}];
+ return r.fulfill({json:data});});
+ await page.route('**/api/partners/intake',r=>{const p=r.request().postDataJSON();calls.push(p);if(p.action==='draft'){newDraft=p;return r.fulfill({json:{status:'ready',id:p.intakeId,state:'DRAFT'}});}return r.fulfill({json:{status:'ready',intakes:[{id:intake,state:'DRAFT',vehicleName:'รถตัวอย่าง A',ownerName:'ลูกค้า A',taxExpiresOn:'2026-12-21'}]}});});
+ await page.addInitScript(()=>{const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));});
+ await page.goto('/');await page.getByRole('button',{name:'รถลูกค้า',exact:true}).click();
+ const box=page.getByRole('region',{name:'รถลูกค้า',exact:true});
+ await expect(box.getByRole('table')).toBeVisible();
+ await expect(box.getByLabel('ระยะวันครบกำหนด')).toHaveValue('DUE90');
+ await expect(box.getByRole('row')).toHaveCount(3);
+ await expect(box.getByText('เกิน 2 วัน',{exact:true})).toBeVisible();
+ await box.getByLabel('ระยะวันครบกำหนด').selectOption('OVERDUE');await expect(box.getByRole('row')).toHaveCount(2);
+ const popupPromise=page.waitForEvent('popup');await box.getByRole('button',{name:'พิมพ์รายการตามตัวกรอง'}).click();const printPage=await popupPromise;await expect(printPage.getByRole('row')).toHaveCount(2);await expect(printPage.getByText('รถตัวอย่าง A',{exact:true})).toBeVisible();await expect(printPage.getByText('รถตัวอย่าง B',{exact:true})).toHaveCount(0);await printPage.close();
+ await box.getByLabel('ระยะวันครบกำหนด').selectOption('ALL');await expect(box.getByRole('row')).toHaveCount(3);
+ await box.getByLabel('ค้นหารถลูกค้า').fill('รถตัวอย่าง B');await box.getByRole('button',{name:'ค้นหา',exact:true}).click();await expect(box.getByRole('row')).toHaveCount(2);
+ await box.getByRole('button',{name:'รถตัวอย่าง B',exact:true}).click();await expect(box.getByRole('button',{name:'บันทึกวันหมดอายุ'})).toBeVisible();
+ await box.getByRole('button',{name:'กลับรายการรถลูกค้า'}).click();await expect(box.getByRole('row')).toHaveCount(2);
+ await box.getByLabel('ค้นหารถลูกค้า').fill('');await box.getByRole('button',{name:'ค้นหา',exact:true}).click();await expect(box.getByRole('row')).toHaveCount(3);
+ await box.getByRole('button',{name:'เพิ่มรถ',exact:true}).click();
+ await box.getByLabel('ชื่อรถ',{exact:true}).fill('รถทดสอบใหม่ 123');await box.getByLabel('ชื่อเจ้าของรถ',{exact:true}).fill('เจ้าของทดสอบ');await box.getByRole('button',{name:'บันทึกข้อมูลเบื้องต้น',exact:true}).click();
+ await expect(box.getByRole('button',{name:'รถทดสอบใหม่ 123',exact:true})).toBeVisible();
+ expect(calls.some(p=>p.action==='draft'&&p.ownerName==='เจ้าของทดสอบ'&&p.vehicleName==='รถทดสอบใหม่ 123'&&p.taxExpiresOn===null)).toBe(true);
+ await box.locator('summary').filter({hasText:'คำเชิญจากบริษัท'}).click();await expect(box.getByText('เทศบาลจำลอง',{exact:true})).toBeVisible();
+ page.once('dialog',d=>void d.accept());await box.getByRole('button',{name:'ยืนยันรับดูแลรถบริษัท'}).click();await expect.poll(()=>accepted).toBe(true);
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});

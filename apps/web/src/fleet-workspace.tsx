@@ -1,3 +1,4 @@
+import {ProviderOrgLinks} from './provider-org-links';
 import {CompanyDriverInbox,CompanyDriverOwner,CompanyStaffPermissions,companyAccessEnabled} from './company-access';
 import {DriverInvitationOwner,companyDriverLinksEnabled} from './driver-invitation-links';
 import {B07FleetOverview} from './b07-fleet-overview';
@@ -75,9 +76,9 @@ export function FleetWorkspace({access,initialOrganizationId,frontOffice=false,i
   {!invitationOnly&&(!frontOffice||!initialOrganizationId&&!current)&&workspaces.filter(w=>w.state==='ACTIVE').length>0&&<label className="block text-sm">เลือกบริษัท<select className={field} value={selected} disabled={busy} onChange={e=>{if(canLeave())setSelected(e.target.value);}}><option value="">เลือกพื้นที่ทำงาน</option>{workspaces.filter(w=>w.state==='ACTIVE').map(w=><option key={w.id} value={w.id}>{w.name} · {roles[w.role]}</option>)}</select></label>}
   {frontOffice&&initialOrganizationId&&ready&&!current&&<p role="alert">สิทธิ์พื้นที่นี้สิ้นสุดหรือเปลี่ยนแปลงแล้ว กรุณาเลือกพื้นที่ใช้งานใหม่</p>}
   {!invitationOnly&&current&&<Company key={access.accountId+':'+current.id+':'+current.role} access={access} workspace={current} frontOffice={frontOffice} onOpenOwnedVehicle={onOpenOwnedVehicle} onInvalid={()=>{setSelected('');void load();onScopesChanged?.();}}/>}
-  {!invitationOnly&&(!frontOffice||!initialOrganizationId)&&<details><summary className="font-medium">สร้างพื้นที่รถบริษัท</summary><form className="space-y-2 py-2" onSubmit={e=>{e.preventDefault();void create();}}>
+  {!invitationOnly&&(!frontOffice||!initialOrganizationId)&&<details><summary className="font-medium">เพิ่มบริษัท / หน่วยงาน</summary><form className="space-y-2 py-2" onSubmit={e=>{e.preventDefault();void create();}}>
    {eligible.length>0&&<label className="block text-sm">ใช้ธุรกิจที่มีอยู่หรือสร้างใหม่<select className={field} value={reuse} onChange={e=>{setReuse(e.target.value);setName(eligible.find(g=>g.id===e.target.value)?.name??'');createId.current=crypto.randomUUID();}}><option value="">สร้างบริษัทใหม่</option>{eligible.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</select></label>}
-   <label className="block text-sm">ชื่อบริษัท<input className={field} value={name} required maxLength={120} onChange={e=>{setName(e.target.value);createId.current=crypto.randomUUID();}}/></label><Button type="submit" disabled={busy||!name.trim()}>สร้างพื้นที่บริษัท</Button>
+   <label className="block text-sm">ชื่อบริษัท<input className={field} value={name} required maxLength={120} onChange={e=>{setName(e.target.value);createId.current=crypto.randomUUID();}}/></label><Button type="submit" disabled={busy||!name.trim()}>เพิ่มบริษัท / หน่วยงาน</Button>
   </form></details>}</>}
  </section>;
 }
@@ -151,6 +152,7 @@ function Company({access,workspace,onInvalid,frontOffice=false,onOpenOwnedVehicl
   offlineStopLink={companyDriverPhoneLink({kind:'COMPANY',vehicleId:v.id,periodId:v.periodId,scopeId:workspace.id},'stop')}
   download={<OwnerAndroidDownload onDemand token={access.token} scope={{kind:'COMPANY',vehicleId:v.id,periodId:v.periodId,scopeId:workspace.id}}/>}/>}
  </article>)}{nextCars&&(!frontOffice||!selectedCar)&&<Button disabled={busy} onClick={()=>void more('vehicles',nextCars)}>โหลดรถเพิ่มเติม</Button>}
+  {workspace.role==='OWNER'&&(!frontOffice||settings&&!selectedCar)&&<ProviderOrgLinks access={access} mode="owner" id={workspace.id}/>}
   {workspace.role==='OWNER'&&(!frontOffice||settings&&!selectedCar)&&<section aria-label="รถส่วนตัวที่ใช้ร่วมกับบริษัท" className="space-y-3 border-t border-border pt-3"><h4 className="font-semibold">รถส่วนตัวที่ใช้ร่วมกับบริษัท</h4>
     {linkedCars.filter(v=>v.state!=='ACTIVE').map(v=><article key={v.linkId} className="space-y-2 rounded-xl border border-border p-3"><p className="font-medium">{carLabel(v)}</p><p className="text-xs">{v.state==='ACTIVE'?'ผูกรถแล้ว':'สิทธิ์ไม่ใช้งาน'}</p><Button disabled={busy} onClick={()=>{if(window.confirm('ยกเลิกการผูกกับบริษัท? รถและประวัติส่วนตัวจะยังอยู่'))void mutate({action:'unlinkVehicle',linkId:v.linkId});}}>ยกเลิกการผูก</Button></article>)}
     <details><summary className="font-medium">เลือกรถที่มีอยู่</summary><form className="space-y-3 py-2" onSubmit={e=>{e.preventDefault();const v=eligibleCars.find(x=>x.id===existingCar);if(!v||!window.confirm('ยืนยันให้บริษัทเข้าถึงประวัติรถและค่าใช้จ่ายของรถตามสิทธิ์ โดยไม่เปลี่ยนเจ้าของรถ?'))return;void mutate({action:'linkVehicle',vehicleId:v.id,periodId:v.periodId,linkId:linkKey.current,confirmed:true},()=>{setExistingCar('');linkKey.current=crypto.randomUUID();});}}>

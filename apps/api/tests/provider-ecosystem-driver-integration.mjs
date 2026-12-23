@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import pg from 'pg';
+import {createDatabase} from '../dist/database.js';
+import {createApi} from '../dist/server.js';
+const url=process.env.SCC_PROVIDER_FIXTURE_URL;
+assert.ok(['postgresql://scc_app_login@127.0.0.1:5777/scc','postgresql://scc_app_login@127.0.0.1:5778/scc'].includes(url));
+const port=Number(new URL(url).port);
+const admin=new pg.Pool({connectionString:'postgresql://scc@127.0.0.1:'+port+'/scc'});
+const identity=Object.fromEntries(['owner','provider','foreign'].map(k=>[k,{kind:'verified',subject:randomUUID(),sessionId:randomUUID(),providers:['google']}]));
+const db=createDatabase({DATABASE_URL:url});
+const api=createApi({...db,b09CompanyIntakeEnabled:true},'isolated-provider-ecosystem',{verify:async h=>identity[h?.replace('Bearer fixture-','')]??{kind:'unauthorized'},config:()=>null});
+const org=randomUUID(),providerId=randomUUID(),v=randomUUID(),v2=randomUUID(),grantId=randomUUID(),intakeId=randomUUID(),docId=randomUUID();
+try{
+ const proof=await admin.query("SELECT current_database() name,inet_server_port() port, current_setting('server_version') version");
+ assert.equal(proof.rows[0].name,'scc');assert.equal(proof.rows[0].port,port);
+ await admin.query('ALTER ROLE scc_app_login LOGIN');
+ for(const x of Object.values(identity)){await admin.query('INSERT INTO auth.users(id) VALUES($1)',[x.subject]);await admin.query('INSERT INTO auth.sessions(id,user_id) VALUES($1,$2)',[x.sessionId,x.subject]);}
+ const account={};for(const k of Object.keys(identity)){const x=identity[k];account[k]=(await db.establishIdentity(x.subject,x.sessionId)).accountId;assert.ok(account[k]);}
+ await new Promise(resolve=>api.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+api.address().port;
+ const call=async(path,body,actor='provider',expected=200)=>{const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',...(actor?{Authorization:'Bearer fixture-'+actor}:{})},body:JSON.stringify(body)});const data=await r.json();assert.equal(r.status,expected,JSON.stringify({path,actor,data}));return data;};
+ const ws=(body,actor='provider',status=200)=>call('/api/partners/workspace',body,actor,status);
+ const intake=(body,actor='provider',status=200)=>call('/api/partners/intake',body,actor,status);
+ const fleet=(body,actor='owner',status=200)=>call('/api/fleet/workspace',body,actor,status);
+ await ws({action:'workspaces'},null,401);
+ const personal=randomUUID();await call('/api/garage/vehicles/create',{vehicleId:personal,details:{nickname:'HTTP provider personal car'}},'provider');
+ await ws({action:'register',providerId,name:'HTTP provider fixture',providerKind:'INSPECTION_STATION'});
+ assert.equal((await ws({action:'workspaces'})).workspaces.find(x=>x.id===providerId).providerKind,'INSPECTION_STATION');
+ const personalResult=await fetch(base+'/api/garage',{headers:{Authorization:'Bearer fixture-provider'}});assert.equal(personalResult.status,200);assert.ok((await personalResult.json()).vehicles.some(x=>x.id===personal));
+ await fleet({action:'register',organizationId:org,name:'HTTP fleet fixture'});
+ await fleet({action:'addVehicle',organizationId:org,vehicleId:v,make:'HTTP',nickname:'Vehicle first'});
+ const row=await fleet({action:'vehicles',organizationId:org});const periodId=row.vehicles.find(x=>x.id===v).periodId;
+ await intake({action:'draft',providerId,intakeId,vehicleName:'HTTP provisional',ownerName:'HTTP owner'});
+ await intake({action:'invite',intakeId,recipientCode:account.owner});
+ const inbox=await intake({action:'inbox'},'owner');assert.ok(inbox.companyVehicles.some(x=>x.id===v&&x.periodId===periodId));
+ await intake({action:'claim',intakeId,newVehicle:false,vehicleId:v,companyId:org,periodId:randomUUID(),importDates:false,categories:['BASIC']},'owner',403);
+ await intake({action:'claim',intakeId,newVehicle:false,vehicleId:v,companyId:org,periodId,importDates:false,categories:['BASIC']},'foreign',403);
+ await intake({action:'claim',intakeId,newVehicle:false,vehicleId:v,companyId:org,periodId,importDates:false,categories:['BASIC']},'owner');
+ const rows=()=>ws({action:'customerRows',providerId,due:'ALL'});
+ assert.equal((await rows()).rows.length,1);
+ const invite={action:'inviteOrg',organizationId:org,providerId,grantId,readCategories:['BASIC','COMPLIANCE'],writeCategories:['COMPLIANCE']};
+ await ws(invite,'foreign',403);await ws(invite,'owner');await ws({action:'acceptOrg',grantId},'owner',403);await ws({action:'acceptOrg',grantId});
+ await fleet({action:'addVehicle',organizationId:org,vehicleId:v2,make:'HTTP',nickname:'Vehicle future'});
+ assert.equal((await rows()).rows.length,2);
+ await ws({action:'orgDetail',grantId,vehicleId:v2},'foreign',403);
+ const expiry=new Date(Date.now()+365*86400000).toISOString().slice(0,10),write={action:'orgCompliance',grantId,vehicleId:v2,details:{action:'record',requestId:docId,type:'ROAD_TAX',expiresOn:expiry}};
+ await ws(write);await ws(write);
+ const actual=await admin.query('SELECT count(*)::int n FROM scc."VehicleDocumentExpiry" WHERE id=$1 AND "providerOrganizationGrantId"=$2',[docId,grantId]);assert.equal(actual.rows[0].n,1);
+ await ws({action:'revokeOrg',grantId},'owner');await ws(write,'provider',403);assert.equal((await rows()).rows.length,1);
+ await ws({action:'customerRows',providerId,due:'ALL'},'foreign',403);
+ console.log('PASS actual local HTTP + PostgreSQL: same account personal car preserved, provider/category, owned company claim, recipient, dynamic org, no duplicate canonical renewal, revoke, foreign deny');
+} finally{await new Promise(resolve=>api.close(resolve));await db.close();await admin.end();}

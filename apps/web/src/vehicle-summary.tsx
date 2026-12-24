@@ -8,7 +8,7 @@ type Oil={code:string;state:string;actualKm:number|null;dueKm:number|null;dueDat
 type Document={type:string;expiresOn:string|null;effectiveFrom:string|null;superseded:boolean;state:string};
 type Maintenance={status:'ready';vehicleId:string;periodId:string;asOf:string;items:Oil[];documents:Document[]};
 type Result<T>={kind:'loading'|'unavailable'}|{kind:'ready';value:T};
-type Metric={value:string;detail:string;tone:string;approx?:string};
+type Metric={value:string;detail:string;tone:string};
 const muted='text-muted-foreground',good='text-action-ink',warn='text-amber-700',bad='text-red-700';
 const unknown:Metric={value:'ยังไม่ระบุ',detail:'ยังไม่มีข้อมูลที่ยืนยันได้',tone:muted};
 const unavailable:Metric={value:'อ่านไม่ได้',detail:'ยังไม่สามารถตรวจสอบข้อมูลล่าสุด',tone:muted};
@@ -22,7 +22,7 @@ function day(s:string|null|undefined):number|null{
 function mileage(r:Result<Usage>):Metric{
  if(r.kind!=='ready')return r.kind==='loading'?loading:unavailable;
  const km=r.value.latestActual?.valueKm;
- const estimate=validGpsEstimate(r.value.gpsEstimate,r.value.latestActual);return validKm(km)?{value:estimate?'≈ '+number(estimate.estimatedKm)+' กม.':number(km)+' กม.',detail:'เลขไมล์จริงล่าสุด '+number(km)+' กม.'+(estimate?' · ประมาณจาก GPS'+(estimate.missingRounds?' (ข้อมูลบางรอบไม่ครบ)':''):''),tone:muted,...(estimate?{approx:'จริง '+number(km)+' กม.'}:{})}:unknown;
+ const estimate=validGpsEstimate(r.value.gpsEstimate,r.value.latestActual);return validKm(km)?{value:estimate?'≈ '+number(estimate.estimatedKm)+' กม.':number(km)+' กม.',detail:estimate?'เลขไมล์ล่าสุดประมาณจาก GPS'+(estimate.missingRounds?' (ข้อมูลบางรอบไม่ครบ)':''):'เลขไมล์ล่าสุดที่บันทึก',tone:muted}:unknown;
 }
 function oil(r:Result<Maintenance>):Metric{
  if(r.kind!=='ready')return r.kind==='loading'?loading:unavailable;
@@ -73,5 +73,5 @@ export function VehicleSummary({access,vehicleId,periodId,fleetUseId}:{access:Ga
   return()=>{current=false;ctrl?.abort();window.removeEventListener('online',online);window.removeEventListener('offline',offline);window.removeEventListener('scc-mileage-available',gpsRefresh);document.removeEventListener('visibilitychange',foreground);};
  },[access.token,vehicleId,periodId,fleetUseId]);
  const metrics=[{label:'เลขไมล์',Icon:Gauge,...mileage(usage)},{label:'น้ำมันเครื่อง',Icon:Droplets,...oil(maintenance)},{label:'ภาษีรถ',Icon:CalendarDays,...expiry(maintenance,'ROAD_TAX')},{label:'ประกันภัย',Icon:ShieldCheck,...expiry(maintenance,'VOLUNTARY_INSURANCE')}];
- return <span className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] leading-5 sm:text-xs">{metrics.map(({label,Icon,value,detail,tone,approx})=><span key={label} data-testid={'vehicle-summary-'+label} title={label+': '+detail} className={'inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap '+tone}><Icon aria-hidden="true" size={12}/><span className="sr-only">{label}: </span><span>{value}{approx&&<small className="block text-[10px]" title="เลขไมล์จริงที่บันทึกล่าสุด">{approx}</small>}</span></span>)}</span>;
+ return <span className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] leading-5 sm:text-xs">{metrics.map(({label,Icon,value,detail,tone})=><span key={label} data-testid={'vehicle-summary-'+label} title={label+': '+detail} className={'inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap '+tone}><Icon aria-hidden="true" size={12}/><span className="sr-only">{label}: </span><span>{value}</span></span>)}</span>;
 }

@@ -1,5 +1,6 @@
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import type {VehicleLocationScope} from './vehicle-location-model';
+import {RoutinePushToggle} from './routine-push-toggle';
 const MapView=lazy(()=>import('./street-location-map').then(x=>({default:x.StreetLocationMap})));
 type Line=[number,number][];
 type Saved={id:string;name:string;alignment:Line};
@@ -54,6 +55,7 @@ export function RoutineRoute({token,scope,roundKey}:{token:string;scope:VehicleL
     <label className="block text-sm">ระยะเบี่ยงเบนที่อนุญาต (เมตร)<input type="number" className={input} min={50} max={3000} step={50} value={tolerance} onChange={e=>setTolerance(Number(e.target.value))}/></label>
     <button type="button" className={button} disabled={busy||!Number.isInteger(tolerance)||tolerance<50||tolerance>3000} onClick={()=>void run(async signal=>{await call({action:'set',routeId:pending||null,toleranceMeters:tolerance},true,signal);await refresh(signal);if(!signal.aborted)setMsg(pending?'กำหนดเส้นทางแล้ว มีผลในการแชร์รอบใหม่':'ปิดการเฝ้าระวังแล้ว');})}>บันทึกการเฝ้าระวัง</button>
     <p className="text-xs text-muted-foreground">แจ้งเมื่อออกนอกระยะต่อเนื่อง ไม่แจ้งจากพิกัดคลาดเคลื่อนเพียงจุดเดียว</p>
+    <RoutinePushToggle token={token}/>
     <h4 className="font-medium text-sm">ประวัติแจ้งเตือนออกนอกเส้นทาง</h4>
     {policy.notices.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีเหตุออกนอกเส้นทาง</p>:policy.notices.map(n=><div key={n.id} className="rounded-lg border border-border p-2 text-sm"><p>{n.routeName} · {fmt.format(new Date(n.observedAt))}</p><p>ห่างเส้นทางประมาณ {n.distanceMeters} ม. (กำหนด {n.toleranceMeters} ม.)</p>{n.acknowledgedAt?<p>รับทราบแล้ว</p>:<button className={button} disabled={busy} onClick={()=>void run(async signal=>{await call({action:'ack',noticeId:n.id},true,signal);await refresh(signal);})}>รับทราบ</button>}</div>)}
     <button className={button} disabled={busy} onClick={()=>void run(refresh)}>รีเฟรชสถานะ</button>

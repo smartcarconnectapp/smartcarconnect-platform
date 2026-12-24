@@ -307,4 +307,203 @@ END $fix$;
 ALTER FUNCTION scc.gps_routine_after_fix_v1() OWNER TO scc_migration_login;
 REVOKE ALL ON FUNCTION scc.gps_routine_after_fix_v1() FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 CREATE TRIGGER scc_routine_after_accepted_fix AFTER INSERT ON scc."PersonalLocationPoint" FOR EACH ROW EXECUTE FUNCTION scc.gps_routine_after_fix_v1();
+-- Offer monitoring only to a just-claimed, authenticated start request with a configured route.
+CREATE FUNCTION scc.gps_routine_claim_offer_v1(p_request uuid,p_device uuid,p_digest text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $offer$
+ SELECT EXISTS(
+  SELECT FROM (
+   SELECT id,device_id,vehicle_id,period_id,action,expires_at,consumed_at FROM scc.home_share_request
+   UNION ALL
+   SELECT id,device_id,vehicle_id,period_id,action,expires_at,consumed_at FROM scc.home_share_company_grant_request
+  ) r JOIN scc."DurableAndroidDevice" d ON d.id=r.device_id
+  JOIN scc.gps_routine_policy p ON p.period_id=r.period_id AND p.draft_id IS NOT NULL
+  JOIN scc."VehicleOwnershipPeriod" o ON o.id=r.period_id AND o."vehicleId"=r.vehicle_id AND o."endedAt" IS NULL
+  WHERE r.id=p_request AND d.id=p_device AND d."credentialDigest"=p_digest AND d."revokedAt" IS NULL
+   AND d."expiresAt">statement_timestamp() AND r.action='start' AND r.expires_at>statement_timestamp()
+   AND r.consumed_at BETWEEN statement_timestamp()-interval '30 seconds' AND statement_timestamp()
+ );
+$offer$;
+ALTER FUNCTION scc.gps_routine_claim_offer_v1(uuid,uuid,text) OWNER TO scc_migration_login;
+REVOKE ALL ON FUNCTION scc.gps_routine_claim_offer_v1(uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+
+-- Alert visibility and delivery are owner-only. Re-check exact reporter and grant
+-- before every delivery, not just when the event was generated.
+CREATE FUNCTION scc.gps_routine_notice_visible_v1(p_user uuid,p_notice uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $scope$
+ SELECT EXISTS(
+ SELECT FROM scc.gps_routine_notice n JOIN scc."PersonalLocationShare" h ON h.id=n.share_id
+ JOIN scc."Garage" g ON g.id=h."garageId"
+ JOIN scc."AppUser" u ON u.id=p_user AND u.status='ACTIVE'
+ JOIN scc."AppUser" reporter ON reporter.id=h."userId" AND reporter.status='ACTIVE'
+ JOIN scc."DurableAndroidDevice" d ON d.id=h."deviceId" AND d."userId"=h."userId" AND d."revokedAt" IS NULL
+ LEFT JOIN scc."FleetOrganization" f ON f."garageId"=g.id AND f.status='ACTIVE'
+ WHERE n.id=p_notice AND n.observed_at>=statement_timestamp()-interval '7 days'
+ AND ((g.kind='PERSONAL' AND scc.stationary_owner_scope(u.id,h."vehicleId",h."periodId",g.id,'PERSONAL')
+  AND ((h."guestInvitationId" IS NULL AND h."userId"=u.id) OR (h."guestAudienceOwnerId"=u.id AND EXISTS(
+   SELECT FROM scc.b09_personal_drive_invitation i WHERE i.id=h."guestInvitationId" AND i.owner_id=u.id AND i.invitee_id=h."userId" AND i.revoked_at IS NULL AND i.period_id=h."periodId"
+   AND n.observed_at<coalesce(i.ends_at,'infinity'::timestamptz)))))
+ OR (g.kind='ORGANIZATION' AND scc.stationary_owner_scope(u.id,h."vehicleId",h."periodId",f.id,'COMPANY') AND (
+  EXISTS(SELECT FROM scc."FleetMembership" m WHERE m.id=h."companyOwnerMembershipId" AND m."garageId"=g.id AND m."userId"=h."userId" AND m.role='OWNER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL)
+  OR EXISTS(SELECT FROM scc."FleetDriverAssignment" a JOIN scc."FleetMembership" m ON m.id=a."membershipId" AND m.status='ACTIVE' AND m.role='DRIVER' AND m."revokedAt" IS NULL
+    WHERE a.id=h."companyDriverAssignmentId" AND a."userId"=h."userId" AND a."periodId"=h."periodId" AND a."revokedAt" IS NULL AND n.observed_at<coalesce(a."endsAt",'infinity'::timestamptz))
+  OR EXISTS(SELECT FROM scc.company_vehicle_driver_grant cg WHERE cg.id=h."companyVehicleDriverGrantId" AND cg.organization_id=f.id AND cg.recipient_id=h."userId"
+    AND cg.period_id=h."periodId" AND cg.accepted_at IS NOT NULL AND cg.closed_at IS NULL AND n.observed_at<coalesce(cg.ends_at,'infinity'::timestamptz))
+  )))
+ );
+$scope$;
+ALTER FUNCTION scc.gps_routine_notice_visible_v1(uuid,uuid) OWNER TO scc_migration_login;
+REVOKE ALL ON FUNCTION scc.gps_routine_notice_visible_v1(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+
+CREATE FUNCTION scc.gps_routine_inbox_v1(p_subject uuid,p_session uuid,p_notice uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $inbox$
+DECLARE u uuid; ack_at timestamptz; events jsonb;
+BEGIN
+ SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE';
+ IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN '{"status":"denied"}';END IF;
+ IF p_notice IS NOT NULL THEN
+  IF NOT scc.gps_routine_notice_visible_v1(u,p_notice) THEN RETURN '{"status":"denied"}';END IF;
+  INSERT INTO scc.gps_routine_notice_ack(notice_id,user_id) VALUES(p_notice,u) ON CONFLICT DO NOTHING;
+  SELECT acknowledged_at INTO ack_at FROM scc.gps_routine_notice_ack WHERE notice_id=p_notice AND user_id=u;
+  RETURN jsonb_build_object('status','ready','noticeId',p_notice,'noticeKind','off_route','acknowledgedAt',to_char(ack_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
+ END IF;
+ SELECT coalesce(jsonb_agg(to_jsonb(q) ORDER BY q."observedAt" DESC),'[]') INTO events FROM (
+  SELECT n.id,'off_route' kind,left(coalesce(nullif(btrim(v.nickname),''),nullif(btrim(concat_ws(' ',v."enteredMake",v."enteredModel")) ,''),'รถของคุณ')||' · '||d.name,100) label,to_char(n.observed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') "observedAt",
+   n.distance_m "distanceMeters",n.tolerance_m "toleranceMeters",
+   to_char(a.acknowledged_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') "acknowledgedAt"
+  FROM scc.gps_routine_notice n JOIN scc.owner_routine_route_draft d ON d.id=n.draft_id
+  JOIN scc."PersonalLocationShare" h ON h.id=n.share_id JOIN scc."Vehicle" v ON v.id=h."vehicleId"
+  LEFT JOIN scc.gps_routine_notice_ack a ON a.notice_id=n.id AND a.user_id=u
+  WHERE n.observed_at>=statement_timestamp()-interval '7 days' AND (
+   EXISTS(SELECT FROM scc."GarageMembership" m WHERE m."garageId"=h."garageId" AND m."userId"=u AND m.role='OWNER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL)
+   OR EXISTS(SELECT FROM scc."FleetMembership" m WHERE m."garageId"=h."garageId" AND m."userId"=u AND m.role='OWNER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL))
+  AND scc.gps_routine_notice_visible_v1(u,n.id)
+  ORDER BY n.observed_at DESC LIMIT 20) q;
+ RETURN jsonb_build_object('status','ready','events',events);
+END $inbox$;
+ALTER FUNCTION scc.gps_routine_inbox_v1(uuid,uuid,uuid) OWNER TO scc_migration_login;
+REVOKE ALL ON FUNCTION scc.gps_routine_inbox_v1(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+CREATE INDEX gps_routine_notice_recent ON scc.gps_routine_notice(observed_at DESC);
+CREATE INDEX gps_routine_notice_share_recent ON scc.gps_routine_notice(share_id,observed_at DESC);
+CREATE TABLE scc.gps_routine_push_sub(
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid NOT NULL REFERENCES scc."AppUser"(id) ON DELETE CASCADE,
+ endpoint text NOT NULL UNIQUE CHECK(length(endpoint)<=2048),vapid_key text NOT NULL CHECK(length(vapid_key)=87),
+ revoked_at timestamptz,created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE TABLE scc.gps_routine_push_delivery(
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),notice_id uuid NOT NULL REFERENCES scc.gps_routine_notice(id) ON DELETE CASCADE,
+ subscription_id uuid NOT NULL REFERENCES scc.gps_routine_push_sub(id) ON DELETE CASCADE,
+ status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','claimed','accepted','retry','expired','rejected')),
+ attempts smallint NOT NULL DEFAULT 0,claim_until timestamptz,
+ UNIQUE(notice_id,subscription_id)
+);
+
+ALTER TABLE scc.gps_routine_push_sub OWNER TO scc_migration_login;
+ALTER TABLE scc.gps_routine_push_delivery OWNER TO scc_migration_login;
+ALTER TABLE scc.gps_routine_push_sub ENABLE ROW LEVEL SECURITY;
+ALTER TABLE scc.gps_routine_push_delivery ENABLE ROW LEVEL SECURITY;
+ALTER TABLE scc.gps_routine_push_sub FORCE ROW LEVEL SECURITY;
+ALTER TABLE scc.gps_routine_push_delivery FORCE ROW LEVEL SECURITY;
+CREATE POLICY gps_routine_sub_private ON scc.gps_routine_push_sub FOR ALL TO scc_migration_login USING(true) WITH CHECK(true);
+CREATE POLICY gps_routine_delivery_private ON scc.gps_routine_push_delivery FOR ALL TO scc_migration_login USING(true) WITH CHECK(true);
+REVOKE ALL ON scc.gps_routine_push_sub,scc.gps_routine_push_delivery FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+
+CREATE FUNCTION scc.gps_routine_notice_owner_v1(p_user uuid,p_notice uuid) RETURNS boolean
+ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $owner$
+ SELECT EXISTS(SELECT FROM scc.gps_routine_notice n JOIN scc."PersonalLocationShare" h ON h.id=n.share_id
+ JOIN scc.gps_routine_share e ON e.share_id=h.id
+ JOIN scc.gps_routine_policy cfg ON cfg.period_id=h."periodId" AND cfg.revision=e.revision AND cfg.draft_id=e.draft_id
+ WHERE n.id=p_notice AND n.observed_at>=statement_timestamp()-interval '3 minutes' AND h."stoppedAt" IS NULL AND h."endsAt">statement_timestamp()
+ AND NOT EXISTS(SELECT FROM scc.gps_routine_notice_ack a WHERE a.notice_id=n.id AND a.user_id=p_user)
+ AND scc.gps_routine_notice_visible_v1(p_user,p_notice));
+$owner$;
+ALTER FUNCTION scc.gps_routine_notice_owner_v1(uuid,uuid) OWNER TO scc_migration_login;
+REVOKE ALL ON FUNCTION scc.gps_routine_notice_owner_v1(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+CREATE FUNCTION scc.gps_routine_push_owner_v1(p_subject uuid,p_session uuid,p_action text,p_endpoint text,p_key text) RETURNS jsonb
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $push$
+DECLARE u uuid;sub scc.gps_routine_push_sub%ROWTYPE;
+BEGIN
+ SELECT id INTO u FROM scc."AppUser" WHERE "authSubject"=p_subject AND status='ACTIVE';
+ IF NOT FOUND OR NOT coalesce(scc_auth_private.is_live_session(p_subject,p_session),false) THEN RETURN '{"status":"denied"}';END IF;
+ IF p_action IS NULL OR p_action NOT IN ('status','register','revoke') OR p_key IS NULL OR p_key !~ '^[a-zA-Z0-9_-]{87}$'
+ OR (p_action<>'status' AND p_endpoint IS NULL) OR (p_endpoint IS NOT NULL AND (length(p_endpoint)>2048 OR p_endpoint !~ '^https://(fcm[.]googleapis[.]com/fcm/send/|updates[.]push[.]services[.]mozilla[.]com/wpush/v2/|web[.]push[.]apple[.]com/)[A-Za-z0-9_:/.-]+$'))
+ THEN RETURN '{"status":"invalid"}';END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('scc-routine-sub:'||u::text,0));
+ IF p_endpoint IS NOT NULL THEN SELECT * INTO sub FROM scc.gps_routine_push_sub WHERE endpoint=p_endpoint FOR UPDATE;END IF;
+ IF p_action='register' THEN
+  IF sub.id IS NOT NULL AND sub.user_id<>u AND sub.revoked_at IS NULL THEN RETURN '{"status":"conflict"}';END IF;
+  IF (sub.id IS NULL OR sub.user_id<>u OR sub.revoked_at IS NOT NULL) AND
+    (SELECT count(*) FROM scc.gps_routine_push_sub WHERE user_id=u AND revoked_at IS NULL)>=3 THEN RETURN '{"status":"conflict"}';END IF;
+  IF sub.id IS NOT NULL AND sub.user_id<>u THEN DELETE FROM scc.gps_routine_push_sub WHERE id=sub.id;END IF;
+  INSERT INTO scc.gps_routine_push_sub(user_id,endpoint,vapid_key) VALUES(u,p_endpoint,p_key)
+   ON CONFLICT(endpoint) DO UPDATE SET vapid_key=excluded.vapid_key,revoked_at=NULL WHERE scc.gps_routine_push_sub.user_id=u;
+ ELSIF p_action='revoke' THEN
+  UPDATE scc.gps_routine_push_sub SET revoked_at=clock_timestamp() WHERE endpoint=p_endpoint AND user_id=u;
+ END IF;
+ RETURN jsonb_build_object('status','ready','registered',EXISTS(SELECT FROM scc.gps_routine_push_sub WHERE user_id=u AND endpoint=p_endpoint AND vapid_key=p_key AND revoked_at IS NULL));
+END $push$;
+ALTER FUNCTION scc.gps_routine_push_owner_v1(uuid,uuid,text,text,text) OWNER TO scc_migration_login;
+REVOKE ALL ON FUNCTION scc.gps_routine_push_owner_v1(uuid,uuid,text,text,text) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+
+-- Invoked only after an authorized accepted GPS batch with a recent incident, not on a global timer.
+CREATE FUNCTION scc.gps_routine_push_claim_v1(p_share uuid,p_key text) RETURNS TABLE(ticket uuid)
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $claim$
+BEGIN
+ IF p_key IS NULL OR p_key !~ '^[a-zA-Z0-9_-]{87}$' THEN RETURN;END IF;
+ IF NOT pg_try_advisory_xact_lock(hashtextextended('scc-routine-deliver:'||p_share::text,0)) THEN RETURN;END IF;
+ INSERT INTO scc.gps_routine_push_delivery(notice_id,subscription_id)
+ SELECT n.id,s.id FROM scc.gps_routine_notice n JOIN scc."PersonalLocationShare" h ON h.id=n.share_id
+ JOIN scc."Garage" g ON g.id=h."garageId"
+ JOIN scc.gps_routine_push_sub s ON s.revoked_at IS NULL AND s.vapid_key=p_key AND
+   ((g.kind='PERSONAL' AND (s.user_id=h."userId" OR s.user_id=h."guestAudienceOwnerId"))
+    OR (g.kind='ORGANIZATION' AND EXISTS(SELECT FROM scc."FleetMembership" m WHERE m."garageId"=g.id AND m."userId"=s.user_id AND m.role='OWNER' AND m.status='ACTIVE' AND m."revokedAt" IS NULL)))
+ WHERE n.share_id=p_share AND n.observed_at>=statement_timestamp()-interval '3 minutes'
+ AND scc.gps_routine_notice_owner_v1(s.user_id,n.id) ON CONFLICT DO NOTHING;
+ RETURN QUERY WITH chosen AS (
+  SELECT d.id FROM scc.gps_routine_push_delivery d JOIN scc.gps_routine_notice n ON n.id=d.notice_id
+  JOIN scc.gps_routine_push_sub s ON s.id=d.subscription_id AND s.revoked_at IS NULL AND s.vapid_key=p_key
+  WHERE n.share_id=p_share AND n.observed_at>=statement_timestamp()-interval '3 minutes' AND d.attempts<2
+  AND (d.status IN ('pending','retry') OR (d.status='claimed' AND d.claim_until<statement_timestamp()))
+  AND scc.gps_routine_notice_owner_v1(s.user_id,n.id)
+  ORDER BY n.observed_at,d.id LIMIT 6 FOR UPDATE OF d SKIP LOCKED
+ ) UPDATE scc.gps_routine_push_delivery d SET status='claimed',attempts=d.attempts+1,claim_until=statement_timestamp()+interval '30 seconds'
+ FROM chosen c WHERE d.id=c.id RETURNING d.id;
+END $claim$;
+ALTER FUNCTION scc.gps_routine_push_claim_v1(uuid,text) OWNER TO scc_migration_login;
+REVOKE ALL ON FUNCTION scc.gps_routine_push_claim_v1(uuid,text) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+CREATE FUNCTION scc.gps_routine_push_recheck_v1(p_ticket uuid,p_key text) RETURNS text
+ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $recheck$
+ SELECT s.endpoint FROM scc.gps_routine_push_delivery d JOIN scc.gps_routine_push_sub s ON s.id=d.subscription_id AND s.revoked_at IS NULL AND s.vapid_key=p_key
+ WHERE d.id=p_ticket AND d.status='claimed' AND d.claim_until>=statement_timestamp()
+ AND scc.gps_routine_notice_owner_v1(s.user_id,d.notice_id);
+$recheck$;
+ALTER FUNCTION scc.gps_routine_push_recheck_v1(uuid,text) OWNER TO scc_migration_login;
+REVOKE ALL ON FUNCTION scc.gps_routine_push_recheck_v1(uuid,text) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+CREATE FUNCTION scc.gps_routine_push_finish_v1(p_ticket uuid,p_outcome text) RETURNS void
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $finish$
+DECLARE sid uuid;
+BEGIN
+ IF p_outcome IS NULL OR p_outcome NOT IN ('accepted','retry','expired','rejected') THEN RETURN;END IF;
+ UPDATE scc.gps_routine_push_delivery SET status=p_outcome,claim_until=NULL WHERE id=p_ticket AND status='claimed' RETURNING subscription_id INTO sid;
+ IF p_outcome='expired' AND sid IS NOT NULL THEN UPDATE scc.gps_routine_push_sub SET revoked_at=clock_timestamp() WHERE id=sid;END IF;
+END $finish$;
+ALTER FUNCTION scc.gps_routine_push_finish_v1(uuid,text) OWNER TO scc_migration_login;
+REVOKE ALL ON FUNCTION scc.gps_routine_push_finish_v1(uuid,text) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
+
+-- Preserve both prior batch wrappers; only flag newly accepted recent route alerts.
+CREATE FUNCTION scc.gps_routine_batch_v1(p_kind text,p_device uuid,p_digest text,p_share uuid,p_vehicle uuid,p_period uuid,p_scope uuid,p_payload jsonb,p_speed boolean,p_stop_push boolean)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $batch$
+DECLARE r jsonb;
+BEGIN
+ IF p_stop_push THEN r:=scc.gps_mission_batch_v1(p_kind,p_device,p_digest,p_share,p_vehicle,p_period,p_scope,p_payload,p_speed);
+ ELSIF p_speed THEN r:=scc.gps_speed_batch_v1(p_kind,p_device,p_digest,p_share,p_vehicle,p_period,p_scope,p_payload);
+ ELSE r:=scc.gps_edge_batch_v1(p_kind,p_device,p_digest,p_share,p_vehicle,p_period,p_scope,p_payload);END IF;
+ IF r->>'status'='ready' AND coalesce((r->>'accepted')::int,0)>0 THEN
+  BEGIN
+   IF EXISTS(SELECT FROM scc.gps_routine_notice WHERE share_id=p_share AND observed_at>=statement_timestamp()-interval '3 minutes') THEN r:=r||'{"routinePushPending":true}'::jsonb;END IF;
+  EXCEPTION WHEN OTHERS THEN RAISE LOG 'Routine alert delivery unavailable';END;
+ END IF;
+ RETURN r;
+END $batch$;
+ALTER FUNCTION scc.gps_routine_batch_v1(text,uuid,text,uuid,uuid,uuid,uuid,jsonb,boolean,boolean) OWNER TO scc_migration_login;
+REVOKE ALL ON FUNCTION scc.gps_routine_batch_v1(text,uuid,text,uuid,uuid,uuid,uuid,jsonb,boolean,boolean) FROM PUBLIC,anon,authenticated,service_role,scc_app_login;
 COMMIT;

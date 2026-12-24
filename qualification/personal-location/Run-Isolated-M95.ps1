@@ -80,6 +80,10 @@ END $parity$;
  "SCC_M94_ISOLATED_MISSION_STOPS_PASS"
  & "$pg\bin\psql.exe" @conn -d scc -f (Join-Path $r 'qualification/personal-location/m95-routine-route.test.sql');if($LASTEXITCODE -ne 0){throw 'M95 route fixture failed'}
 
+ & "$pg\bin\psql.exe" @conn -d scc -f (Join-Path $r 'qualification/personal-location/m95-routine-company.test.sql');if($LASTEXITCODE -ne 0){throw 'M95 company fixture failed'}
+ & "$pg\bin\psql.exe" @conn -d scc -f (Join-Path $r 'qualification/personal-location/m95-routine-guest.test.sql');if($LASTEXITCODE -ne 0){throw 'M95 guest fixture failed'}
+ & "$pg\bin\psql.exe" @conn -d scc -c 'SET ROLE scc_migration_login;' -f (Join-Path $r 'qualification/personal-location/m95-routine-runtime-grants.sql');if($LASTEXITCODE -ne 0){throw 'M95 runtime grants failed'}
+ "SCC_M95_RUNTIME_GRANTS_REHEARSAL_PASS"
 }finally{
  if($started){& "$pg\bin\pg_ctl.exe" -D $cluster -m fast -w stop | Out-Null}
  Get-ChildItem Env: | Where-Object Name -like 'PG*' | ForEach-Object {Remove-Item -LiteralPath "Env:$($_.Name)"}

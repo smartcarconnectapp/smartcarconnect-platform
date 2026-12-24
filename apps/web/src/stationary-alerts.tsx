@@ -1,14 +1,15 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {StopPushToggle} from './stop-push-toggle';
+import {RoutinePushToggle} from './routine-push-toggle';
 import type {VehicleLocationScope} from './vehicle-location-model';
 
 const endpoint='/api/vehicles/owner-stationary-alerts';
 const enabled=import.meta.env.VITE_SCC_OWNER_STATIONARY_ALERTS_ENABLED==='true';
 type BaseNotice={id:string;label:string;observedAt:string;acknowledgedAt?:string|null};
-type Notice=BaseNotice&({kind:'stationary'|'signal_lost';observedMinutes:number;missionLabel?:string;missionThresholdMinutes?:number;missionOutside?:boolean}|{kind:'overspeed';limitKmh:number;peakKmh:number;observedSeconds:number});
+type Notice=BaseNotice&({kind:'stationary'|'signal_lost';observedMinutes:number;missionLabel?:string;missionThresholdMinutes?:number;missionOutside?:boolean}|{kind:'overspeed';limitKmh:number;peakKmh:number;observedSeconds:number}|{kind:'off_route';distanceMeters:number;toleranceMeters:number});
 type Pref={enabled:boolean;thresholdMinutes:number};
-const description=(e:Notice)=>e.kind==='overspeed'?'ความเร็วประมาณ '+e.peakKmh+' กม./ชม. เกินกำหนด '+e.limitKmh+' กม./ชม. ต่อเนื่อง '+e.observedSeconds+' วินาที':e.kind==='signal_lost'
+const description=(e:Notice)=>e.kind==='off_route'?'ออกนอกเส้นทางประมาณ '+e.distanceMeters+' ม. (กำหนด '+e.toleranceMeters+' ม.)':e.kind==='overspeed'?'ความเร็วประมาณ '+e.peakKmh+' กม./ชม. เกินกำหนด '+e.limitKmh+' กม./ชม. ต่อเนื่อง '+e.observedSeconds+' วินาที':e.kind==='signal_lost'
  ? 'ยังไม่ได้รับตำแหน่งจากโทรศัพท์อย่างน้อย '+e.observedMinutes+' นาที'
  : e.missionLabel?'จอดที่ '+e.missionLabel+' '+e.observedMinutes+' นาที เกินเวลาภารกิจ '+e.missionThresholdMinutes+' นาที':(e.missionOutside?'จอดนอกจุดภารกิจอย่างน้อย ':'อยู่บริเวณเดิมอย่างน้อย ')+e.observedMinutes+' นาที';
 const format=new Intl.DateTimeFormat('th-TH',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Bangkok'});
@@ -105,5 +106,6 @@ export function StationaryPreference({token,scope}:{token:string;scope:VehicleLo
    {message&&<p role="status" className="text-sm">{message}</p>}
   </form>)}
   {open&&<StopPushToggle token={token}/>}
+  {open&&<RoutinePushToggle token={token}/>}
  </section>;
 }

@@ -21,6 +21,7 @@ export async function handleHomeShareHandoff(
  authorizedAccountsEnabled=process.env.SCC_HOME_SHARE_AUTHORIZED_ACCOUNTS_ENABLED==='true',
  companyGrantEnabled=isAuthorizedCompanyHomeShareEnabled(),
  edgeArchiveAllowed:(device:string,vehicle:string)=>boolean=()=>false,
+ routineEnabled=false,
 ){
  function send(status:number,result:Fields){
   res.writeHead(status,{'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8'});
@@ -96,6 +97,10 @@ export async function handleHomeShareHandoff(
   }
   if(!c||!kind(c.kind)||!uuid(c.vehicleId)||!uuid(c.periodId)||!uuid(c.scopeId)||!action(c.action)||
      (c.kind==='PERSONAL_GUEST'?!uuid(c.audienceOwnerId):c.audienceOwnerId!==null))return send(403,{status:'denied'});
-  return send(200,{status:'ready',command:{kind:c.kind,vehicleId:c.vehicleId,periodId:c.periodId,scopeId:c.scopeId,action:c.action,audienceOwnerId:c.audienceOwnerId,...(edgeArchiveAllowed(match[2],c.vehicleId)&&c.action==='start'?{edgeArchiveVersion:1}:{})}});
+  let routineOffer=false;
+  if(routineEnabled&&c.action==='start'&&edgeArchiveAllowed(match[2],c.vehicleId)){
+   try{routineOffer=(await query('SELECT scc.gps_routine_claim_offer_v1($1::uuid,$2::uuid,$3::text) AS result',[p.requestId,match[2],digest])).rows[0]?.result===true;}catch{/* Ordinary sharing remains available. */}
+  }
+  return send(200,{status:'ready',command:{kind:c.kind,vehicleId:c.vehicleId,periodId:c.periodId,scopeId:c.scopeId,action:c.action,audienceOwnerId:c.audienceOwnerId,...(edgeArchiveAllowed(match[2],c.vehicleId)&&c.action==='start'?{edgeArchiveVersion:1}:{}),...(routineOffer?{routineRouteVersion:1}:{})}});
  }catch{return send(503,{status:'unavailable'});}
 }

@@ -14,7 +14,7 @@ const keys=['shareId','vehicleId','periodId','scopeId'] as const;
 const iso=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v));
 const fields={'start-edge-v1':['consent','permission','archiveConsent'],'batch-v1':['events'],'batch-speed-v1':['events'],audience:[],start:['consent','permission'],stop:[],permit:[],ingest:['eventId','occurredAt','latitude','longitude','accuracyMeters']} as const;
 const codes={ready:200,denied:403,invalid:400,conflict:409,rate_limited:429} as const;
-export function createPersonalPhoneLocationStore(query:(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>,kind:LocationKind='personal',allowWatch=false,positionPilot=false,allowBatch=false,companyGrant=false,edgeAllowed:(device:string,scope:Selection)=>boolean=()=>true,allowSpeed=false,notifySpeed?:(share:string)=>void,notifyStop?:(share:string)=>void,allowRoutine=false):PersonalPhoneLocationStore {
+export function createPersonalPhoneLocationStore(query:(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>,kind:LocationKind='personal',allowWatch=false,positionPilot=false,allowBatch=false,companyGrant=false,edgeAllowed:(device:string,scope:Selection)=>boolean=()=>true,allowSpeed=false,notifySpeed?:(share:string)=>void,notifyStop?:(share:string)=>void,allowRoutine=false,notifyRoutine?:(share:string)=>void):PersonalPhoneLocationStore {
  const store:PersonalPhoneLocationStore=async(device,digest,action,s,payload)=>{
   if(action==='permit'&&allowSpeed&&allowBatch&&!positionPilot&&edgeAllowed(device,s)){
    return (await query('SELECT scc.gps_speed_permit_v1($1::text,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid) AS result',[kind==='company'&&companyGrant?'company-grant':kind,device,digest,s.shareId,s.vehicleId,s.periodId,s.scopeId])).rows[0]?.result;
@@ -27,9 +27,11 @@ export function createPersonalPhoneLocationStore(query:(text:string,params:unkno
   if(action==='batch-v1'||action==='batch-speed-v1'||action==='start-edge-v1'){
    if(!allowBatch||positionPilot||!edgeAllowed(device,s)||(action==='batch-speed-v1'&&!allowSpeed))return {status:'denied'};
    const missionBatch=action!=='start-edge-v1'&&!!notifyStop;
-   const result=(await query(missionBatch?'SELECT scc.gps_mission_batch_v1($1::text,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb,$9::boolean) AS result':(action==='start-edge-v1'?'SELECT scc.gps_edge_start_v1(':allowSpeed?'SELECT scc.gps_speed_batch_v1(':'SELECT scc.gps_edge_batch_v1(')+'$1::text,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result',
-    [kind==='company'&&companyGrant?'company-grant':kind,device,digest,s.shareId,s.vehicleId,s.periodId,s.scopeId,JSON.stringify(payload),...(missionBatch?[allowSpeed]:[])])).rows[0]?.result;
+   const routineBatch=action!=='start-edge-v1'&&allowRoutine&&!!notifyRoutine;
+   const result=(await query(routineBatch?"SELECT scc.gps_routine_batch_v1($1::text,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb,$9::boolean,$10::boolean) AS result":missionBatch?'SELECT scc.gps_mission_batch_v1($1::text,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb,$9::boolean) AS result':(action==='start-edge-v1'?'SELECT scc.gps_edge_start_v1(':allowSpeed?'SELECT scc.gps_speed_batch_v1(':'SELECT scc.gps_edge_batch_v1(')+'$1::text,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result',
+    [kind==='company'&&companyGrant?'company-grant':kind,device,digest,s.shareId,s.vehicleId,s.periodId,s.scopeId,JSON.stringify(payload),...(routineBatch?[allowSpeed,missionBatch]:missionBatch?[allowSpeed]:[])])).rows[0]?.result;
    if(allowSpeed&&result&&typeof result==='object'&&(result as Body).speedPushPending===true)try{notifySpeed?.(s.shareId);}catch{/* GPS result is independent. */}
+   if(routineBatch&&result&&typeof result==="object"&&(result as Body).routinePushPending===true)try{notifyRoutine?.(s.shareId);}catch{/* GPS result independent. */}
    if(missionBatch&&result&&typeof result==='object'&&(result as Body).stopPushPending===true)try{notifyStop?.(s.shareId);}catch{/* GPS result is independent. */}
    return result;
   }

@@ -64,7 +64,7 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
   if(await call(pending.current)){const id=draft.id;pending.current=null;setDraft(null);setNotice('บันทึกงานซ่อมบำรุงสำเร็จ');onSaved(id);}
  }
  const disabled=busy||!!pending.current;
- const history=choiceReceipt.current===choiceScope&&data?.vehicleId===vehicleId?data.entries:[]; const quickTasks=(data?.tasks??[]).filter(t=>["ENGINE_OIL","OIL_FILTER","AIR_FILTER","TIRE_ROTATION"].includes(t.code));
+ const history=choiceReceipt.current===choiceScope&&data?.vehicleId===vehicleId?data.entries:[]; const quickTasks=(data?.tasks??[]).filter(t=>["ENGINE_OIL","OIL_FILTER","AIR_FILTER","TIRE_ROTATION","TRANSMISSION_FLUID","BRAKE_FLUID","TIRE_REPLACEMENT"].includes(t.code));
  return <section aria-label="ประวัติซ่อมบำรุง" className="rounded-2xl border border-border bg-surface p-4 space-y-4">
   <div className="flex items-center gap-2"><Wrench size={22}/><h2 className="font-semibold text-lg">ซ่อมบำรุงรถ</h2></div><p className="text-sm text-muted-foreground">รถที่เลือก · {vehicleName}</p>
   {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{notice&&<p role="status" className="text-sm text-action-ink">{notice}</p>}

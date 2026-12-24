@@ -19,7 +19,11 @@ test('M56 confirms each service interval without silently reusing the previous o
   privateAvailable:true,catalog:{makes:[],models:[],variants:[]}};
  await page.route('**/api/garage',r=>r.fulfill({json:garage}));
  await page.route('**/api/garage/vehicles/*',r=>r.fulfill({json:garage}));
- const rows:any[]=[];let writes=0;
+ const rows:any[]=[];let writes=0,receiptKm=100200;
+ const estimate={status:'ready',baselineRecordId:'old-actual',baselineKm:99500,estimatedKm:100200,recordedDistanceKm:700,missingRounds:0,asOf:'2026-12-24T10:00:00Z'};
+ const taskFixture=[{code:'TRANSMISSION_FLUID',name:'เปลี่ยนน้ำมันเกียร์',dueKm:100000},{code:'BRAKE_FLUID',name:'เปลี่ยนน้ำมันเบรก',dueKm:100400},{code:'TIRE_REPLACEMENT',name:'เปลี่ยนยาง',dueKm:100500}].map(x=>({...x,state:'NOT_DUE',reason:'SERVICE_INTERVAL',dueDate:null,actualKm:99500,actualAt:'2026-12-24T00:00:00Z',lastServiceAt:null,evidence:null}));
+ await page.route('**/api/usage/list',r=>r.fulfill({json:{status:'ready',vehicleId:vehicle,periodId:period,latestActual:writes?{id:'new-actual',valueKm:100000}:{id:'old-actual',valueKm:99500},gpsEstimate:{...estimate,estimatedKm:receiptKm,recordedDistanceKm:receiptKm-99500},latestEstimate:{estimatedKm:99900},odometer:[],estimates:[],energy:[],metrics:null,historyLimit:100}}));
+ await page.route('**/api/maintenance/*',r=>r.fulfill({json:{status:'ready',vehicleId:vehicle,periodId:period,asOf:'2026-12-24',variantKnown:true,items:taskFixture,documents:[],warranties:[],eligible:[]}}));
  await page.route('**/api/services/*',async route=>{
   const {vehicleId,details}=route.request().postDataJSON();
   if(details.action==='record'){
@@ -34,7 +38,14 @@ test('M56 confirms each service interval without silently reusing the previous o
     tasks:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง'}],historyLimit:100}});
  });
  await page.goto('/');
+ const summary=page.getByTestId('vehicle-summary-เลขไมล์');
+ await expect(summary).toContainText('≈ 100,200');
+ receiptKm=100300;await page.evaluate(({vehicle,period})=>window.dispatchEvent(new CustomEvent('scc-mileage-available',{detail:{vehicleId:vehicle,periodId:period}})),{vehicle,period});
+ await expect(summary).toContainText('≈ 100,300');
  await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
+ const dash=page.getByRole('region',{name:'สรุปสถานะรถ'});
+ await expect(dash.getByRole('button',{name:'ดูเลขไมล์ล่าสุด'})).toContainText('≈ 100,300');
+ for(const label of ['เปลี่ยนน้ำมันเกียร์','เปลี่ยนน้ำมันเบรก','เปลี่ยนยาง'])await expect(dash.getByRole('button',{name:new RegExp(label)})).toContainText('จาก GPS');
  await page.getByRole('navigation',{name:'เมนูงานรถ'}).getByRole('button',{name:'ซ่อมบำรุง',exact:true}).click();
  const form=page.getByRole('region',{name:'ประวัติซ่อมบำรุง'});
  await expect(form.getByLabel('เลขไมล์จริง ณ วันที่ทำงาน (กม.)')).toBeVisible();
@@ -60,6 +71,8 @@ test('M56 confirms each service interval without silently reusing the previous o
  expect(writes).toBe(1);
  await form.getByRole('button',{name:'ยกเลิก',exact:true}).click();
  await page.getByRole('button',{name:'กลับเมนูรถ',exact:true}).click();
+ await expect(dash.getByRole('button',{name:'ดูเลขไมล์จริงล่าสุด'})).toContainText('100,000 กม.');
+ await expect(dash.getByRole('button',{name:'ดูเลขไมล์จริงล่าสุด'})).not.toContainText('≈');
  await page.route('**/api/maintenance/*',r=>r.fulfill({json:{status:'ready',vehicleId:vehicle,periodId:period,asOf:'2026-12-24',variantKnown:true,items:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง',state:'DUE',reason:'SERVICE_INTERVAL',dueKm:107000,dueDate:null,actualKm:100000,actualAt:'2026-12-24T00:00:00Z',lastServiceAt:null,evidence:null}],documents:[],warranties:[],eligible:[]}}));
  await page.getByRole('navigation',{name:'เมนูงานรถ'}).getByRole('button',{name:'แผนดูแลรถ',exact:true}).click();
  const plan=page.getByRole('region',{name:'แผนดูแลรถ'});

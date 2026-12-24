@@ -79,6 +79,17 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
  },[open,kind,token,scopeKey,vehicleId,periodId,scopeId,fleetUseId,companyCanonical,personalGuestCanonical,card,visible]);
  const current=value&&value.scopeKey===scopeKey&&value.token===token?value:null;
  const state=current?readOwnerLocation(current.raw,scope,current.at):null;
+ const lastMileageReceipt=useRef<{scope:string;token:string;received:string|null;emitted:number}|null>(null);
+ useEffect(()=>{
+  if(!state||state.kind==='unavailable')return;
+  const received=state.point?.receivedAt??null,previous=lastMileageReceipt.current;
+  const same=previous?.scope===scopeKey&&previous.token===token;
+  // Follow already-received owner GPS status; no new polling or location data in this event.
+  if(same&&received!==previous.received&&(received!==null||state.kind==='off')&&(state.kind==="off"||Date.now()-previous.emitted>=50000)){
+   lastMileageReceipt.current={scope:scopeKey,token,received,emitted:Date.now()};
+   window.dispatchEvent(new CustomEvent('scc-mileage-available',{detail:{vehicleId,periodId}}));
+  }else if(!same)lastMileageReceipt.current={scope:scopeKey,token,received,emitted:0};
+ },[scopeKey,token,vehicleId,periodId,state?.kind,state?.point?.receivedAt]);
  const freshOwner=state!==null&&state.kind!=='unavailable';
  const on=state?.kind==='waiting'||state?.kind==='fresh'||state?.kind==='stale';
  // Only a valid, exact-scope owner snapshot in the off state may fall back to saved history.

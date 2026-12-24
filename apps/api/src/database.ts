@@ -39,7 +39,7 @@ export type LifecycleResult={status:'ready';periods:unknown[]}|{status:'ready';p
 export type FamilyResult={status:'ready';incoming:unknown[];shared:unknown[];outgoing:unknown[]}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export type GarageAction='list'|'create'|'edit'|'select'|'archive'|'restore';
 export type GarageResult={status:'ready';garageId:string|null;selectedVehicleId:string|null;vehicles:unknown[];catalog?:unknown;privateAvailable?:boolean}|{status:'invalid'|'denied'|'unavailable'};
-export type UsageResult={status:'ready';vehicleId:string;periodId:string;odometer:unknown[];estimates:unknown[];energy:unknown[];latestActual:unknown;latestEstimate:unknown;metrics:unknown;replayed:boolean;historyLimit:number}|{status:'invalid'|'denied'|'unavailable'};
+export type UsageResult={status:'ready';vehicleId:string;periodId:string;odometer:unknown[];estimates:unknown[];energy:unknown[];latestActual:unknown;latestEstimate:unknown;gpsEstimate?:unknown;metrics:unknown;replayed:boolean;historyLimit:number}|{status:'invalid'|'denied'|'unavailable'};
 export type AnalyticsResult={status:'ready';vehicleId:string;period:string;scope:string;[key:string]:unknown}|{status:'invalid'|'denied'|'unavailable'};
 export type ExpenseResult={status:'ready';vehicleId:string;periodId:string;period:string;scope:string;entries:unknown[];totals:unknown[];byCategory:unknown[];byVehicle:unknown[];categories:unknown[];count:number;truncated:boolean;replayed:boolean;cashPerKm:unknown;economicTco:null}|{status:'invalid'|'denied'|'unavailable'};
 export type MemberOverviewResult={status:'ready';counts:Record<string,number|null>;asOf:string;minimumCohort:5}|{status:'denied'|'unavailable'};
@@ -172,7 +172,17 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
   },personalUsage:async(subject:string,session:string,vehicle:string,details:unknown):Promise<UsageResult>=>{
    try{const {rows}=await pool.query('SELECT scc.personal_usage($1::uuid,$2::uuid,$3::uuid,$4::jsonb) AS result',[subject,session,vehicle,JSON.stringify(details)]);
     const r=rows[0]?.result;
-    if(r?.status==='ready'&&r.vehicleId===vehicle.toLowerCase()&&typeof r.periodId==='string'&&Array.isArray(r.odometer)&&Array.isArray(r.estimates)&&Array.isArray(r.energy))return r as UsageResult;
+    if(r?.status==='ready'&&r.vehicleId===vehicle.toLowerCase()&&typeof r.periodId==='string'&&Array.isArray(r.odometer)&&Array.isArray(r.estimates)&&Array.isArray(r.energy)){
+     // Estimate is advisory and optional. A missing rollup or failed read must never block actual records.
+     if(env.SCC_GPS_MILEAGE_ESTIMATE_ENABLED==='true'&&typeof r.latestActual?.id==='string'){
+      try{const {rows:estimated}=await pool.query('SELECT scc.gps_mileage_estimate_v1($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result',[subject,session,vehicle,r.periodId,r.latestActual.id]);
+       const e=estimated[0]?.result;
+       if(e?.status==='ready'&&e.baselineRecordId===r.latestActual.id&&e.baselineKm===r.latestActual.valueKm&&Number.isFinite(e.estimatedKm)&&e.estimatedKm>=e.baselineKm&&Number.isFinite(e.recordedDistanceKm)&&e.recordedDistanceKm>=0)r.gpsEstimate=e;
+       else if(e?.status==='unknown')r.gpsEstimate={status:'unknown'};
+      }catch{/* Existing actual usage data remains authoritative. */}
+     }
+     return r as UsageResult;
+    }
     return {status:r?.status==='denied'?'denied':r?.status==='invalid'?'invalid':'unavailable'};
    }catch{return {status:'unavailable'};}
   },personalAnalytics:async(subject:string,session:string,vehicle:string,details:unknown):Promise<AnalyticsResult>=>{

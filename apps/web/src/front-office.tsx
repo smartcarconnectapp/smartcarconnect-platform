@@ -53,9 +53,9 @@ export function FrontContextBar({current,context,onChoose,onRefresh,action,onMan
  const title=context.kind==='invitations'?'คำเชิญและสิทธิ์ขับรถ':tabs.find(tab=>tab.context.kind===context.kind)?.label??'รถส่วนตัว';
  return <section aria-label="พื้นที่ทำงานหน้าบ้าน" data-front-list-header className="scc-home-only space-y-1">
  <div className="flex min-w-0 items-center justify-between gap-2" data-front-title-row>
-  <div className="min-w-0 flex-1">
+  <div className="flex min-w-0 flex-1 items-center gap-1">
    {context.kind==='invitations'&&<h1 className="text-xl font-bold">{title}</h1>}
-   {tabs.length>1?<nav aria-label="มุมมองรถ" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+   {tabs.length>1?<nav aria-label="มุมมองรถ" className="flex min-w-0 items-center gap-x-2 overflow-x-auto sm:gap-x-3">
     {tabs.map(tab=>{
      const active=tab.context.kind===context.kind;
      const button=<button type="button" aria-current={active?'page':undefined}
@@ -63,14 +63,14 @@ export function FrontContextBar({current,context,onChoose,onRefresh,action,onMan
        onClick={()=>{if(!active)onChoose(tab.context);}}>{tab.label}</button>;
      return active?<h1 key={tab.context.kind} className="shrink-0">{button}</h1>:<div key={tab.context.kind} className="shrink-0">{button}</div>;
     })}
-   </nav>:context.kind!=='invitations'&&<h1 className="text-2xl font-bold">{title}</h1>}
+   </nav>:context.kind!=='invitations'&&<h1 className="shrink-0 text-2xl font-bold">{title}</h1>}
+   {onManage&&context.kind!=='invitations'&&<button type="button" onClick={onManage} aria-label="เพิ่มบริษัท / สถานบริการ" title="เพิ่มบริษัท / สถานบริการ" className="grid min-h-11 min-w-11 shrink-0 place-items-center rounded-xl text-action-ink hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2"><span aria-hidden="true" className="grid size-7 place-items-center rounded-full border border-border bg-surface text-xl font-semibold leading-none">+</span></button>}
   </div>
   {action&&<div className="shrink-0">{action}</div>}
  </div>
  {choices.length>1&&<label className="block text-xs font-semibold text-muted-foreground">{context.kind==='fleet'?'เลือกบริษัท':'เลือกสถานบริการ'}
  <select className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground" value={contextKey(context)} onChange={e=>{const c=choices.find(x=>contextKey(x)===e.target.value);if(c)onChoose(c);}}>
  {choices.map(c=><option key={contextKey(c)} value={contextKey(c)}>{c.name}</option>)}</select></label>}
- {onManage&&context.kind!=='invitations'&&<button type="button" onClick={onManage} className="inline-flex min-h-11 items-center gap-1 rounded-xl border border-border bg-surface px-3 text-sm font-semibold text-action-ink hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2"><span aria-hidden="true">+</span> เพิ่มบริษัท / สถานบริการ</button>}
  {current&&!current.complete&&<button type="button" onClick={onRefresh} className="min-h-11 px-2 text-xs text-action-ink underline">ตรวจสอบพื้นที่เพิ่มเติมอีกครั้ง</button>}
  </section>;
 }

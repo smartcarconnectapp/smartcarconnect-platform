@@ -11,7 +11,7 @@ $ts=@(Get-ChildItem -LiteralPath $srcDir -File -Filter '*Test.java' | Select-Obj
 function Check([string]$step){if($LASTEXITCODE -ne 0){throw "$step failed"}}
 & "$JdkHome\bin\javac.exe" --release 11 -encoding UTF-8 -cp $android -d $class @src; Check 'Native compile'
 & "$JdkHome\bin\javac.exe" --release 11 -encoding UTF-8 -cp $class -d $tests @ts; Check 'JVM fixture compile'
-foreach($t in 'HomeShareCommandTest','HomeShareRequestLinkTest','PersonalPhoneLinkTest','CompanyPhoneLinkTest','GuestPhoneAudienceTest','PersonalLocationLeaseTest','DeliveryHealthTest','PersonalStopReceiptTest','RouteWatchMotionTest','LocationDeliveryScheduleTest','ShareConnectivityPolicyTest','ConfirmedShareResumeTest','LocationIngestDecisionTest','ExplicitStopIntentTest','FreshFixQualityTest'){
+foreach($t in 'HomeShareCommandTest','HomeShareRequestLinkTest','PersonalPhoneLinkTest','CompanyPhoneLinkTest','GuestPhoneAudienceTest','PersonalLocationLeaseTest','DeliveryHealthTest','PersonalStopReceiptTest','RouteWatchMotionTest','LocationDeliveryScheduleTest','ShareConnectivityPolicyTest','ConfirmedShareResumeTest','LocationIngestDecisionTest','ExplicitStopIntentTest','FreshFixQualityTest','EdgeCapturePolicyTest','EdgeArchiveCipherTest'){
  & "$JdkHome\bin\java.exe" -cp "$class;$tests" "app.smartcarconnect.releasebridge.$t"; Check $t
 }
 & "$JdkHome\bin\jar.exe" --create --file "$out\classes.jar" -C $class .; Check 'JAR'

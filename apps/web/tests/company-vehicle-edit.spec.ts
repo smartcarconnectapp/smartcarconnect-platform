@@ -1,0 +1,44 @@
+import {test,expect} from '@playwright/test';
+for(const role of ['OWNER','FLEET_MANAGER','FINANCE','DRIVER'] as const){
+ test('company vehicle profile '+role+' uses only canonical owner edit',async({page})=>{
+  const origin='https://dlgqnjsyseshrsetdvte.supabase.co',org='org-fixture',id='car-fixture',period='period-fixture',linked='linked-fixture';
+  let profile={id,periodId:period,version:'v1',nickname:'Company car',make:'Toyota',model:'Fortuner',modelYear:2008};
+  let reads=0,writes=0;const catalog={makes:[],models:[],variants:[]};
+  await page.route('**/api/identity/config',r=>r.fulfill({json:{url:origin,publishableKey:'sb_publishable_fixture_only',providers:['google'],manualLinking:true}}));
+  await page.route(origin+'/**',r=>r.abort());
+  await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'profile-fixture',providers:['google']}}));
+  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+  await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:'garage-fixture',selectedVehicleId:null,vehicles:[],privateAvailable:false,catalog}}));
+  await page.route('**/api/family',r=>r.fulfill({json:{status:'ready',incoming:[],outgoing:[],shared:[]}}));
+  await page.route('**/api/partners/workspace',r=>r.fulfill({json:{status:'ready',workspaces:[]}}));
+  await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
+  await page.route('**/api/fleet/workspace',r=>{
+   const body=r.request().postDataJSON();
+   if(body.action==='workspaces')return r.fulfill({json:{status:'ready',workspaces:[{id:org,name:'Company fixture',state:'ACTIVE',role}],eligibleGarages:[]}});
+   if(body.action==='vehicles')return r.fulfill({json:{status:'ready',role,vehicles:[{...profile},{id:linked,periodId:'linked-period',nickname:'Personal shared',fleetUseId:'use-fixture',vehicleOwner:false}]}});
+   if(body.action==='listVehicleUses')return r.fulfill({json:{status:'ready',eligibleVehicles:[],linkedVehicles:[]}});
+   if(body.action==='companyVehicleDetails'){reads++;expect(body).toEqual({action:'companyVehicleDetails',organizationId:org,vehicleId:id,periodId:period});return r.fulfill({json:{status:'ready',vehicle:profile,catalog}});}
+   if(body.action==='editCompanyVehicleDetails'){writes++;expect(body.organizationId).toBe(org);expect(body.vehicleId).toBe(id);expect(body.periodId).toBe(period);expect(body.version).toBe('v1');profile={...profile,version:'v2',nickname:body.details.nickname};return r.fulfill({json:{status:'ready',vehicle:profile,catalog}});}
+   return r.fulfill({json:{status:'ready',items:[]}});
+  });
+  await page.addInitScript(()=>{const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));});
+  await page.goto('/');
+  await page.getByRole('button',{name:role==='DRIVER'?'รถที่ได้รับมอบหมาย':'รถบริษัท',exact:true}).click();
+  await page.getByRole('button',{name:'เลือกรถบริษัท Company car'}).click();
+  const details=page.getByRole('button',{name:'ข้อมูลรถ',exact:true});
+  if(role!=='OWNER'){await expect(details).toHaveCount(0);expect(reads).toBe(0);expect(writes).toBe(0);return;}
+  await details.click();const panel=page.getByRole('region',{name:'ข้อมูลรถ',exact:true});
+  await expect(panel.getByText(/Company car/)).toBeVisible();
+  await panel.getByRole('button',{name:'แก้ไข',exact:true}).click();
+  await panel.getByLabel('ชื่อรถ',{exact:true}).fill('Company updated');
+  await page.getByRole('navigation',{name:'การนำทางหลัก'}).getByRole('button',{name:'หน้าหลัก',exact:true}).click();
+  await expect(panel.getByRole('heading',{name:'แก้ไขข้อมูลรถ'})).toBeVisible();
+  await panel.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
+  await expect(panel.getByText('บันทึกข้อมูลรถแล้ว')).toBeVisible();
+  await expect(panel.getByText(/Company updated/)).toBeVisible();expect(writes).toBe(1);expect(reads).toBeGreaterThanOrEqual(1);
+  await page.getByRole('navigation',{name:'การนำทางหลัก'}).getByRole('button',{name:'หน้าหลัก',exact:true}).click();
+  await expect(page.getByRole('button',{name:'เลือกรถบริษัท Company updated'})).toBeVisible();
+  await page.getByRole('button',{name:'เลือกรถบริษัท Personal shared'}).click();
+  await expect(details).toHaveCount(0);await expect(page.getByRole('button',{name:'แก้ข้อมูลรถ'})).toHaveCount(0);expect(writes).toBe(1);
+ });
+}

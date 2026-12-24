@@ -112,10 +112,10 @@ function App(){
  function switchFront(c:FrontContext){if(!canLeave())return;setProviderShareSearch(null);clearWorkLocation();setCareContext(null);setGuideWork(null);setHomeRevision(n=>n+1);front.choose(c);window.scrollTo(0,0);}
  function openManage(){if(!canLeave())return;clearWorkLocation();setHomeRevision(n=>n+1);setCareContext(null);setProfileOpen(false);setSavedOpen(false);setAlertsOpen(false);setMoreOpen(true);window.scrollTo(0,0);}
  function openAlerts(){if(!canLeave())return;setCareContext(null);setProfileOpen(false);setSavedOpen(false);setMoreOpen(false);setAlertsOpen(true);window.scrollTo(0,0);}
- useEffect(()=>{if(!garageAccess||selectWorkspace||adminPath)return;const handle=()=>{if(['#scc-route-alerts','#scc-renewal-alerts','#scc-speed-alerts'].includes(location.hash))openAlerts();};window.addEventListener('hashchange',handle);handle();return()=>window.removeEventListener('hashchange',handle);},[garageAccess?.accountId,selectWorkspace]);
+ useEffect(()=>{if(!garageAccess||selectWorkspace||adminPath)return;const handle=()=>{if(['#scc-route-alerts','#scc-renewal-alerts','#scc-speed-alerts','#scc-stop-alerts'].includes(location.hash))openAlerts();};window.addEventListener('hashchange',handle);handle();return()=>window.removeEventListener('hashchange',handle);},[garageAccess?.accountId,selectWorkspace]);
  const previousManage=useRef(false),previousAlerts=useRef(false);
  useEffect(()=>{if(previousManage.current&&!moreOpen)front.refresh();previousManage.current=moreOpen;},[moreOpen]);
- useEffect(()=>{if(previousAlerts.current&&!alertsOpen&&['#scc-route-alerts','#scc-renewal-alerts','#scc-speed-alerts'].includes(location.hash))history.replaceState(history.state,'',location.pathname+location.search);previousAlerts.current=alertsOpen;},[alertsOpen]);
+ useEffect(()=>{if(previousAlerts.current&&!alertsOpen&&['#scc-route-alerts','#scc-renewal-alerts','#scc-speed-alerts','#scc-stop-alerts'].includes(location.hash))history.replaceState(history.state,'',location.pathname+location.search);previousAlerts.current=alertsOpen;},[alertsOpen]);
  const listHeader=(action?:React.ReactNode)=><FrontContextBar current={front.current} context={front.context} onChoose={switchFront} onRefresh={()=>{if(canLeave())front.refresh();}} action={action} onManage={openManage}/>;
 
  const priorAccount=useRef<string|null>(null);

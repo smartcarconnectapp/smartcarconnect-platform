@@ -32,6 +32,7 @@ test('owner sees stationary notices without viewing a map and can change a vehic
   if(p.action==='set'){updates.push(p);return r.fulfill({json:{status:'ready',thresholdMinutes:p.thresholdMinutes,enabled:p.enabled}});}
   return r.fulfill({json:{status:'ready',thresholdMinutes:20,enabled:true}});
  });
+ await page.route('**/api/vehicles/owner-stop-push',r=>r.fulfill({json:{status:'ready',registered:false,publicKey:'A'.repeat(87)}}));
  await page.goto('/');
  const nav=page.getByRole('navigation',{name:'การนำทางหลัก'});
  const history=page.getByRole('region',{name:'ประวัติแจ้งเตือน',exact:true});

@@ -175,9 +175,9 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     if(r?.status==='ready'&&r.vehicleId===vehicle.toLowerCase()&&typeof r.periodId==='string'&&Array.isArray(r.odometer)&&Array.isArray(r.estimates)&&Array.isArray(r.energy)){
      // Estimate is advisory and optional. A missing rollup or failed read must never block actual records.
      if(env.SCC_GPS_MILEAGE_ESTIMATE_ENABLED==='true'&&typeof r.latestActual?.id==='string'){
-      try{const {rows:estimated}=await pool.query('SELECT scc.gps_mileage_estimate_v1($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result',[subject,session,vehicle,r.periodId,r.latestActual.id]);
+      try{const v2=env.SCC_GPS_CURRENT_MILEAGE_V2_ENABLED==='true';const {rows:estimated}=await pool.query(v2?'SELECT scc.gps_current_mileage_v2($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result':'SELECT scc.gps_mileage_estimate_v1($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid) AS result',[subject,session,vehicle,r.periodId,r.latestActual.id]);
        const e=estimated[0]?.result;
-       if(e?.status==='ready'&&e.baselineRecordId===r.latestActual.id&&e.baselineKm===r.latestActual.valueKm&&Number.isFinite(e.estimatedKm)&&e.estimatedKm>=e.baselineKm&&Number.isFinite(e.recordedDistanceKm)&&e.recordedDistanceKm>=0)r.gpsEstimate=e;
+       if(e?.status==='ready'&&(v2?e.policyVersion===2&&e.observedRecordId===r.latestActual.id&&typeof e.approximate==='boolean'&&typeof e.baselineRecordId==='string'&&Number.isSafeInteger(e.baselineKm)&&e.baselineKm>=0:e.baselineRecordId===r.latestActual.id&&e.baselineKm===r.latestActual.valueKm)&&Number.isFinite(e.estimatedKm)&&e.estimatedKm>=e.baselineKm&&Number.isFinite(e.recordedDistanceKm)&&e.recordedDistanceKm>=0)r.gpsEstimate=e;
        else if(e?.status==='unknown')r.gpsEstimate={status:'unknown'};
       }catch{/* Existing actual usage data remains authoritative. */}
      }

@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {Gauge,Droplets,CalendarDays,ShieldCheck} from 'lucide-react';
 import type {GarageAccess} from './identity';
-import {validGpsEstimate} from './gps-mileage-estimate';
+import {validGpsEstimate,gpsMileageIsApproximate} from './gps-mileage-estimate';
 
 type Usage={status:'ready';vehicleId:string;periodId:string;latestActual:{id?:string;valueKm:number}|null;gpsEstimate?:unknown};
 type Oil={code:string;state:string;actualKm:number|null;dueKm:number|null;dueDate:string|null};
@@ -22,7 +22,7 @@ function day(s:string|null|undefined):number|null{
 function mileage(r:Result<Usage>):Metric{
  if(r.kind!=='ready')return r.kind==='loading'?loading:unavailable;
  const km=r.value.latestActual?.valueKm;
- const estimate=validGpsEstimate(r.value.gpsEstimate,r.value.latestActual);return validKm(km)?{value:estimate?'≈ '+number(estimate.estimatedKm)+' กม.':number(km)+' กม.',detail:estimate?'เลขไมล์ล่าสุดประมาณจาก GPS'+(estimate.missingRounds?' (ข้อมูลบางรอบไม่ครบ)':''):'เลขไมล์ล่าสุดที่บันทึก',tone:muted}:unknown;
+ const estimate=validGpsEstimate(r.value.gpsEstimate,r.value.latestActual);return validKm(km)?{value:estimate?(gpsMileageIsApproximate(estimate)?'≈ ':'')+number(estimate.estimatedKm)+' กม.':number(km)+' กม.',detail:estimate&&gpsMileageIsApproximate(estimate)?'เลขไมล์ล่าสุดประมาณจาก GPS'+(estimate.missingRounds?' (ข้อมูลบางรอบไม่ครบ)':''):'เลขไมล์ล่าสุดที่บันทึก',tone:muted}:unknown;
 }
 function oil(r:Result<Maintenance>):Metric{
  if(r.kind!=='ready')return r.kind==='loading'?loading:unavailable;

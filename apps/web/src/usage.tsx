@@ -6,7 +6,7 @@ import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
 import {ActivityChoices,textChoices} from './activity-choices';
 import {TemporaryEvidencePanel} from './temporary-evidence';
-import {validGpsEstimate} from './gps-mileage-estimate';
+import {validGpsEstimate,gpsMileageIsApproximate} from './gps-mileage-estimate';
 
 type Kind='odometer'|'fuel'|'charging'|'estimate'|'reset'|'correction';
 type Odo={id:string;occurredAt:string;valueKm:number;superseded?:boolean;correctionOfId?:string|null;resetReason?:string|null};
@@ -120,7 +120,7 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
   {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
   {notice&&<p role="status" className="text-sm text-emerald-700">{notice}</p>}
   {!snapshot&&!draft&&<Button disabled={busy} onClick={()=>void call({action:'list'})}>{busy?'กำลังโหลด':'โหลดข้อมูลการใช้งาน'}</Button>}
-  {snapshot&&<>{mode==='odometer'&&<div className="rounded-xl bg-accent p-3"><p className="text-xs text-muted-foreground">เลขไมล์ล่าสุด</p><p className="font-semibold text-xl" title={gps?'ประมาณจาก GPS'+(gps.missingRounds?' · ข้อมูลบางรอบไม่ครบ':''):undefined}>{gps?'≈ '+number(gps.estimatedKm)+' กม.':snapshot.latestActual?number(snapshot.latestActual.valueKm)+' กม.':'ยังไม่มี'}</p></div>}
+  {snapshot&&<>{mode==='odometer'&&<div className="rounded-xl bg-accent p-3"><p className="text-xs text-muted-foreground">เลขไมล์ล่าสุด</p><p className="font-semibold text-xl" title={gps&&gpsMileageIsApproximate(gps)?'ประมาณจาก GPS'+(gps.missingRounds?' · ข้อมูลบางรอบไม่ครบ':''):undefined}>{gps?(gpsMileageIsApproximate(gps)?'≈ ':'')+number(gps.estimatedKm)+' กม.':snapshot.latestActual?number(snapshot.latestActual.valueKm)+' กม.':'ยังไม่มี'}</p></div>}
    {!readOnly&&!draft&&mode==='odometer'&&<><div className="grid grid-cols-1 gap-2"><Button className="col-span-2 bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>begin('odometer')}><Gauge size={18}/> บันทึกเลขไมล์</Button></div>{!shared&&!captureEntry&&<details className="text-sm"><summary className="cursor-pointer font-medium text-action-ink">ตัวเลือกเลขไมล์เพิ่มเติม</summary><div className="mt-2 flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>begin('estimate')}>บันทึกค่าประมาณ</Button><Button disabled={busy} onClick={()=>begin('reset')}>เปลี่ยน / รีเซ็ตมิเตอร์</Button></div></details>}</>}
    {autoStartEnergy&&energyEntryStarted&&!draft&&snapshot&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>begin('fuel')}>เติมน้ำมันรายการใหม่</Button>}
    {draft&&<form onSubmit={save} className="space-y-3 border-t border-border pt-3">
@@ -131,7 +131,7 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
     {isEnergy&&field('เลขไมล์จริง (กม.) — ไม่บังคับ','km',{numeric:true,maxLength:9})}
     {draft.kind==='fuel'&&<ActivityChoices label="ชนิดเชื้อเพลิงที่เคยใช้" choices={fuelChoices} disabled={busy||!!pendingPayload.current} onChoose={v=>{if(pendingPayload.current)return;setDraft(d=>d?{...d,fuelType:v,...(v==='CNG'?{quantity:'',unitPrice:''}:{})}:d);setAdvanced(true);}}/>}
     {isEnergy&&<ActivityChoices label="สถานีที่เคยใช้" choices={textChoices(sameEnergy.map(x=>x.station),120)} disabled={busy||!!pendingPayload.current} onChoose={v=>{change('station',v);setAdvanced(true);}}/>}
-    {draft.kind!=='estimate'&&draft.kind!=='correction'&&history?.latestActual&&<p className="text-xs text-muted-foreground">เลขไมล์ล่าสุด {gps?'≈ '+number(gps.estimatedKm):number(history.latestActual.valueKm)} กม. (ไม่กรอกแทนอัตโนมัติ)</p>}
+    {draft.kind!=='estimate'&&draft.kind!=='correction'&&history?.latestActual&&<p className="text-xs text-muted-foreground">เลขไมล์ล่าสุด {gps?(gpsMileageIsApproximate(gps)?'≈ ':'')+number(gps.estimatedKm):number(history.latestActual.valueKm)} กม. (ไม่กรอกแทนอัตโนมัติ)</p>}
     {!isEnergy&&field('เลขไมล์ (กม.)','km',{required:true,numeric:true,maxLength:9})}
     {draft.kind==='reset'&&field('เหตุผลที่เปลี่ยนหรือรีเซ็ตมิเตอร์','resetReason',{required:true,maxLength:240})}
     {draft.kind==='estimate'&&<p className="text-xs text-muted-foreground">ต้องมีเลขไมล์จริงก่อน ค่าประมาณไม่ทับข้อมูลจริง</p>}

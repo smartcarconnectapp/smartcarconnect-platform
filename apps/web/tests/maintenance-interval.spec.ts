@@ -23,7 +23,7 @@ test('M56 confirms each service interval without silently reusing the previous o
  const rows:any[]=[];let writes=0,receiptKm=100200;
  const estimate={status:'ready',baselineRecordId:'old-actual',baselineKm:99500,estimatedKm:100200,recordedDistanceKm:700,missingRounds:0,asOf:'2026-12-24T10:00:00Z'};
  const taskFixture=[{code:'TRANSMISSION_FLUID',name:'เปลี่ยนน้ำมันเกียร์',dueKm:100000},{code:'BRAKE_FLUID',name:'เปลี่ยนน้ำมันเบรก',dueKm:100400},{code:'TIRE_REPLACEMENT',name:'เปลี่ยนยาง',dueKm:100500}].map(x=>({...x,state:'NOT_DUE',reason:'SERVICE_INTERVAL',dueDate:null,actualKm:99500,actualAt:'2026-12-24T00:00:00Z',lastServiceAt:null,evidence:null}));
- await page.route('**/api/usage/list',r=>r.fulfill({json:{status:'ready',vehicleId:vehicle,periodId:period,latestActual:writes?{id:'new-actual-'+writes,valueKm:writes===1?100000:100500}:{id:'old-actual',valueKm:99500},gpsEstimate:{...estimate,estimatedKm:receiptKm,recordedDistanceKm:receiptKm-99500},latestEstimate:{estimatedKm:99900},odometer:[],estimates:[],energy:[],metrics:null,historyLimit:100}}));
+ await page.route('**/api/usage/list',r=>r.fulfill({json:{status:'ready',vehicleId:vehicle,periodId:period,latestActual:writes?{id:'new-actual-'+writes,valueKm:writes===1?100000:100500}:{id:'old-actual',valueKm:99500},gpsEstimate:writes===2?{...estimate,policyVersion:2,observedRecordId:'new-actual-2',baselineRecordId:'new-actual-2',baselineKm:100500,estimatedKm:100500,recordedDistanceKm:0,approximate:false}:writes===1?{...estimate,policyVersion:2,observedRecordId:'new-actual-1',estimatedKm:receiptKm,recordedDistanceKm:receiptKm-99500,approximate:true}:{...estimate,estimatedKm:receiptKm,recordedDistanceKm:receiptKm-99500},latestEstimate:{estimatedKm:99900},odometer:[],estimates:[],energy:[],metrics:null,historyLimit:100}}));
  await page.route('**/api/maintenance/*',r=>r.fulfill({json:{status:'ready',vehicleId:vehicle,periodId:period,asOf:'2026-12-24',variantKnown:true,items:taskFixture,documents:[],warranties:[],eligible:[]}}));
  await page.route('**/api/services/*',async route=>{
   const {vehicleId,details}=route.request().postDataJSON();
@@ -80,8 +80,8 @@ test('M56 confirms each service interval without silently reusing the previous o
  expect(writes).toBe(1);
  await form.getByRole('button',{name:'ยกเลิก',exact:true}).click();
  await page.getByRole('button',{name:'กลับเมนูรถ',exact:true}).click();
- await expect(dash.getByRole('button',{name:'ดูเลขไมล์จริงล่าสุด'})).toContainText('100,000 กม.');
- await expect(dash.getByRole('button',{name:'ดูเลขไมล์จริงล่าสุด'})).not.toContainText('≈');
+ await expect(dash.getByRole('button',{name:'ดูเลขไมล์ล่าสุด'})).toContainText('≈ 100,300 กม.');
+ await expect(dash.getByRole('button',{name:'ดูเลขไมล์ล่าสุด'})).not.toContainText('100,000');
  await page.route('**/api/maintenance/*',r=>r.fulfill({json:{status:'ready',vehicleId:vehicle,periodId:period,asOf:'2026-12-24',variantKnown:true,items:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง',state:'DUE',reason:'SERVICE_INTERVAL',planMode:'INTERVAL',personalKmInterval:10000,dueKm:107000,dueDate:null,actualKm:100000,actualAt:'2026-12-24T00:00:00Z',lastServiceAt:null,evidence:null}],documents:[],warranties:[],eligible:[]}}));
  await page.getByRole('navigation',{name:'เมนูงานรถ'}).getByRole('button',{name:'แผนดูแลรถ',exact:true}).click();
  const plan=page.getByRole('region',{name:'แผนดูแลรถ'});

@@ -27,7 +27,7 @@ DO $start$ DECLARE i ids%ROWTYPE; BEGIN
  IF scc.b09_company_phone_location_for_vehicle(i.device,repeat('b',64),'start',i.share,i.v,i.p,i.org,'{"consent":false,"permission":true}')->>'status' IS DISTINCT FROM 'denied' OR
     scc.b09_company_phone_location_for_vehicle(i.device,repeat('b',64),'start',i.share,i.v,i.p,i.g,'{"consent":true,"permission":true}')->>'status' IS DISTINCT FROM 'denied' OR
     scc.b09_company_phone_location_for_vehicle(i.device,repeat('c',64),'start',i.share,i.v,i.p,i.org,'{"consent":true,"permission":true}')->>'status' IS DISTINCT FROM 'denied' OR
-    scc.b09_company_phone_location_for_vehicle(i.device,repeat('b',64),'start',i.share,i.v,i.p,i.org,'{"consent":true,"permission":true}')->>'status' IS DISTINCT FROM 'ready'
+    scc.gps_edge_start_v1('company',i.device,repeat('b',64),i.share,i.v,i.p,i.org,'{"consent":true,"permission":true,"archiveConsent":true}')->>'status' IS DISTINCT FROM 'ready'
  THEN RAISE EXCEPTION 'exact company start consent and credential checks failed'; END IF;
 END $start$;
 DO $batch_scope$ DECLARE i ids%ROWTYPE; t timestamptz:=clock_timestamp(); e jsonb; reply jsonb; grant_id uuid:=gen_random_uuid(); new_share uuid:=gen_random_uuid(); BEGIN
@@ -43,7 +43,7 @@ DO $batch_scope$ DECLARE i ids%ROWTYPE; t timestamptz:=clock_timestamp(); e json
 
  INSERT INTO scc.company_vehicle_driver_grant(id,organization_id,vehicle_id,period_id,recipient_id,issued_by,issued_at,invite_until,accepted_at,ends_at)
  VALUES(grant_id,i.org,i.v,i.p,i.d,i.o,t-interval '10 minutes',t+interval '1 day',t-interval '5 minutes',t+interval '1 day');
- IF scc.b09_company_phone_location_grant_compatible(i.device,repeat('b',64),'start',new_share,i.v,i.p,i.org,'{"consent":true,"permission":true}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'grant start failed'; END IF;
+ IF scc.gps_edge_start_v1('company-grant',i.device,repeat('b',64),new_share,i.v,i.p,i.org,'{"consent":true,"permission":true,"archiveConsent":true}')->>'status' IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'grant start failed'; END IF;
  UPDATE scc."PersonalLocationShare" SET "startedAt"=t-interval '1 minute',"endsAt"=least("endsAt",t+interval '7 hours') WHERE id=new_share;
  IF scc.gps_edge_batch_v1('company',i.device,repeat('b',64),new_share,i.v,i.p,i.org,jsonb_build_object('events',e))->>'status' IS DISTINCT FROM 'denied' THEN RAISE EXCEPTION 'grant incorrectly admitted via legacy'; END IF;
  reply:=scc.gps_edge_batch_v1('company-grant',i.device,repeat('b',64),new_share,i.v,i.p,i.org,jsonb_build_object('events',e));
@@ -95,7 +95,7 @@ DO $consent$ DECLARE k q%ROWTYPE; j jsonb; BEGIN
  IF j IS DISTINCT FROM jsonb_build_object('status','ready','ownerLabel','Fixture Owner','audienceOwnerId',k.o)
  OR scc.b09_personal_guest_phone_location(k.handset,repeat('b',64),'start',k.sh,k.v,k.p,k.i,'{"consent":true,"permission":true}')->>'status' IS DISTINCT FROM 'denied'
  OR scc.b09_personal_guest_phone_location(k.handset,repeat('b',64),'start',k.sh,k.v,k.p,k.i,jsonb_build_object('consent',true,'permission',true,'audienceOwnerId',k.d))->>'status' IS DISTINCT FROM 'denied'
- OR scc.b09_personal_guest_phone_location(k.handset,repeat('b',64),'start',k.sh,k.v,k.p,k.i,jsonb_build_object('consent',true,'permission',true,'audienceOwnerId',k.o))->>'status' IS DISTINCT FROM 'ready'
+ OR scc.gps_edge_start_v1('personal-guest',k.handset,repeat('b',64),k.sh,k.v,k.p,k.i,jsonb_build_object('consent',true,'permission',true,'audienceOwnerId',k.o,'archiveConsent',true))->>'status' IS DISTINCT FROM 'ready'
  THEN RAISE EXCEPTION 'named recipient consent isolation';END IF;
 END $consent$;
 DO $batch_guest$ DECLARE k q%ROWTYPE; t timestamptz:=clock_timestamp(); e jsonb; reply jsonb; BEGIN

@@ -20,17 +20,21 @@ public final class PersonalLocationConsentActivity extends Activity {
     private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
     private static final int HOME_LOCATION_PERMISSION=183, HOME_NOTIFICATION_PERMISSION=184;
     private ProtectedTransport homeTransport;
+    private EdgeLocalHistoryView edgeHistory;
     private HomeShareCommand pendingHome;
     private GuestLocationAudience homeAudience;
-    private boolean homeWaitingPermission;
+    private boolean homeWaitingPermission,homeEdgeOffered,homeEdgePrompt;
+    private String homeEdgeDevice;
     private long homeDeadline;
     private TextView homeDetail;
     private LinearLayout homeBox;
 
     private void clearHome(){
+        if(edgeHistory!=null){edgeHistory.close();edgeHistory=null;}
         if(homeTransport!=null){homeTransport.close();homeTransport=null;}
-        pendingHome=null;homeAudience=null;homeWaitingPermission=false;homeDetail=null;homeBox=null;
+        pendingHome=null;homeAudience=null;homeWaitingPermission=false;homeEdgeOffered=false;homeEdgePrompt=false;homeEdgeDevice=null;homeDetail=null;homeBox=null;
     }
+    @Override protected void onStop(){super.onStop();if(edgeHistory!=null){edgeHistory.close();finish();}}
     @Override public void onDestroy(){ui.removeCallbacksAndMessages(null);enrollment.close();clearHome();super.onDestroy();}
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -41,6 +45,9 @@ public final class PersonalLocationConsentActivity extends Activity {
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);ui.removeCallbacksAndMessages(null);enrollment.close();clearHome();setIntent(i);render();}
     private void render(){
         Intent i=getIntent();
+        String history=i!=null&&Intent.ACTION_VIEW.equals(i.getAction())&&i.getData()!=null?EdgeArchiveScope.request(i.getData().toString()):null;
+        if(history!=null){edgeHistory=new EdgeLocalHistoryView(this,history);return;}
+        if(i!=null&&Intent.ACTION_VIEW.equals(i.getAction())&&i.getData()!=null&&"https://smartcarconnect.vercel.app/gps/phone.html?archiveSettings=1".equals(i.getData().toString())){renderArchiveSettings();return;}
         final PersonalPhoneLink s=i!=null&&Intent.ACTION_VIEW.equals(i.getAction())&&i.getData()!=null
             ?PersonalPhoneLink.parse(i.getData().toString()):null;
         LinearLayout box=new LinearLayout(this);
@@ -192,6 +199,27 @@ public final class PersonalLocationConsentActivity extends Activity {
         box.addView(done);setContentView(box);
         if(guestStart)loadAudience.run();
     }
+    private void renderArchiveSettings(){
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        int px=(int)(20*getResources().getDisplayMetrics().density);box.setPadding(px,px,px,px);
+        TextView line=new TextView(this);line.setTextSize(16);box.addView(line);
+        Button done=new Button(this);done.setText("กลับ SmartCarConnect");done.setOnClickListener(v->finish());box.addView(done);setContentView(box);
+        if(PersonalLocationService.isSharing()){line.setText("หยุดแชร์ก่อนเปลี่ยนการเก็บประวัติบนเครื่อง");return;}
+        line.setText("เลือกการเก็บประวัติสำหรับรอบแชร์ครั้งต่อไป ไม่ลบประวัติเดิม");
+        new Thread(()->{
+            String p=null;try{p=DurableDeviceRenewal.prefix(new ProtectedDeviceVault(this).readDurable());}catch(Exception ignored){}
+            final String prefix=p;final Intent target=getIntent();
+            ui.post(()->{
+                if(isFinishing()||isDestroyed()||getIntent()!=target)return;
+                if(prefix==null){line.setText("ยังไม่ได้เชื่อมโทรศัพท์เครื่องนี้");return;}
+                for(boolean choice:new boolean[]{true,false}){
+                    Button b=new Button(this);b.setText(choice?"เก็บประวัติ 30 วัน":"แชร์แบบเดิม ไม่เก็บเพิ่ม");
+                    b.setOnClickListener(v->{if(!PersonalLocationService.isSharing()&&EdgeArchiveConsent.save(this,prefix,choice))finish();});
+                    box.addView(b);
+                }
+            });
+        },"scc-edge-archive-settings").start();
+    }
     private void renderHome(String id,Intent target,LinearLayout box,TextView title,TextView detail,Button done){
         title.setText("แชร์ตำแหน่ง SmartCarConnect");
         detail.setText("กำลังตรวจคำสั่งจากหน้ารถ");
@@ -201,6 +229,7 @@ public final class PersonalLocationConsentActivity extends Activity {
         final android.content.Context context=getApplicationContext();
         new Thread(()->{
             HomeShareCommand command=null;GuestLocationAudience audience=null;
+            boolean edgeOffered=false;String edgeDevice=null;
             try{
                 String credential;
                 synchronized(ProtectedDeviceVault.ACCESS_LOCK){credential=new ProtectedDeviceVault(context).readDurable();}
@@ -208,6 +237,7 @@ public final class PersonalLocationConsentActivity extends Activity {
                     ProtectedTransport.Reply reply=wire.claimHomeShare(id,credential);
                     org.json.JSONObject data=reply.ok()?reply.data.optJSONObject("command"):null;
                     if(data!=null){
+                        edgeOffered=data.optInt("edgeArchiveVersion",0)==1;edgeDevice=DurableDeviceRenewal.prefix(credential);
                         command=HomeShareCommand.parse(data.opt("kind"),data.opt("vehicleId"),data.opt("periodId"),
                             data.opt("scopeId"),data.opt("action"),data.isNull("audienceOwnerId")?null:data.opt("audienceOwnerId"));
                         if(command!=null&&"start".equals(command.action)&&command.kind==PhoneLocationKind.PERSONAL_GUEST)
@@ -218,6 +248,7 @@ public final class PersonalLocationConsentActivity extends Activity {
             finally{wire.close();}
             final HomeShareCommand verified=command;
             final GuestLocationAudience disclosed=audience;
+            final boolean edgeCapability=edgeOffered;final String edgePrefix=edgeDevice;
             ui.post(()->{
                 if(isFinishing()||isDestroyed()||getIntent()!=target||homeTransport!=wire)return;
                 homeTransport=null;
@@ -234,7 +265,7 @@ public final class PersonalLocationConsentActivity extends Activity {
                 if(!verified.matchesAudience(disclosed,android.os.SystemClock.elapsedRealtime())){
                     detail.setText("ยังยืนยันผู้รับตำแหน่งไม่ได้ กลับไปที่การ์ดรถ");return;
                 }
-                pendingHome=verified;homeAudience=disclosed;homeDeadline=android.os.SystemClock.elapsedRealtime()+30_000L;
+                pendingHome=verified;homeAudience=disclosed;homeEdgeOffered=edgeCapability;homeEdgeDevice=edgePrefix;homeDeadline=android.os.SystemClock.elapsedRealtime()+30_000L;
                 continueHomeStart();
             });
         },"scc-home-share-claim").start();
@@ -285,6 +316,25 @@ public final class PersonalLocationConsentActivity extends Activity {
             if(PersonalLocationService.confirmedFor(c.kind,c.vehicle,c.period,c.scope)){finish();return;}
             homeDetail.setText("มีการแชร์ตำแหน่งอยู่แล้ว ตรวจที่การ์ดรถก่อนเริ่มใหม่");return;
         }
+        if(homeEdgeOffered&&homeEdgeDevice!=null&&EdgeArchiveConsent.read(this,homeEdgeDevice)==null){
+            if(homeEdgePrompt)return;
+            homeEdgePrompt=true;
+            final String prefix=homeEdgeDevice;
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("เก็บประวัติตำแหน่งบนโทรศัพท์")
+                .setMessage("เมื่อเปิดแชร์ ระบบจะเก็บพิกัดแบบเข้ารหัสบนเครื่องไม่เกิน 30 วัน และส่งข้อมูลขึ้นระบบตามสิทธิ์เดิม เจ้าของรถที่มีสิทธิ์จึงสามารถดูประวัติได้เมื่อรองรับ หากไม่ต้องการเก็บเพิ่ม คุณยังแชร์ตำแหน่งแบบเดิมได้")
+                .setPositiveButton("เก็บ 30 วัน",(dialog,which)->{
+                    if(pendingHome!=c||isFinishing()||isDestroyed())return;
+                    if(!EdgeArchiveConsent.save(this,prefix,true))homeEdgeOffered=false;
+                    homeEdgePrompt=false;ui.postDelayed(this::continueHomeStart,100);
+                })
+                .setNegativeButton("แชร์แบบเดิม",(dialog,which)->{
+                    if(pendingHome!=c||isFinishing()||isDestroyed())return;
+                    EdgeArchiveConsent.save(this,prefix,false);homeEdgeOffered=false;
+                    homeEdgePrompt=false;ui.postDelayed(this::continueHomeStart,100);
+                }).setCancelable(false).show();
+            return;
+        }
         if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){
             homeWaitingPermission=true;
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},HOME_LOCATION_PERMISSION);return;
@@ -292,11 +342,12 @@ public final class PersonalLocationConsentActivity extends Activity {
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
             homeWaitingPermission=true;requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},HOME_NOTIFICATION_PERMISSION);return;
         }
+        boolean edgeArchive=homeEdgeOffered&&Boolean.TRUE.equals(EdgeArchiveConsent.read(this,homeEdgeDevice));
         GuestLocationAudience audience=homeAudience;pendingHome=null;homeAudience=null;
         if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){
             homeDetail.setText("เปิดการแจ้งเตือนของ SmartCarConnect เพื่อให้กดหยุดแชร์ได้");return;
         }
-        if(!PersonalLocationService.beginAfterUserConsent(this,c.kind,c.vehicle,c.period,c.scope,audience,false)){
+        if(!PersonalLocationService.beginAfterUserConsent(this,c.kind,c.vehicle,c.period,c.scope,audience,false,edgeArchive)){
             homeDetail.setText("ยังเริ่มแชร์ไม่ได้ กลับไปที่การ์ดรถ");return;
         }
         final Intent target=getIntent();

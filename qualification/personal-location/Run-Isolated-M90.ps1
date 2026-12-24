@@ -52,7 +52,11 @@ END $parity$;
  "SYNTHETIC_MIGRATIONS_APPLIED=$n"
  & "$pg\bin\psql.exe" @conn -d scc -f (Join-Path $r 'qualification/personal-location/m90-edge-batch.test.sql');if($LASTEXITCODE -ne 0){throw 'M90 fixture failed'}
  & "$pg\bin\psql.exe" @conn -d scc -f (Join-Path $r 'qualification/personal-location/m90-edge-batch-scopes.test.sql');if($LASTEXITCODE -ne 0){throw 'M90 scope fixture failed'}
- "SCC_M90_ISOLATED_ALL_SCOPES_PASS"
+ & "$pg\bin\psql.exe" @conn -d scc -f (Join-Path $r 'qualification/personal-location/m90-edge-history.test.sql');if($LASTEXITCODE -ne 0){throw 'M90 history fixture failed'}
+ foreach($f in 'm90-edge-runtime-grants.sql','m90-edge-runtime-revoke.sql'){
+ & "$pg\bin\psql.exe" @conn -d scc -c 'SET ROLE scc_migration_login;' -f (Join-Path $r "qualification/personal-location/$f");if($LASTEXITCODE -ne 0){throw "isolated runtime ACL rehearsal failed: $f"}
+ }
+ "SCC_M90_ISOLATED_ALL_SCOPES_HISTORY_ACL_PASS"
 }finally{
  if($started){& "$pg\bin\pg_ctl.exe" -D $cluster -m fast -w stop | Out-Null}
  Get-ChildItem Env: | Where-Object Name -like 'PG*' | ForEach-Object {Remove-Item -LiteralPath "Env:$($_.Name)"}

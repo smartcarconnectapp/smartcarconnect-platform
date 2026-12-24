@@ -25,7 +25,7 @@ final class EdgeCaptureSession implements AutoCloseable {
     private final EdgeGpsArchive archive;
     private final EdgeCapturePolicy cadence=new EdgeCapturePolicy();
     private final JSONObject scope;
-    private final String share;
+    private final String share,scopeHash;
     private final BooleanSupplier permitted;
     private volatile long leaseEnd=0;
     private volatile boolean closed=false,registered=false,failed=false;
@@ -42,6 +42,7 @@ final class EdgeCaptureSession implements AutoCloseable {
         if(canonicalScope.has(PhoneLocationKind.JOURNAL_FIELD))scope.put(PhoneLocationKind.JOURNAL_FIELD,
             PhoneLocationKind.fromJournal(true,canonicalScope.get(PhoneLocationKind.JOURNAL_FIELD)).name());
         share=scope.getString("shareId");
+        scopeHash=EdgeArchiveScope.hash(canonicalScope.getString("devicePrefix"),scope.optString(PhoneLocationKind.JOURNAL_FIELD,"PERSONAL"),scope.getString("vehicleId"),scope.getString("periodId"),scope.getString("scopeId"));
         for(String k:new String[]{"shareId","vehicleId","periodId","scopeId"})if(!PersonalLocationLease.uuid(scope.getString(k)))throw new IllegalArgumentException("Invalid share scope");
         gps=c.getSystemService(LocationManager.class);if(gps==null)throw new IllegalStateException("No GNSS");
         permitted=hasPermission;archive=new EdgeGpsArchive(c.getApplicationContext());
@@ -99,11 +100,11 @@ final class EdgeCaptureSession implements AutoCloseable {
             row.put("eventId",id).put("occurredAt",PersonalLocationLease.timestamp(time))
                 .put("latitude",chosen.getLatitude()).put("longitude",chosen.getLongitude()).put("accuracyMeters",chosen.getAccuracy());
             if(!mayCapture())return;
-            archive.append(share,id,time,wall,row);
+            archive.append(scopeHash,share,id,time,wall,row);
             lastEmitted=sample;cadence.emitted(sample);
         }catch(Exception localFailure){failed=true;pause();}
     }
-    JSONArray pending()throws Exception{if(closed||!mayCapture())return new JSONArray();return archive.pendingForActiveShare(share,System.currentTimeMillis());}
+    JSONArray pending()throws Exception{if(closed||!mayCapture())return new JSONArray();return archive.pendingForActiveShare(scopeHash,share,System.currentTimeMillis());}
     void acknowledge(JSONArray expected,JSONObject receipt)throws Exception{
         JSONArray ids=receipt.optJSONArray("eventIds");
         if(!"ready".equals(receipt.optString("status"))||ids==null||ids.length()!=expected.length()||
@@ -111,6 +112,11 @@ final class EdgeCaptureSession implements AutoCloseable {
           receipt.optInt("accepted",-1)+receipt.optInt("replayed",-1)!=expected.length())throw new IllegalStateException("Invalid batch receipt");
         for(int i=0;i<ids.length();i++)if(!expected.getJSONObject(i).getString("eventId").equals(ids.getString(i)))throw new IllegalStateException("Batch receipt scope mismatch");
         archive.acknowledge(share,ids);
+    }
+    void suspend(){pause();}
+    void discardUpload(JSONArray events)throws Exception{
+        JSONArray ids=new JSONArray();for(int i=0;i<events.length();i++)ids.put(events.getJSONObject(i).getString("eventId"));
+        archive.acknowledge(share,ids); // mark upload-ineligible only, not a server receipt
     }
     boolean failed(){return failed;}
     @Override public void close(){

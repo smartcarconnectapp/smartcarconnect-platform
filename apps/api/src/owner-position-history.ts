@@ -8,14 +8,18 @@ type Scope={kind:'PERSONAL'|'COMPANY';vehicleId:string;periodId:string;scopeId:s
 type Query=(sql:string,params:unknown[])=>Promise<{rows:{result?:unknown}[]}>;
 export type OwnerPositionHistory=((subject:string,session:string,scope:Scope)=>Promise<unknown>)&{
  routineDrafts?:(subject:string,session:string,scope:Scope,details:Body)=>Promise<unknown>;
+ edgePage?:(subject:string,session:string,scope:Scope,details:Body)=>Promise<unknown>;
 };
-export function createOwnerPositionHistory(query:Query):OwnerPositionHistory{
+export function createOwnerPositionHistory(query:Query,edgeEnabled=false,companyGrantEnabled=false,edgeVehicleAllowed:(vehicle:string)=>boolean=()=>true):OwnerPositionHistory{
  const read:OwnerPositionHistory=async(subject,session,s)=>
   (await query('SELECT scc.owner_position_history($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text) AS result',
   [subject,session,s.vehicleId,s.periodId,s.scopeId,s.kind])).rows[0]?.result;
  read.routineDrafts=async(subject,session,s,d)=>
   (await query('SELECT scc.owner_routine_route_drafts($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::jsonb) AS result',
   [subject,session,s.vehicleId,s.periodId,s.scopeId,s.kind,JSON.stringify(d)])).rows[0]?.result;
+ if(edgeEnabled)read.edgePage=async(subject,session,s,d)=>!edgeVehicleAllowed(s.vehicleId)?{status:'closed'}:
+  (await query('SELECT scc.gps_edge_owner_history_v1($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::boolean,$8::text,$9::timestamptz,$10::timestamptz) AS result',
+  [subject,session,s.vehicleId,s.periodId,s.scopeId,s.kind,companyGrantEnabled,d.roundKey,d.after,d.snapshotAt])).rows[0]?.result;
  return read;
 }
 const fields=['kind','vehicleId','periodId','scopeId'] as const;
@@ -57,12 +61,12 @@ function point(x:unknown){
 }
 export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,store:OwnerPositionHistory|undefined,read:(req:IncomingMessage)=>Promise<Body|null>,suggest?:RouteSuggester){
  const path='/api/vehicles/owner-position-history';
- const target=req.url?.split('?')[0],estimate=target===path+'-road-estimate',draft=target===path+'-routine-draft',savedDrafts=target===path+'-routine-drafts';
- if(target!==path&&!estimate&&!draft&&!savedDrafts)return false;
+ const target=req.url?.split('?')[0],estimate=target===path+'-road-estimate',draft=target===path+'-routine-draft',savedDrafts=target===path+'-routine-drafts',edgePage=target===path+'-edge-page';
+ if(target!==path&&!estimate&&!draft&&!savedDrafts&&!edgePage)return false;
  res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('X-Content-Type-Options','nosniff');
  const send=(code:number,b:unknown)=>{res.writeHead(code);res.end(JSON.stringify(b));return true;};
  const unavailable={status:'unavailable'};
- if(!store||((estimate||draft)&&!suggest)||req.url!==target)return send(404,unavailable);
+ if(!store||(edgePage&&!store.edgePage)||((estimate||draft)&&!suggest)||req.url!==target)return send(404,unavailable);
  if(req.method!=='POST')return send(405,{status:'invalid'});
  try{
   const a=await identity?.verify(req.headers.authorization);
@@ -70,6 +74,36 @@ export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerR
   if(a.kind!=='verified')return send(401,{status:'denied'});
   const {subject,sessionId}=a;
   const b=await read(req);
+  if(edgePage){
+   const hash=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+   const edgeScope=b&&{kind:b.kind,vehicleId:b.vehicleId,periodId:b.periodId,scopeId:b.scopeId};
+   if(!b||!edgeScope||Object.keys(b).length!==7||!Object.keys(b).every(k=>[...fields,'roundKey','after','snapshotAt'].includes(k))||
+      (b.kind!=='PERSONAL'&&b.kind!=='COMPANY')||!fields.slice(1).every(k=>typeof b[k]==='string'&&uuid.test(b[k] as string))||
+      (b.roundKey!==null&&!hash(b.roundKey))||(b.after!==null&&!stamp(b.after))||(b.snapshotAt!==null&&!stamp(b.snapshotAt)))
+     return send(400,{status:'invalid'});
+   const s=edgeScope as Scope;
+   const d=object(await store.edgePage!(subject,sessionId,s,{roundKey:b.roundKey,after:b.after,snapshotAt:b.snapshotAt}));
+   if(d?.status==='closed')return send(404,unavailable);
+   if(d?.status==='denied')return send(403,{status:'denied'});
+   if(d?.status==='invalid')return send(400,{status:'invalid'});
+   const actual=object(d?.scope);
+   if(d?.status!=='ready'||!actual||fields.some(k=>actual[k]!==s[k])||d.roundKey!==b.roundKey||!stamp(d.snapshotAt)||
+      typeof d.hasMore!=='boolean'||(d.nextAfter!==null&&!stamp(d.nextAfter))||!Array.isArray(d.rounds)||d.rounds.length>100||
+      !Array.isArray(d.points)||d.points.length>500)return send(503,unavailable);
+   const pts=d.points.map(point);
+   if(pts.some((p,i)=>!p||(i>0&&p.occurredAt<=pts[i-1]!.occurredAt)))return send(503,unavailable);
+   const rs=d.rounds.map(raw=>{
+    const r=object(raw);
+    if(!r||!hash(r.roundKey)||!stamp(r.startedAt)||typeof r.edge!=='boolean'||typeof r.partial!=='boolean'||
+      (r.state!=='active'&&r.state!=='stopped'&&r.state!=='ended_without_stop')||
+      (r.state==='active'?r.endedAt!==null:!stamp(r.endedAt)||r.endedAt<r.startedAt))return null;
+    return {roundKey:r.roundKey,startedAt:r.startedAt,endedAt:r.endedAt,state:r.state,edge:r.edge,partial:r.partial};
+   });
+   if(rs.some(r=>!r)||new Set(rs.map(r=>r!.roundKey)).size!==rs.length||
+     (b.roundKey===null?pts.length!==0:rs.length!==0)||(d.hasMore&&d.nextAfter===null))
+    return send(503,unavailable);
+   return send(200,{status:'ready',scope:s,roundKey:d.roundKey,snapshotAt:d.snapshotAt,rounds:rs,points:pts,hasMore:d.hasMore,nextAfter:d.nextAfter});
+  }
   const round=b&&(estimate||draft)?object(b.round):null;
   const roundSelector=round&&Object.keys(round).length===2&&roundNumber(round.number)&&stamp(round.startedAt)?{number:round.number,startedAt:round.startedAt}:null;
   const hasWaypoints=!!b&&draft&&Object.hasOwn(b,'via');

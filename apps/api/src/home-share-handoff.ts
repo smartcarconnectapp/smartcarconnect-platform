@@ -20,6 +20,7 @@ export async function handleHomeShareHandoff(
  readBody:(req:IncomingMessage)=>Promise<Fields|null>,pilotSubject:string|undefined,
  authorizedAccountsEnabled=process.env.SCC_HOME_SHARE_AUTHORIZED_ACCOUNTS_ENABLED==='true',
  companyGrantEnabled=isAuthorizedCompanyHomeShareEnabled(),
+ edgeArchiveAllowed:(device:string,vehicle:string)=>boolean=()=>false,
 ){
  function send(status:number,result:Fields){
   res.writeHead(status,{'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8'});
@@ -95,6 +96,6 @@ export async function handleHomeShareHandoff(
   }
   if(!c||!kind(c.kind)||!uuid(c.vehicleId)||!uuid(c.periodId)||!uuid(c.scopeId)||!action(c.action)||
      (c.kind==='PERSONAL_GUEST'?!uuid(c.audienceOwnerId):c.audienceOwnerId!==null))return send(403,{status:'denied'});
-  return send(200,{status:'ready',command:{kind:c.kind,vehicleId:c.vehicleId,periodId:c.periodId,scopeId:c.scopeId,action:c.action,audienceOwnerId:c.audienceOwnerId}});
+  return send(200,{status:'ready',command:{kind:c.kind,vehicleId:c.vehicleId,periodId:c.periodId,scopeId:c.scopeId,action:c.action,audienceOwnerId:c.audienceOwnerId,...(edgeArchiveAllowed(match[2],c.vehicleId)&&c.action==='start'?{edgeArchiveVersion:1}:{})}});
  }catch{return send(503,{status:'unavailable'});}
 }

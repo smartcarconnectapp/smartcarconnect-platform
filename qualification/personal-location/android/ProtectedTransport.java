@@ -24,6 +24,10 @@ final class ProtectedTransport {
         if(!PersonalLocationLease.uuid(id)||DurableDeviceRenewal.prefix(bearer)==null)throw new IOException("Invalid home share request");
         return request("/api/b09/home-share/claim",bearer,new JSONObject().put("requestId",id).toString());
     }
+    Reply claimEdgeArchive(String requestId,String bearer)throws Exception{
+        if(!PersonalLocationLease.uuid(requestId)||DurableDeviceRenewal.prefix(bearer)==null)throw new IOException("Invalid archive request");
+        return request("/api/vehicles/owner-edge-archive-claim",bearer,new JSONObject().put("requestId",requestId).toString());
+    }
     Reply phoneGps(PhoneLocationKind kind,String bearer,JSONObject body)throws Exception{
         return request(kind.endpoint,bearer,body.toString());
     }

@@ -28,6 +28,7 @@ public final class DeviceMaintenanceJob extends JobService {
         new Thread(()->{
             boolean retry=false;
             try{
+                if(!PersonalLocationService.isSharing())EdgeGpsArchive.maintainExisting(this);
                 synchronized(ProtectedDeviceVault.ACCESS_LOCK){
                     if(!PersonalLocationService.isSharing())new ProtectedDeviceVault(this).maintainDurable(work,System.currentTimeMillis());
                 }

@@ -32,3 +32,25 @@ for(const [kind,property,grant] of [['personal','personalPhoneLocation',false],[
  });
 }
 test('receipt mismatch fails closed',async()=>withApi({personalPhoneLocation:createPersonalPhoneLocationStore(async()=>({rows:[{result:{status:'ready',eventIds:[id(9)],accepted:1,replayed:0}}]}),'personal',false,false,true)},'personal',async call=>assert.equal((await call(payload())).status,503)));
+test('edge start requires affirmative archive consent, only supported permit advertises capability',async()=>{
+ const calls=[];
+ const store=createPersonalPhoneLocationStore(async(sql,args)=>{calls.push([sql,args]);return {rows:[{result:{status:'ready',sharingState:'sharing',serverNow:'2026-12-24T00:00:00.000Z',endsAt:'2026-12-24T01:00:00.000Z'}}]};},'personal',false,false,true);
+ await withApi({personalPhoneLocation:store},'personal',async call=>{
+  assert.equal((await call({...selection,action:'start-edge-v1',consent:true,permission:true,archiveConsent:false})).status,403);
+  assert.equal((await call({...selection,action:'start-edge-v1',consent:true,permission:true})).status,400);
+  const r=await call({...selection,action:'start-edge-v1',consent:true,permission:true,archiveConsent:true});assert.equal(r.status,200);
+  assert.equal((await r.json()).edgeBatchVersion,undefined);
+  const p=await call({...selection,action:'permit'});assert.equal((await p.json()).edgeBatchVersion,1);
+ });
+ assert.equal(calls.length,2);assert.match(calls[0][0],/gps_edge_start_v1/);assert.match(calls[1][0],/b09_personal_phone_location/);
+});
+test('pilot vehicle and phone fence hides capability from other scopes',async()=>{
+ const calls=[];
+ const store=createPersonalPhoneLocationStore(async(sql,args)=>{calls.push([sql,args]);return {rows:[{result:{status:'ready',sharingState:'sharing',serverNow:'2026-01-01T00:00:00.000Z',endsAt:'2026-01-01T01:00:00.000Z'}}]};},'personal',false,false,true,false,(device,s)=>device===id(5)&&s.vehicleId===selection.vehicleId);
+ await withApi({personalPhoneLocation:store},'personal',async call=>{
+  const denied={...selection,vehicleId:id(99),action:'start-edge-v1',consent:true,permission:true,archiveConsent:true};
+  assert.equal((await call(denied)).status,404);assert.equal(calls.length,0);
+  const p=await call({...selection,vehicleId:id(99),action:'permit'});assert.equal((await p.json()).edgeBatchVersion,undefined);
+  const a=await call({...selection,action:'permit'});assert.equal((await a.json()).edgeBatchVersion,1);
+ });
+});

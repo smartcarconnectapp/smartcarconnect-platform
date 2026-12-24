@@ -70,6 +70,7 @@ test('first-use route preview, explicit save, activate, acknowledge, disable wit
  await page.getByRole('button',{name:'ดูประวัติตำแหน่ง',exact:true}).click();
  await page.locator('#edge-round-select').selectOption(key);
  await page.getByRole('button',{name:'เส้นทางประจำ / เตือนออกนอกเส้นทาง'}).click();
+ await expect(page.getByRole('button',{name:'ใช้เส้นทางจากรถคันอื่น',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'บันทึกรอบนี้เป็นเส้นทางประจำ'}).click();
  await expect(page.getByText('ตรวจสอบแนวเส้นทางจากพิกัดจริง 20 จุด')).toBeVisible();
  expect(writes).toBe(0);

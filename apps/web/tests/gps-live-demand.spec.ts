@@ -1,0 +1,153 @@
+import {test,expect} from '@playwright/test';
+test.use({serviceWorkers:'block'});
+
+test.skip(process.env.VITE_SCC_GPS_EDGE_LIVE_ENABLED!=='true'||process.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED!=='true'||process.env.VITE_SCC_MAP_TILE_PROVIDER!=='osm-standard','Requires a local owner position build with street tiles');
+
+for(const scenario of ['PERSONAL','COMPANY','COMPANY_DRIVER'] as const)test(scenario+' on-demand live viewer and legacy protection',async({page,isMobile,baseURL})=>{
+ const driver=scenario==='COMPANY_DRIVER',kind=scenario==='PERSONAL'?'PERSONAL':'COMPANY';
+ test.skip(kind==='COMPANY'&&process.env.VITE_SCC_B09_COMPANY_OWNER_LOCATION_ENABLED!=='true','Requires company owner position');
+ test.skip(process.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED!=='true','Requires owner-only saved position');
+ await page.route('**/api/**',r=>r.fulfill({status:404,json:{error:'not_in_fixture'}}));
+ const withSwitch=kind==='PERSONAL'&&isMobile&&process.env.VITE_SCC_HOME_SHARE_ENABLED==='true';
+ if(withSwitch){
+  // Keep the phone's production-origin checks, but fulfill every resource from the local fixture.
+  await page.route('https://smartcarconnect.vercel.app/**',async r=>{
+   const u=new URL(r.request().url());
+   if(u.pathname.startsWith('/api/'))return r.fallback();
+   const response=await r.fetch({url:new URL(u.pathname+u.search,baseURL).href});
+   return r.fulfill({response});
+  });
+  await page.route('**/api/b09/home-share/context',r=>r.fulfill({json:{status:'ready',recipient:'owner fixture',deviceId:'00000000-0000-4000-8000-000000000011',audienceOwnerId:null,sharingState:'stopped'}}));
+  await page.route('**/api/b09/home-share/issue',()=>{throw Error('Map button must never issue a share command');});
+ }
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ // Isolated UI fixture: no real OAuth credentials or live account writes.
+ await page.route('**/api/identity/config',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true})}));
+ await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
+ let admissions=0;let admissionStatus=200;
+ await page.route('**/api/identity/session',async r=>{admissions++;await r.fulfill({status:admissionStatus,contentType:'application/json',body:JSON.stringify({status:'active',accountId:'fixture',providers:['facebook']})});});
+ await page.addInitScript(()=>{
+  const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;
+  const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';
+  localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'facebook'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
+ });
+
+ const vehicle='30000000-0000-4000-8000-000000000056';
+ const period='40000000-0000-4000-8000-000000000056';
+ const car={id:vehicle,periodId:period,nickname:'รถทดสอบรอบ',make:'Toyota',model:'Fortuner',status:'ACTIVE'};
+ const garage={status:'ready',garageId:'50000000-0000-4000-8000-000000000056',selectedVehicleId:vehicle,vehicles:[car],
+  privateAvailable:true,catalog:{makes:[],models:[],variants:[]}};
+ await page.route('**/api/garage',r=>r.fulfill({json:garage}));
+ await page.route('**/api/garage/vehicles/*',r=>r.fulfill({json:garage}));
+
+ const org='50000000-0000-4000-8000-000000000001';
+ if(kind==='COMPANY')await page.route('**/api/fleet/workspace',r=>{
+  const {action}=r.request().postDataJSON();
+  const workspaces=[{id:org,name:'บริษัททดสอบตำแหน่ง',role:driver?'DRIVER':'OWNER',state:'ACTIVE'}];
+  return r.fulfill({json:action==='workspaces'?{status:'ready',workspaces,eligibleGarages:[]}:
+    action==='vehicles'?{status:'ready',role:driver?'DRIVER':'OWNER',vehicles:[car]}:{status:'ready',items:[],linkedVehicles:[],eligibleVehicles:[]}});
+ });
+ const scope={kind,vehicleId:vehicle,periodId:period,scopeId:kind==='COMPANY'?org:garage.garageId};
+ const iso=(ms:number)=>new Date(ms).toISOString(), at=Date.now();
+ let startedAt=iso(at-10*60_000),endsAt=iso(at+20*60_000);
+ let liveReads=0,lastLive=false; let sample=iso(at-7*60_000-2000),latitude=15.70,reads=0,tiles=0,watchReads=0,accessDenied=false,sharing=true,savedReads=0;
+ const sampleRow=(time:string,lat:number,segmentStart=false)=>({occurredAt:time,receivedAt:time,latitude:lat,longitude:100.13,accuracyMeters:8,segmentStart});
+ const stored=[sampleRow(iso(at-11*60_000),15.697,true),sampleRow(iso(at-8*60_000),15.699,true)];
+ const path=kind==='COMPANY'?'company-owner-location':process.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true'?'personal-owner-guest-location':'owner-location';
+ const ownerRequest={vehicleId:scope.vehicleId,periodId:scope.periodId,scopeId:scope.scopeId};
+ await page.route('**/api/vehicles/owner-position-history',async r=>{
+  savedReads++;
+  expect(r.request().postDataJSON()).toEqual(scope);
+  await r.fulfill({json:{status:'ready',scope,points:[...stored,sampleRow(sample,latitude)]}});
+ });
+ await page.route('**/api/vehicles/'+path,async r=>{
+  expect(r.request().postDataJSON()).toEqual(ownerRequest);
+  reads++;lastLive=r.request().headers()["x-scc-live-view"]==="1";if(lastLive)liveReads++;
+  if(accessDenied){await r.fulfill({status:403,json:{error:'denied'}});return;}
+   if(!sharing){await r.fulfill({json:{status:'ready',view:'owner',scope,sharingState:'stopped',latest:null}});return;}
+  await r.fulfill({json:{status:'ready',view:'owner',scope,sharingState:'sharing',startedAt,endsAt,...(lastLive?{liveViewRequested:true}:{}),
+   latest:{occurredAt:sample,receivedAt:sample,latitude,longitude:100.13,accuracyMeters:8}}});
+ });
+ await page.route('**/api/vehicles/owner-route-watch',async r=>{watchReads++;await r.abort();});
+ await page.route('https://tile.openstreetmap.org/**',async r=>{
+  tiles++;
+  await r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9wko0AAAAASUVORK5CYII=','base64')});
+ });
+ sharing=false;
+ await page.goto(withSwitch?'https://smartcarconnect.vercel.app/':'/');
+ if(kind==='COMPANY'){
+  const personal=page.getByRole('region',{name:'โรงรถส่วนตัว'});
+  const tabs=personal.getByRole('navigation',{name:'มุมมองรถ'});
+  const add=personal.getByRole('button',{name:'เพิ่มรถ',exact:true});
+  await expect(tabs).toBeVisible();await expect(tabs.getByRole('button',{name:'รถส่วนตัว',exact:true})).toHaveAttribute('aria-current','page');
+  await expect(page.getByRole('navigation',{name:'มุมมองรถ'})).toHaveCount(1);
+  if(!driver)await personal.locator('[data-front-list-header]').screenshot({path:test.info().outputPath('compact-home-header.png')});
+  const a=await tabs.boundingBox(),b=await add.boundingBox();
+  expect(a&&b&&Math.abs(a.y+a.height/2-b.y-b.height/2)<18).toBeTruthy();
+  await tabs.getByRole('button',{name:driver?'รถที่ได้รับมอบหมาย':'รถบริษัท',exact:true}).click();
+  const fleet=page.getByRole('region',{name:'รถบริษัท',exact:true});
+  await expect(fleet.getByRole('navigation',{name:'มุมมองรถ'}).getByRole('button',{name:driver?'รถที่ได้รับมอบหมาย':'รถบริษัท',exact:true})).toHaveAttribute('aria-current','page');
+  await expect(page.getByRole('navigation',{name:'มุมมองรถ'})).toHaveCount(1);
+  await expect(page.getByRole('button',{name:'เพิ่มรถ',exact:true})).toHaveCount(0);
+ }
+ if(driver){
+  const company=page.getByRole('region',{name:'รถบริษัท',exact:true});
+  await expect(company.getByRole('button',{name:/เลือกรถบริษัท รถทดสอบรอบ/})).toBeVisible();
+  await expect(company.getByRole('button',{name:'ตำแหน่งรถ',exact:true})).toHaveCount(0);
+  await company.getByRole('button',{name:/เลือกรถบริษัท รถทดสอบรอบ/}).click();
+  await expect(company.getByRole('button',{name:'ตำแหน่งรถ',exact:true})).toHaveCount(0);
+  await expect(company.getByRole('region',{name:/^สถานะตำแหน่ง |ประวัติตำแหน่งรถ|การแชร์ตำแหน่งรถ/})).toHaveCount(0);
+  expect(reads).toBe(0);expect(savedReads).toBe(0);expect(tiles).toBe(0);
+  return;
+ }
+ const cardStatus=page.getByRole('region',{name:kind==='COMPANY'?/^สถานะตำแหน่ง รถทดสอบรอบ/:/^สถานะตำแหน่ง Toyota Fortuner/});
+ await cardStatus.scrollIntoViewIfNeeded();
+ await expect.poll(()=>reads).toBeGreaterThan(0);
+ await expect(cardStatus.getByText('กำลังตรวจสอบ',{exact:true})).toHaveCount(0);
+ await expect(cardStatus.getByText('ไม่ได้แชร์',{exact:true})).toHaveCount(0);
+ sharing=true;
+ await page.evaluate(()=>dispatchEvent(new Event('pageshow')));
+
+ await expect(cardStatus.getByText('ยังไม่ได้รับพิกัดใหม่',{exact:true})).toBeVisible();
+ expect(tiles).toBe(0);
+ expect(savedReads).toBe(0);
+ const icon=cardStatus.getByRole('button',{name:'ตำแหน่งรถ',exact:true});
+ await expect(icon).toBeVisible();
+ await expect(icon).toHaveText('');
+ const title=cardStatus.getByRole('button',{name:kind==='COMPANY'?/เลือกรถบริษัท รถทดสอบรอบ/:/เลือกรถ Toyota Fortuner/});
+ const titleBox=await title.boundingBox(),iconBox=await icon.boundingBox();
+ expect(titleBox&&iconBox&&Math.abs(titleBox.y+titleBox.height/2-iconBox.y-iconBox.height/2)<3).toBeTruthy();
+ expect(titleBox&&iconBox&&iconBox.x>=titleBox.x+titleBox.width).toBeTruthy();
+ if(withSwitch){
+  const toggle=cardStatus.getByRole('switch');
+  await expect(toggle).toBeVisible();
+  const toggleBox=await toggle.boundingBox(),mapBox=await icon.boundingBox();
+  expect(toggleBox&&mapBox&&Math.abs(toggleBox.y+toggleBox.height/2-mapBox.y-mapBox.height/2)<3).toBeTruthy();
+  expect(toggleBox&&mapBox&&mapBox.x>=toggleBox.x+toggleBox.width).toBeTruthy();
+  await expect(toggle).not.toBeChecked();
+ }
+ expect(liveReads).toBe(0);
+ await icon.click();
+ await expect.poll(()=>liveReads).toBeGreaterThan(0);
+ await expect(cardStatus.getByText('ติดตามสดเมื่อโทรศัพท์รองรับ',{exact:false})).toBeVisible();
+ await expect(cardStatus.getByText('รอพิกัดใหม่จากโทรศัพท์',{exact:true})).toBeVisible();
+ const map=cardStatus.getByRole('img',{name:'แผนที่ถนนแสดงตำแหน่งรถล่าสุด'});
+ await expect(map).toBeVisible();
+ const mapNode=await map.elementHandle();
+ await expect.poll(()=>savedReads).toBeGreaterThan(0);
+ const count=savedReads;
+ sample=iso(Date.now()-100);latitude+=0.001;
+ await expect(cardStatus.locator('time').last()).toHaveAttribute('datetime',sample,{timeout:12000});
+ await expect(cardStatus.getByText('รอพิกัดใหม่จากโทรศัพท์',{exact:true})).toHaveCount(0);
+ expect(savedReads).toBe(count);
+ expect(await mapNode!.evaluate(n=>n.isConnected)).toBe(true);
+ const beforeClose=reads;
+ await cardStatus.getByRole('button',{name:'ปิดแผนที่',exact:true}).click();
+ await expect.poll(()=>reads).toBeGreaterThan(beforeClose);
+ expect(lastLive).toBe(false);
+ await expect(map).toHaveCount(0);
+ const leaseRequests=liveReads;
+ await page.evaluate(()=>dispatchEvent(new Event('pageshow')));
+ await expect.poll(()=>reads).toBeGreaterThan(beforeClose+1);
+ expect(liveReads).toBe(leaseRequests);
+});

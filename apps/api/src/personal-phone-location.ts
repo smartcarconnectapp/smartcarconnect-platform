@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import type {IncomingMessage,ServerResponse} from 'node:http';
+import type {GpsLiveDemand} from './gps-live-demand.js';
 
 type Body=Record<string,unknown>;
 type Selection={shareId:string;vehicleId:string;periodId:string;scopeId:string};
@@ -52,7 +53,7 @@ function validBatch(events:unknown): events is Body[] {
  }
  return true;
 }
-export async function handlePersonalPhoneLocation(req:IncomingMessage,res:ServerResponse,store:PersonalPhoneLocationStore|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:LocationKind='personal'){
+export async function handlePersonalPhoneLocation(req:IncomingMessage,res:ServerResponse,store:PersonalPhoneLocationStore|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:LocationKind='personal',liveDemand?:GpsLiveDemand){
  const path=kind==='personal-guest'?'/api/vehicles/personal-guest-phone-location':kind==='company'?'/api/vehicles/company-phone-location':'/api/vehicles/personal-phone-location';
  if(req.url?.split('?')[0]!==path)return false;
  res.setHeader('Content-Type','application/json; charset=utf-8');
@@ -95,8 +96,11 @@ export async function handlePersonalPhoneLocation(req:IncomingMessage,res:Server
     Number(data.accepted)>=0&&Number(data.replayed)>=0&&Number(data.accepted)+Number(data.replayed)===p.events.length)
    return send(200,{status:'ready',eventIds:data.eventIds,accepted:data.accepted,replayed:data.replayed});
   if(action==='ingest'&&typeof data.replayed==='boolean')return send(200,{status:'ready',replayed:data.replayed});
-  if((isStart||action==='permit')&&iso(data.endsAt)&&iso(data.serverNow)&&Date.parse(data.endsAt)>Date.parse(data.serverNow))
-   return send(200,{status:'ready',sharingState:'sharing',endsAt:data.endsAt,serverNow:data.serverNow,...(action==='permit'&&edgeAvailable?{edgeBatchVersion:1}:{})});
+  if((isStart||action==='permit')&&iso(data.endsAt)&&iso(data.serverNow)&&Date.parse(data.endsAt)>Date.parse(data.serverNow)){
+   const interval=action==='permit'&&edgeAvailable&&req.headers['x-scc-edge-live-capable']==='1'?
+      liveDemand?.interval(kind==='company'?'COMPANY':'PERSONAL',s,data.endsAt):undefined;
+   return send(200,{status:'ready',sharingState:'sharing',endsAt:data.endsAt,serverNow:data.serverNow,...(action==='permit'&&edgeAvailable?{edgeBatchVersion:1}:{}),...(interval?{edgeLiveIntervalSeconds:interval}:{})});
+  }
   return send(503,{status:'unavailable'});
  }catch{return send(503,{status:'unavailable'});}
 }

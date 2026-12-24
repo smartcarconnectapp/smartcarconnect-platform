@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {Gauge,Wallet,ChevronRight,RefreshCw,CalendarCheck} from 'lucide-react';
 import type {GarageAccess} from './identity';
-import {validGpsEstimate} from './gps-mileage-estimate';
+import {validGpsEstimate,gpsMileageIsApproximate} from './gps-mileage-estimate';
 
 type Work='odometer'|'expense'|'plan'|'tax'|'insurance';
 type Total={currency:string;amount:string;count:number};
@@ -87,7 +87,7 @@ export function SmartVehicleDashboard({access,vehicleId,periodId,onSelect,showMi
  return <section aria-label="สรุปสถานะรถ" className="rounded-2xl border border-border bg-surface p-3 space-y-3">
   <header className="flex items-center justify-between gap-2"><h2 className="text-base font-semibold">ภาพรวมรถของคุณ</h2><button type="button" aria-label="อัปเดตสรุปสถานะรถ" className="grid size-11 shrink-0 place-items-center rounded-xl text-action-ink focus-visible:outline-2" onClick={()=>{setMonth(monthNow());setRefresh(n=>n+1);}}><RefreshCw size={18} aria-hidden="true"/></button></header>
   <div className={'grid gap-2 '+(showMileage?'grid-cols-2':'grid-cols-1')}>
-   {showMileage&&<button type="button" aria-label={estimate?"ดูเลขไมล์ล่าสุด":"ดูเลขไมล์จริงล่าสุด"} className={metric} onClick={()=>onSelect('odometer')}><span className="flex items-center gap-1 text-xs text-muted-foreground"><Gauge size={15} aria-hidden="true"/>เลขไมล์ล่าสุด</span><strong className="block break-words text-base mt-1">{estimate?'≈ '+estimate.estimatedKm.toLocaleString('th-TH')+' กม.':u.kind==='ready'?(u.value.latestActual?u.value.latestActual.valueKm.toLocaleString('th-TH')+' กม.':'ยังไม่ระบุ'):state(u)}</strong>{estimate&&<span className="block text-xs text-muted-foreground">ประมาณจาก GPS · จริง {estimate.baselineKm.toLocaleString('th-TH')} กม.{estimate.missingRounds?' · ข้อมูลบางรอบไม่ครบ':''}</span>}</button>}
+   {showMileage&&<button type="button" aria-label={estimate&&gpsMileageIsApproximate(estimate)?"ดูเลขไมล์ล่าสุด":"ดูเลขไมล์จริงล่าสุด"} title={estimate&&gpsMileageIsApproximate(estimate)?"เลขไมล์ล่าสุดประมาณจาก GPS"+(estimate.missingRounds?" · ข้อมูลบางรอบไม่ครบ":""):undefined} className={metric} onClick={()=>onSelect('odometer')}><span className="flex items-center gap-1 text-xs text-muted-foreground"><Gauge size={15} aria-hidden="true"/>เลขไมล์ล่าสุด</span><strong className="block break-words text-base mt-1">{estimate?(gpsMileageIsApproximate(estimate)?'≈ ':'')+estimate.estimatedKm.toLocaleString('th-TH')+' กม.':u.kind==='ready'?(u.value.latestActual?u.value.latestActual.valueKm.toLocaleString('th-TH')+' กม.':'ยังไม่ระบุ'):state(u)}</strong></button>}
    <button type="button" aria-label="ดูค่าใช้จ่ายเดือนนี้" className={metric} onClick={()=>onSelect('expense')}><span className="flex items-center gap-1 text-xs text-muted-foreground"><Wallet size={15} aria-hidden="true"/>ค่าใช้จ่ายเดือนนี้</span>{e.kind==='ready'?e.value.count===0?<strong className="block text-base mt-1">ยังไม่มีค่าใช้จ่าย</strong>:e.value.totals.map(t=><strong key={t.currency} className="block break-words text-base mt-1">{money(t.amount)} {t.currency==='THB'?'บาท':t.currency}</strong>):<strong className="block text-sm mt-1">{state(e)}</strong>}<span className="block text-xs text-muted-foreground mt-1">{currentMonthLabel}</span></button>
   </div>
   <div className="space-y-1"><h3 className="flex items-center gap-2 text-sm font-semibold"><CalendarCheck size={17} aria-hidden="true"/>สิ่งที่ควรดูแล</h3>

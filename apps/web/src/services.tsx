@@ -4,12 +4,12 @@ import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
 import {ActivityChoices,textChoices} from './activity-choices';
-import {dueAt,requiresInterval,validInterval,validMileage} from './maintenance-interval';
+import {dueAt,requiresInterval,validInterval,validMileage,matchMaintenanceTask,plannedIntervals} from './maintenance-interval';
 type Line={id:string;type:string;description:string;brand:string;code:string;quantity:string;unitCost:string};
 type Payment={id:string;mode:'new'|'existing';amount?:string;category?:string;paidAt?:string};
 type Warranty={lineId:string;startsOn:string;endsOn:string;terms:string;providerRef:string};
 type Entry={id:string;performedAt:string;workType:string;provider:string|null;paymentState:'UNKNOWN'|'NONE'|'RECORDED';summary:string|null;odometerKm:number|null;customIntervalKm?:number|null;nextIntervals?:{code:string;name:string;intervalKm:number;dueKm:number|null}[];lines:Line[];payments:{id:string;amount:string;currency:string;category:string;paidAt:string}[];warranties:(Warranty&{id:string})[];tasks:string[]};
-type Snapshot={status:'ready';vehicleId:string;entries:Entry[];eligible:{id:string;amount:string;category:string;paidAt:string;note:string|null}[];tasks:{code:string;name:string}[];historyLimit:number};
+type Snapshot={status:'ready';vehicleId:string;periodId?:string;entries:Entry[];eligible:{id:string;amount:string;category:string;paidAt:string;note:string|null}[];tasks:{code:string;name:string}[];historyLimit:number};
 type Draft={id:string;when:string;work:string;provider:string;summary:string;km:string;amount:string;noPayment:boolean;lines:Line[];payments:Payment[];warranties:Warranty[];tasks:string[];intervals:Record<string,string>;customCycle:boolean;customInterval:string};
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
 const now=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date()).replace(' ','T');
@@ -19,12 +19,27 @@ const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{
 const freshLine=():Line=>({id:crypto.randomUUID(),type:'PART',description:'',brand:'',code:'',quantity:'',unitCost:''});
 const freshWarranty=():Warranty=>({lineId:'',startsOn:'',endsOn:'',terms:'',providerRef:''});
 const categories=[['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','ซ่อมและอะไหล่'],['LABOR','ค่าแรง']];
-export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false,captureEntry=false,fleetUseId,initialTask}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;readOnly?:boolean;shared?:boolean;captureEntry?:boolean;fleetUseId?:string;initialTask?:{code:string;name:string}}){
+export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false,captureEntry=false,fleetUseId}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;readOnly?:boolean;shared?:boolean;captureEntry?:boolean;fleetUseId?:string}){
  const [data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const [planDefaults,setPlanDefaults]=useState<{scope:string;values:Record<string,string>}|null>(null);
+ const autoTask=useRef<string|null>(null);
  const draftDirty=useRef(false);
  useNavigationGuard(!!draft&&draftDirty.current);
  const locked=useRef(false),seq=useRef(0),abort=useRef<AbortController|null>(null),pending=useRef<Record<string,unknown>|null>(null),seen=useRef(refreshRevision);
  const choiceScope=JSON.stringify([access.accountId,access.token,vehicleId,fleetUseId]),choiceReceipt=useRef('');
+ const planScope=JSON.stringify([choiceScope,data?.periodId,refreshRevision]);
+ const defaults=planDefaults?.scope===planScope?planDefaults.values:{};
+ useEffect(()=>{
+  if(readOnly||!data?.periodId||data.vehicleId!==vehicleId)return;
+  const c=new AbortController();let current=true;
+  void fetch('/api/maintenance/list',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{action:'list',...(fleetUseId?{fleetUseId}:{})}}),cache:'no-store',signal:c.signal})
+   .then(async r=>r.ok?await r.json():null).then(v=>{
+    if(!current||c.signal.aborted||v?.status!=='ready'||v.vehicleId!==vehicleId||v.periodId!==data.periodId)return;
+    const values=plannedIntervals(v.items);setPlanDefaults({scope:planScope,values});
+
+   }).catch(()=>{});
+  return()=>{current=false;c.abort();};
+ },[planScope,readOnly]);
  async function call(payload:Record<string,unknown>){
   if(locked.current)return false;if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่อก่อนตรวจสอบ');return false;}
   const read=payload.action==='list',n=++seq.current,c=new AbortController();abort.current=c;locked.current=true;setBusy(true);setError('');setNotice('');
@@ -44,11 +59,29 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  useEffect(()=>{if(seen.current!==refreshRevision&&!draft&&!busy){seen.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,busy]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  const update=(p:Partial<Draft>)=>{if(!pending.current){draftDirty.current=true;setDraft(d=>d?{...d,...p}:d);}};
- const begin=()=>{if(readOnly)return;draftDirty.current=false;setDraft({id:crypto.randomUUID(),when:now(),work:initialTask?.name??'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:initialTask?[initialTask.code]:[],intervals:{},customCycle:false,customInterval:''});setError('');setNotice('');};
+ const begin=()=>{if(readOnly)return;autoTask.current=null;draftDirty.current=false;setDraft({id:crypto.randomUUID(),when:now(),work:'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:[],intervals:{},customCycle:false,customInterval:''});setError('');setNotice('');};
  const captureStarted=useRef(false);
  useEffect(()=>{if(captureEntry&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin();}},[captureEntry,data,busy,draft]);
  const directStarted=useRef(false);
  useEffect(()=>{if(!captureEntry&&data?.vehicleId===vehicleId&&!busy&&!draft&&!directStarted.current){directStarted.current=true;begin();}},[captureEntry,data,busy,draft,vehicleId]);
+ function selectTask(code:string,checked:boolean){
+  if(!draft||pending.current)return;
+  autoTask.current=null;
+  const task=data?.tasks.find(t=>t.code===code);
+  const intervals={...draft.intervals};
+
+  update({work:checked&&!draft.work.trim()?(task?.name??draft.work):draft.work,customCycle:false,tasks:checked?[...new Set([...draft.tasks,code])]:draft.tasks.filter(c=>c!==code),intervals});
+ }
+ function changeWork(work:string){
+  if(!draft||pending.current)return;
+  const match=matchMaintenanceTask(work,data?.tasks??[]);
+  const manual=draft.tasks.filter(c=>c!==autoTask.current);
+  if(manual.length){update({work});return;}
+  const intervals={...draft.intervals};
+
+  autoTask.current=match;
+  update({work,tasks:match?[match]:[],intervals,customCycle:match?false:draft.customCycle});
+ }
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||locked.current||readOnly)return;
   if(!pending.current){try{
    const paidAt=iso(draft.when);const payments=draft.payments.map(p=>p.mode==='existing'?{id:p.id,mode:p.mode}:{...p,paidAt:iso(p.paidAt||draft.when)});
@@ -58,6 +91,7 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    for(const code of draft.tasks){const interval=(draft.intervals[code]??'').trim();
     if(requiresInterval(code)||interval){if(!validMileage(draft.km.trim())||!validInterval(interval)){setError('กรอกเลขไมล์จริงและระยะถึงรอบถัดไปของงานที่เลือก');return;}nextIntervalsKm[code]=interval;}
    }
+   if(draft.customCycle&&matchMaintenanceTask(draft.work,data?.tasks??[])){setError('งานนี้มีในแผนดูแลรถ กรุณาเลือกงานที่ตรงกัน');return;}
    if(draft.customCycle&&(!validMileage(draft.km.trim())||!validInterval(draft.customInterval.trim()))){setError('กรอกเลขไมล์จริงและระยะถึงรอบถัดไปของงานที่ระบุ');return;}
    pending.current={action:'record',requestId:draft.id,performedAt:paidAt,workType:draft.work.trim(),provider:draft.provider.trim()||null,summary:draft.summary.trim()||null,odometerKm:draft.km.trim()||null,lines:draft.lines.map(l=>({...l,brand:l.brand.trim()||null,code:l.code.trim()||null,quantity:l.quantity.trim()||null,unitCost:l.unitCost.trim()||null})),payments,noPayment:String(draft.noPayment),warranties:draft.warranties.map(w=>Object.fromEntries(Object.entries(w).map(([k,v])=>[k,v.trim()||null]))),tasks:draft.tasks,nextIntervalsKm,...(draft.customCycle?{customIntervalKm:draft.customInterval.trim()}:{})};
   }catch{setError('ตรวจสอบวันเวลา');return;}}
@@ -71,25 +105,25 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
   {!readOnly&&!draft&&<Button className="w-full" disabled={!data||busy} onClick={begin}><Plus size={18}/> บันทึกงานซ่อมบำรุง</Button>}
   {draft&&<form className="space-y-3" onSubmit={save}>
    <fieldset disabled={disabled} className="space-y-3">
-    <ActivityChoices label="งานที่เคยบันทึก" choices={textChoices(history.map(x=>x.workType))} disabled={disabled} onChoose={v=>update({work:v})}/>
-    <label className="block">งานที่ทำ<input className={control} required maxLength={240} placeholder="เช่น เปลี่ยนน้ำมันเครื่อง" value={draft.work} onChange={e=>update({work:e.target.value})}/></label>
-    <div role="group" className="flex flex-wrap gap-2" aria-label="เลือกงานบำรุงรักษาด่วน">{quickTasks.map(t=><button key={t.code} type="button" aria-pressed={draft.tasks.includes(t.code)} className={"min-h-11 rounded-xl border border-border px-3 py-2 text-sm "+(draft.tasks.includes(t.code)?"bg-accent font-semibold text-action-ink":"bg-surface")} onClick={()=>{const selected=draft.tasks.includes(t.code);update({work:!draft.work.trim()||draft.work===t.name?t.name:draft.work,customCycle:false,tasks:selected?draft.tasks.filter(c=>c!==t.code):[...draft.tasks,t.code]});}}>{t.name}</button>)}</div>
+    <ActivityChoices label="งานที่เคยบันทึก" choices={textChoices(history.map(x=>x.workType))} disabled={disabled} onChoose={changeWork}/>
+    <label className="block">งานที่ทำ<input className={control} required maxLength={240} placeholder="เช่น เปลี่ยนน้ำมันเครื่อง" value={draft.work} onChange={e=>changeWork(e.target.value)}/></label>
+    <div role="group" className="flex flex-wrap gap-2" aria-label="เลือกงานบำรุงรักษาด่วน">{quickTasks.map(t=><button key={t.code} type="button" aria-pressed={draft.tasks.includes(t.code)} className={"min-h-11 rounded-xl border border-border px-3 py-2 text-sm "+(draft.tasks.includes(t.code)?"bg-accent font-semibold text-action-ink":"bg-surface")} onClick={()=>selectTask(t.code,!draft.tasks.includes(t.code))}>{t.name}</button>)}</div>
     <label className="block font-medium">เลขไมล์จริง ณ วันที่ทำงาน (กม.)<input className={control} inputMode="numeric" placeholder="กรอกเลขบนหน้าปัดรถ" pattern="[0-9]{1,9}" maxLength={9} required={draft.customCycle||draft.tasks.some(c=>requiresInterval(c)||!!draft.intervals[c])} value={draft.km} onChange={e=>update({km:e.target.value})}/></label>
     <p className="text-xs text-muted-foreground">บันทึกเป็นเลขไมล์จริงของรถและงานนี้ในครั้งเดียว ไม่ใช้ค่าประมาณแทน หากไม่ทราบและงานไม่ต้องกำหนดรอบ สามารถเว้นว่างได้</p>
     <label className="block">ยอดจ่ายใหม่ (บาท)<input className={control} inputMode="decimal" value={draft.amount} onChange={e=>update({amount:e.target.value})}/></label>
     <details>
      <summary className="font-medium text-action-ink">เลือกชนิดงานเพื่อคำนวณรอบถัดไป</summary>
      <div className="grid gap-2 pt-2">
-      {data?.tasks.map(t=><label key={t.code} className="flex gap-2 text-sm"><input type="checkbox" checked={draft.tasks.includes(t.code)} onChange={e=>update({customCycle:false,tasks:e.target.checked?[...draft.tasks,t.code]:draft.tasks.filter(x=>x!==t.code)})}/>{t.name}</label>)}
+      {data?.tasks.map(t=><label key={t.code} className="flex gap-2 text-sm"><input type="checkbox" checked={draft.tasks.includes(t.code)} onChange={e=>selectTask(t.code,e.target.checked)}/>{t.name}</label>)}
      </div>
     </details>
 
     {draft.tasks.map(code=>{
-     const name=data?.tasks.find(x=>x.code===code)?.name??code, last=history.flatMap(s=>s.nextIntervals??[]).find(x=>x.code===code);
+     const name=data?.tasks.find(x=>x.code===code)?.name??code;
      const value=draft.intervals[code]??'', due=dueAt(draft.km,value);
      return <div key={code} className="space-y-1 rounded-xl border border-border p-3">
       <label className="block">{name}: ระยะถึงรอบถัดไป (กม.)<input className={control} inputMode="numeric" pattern="[1-9][0-9]{0,6}" maxLength={7} required={requiresInterval(code)} value={value} onChange={e=>update({intervals:{...draft.intervals,[code]:e.target.value}})}/></label>
-      {last&&<Button type="button" className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>update({intervals:{...draft.intervals,[code]:String(last.intervalKm)}})}>ใช้ระยะจากครั้งก่อน ({last.intervalKm.toLocaleString('th-TH')} กม.)</Button>}
+      {defaults[code]&&<div className="flex flex-wrap gap-2"><Button type="button" className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>update({intervals:{...draft.intervals,[code]:defaults[code]}})}>ใช้ระยะจากแผน ({Number(defaults[code]).toLocaleString('th-TH')} กม.)</Button><Button type="button" className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>update({intervals:{...draft.intervals,[code]:''}})}>กำหนดเอง</Button></div>}
       {due!==null&&<p className="text-sm" aria-live="polite">ครบกำหนดที่ {due.toLocaleString('th-TH')} กม.</p>}
      </div>;
     })}

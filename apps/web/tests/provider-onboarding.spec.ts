@@ -43,6 +43,7 @@ test('Ordinary account adds a service provider without losing personal vehicles'
  await page.setViewportSize({width:360,height:800});
  await assertCompact();
  await page.getByRole('button',{name:'รถลูกค้า',exact:true}).click();
- await expect(page.getByRole('table')).toBeVisible();
+ await expect(page.getByRole('region',{name:'รถลูกค้า',exact:true}).getByText('ไม่มีรถตรงกับตัวกรอง',{exact:true})).toBeVisible();
+ await expect(page.getByRole('list',{name:'รายการรถลูกค้า'}).getByRole('listitem')).toHaveCount(0);
  expect(requests.some(x=>x.action==='register'&&x.providerKind==='INSPECTION_STATION')).toBe(true);
 });

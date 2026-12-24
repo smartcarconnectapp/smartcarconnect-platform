@@ -8,7 +8,7 @@ test('Ordinary account adds a service provider without losing personal vehicles'
  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:'garage-fixture',selectedVehicleId:null,vehicles:[{id:car,periodId:'period-fixture',nickname:'รถส่วนตัวจำลอง',make:'Fixture',status:'ACTIVE'}],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
  await page.route('**/api/family',r=>r.fulfill({json:{status:'ready',incoming:[],outgoing:[],shared:[]}}));
- await page.route('**/api/fleet/workspace',r=>r.fulfill({json:{status:'ready',workspaces:[],items:[],eligibleGarages:[]}}));
+ await page.route('**/api/fleet/workspace',r=>r.fulfill({json:{status:'ready',workspaces:registered?[{id:'fleet-fixture',name:'บริษัทจำลอง',state:'ACTIVE',role:'OWNER'}]:[],items:[],eligibleGarages:[]}}));
  await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
  await page.route('**/api/partners/workspace',r=>{const p=r.request().postDataJSON();requests.push(p);if(p.action==='register'){registered=true;return r.fulfill({json:{status:'ready',providerId:provider}});}if(p.action==='workspaces')return r.fulfill({json:{status:'ready',workspaces:registered?[{id:provider,name:'ตรอ. จำลอง',providerKind:'INSPECTION_STATION',verification:'UNVERIFIED'}]:[]}});return r.fulfill({json:{status:'ready',rows:[],next:null,today:'2026-12-23'}});});
  await page.addInitScript(()=>{const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));});
@@ -17,8 +17,19 @@ test('Ordinary account adds a service provider without losing personal vehicles'
  const nav=page.getByRole('navigation',{name:'การนำทางหลัก'});
  await expect(nav.getByRole('button')).toHaveCount(4);
  for(const name of ['หน้าหลัก','แจ้งเตือน','สินค้าที่บันทึก','จัดการ'])await expect(nav.getByRole('button',{name,exact:true})).toBeVisible();
- await expect(page.getByRole('button',{name:'เพิ่มบริษัท / สถานบริการ',exact:true})).toBeVisible();
- await page.getByRole('button',{name:'เพิ่มบริษัท / สถานบริการ',exact:true}).click();
+ const compact=page.getByRole('button',{name:'เพิ่มบริษัท / สถานบริการ',exact:true});
+ const header=page.locator('[data-front-title-row]');
+ async function assertCompact(){
+  await expect(compact).toBeVisible();await expect(compact).toHaveText('+');
+  await expect(header.getByRole('button',{name:'เพิ่มบริษัท / สถานบริการ',exact:true})).toHaveCount(1);
+  const plus=await compact.boundingBox(),row=await header.boundingBox();
+  expect(plus!.width).toBeGreaterThanOrEqual(44);expect(plus!.height).toBeGreaterThanOrEqual(44);
+  expect(plus!.y).toBeGreaterThanOrEqual(row!.y);expect(plus!.y+plus!.height).toBeLessThanOrEqual(row!.y+row!.height+1);
+  expect(plus!.x+plus!.width).toBeLessThanOrEqual(row!.x+row!.width+1);
+  expect(row!.height).toBeLessThanOrEqual(52);
+ }
+ await assertCompact();
+ await compact.click();
  await expect(nav.getByRole('button',{name:'จัดการ',exact:true})).toHaveAttribute('aria-current','page');
  await expect(page.getByRole('button',{name:'เพิ่มหรือจัดการบริษัท / หน่วยงาน',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'เพิ่มหรือจัดการสถานบริการ',exact:true}).click();
@@ -26,7 +37,12 @@ test('Ordinary account adds a service provider without losing personal vehicles'
  await page.getByRole('button',{name:'เพิ่มสถานบริการ',exact:true}).click();await expect.poll(()=>registered).toBe(true);await expect(page.getByRole('combobox',{name:'เลือกสถานบริการ',exact:true})).toContainText('ตรอ. จำลอง');
  await nav.getByRole('button',{name:'หน้าหลัก',exact:true}).click();
  await expect(page.getByRole('button',{name:'รถลูกค้า',exact:true})).toBeVisible();
- await expect(page.getByRole('button',{name:'เลือกรถ Fixture',exact:true})).toBeVisible();await page.getByRole('button',{name:'รถลูกค้า',exact:true}).click();
+ await expect(page.getByRole('button',{name:'รถบริษัท',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'เลือกรถ Fixture',exact:true})).toBeVisible();
+ await assertCompact();
+ await page.setViewportSize({width:360,height:800});
+ await assertCompact();
+ await page.getByRole('button',{name:'รถลูกค้า',exact:true}).click();
  await expect(page.getByRole('table')).toBeVisible();
  expect(requests.some(x=>x.action==='register'&&x.providerKind==='INSPECTION_STATION')).toBe(true);
 });

@@ -1,0 +1,26 @@
+import {test,expect} from '@playwright/test';
+test('Ordinary account adds a service provider without losing personal vehicles',async({page})=>{
+ const origin='https://dlgqnjsyseshrsetdvte.supabase.co',provider='80000000-0000-4000-8000-000000000841',car='20000000-0000-4000-8000-000000000841';
+ let registered=false;const requests:Record<string,unknown>[]=[];
+ await page.route('**/api/identity/config',r=>r.fulfill({json:{url:origin,publishableKey:'sb_publishable_fixture_only',providers:['google'],manualLinking:true}}));
+ await page.route(origin+'/**',r=>r.abort());
+ await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'ordinary-provider-fixture',providers:['google']}}));
+ await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:'garage-fixture',selectedVehicleId:null,vehicles:[{id:car,periodId:'period-fixture',nickname:'รถส่วนตัวจำลอง',make:'Fixture',status:'ACTIVE'}],privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ await page.route('**/api/family',r=>r.fulfill({json:{status:'ready',incoming:[],outgoing:[],shared:[]}}));
+ await page.route('**/api/fleet/workspace',r=>r.fulfill({json:{status:'ready',workspaces:[],items:[],eligibleGarages:[]}}));
+ await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
+ await page.route('**/api/partners/workspace',r=>{const p=r.request().postDataJSON();requests.push(p);if(p.action==='register'){registered=true;return r.fulfill({json:{status:'ready',providerId:provider}});}if(p.action==='workspaces')return r.fulfill({json:{status:'ready',workspaces:registered?[{id:provider,name:'ตรอ. จำลอง',providerKind:'INSPECTION_STATION',verification:'UNVERIFIED'}]:[]}});return r.fulfill({json:{status:'ready',rows:[],next:null,today:'2026-12-23'}});});
+ await page.addInitScript(()=>{const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));});
+ await page.goto('/');await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'รถลูกค้า',exact:true})).toHaveCount(0);
+ await page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true}).click();
+ await page.getByRole('button',{name:'เพิ่มหรือจัดการสถานบริการ',exact:true}).click();
+ await page.getByLabel('ชื่อสถานบริการ',{exact:true}).fill('ตรอ. จำลอง');await page.getByRole('combobox',{name:'ประเภทสถานบริการ',exact:true}).selectOption('INSPECTION_STATION');
+ await page.getByRole('button',{name:'เพิ่มสถานบริการ',exact:true}).click();await expect.poll(()=>registered).toBe(true);await expect(page.getByRole('combobox',{name:'เลือกสถานบริการ',exact:true})).toContainText('ตรอ. จำลอง');
+ await page.getByRole('button',{name:'กลับเมนูเพิ่มเติม',exact:true}).click();await page.getByRole('button',{name:'กลับรายการรถ',exact:true}).click();
+ await expect(page.getByRole('button',{name:'รถลูกค้า',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'เลือกรถ Fixture',exact:true})).toBeVisible();await page.getByRole('button',{name:'รถลูกค้า',exact:true}).click();
+ await expect(page.getByRole('table')).toBeVisible();
+ expect(requests.some(x=>x.action==='register'&&x.providerKind==='INSPECTION_STATION')).toBe(true);
+});

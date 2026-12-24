@@ -25,6 +25,7 @@ import {OwnerRoutePush} from './owner-route-push';
 import {hasProviderOwnerInvitation} from './provider-owner-invite-token';
 import {DriverInvitationEntry} from './driver-invitation-links';
 import './style.css';
+const RenewalNoticeInbox=React.lazy(()=>import('./renewal-notice').then(m=>({default:m.RenewalNoticeInbox})));
 const ProviderOwnerInvitationEntry=React.lazy(()=>import('./provider-owner-invitation').then(m=>({default:m.ProviderOwnerInvitationEntry})));
 const FleetWorkspace=React.lazy(()=>import('./fleet-workspace').then(m=>({default:m.FleetWorkspace})));
 const PartnerWorkspace=React.lazy(()=>import('./partner-ecosystem').then(m=>({default:m.PartnerWorkspace})));
@@ -107,10 +108,10 @@ function App(){
  function switchFront(c:FrontContext){if(!canLeave())return;clearWorkLocation();setCareContext(null);setGuideWork(null);setHomeRevision(n=>n+1);front.choose(c);window.scrollTo(0,0);}
  function openManage(){if(!canLeave())return;clearWorkLocation();setHomeRevision(n=>n+1);setCareContext(null);setProfileOpen(false);setSavedOpen(false);setAlertsOpen(false);setMoreOpen(true);window.scrollTo(0,0);}
  function openAlerts(){if(!canLeave())return;setCareContext(null);setProfileOpen(false);setSavedOpen(false);setMoreOpen(false);setAlertsOpen(true);window.scrollTo(0,0);}
- useEffect(()=>{if(!garageAccess||selectWorkspace||adminPath)return;const handle=()=>{if(location.hash==='#scc-route-alerts')openAlerts();};window.addEventListener('hashchange',handle);handle();return()=>window.removeEventListener('hashchange',handle);},[garageAccess?.accountId,selectWorkspace]);
+ useEffect(()=>{if(!garageAccess||selectWorkspace||adminPath)return;const handle=()=>{if(['#scc-route-alerts','#scc-renewal-alerts'].includes(location.hash))openAlerts();};window.addEventListener('hashchange',handle);handle();return()=>window.removeEventListener('hashchange',handle);},[garageAccess?.accountId,selectWorkspace]);
  const previousManage=useRef(false),previousAlerts=useRef(false);
  useEffect(()=>{if(previousManage.current&&!moreOpen)front.refresh();previousManage.current=moreOpen;},[moreOpen]);
- useEffect(()=>{if(previousAlerts.current&&!alertsOpen&&location.hash==='#scc-route-alerts')history.replaceState(history.state,'',location.pathname+location.search);previousAlerts.current=alertsOpen;},[alertsOpen]);
+ useEffect(()=>{if(previousAlerts.current&&!alertsOpen&&['#scc-route-alerts','#scc-renewal-alerts'].includes(location.hash))history.replaceState(history.state,'',location.pathname+location.search);previousAlerts.current=alertsOpen;},[alertsOpen]);
  const listHeader=(action?:React.ReactNode)=><FrontContextBar current={front.current} context={front.context} onChoose={switchFront} onRefresh={()=>{if(canLeave())front.refresh();}} action={action} onManage={openManage}/>;
 
  const priorAccount=useRef<string|null>(null);
@@ -171,6 +172,7 @@ function App(){
    <div className="scc-home-only contents"><InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen&&!alertsOpen))} openSignal={installGuideSignal}/></div>
    <IdentityPanel preferLine={ownerInvitePending} profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
    {garageAccess&&!selectWorkspace&&alertsOpen&&<ScreenHeader title="แจ้งเตือน" backLabel="กลับหน้าหลัก" onBack={()=>navigate(false,true)}/>}
+   {garageAccess&&!selectWorkspace&&alertsOpen&&<RouteLoading><RenewalNoticeInbox key={garageAccess.accountId} access={garageAccess}/></RouteLoading>}
    {garageAccess&&!selectWorkspace&&alertsOpen&&<OwnerRoutePush initialOpen key={garageAccess.accountId} access={garageAccess} onClose={()=>{if(location.hash==='#scc-route-alerts')history.replaceState(history.state,'',location.pathname+location.search);}}/>}
    {garageAccess&&!selectWorkspace&&<StationaryInbox key={garageAccess.accountId} token={garageAccess.token} historyTarget={alertHistoryTarget} showLatest={!profileOpen&&!savedOpen&&!moreOpen}/> }
    {phoneEnrollmentStatus&&<p role="status" className="rounded-lg border border-border p-3 text-sm">{phoneEnrollmentStatus}</p>}

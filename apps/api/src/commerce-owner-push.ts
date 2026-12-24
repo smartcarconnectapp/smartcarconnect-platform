@@ -14,7 +14,7 @@ const b64=(s:string)=>Buffer.from(s).toString('base64url');
 export function createCommercePush(env:NodeJS.ProcessEnv,transport:typeof fetch=fetch):CommercePushTransport|undefined{
  return env.SCC_PA02_PUSH_ENABLED==='true'?createEmptyWebPush(env.SCC_PA02_PUSH_PRIVATE_KEY,env.SCC_PA02_PUSH_SUBJECT,'scc-commerce',transport):undefined;
 }
-export function createEmptyWebPush(privateKey:string|undefined,subject:string|undefined,topic:'scc-commerce'|'scc-route',transport:typeof fetch=fetch):CommercePushTransport|undefined{
+export function createEmptyWebPush(privateKey:string|undefined,subject:string|undefined,topic:'scc-commerce'|'scc-route'|'scc-renewal',transport:typeof fetch=fetch):CommercePushTransport|undefined{
  if(!privateKey||!subject)return undefined;
  if(!/^mailto:[^@\s]+@[^@\s]+\.[^@\s]+$/.test(subject)&&!/^https:\/\/[A-Za-z0-9.-]+(?:\/[A-Za-z0-9_./-]*)?$/.test(subject))return undefined;
  try{

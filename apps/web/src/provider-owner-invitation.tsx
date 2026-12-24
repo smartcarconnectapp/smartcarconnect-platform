@@ -1,5 +1,6 @@
 import {useContext,useEffect,useRef,useState} from 'react';
 import {Button} from './components/ui/button';
+import {RenewalNoticeInbox} from './renewal-notice';
 import {usePartnerRequest} from './partner-request';
 import type {GarageAccess} from './identity';
 import {NavigationContext} from './navigation';
@@ -47,7 +48,7 @@ export function ProviderOwnerInvitationEntry({access,onFinished}:{access:GarageA
  const {canLeave}=useContext(NavigationContext);
  const [token,setToken]=useState(getPendingProviderOwnerInvitation),[complete,setComplete]=useState(false);
  function finish(claimed:boolean,company?:VehicleChoice){clearPending();setToken(null);setComplete(claimed);onFinished(claimed,company);}
- if(complete)return <section className="rounded-xl bg-accent p-4 space-y-2" role="status"><p className="font-semibold">ยืนยันรับข้อมูลรถสำเร็จ</p><Button type="button" onClick={()=>setComplete(false)}>เรียบร้อย</Button></section>;
+ if(complete)return <section className="rounded-xl bg-accent p-4 space-y-2" role="status"><p className="font-semibold">ยืนยันรับข้อมูลรถสำเร็จ</p>{access&&<RenewalNoticeInbox key={access.accountId} access={access} compact/>}<Button type="button" onClick={()=>setComplete(false)}>เรียบร้อย</Button></section>;
  if(!token)return null;
  return <section aria-label="คำเชิญรับข้อมูลรถ" className="space-y-3 rounded-xl border border-border bg-surface p-4"><h2 className="text-lg font-semibold">คำเชิญรับข้อมูลรถ</h2>{access?<Recipient key={access.accountId} access={access} token={token} onDone={finish}/>:<p>เลือกเข้าสู่ระบบด้วย LINE ด้านล่างเพื่อสมัครหรือใช้บัญชีเดิม หากเข้าผ่าน LINE ไม่ได้ ให้เปิดลิงก์เดิมใน Chrome หรือ Safari</p>}<Button type="button" className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>{if(canLeave())finish(false);}}>ปิดคำเชิญ</Button></section>;
 }

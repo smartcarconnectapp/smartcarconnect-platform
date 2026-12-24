@@ -230,6 +230,7 @@ model AppUser {
   fleetDriverAssignmentViaUser FleetDriverAssignment[] @relation("FleetDriverAssignment_userId")
   fleetDriverAssignmentViaAssignedBy FleetDriverAssignment[] @relation("FleetDriverAssignment_assignedById")
   providerIntakesIssued ProviderVehicleIntake[] @relation("ProviderIntake_creator")
+  providerRenewalFollowups ProviderRenewalFollowup[]
   providerIntakesInvited ProviderVehicleIntake[] @relation("ProviderIntake_recipient")
   fleetVehicleUsesOwned FleetVehicleUse[] @relation("FleetVehicleUse_owner")
   fleetVehicleUsesAccepted FleetVehicleUse[] @relation("FleetVehicleUse_acceptor")
@@ -934,6 +935,7 @@ model ServiceProvider {
   vehicleLinks ProviderVehicleLink[] @relation("ProviderVehicleLink_providerId")
   catalogReviewViaServiceProvider CatalogReview[] @relation("CatalogReview_serviceProviderId")
   vehicleIntakes ProviderVehicleIntake[] @relation("ProviderIntake_provider")
+  renewalFollowups ProviderRenewalFollowup[]
   @@schema("scc")
 }
 // D14
@@ -3571,5 +3573,20 @@ model ProviderOrganizationGrant {
   invitedBy AppUser @relation(fields: [invitedById], references: [id], onDelete: Restrict)
   @@index([providerId, status])
   @@index([organizationId, status])
+  @@schema("scc")
+}
+
+model ProviderRenewalFollowup {
+  providerId String @db.Uuid
+  scopeKind String
+  scopeId String @db.Uuid
+  documentType String
+  expiresOn DateTime @db.Date
+  actorId String @db.Uuid
+  contactedAt DateTime @default(now()) @db.Timestamptz(3)
+  provider ServiceProvider @relation(fields:[providerId], references:[id], onDelete:Restrict)
+  actor AppUser @relation(fields:[actorId], references:[id], onDelete:Restrict)
+  @@id([providerId,scopeKind,scopeId,documentType,expiresOn])
+  @@index([actorId])
   @@schema("scc")
 }

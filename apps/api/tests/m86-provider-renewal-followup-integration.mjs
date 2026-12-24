@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import pg from 'pg';
+import {createDatabase} from '../dist/database.js';
+import {createApi} from '../dist/server.js';
+const url=process.env.SCC_M86_FIXTURE_URL;
+assert.equal(url,'postgresql://scc_app_login@127.0.0.1:5785/scc_m86');
+const admin=new pg.Pool({connectionString:'postgresql://scc@127.0.0.1:5785/scc_m86'});
+const provider={kind:'verified',subject:randomUUID(),sessionId:randomUUID(),providers:['google']};
+const identities={provider,second:{...provider,sessionId:randomUUID()},foreign:{kind:'verified',subject:randomUUID(),sessionId:randomUUID(),providers:['google']}};
+const db=createDatabase({DATABASE_URL:url});
+const api=createApi(db,'isolated-m86',{verify:async h=>identities[h?.replace('Bearer fixture-','')]??{kind:'unauthorized'},config:()=>null});
+let count=0;
+try{
+ const proof=await admin.query("SELECT current_database() name,inet_server_port() port,inet_server_addr()::text addr");
+ assert.equal(proof.rows[0].name,'scc_m86');assert.equal(proof.rows[0].port,5785);assert.equal(proof.rows[0].addr,'127.0.0.1/32');
+ await admin.query('INSERT INTO auth.users(id) VALUES($1),($2)',[provider.subject,identities.foreign.subject]);
+ for(const x of Object.values(identities))await admin.query('INSERT INTO auth.sessions(id,user_id) VALUES($1,$2)',[x.sessionId,x.subject]);
+ const account=(await db.establishIdentity(provider.subject,provider.sessionId)).accountId;assert.ok(account);assert.ok((await db.establishIdentity(identities.foreign.subject,identities.foreign.sessionId)).accountId);
+ await new Promise(resolve=>api.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+api.address().port;
+ async function post(path,body,who='provider',expected=200){const res=await fetch(base+path,{method:'POST',headers:{Authorization:'Bearer fixture-'+who,'Content-Type':'application/json'},body:JSON.stringify(body)});count++;assert.equal(res.status,expected,JSON.stringify({body,who,status:res.status}));return res.json();}
+ const pr=randomUUID(),i=randomUUID(),day=(await admin.query("SELECT to_char((now() AT TIME ZONE 'Asia/Bangkok')::date+31,'YYYY-MM-DD') due,to_char((now() AT TIME ZONE 'Asia/Bangkok')::date+62,'YYYY-MM-DD') insurance,to_char((now() AT TIME ZONE 'Asia/Bangkok')::date+365,'YYYY-MM-DD') next")).rows[0];
+ const workspace='/api/partners/workspace',intake='/api/partners/intake';
+ await post(workspace,{action:'register',providerId:pr,name:'M86 HTTP fixture'});
+ await post(intake,{action:'draft',providerId:pr,intakeId:i,vehicleName:'M86 HTTP vehicle',ownerName:'Fixture',taxExpiresOn:day.due,compulsoryExpiresOn:day.due,insuranceExpiresOn:day.insurance});
+ const q={action:'customerRows',providerId:pr,due:'DUE90',pageSize:50};let r=await post(workspace,q);assert.equal(r.rows.length,1);assert.equal(r.rows[0].followups.tax,null);
+ const mark={action:'customerFollowup',providerId:pr,key:'I:'+i,documentType:'TAX_AND_COMPULSORY',expiresOn:day.due,contacted:true};
+ await post(workspace,mark,'missing',401);await post(workspace,mark,'foreign',403);await post(workspace,{...mark,expiresOn:day.insurance},'provider',409);
+ r=await post(workspace,mark);assert.ok(r.followups.tax&&r.followups.compulsory);const stamp=r.followups;
+ r=await post(workspace,mark,'second');assert.deepEqual(r.followups,stamp);
+ r=await post(workspace,q,'second');assert.deepEqual(r.rows[0].followups,{...stamp,insurance:null});
+ r=await post(workspace,{...mark,documentType:'VOLUNTARY_INSURANCE',expiresOn:day.insurance});assert.ok(r.followups.insurance);
+ r=await post(workspace,{...mark,contacted:false},'second');assert.deepEqual(r.followups,{tax:null,compulsory:null});
+ r=await post(workspace,q);assert.ok(r.rows[0].followups.insurance);assert.equal(r.rows[0].followups.tax,null);
+ await post(workspace,mark);await post(intake,{action:'updateDates',intakeId:i,taxExpiresOn:day.next,compulsoryExpiresOn:day.next,insuranceExpiresOn:day.insurance});
+ r=await post(workspace,{...q,due:'ALL'});assert.equal(r.rows[0].followups.tax,null);assert.ok(r.rows[0].followups.insurance);await post(workspace,mark,'provider',409);
+ await admin.query(`INSERT INTO scc."ProviderVehicleIntake"(id,"providerId","createdById","vehicleName","ownerName","taxExpiresOn","updatedAt") SELECT gen_random_uuid(),$1,$2,concat('Bulk fixture ',n),'Fixture',$3::date,now() FROM generate_series(1,105) n`,[pr,account,day.due]);
+ let keys=[];let after=null;for(const expected of [50,50,5]){r=await post(workspace,{...q,query:'Bulk fixture',after});assert.equal(r.rows.length,expected);keys.push(...r.rows.map(x=>x.key));after=r.next;}assert.equal(after,null);assert.equal(new Set(keys).size,105);
+ await post(workspace,{...q,pageSize:500},'provider',400);
+ console.log('PASS M86 actual local HTTP requests='+count+' separate sessions, 50/page, atomic paired mark/undo, renewal and denial');
+}finally{await new Promise(resolve=>api.close(resolve));await db.close();await admin.end();}

@@ -231,6 +231,8 @@ model AppUser {
   fleetDriverAssignmentViaAssignedBy FleetDriverAssignment[] @relation("FleetDriverAssignment_assignedById")
   providerIntakesIssued ProviderVehicleIntake[] @relation("ProviderIntake_creator")
   providerRenewalFollowups ProviderRenewalFollowup[]
+  providerOwnerLinksIssued ProviderOwnerInviteLink[] @relation("ProviderOwnerInvite_issuer")
+  providerOwnerLinksConsumed ProviderOwnerInviteLink[] @relation("ProviderOwnerInvite_consumer")
   providerIntakesInvited ProviderVehicleIntake[] @relation("ProviderIntake_recipient")
   fleetVehicleUsesOwned FleetVehicleUse[] @relation("FleetVehicleUse_owner")
   fleetVehicleUsesAccepted FleetVehicleUse[] @relation("FleetVehicleUse_acceptor")
@@ -3148,6 +3150,7 @@ model ProviderVehicleIntake {
   creator AppUser @relation("ProviderIntake_creator", fields: [createdById], references: [id], onDelete: Restrict)
   recipient AppUser? @relation("ProviderIntake_recipient", fields: [recipientId], references: [id], onDelete: Restrict)
   link ProviderVehicleLink? @relation("ProviderIntake_link", fields: [linkId], references: [id], onDelete: Restrict)
+  ownerInviteLink ProviderOwnerInviteLink?
   @@index([providerId, state, id])
   @@index([recipientId, state, expiresAt])
   @@index([linkId])
@@ -3588,5 +3591,24 @@ model ProviderRenewalFollowup {
   actor AppUser @relation(fields:[actorId], references:[id], onDelete:Restrict)
   @@id([providerId,scopeKind,scopeId,documentType,expiresOn])
   @@index([actorId])
+  @@schema("scc")
+}
+
+model ProviderOwnerInviteLink {
+  intakeId String @id @db.Uuid
+  tokenHash String @unique
+  createdById String @db.Uuid
+  snapshotAt DateTime @db.Timestamptz(3)
+  snapshotHash String
+  issuedAt DateTime @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  consumedAt DateTime? @db.Timestamptz(3)
+  consumedById String? @db.Uuid
+  intake ProviderVehicleIntake @relation(fields:[intakeId],references:[id],onDelete:Restrict)
+  issuer AppUser @relation("ProviderOwnerInvite_issuer",fields:[createdById],references:[id],onDelete:Restrict)
+  consumer AppUser? @relation("ProviderOwnerInvite_consumer",fields:[consumedById],references:[id],onDelete:Restrict)
+  @@index([createdById])
+  @@index([consumedById])
   @@schema("scc")
 }

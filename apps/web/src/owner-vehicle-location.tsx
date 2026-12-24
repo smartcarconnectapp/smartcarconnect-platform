@@ -61,7 +61,7 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
     request=c;
     let raw:unknown=null;
     try{
-     const r=await fetch(personalGuestCanonical?'/api/vehicles/personal-owner-guest-location':companyCanonical?'/api/vehicles/company-owner-location':'/api/vehicles/owner-location',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+     const r=await fetch(personalGuestCanonical?'/api/vehicles/personal-owner-guest-location':companyCanonical?'/api/vehicles/company-owner-location':'/api/vehicles/owner-location',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...(open&&!fleetUseId&&import.meta.env.VITE_SCC_GPS_EDGE_LIVE_ENABLED==='true'?{'X-SCC-Live-View':'1'}:{})},
        body:JSON.stringify({vehicleId,periodId,scopeId}),cache:'no-store',signal:AbortSignal.any([c.signal,AbortSignal.timeout(7000)])});
      if(r.ok)raw=await r.json();
     }catch{/* Report unknown, not fresh data or confirmed sharing off. */}
@@ -76,7 +76,7 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
   window.addEventListener('pageshow',resume);window.addEventListener('pagehide',pause);
   document.addEventListener('visibilitychange',visibility);void load();
   return()=>{active=false;pause();window.removeEventListener('pageshow',resume);window.removeEventListener('pagehide',pause);document.removeEventListener('visibilitychange',visibility);};
- },[open,kind,token,scopeKey,vehicleId,periodId,scopeId,companyCanonical,personalGuestCanonical,card,visible]);
+ },[open,kind,token,scopeKey,vehicleId,periodId,scopeId,fleetUseId,companyCanonical,personalGuestCanonical,card,visible]);
  const current=value&&value.scopeKey===scopeKey&&value.token===token?value:null;
  const state=current?readOwnerLocation(current.raw,scope,current.at):null;
  const freshOwner=state!==null&&state.kind!=='unavailable';

@@ -29,7 +29,7 @@ final class ProtectedTransport {
         return request("/api/vehicles/owner-edge-archive-claim",bearer,new JSONObject().put("requestId",requestId).toString());
     }
     Reply phoneGps(PhoneLocationKind kind,String bearer,JSONObject body)throws Exception{
-        return request(kind.endpoint,bearer,body.toString());
+        return request(kind.endpoint,bearer,body.toString(),"permit".equals(body.optString("action")));
     }
     DurableDeviceRenewal.Wire durableDeviceWire(){
         return new DurableDeviceRenewal.Wire(){
@@ -46,7 +46,8 @@ final class ProtectedTransport {
             }
         };
     }
-    private Reply request(String path,String bearer,String json)throws Exception{
+    private Reply request(String path,String bearer,String json)throws Exception{return request(path,bearer,json,false);}
+    private Reply request(String path,String bearer,String json,boolean liveCapable)throws Exception{
         HttpsURLConnection c=(HttpsURLConnection)new URL(ORIGIN+path).openConnection();
         synchronized(this){if(closed)throw new IOException("Connection closed");if(active!=null)throw new IOException("Request in flight");active=c;}
         try{
@@ -56,6 +57,7 @@ final class ProtectedTransport {
             c.setRequestMethod("POST");c.setDoOutput(true);
             if(bearer!=null)c.setRequestProperty("Authorization","Bearer "+bearer);
             c.setRequestProperty("Content-Type","application/json");
+            if(liveCapable)c.setRequestProperty("X-SCC-Edge-Live-Capable","1");
             byte[] body=json.getBytes(StandardCharsets.UTF_8);
             c.setFixedLengthStreamingMode(body.length);
             try(OutputStream stream=c.getOutputStream()){stream.write(body);}

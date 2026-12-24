@@ -516,8 +516,10 @@ public final class PersonalLocationService extends Service {
                                 }
                                 if(edge!=null){
                                     if(!edgeAck)deliveryWarning(health);
-                                    schedule.normal(began);
-                                    saveResume(prefs,selected,routeWatch,deadline,epoch,LocationDeliverySchedule.nextNormal(began,0));
+                                    int liveSeconds=permit.data.optInt("edgeLiveIntervalSeconds",60);
+                                    schedule.edge(began,liveSeconds);
+                                    android.util.Log.i("SccGpsCycle","edge_upload_interval_ms="+LocationDeliverySchedule.edgeInterval(liveSeconds)+" pending="+events.length()+" ack="+edgeAck);
+                                    saveResume(prefs,selected,routeWatch,deadline,epoch,LocationDeliverySchedule.nextEdge(began,liveSeconds));
                                     continue;
                                 }
                             }

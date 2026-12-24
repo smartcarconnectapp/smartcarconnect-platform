@@ -19,6 +19,11 @@ final class LocationDeliverySchedule {
     static long nextNormal(long started,long acceptedFixAt){
         return Math.max(started+INTERVAL,acceptedFixAt>0?acceptedFixAt+FIX_SPACING_MS:0L);
     }
+    // Only a successfully authorized edge permit may accelerate uploads.
+    // Sampling/consent/lease stay unchanged. Unknown values fail back to 60s.
+    static long edgeInterval(int serverSeconds){return serverSeconds==15?15_000L:INTERVAL;}
+    static long nextEdge(long started,int serverSeconds){return started+edgeInterval(serverSeconds);}
+    void edge(long started,int serverSeconds){at=nextEdge(started,serverSeconds);wakeOnNetwork=false;}
     void normal(long started){normal(started,0L);}
     void normal(long started,long acceptedFixAt){at=nextNormal(started,acceptedFixAt);wakeOnNetwork=false;}
     void retry(long now,long generation,boolean networkFailure){

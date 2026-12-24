@@ -24,10 +24,10 @@ function waitWorker(reg:ServiceWorkerRegistration):Promise<ServiceWorkerRegistra
   w.addEventListener('statechange',check);check();
  });
 }
-export function OwnerRoutePush({access,onClose}:{access:GarageAccess;onClose:()=>void}){
+export function OwnerRoutePush({access,onClose,initialOpen=false}:{access:GarageAccess;onClose:()=>void;initialOpen?:boolean}){
  const [eligible,setEligible]=useState<boolean|null>(null),[current,setCurrent]=useState<Status|null>(null),[busy,setBusy]=useState(false);
  const [message,setMessage]=useState(''),[events,setEvents]=useState<Incident[]>([]),[chosen,setChosen]=useState('');
- const [open,setOpen]=useState(location.hash==='#scc-route-alerts'),[changed,setChanged]=useState(0);
+ const [open,setOpen]=useState(initialOpen||location.hash==='#scc-route-alerts'),[changed,setChanged]=useState(0);
  const generation=useRef(0),locked=useRef(false);
  const supported=typeof Notification!=='undefined'&&'serviceWorker'in navigator&&'PushManager'in window;
  const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);

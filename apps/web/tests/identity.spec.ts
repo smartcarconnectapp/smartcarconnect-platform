@@ -548,7 +548,7 @@ test('A16 owner reviews proposed service history and explicitly chooses existing
  await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'รับข้อมูลรถจากสถานบริการ',exact:true})).toHaveCount(0);
  const moreTab=page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true});
- await expect(page.locator('footer').getByRole('button')).toHaveCount(2);
+ await expect(page.locator('footer').getByRole('button')).toHaveCount(4);
  await expect(page.locator('footer').getByRole('button',{name:/เพิ่มสินค้า|บันทึกสินค้า/})).toHaveCount(0);
  await expect(page.locator('footer').getByRole('button',{name:'สินค้าที่บันทึก',exact:true})).toBeVisible();
  await expect(moreTab).toBeVisible();

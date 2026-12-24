@@ -15,8 +15,9 @@ async function call(token:string,input:Record<string,unknown>,signal:AbortSignal
  if(!r.ok)throw Error('Unavailable');
  return await r.json();
 }
-export function StationaryInbox({token,historyTarget}:{token:string;historyTarget:HTMLElement|null}){
+export function StationaryInbox({token,historyTarget,showLatest=true}:{token:string;historyTarget:HTMLElement|null;showLatest?:boolean}){
  const [result,setResult]=useState<{token:string;events:Notice[]}|null>(null);
+ const [loadFailed,setLoadFailed]=useState(false);
  const [confirmed,setConfirmed]=useState<{token:string;keys:Record<string,string>}|null>(null);
  const [pending,setPending]=useState<string|null>(null),[ackError,setAckError]=useState(false);
  const ack=useRef<AbortController|null>(null);
@@ -41,8 +42,8 @@ export function StationaryInbox({token,historyTarget}:{token:string;historyTarge
    const c=new AbortController();ctrl=c;
    try{
     const r=await call(token,{action:'inbox'},AbortSignal.any([c.signal,AbortSignal.timeout(8000)]));
-    if(alive&&!c.signal.aborted)setResult(r.status==='ready'&&Array.isArray(r.events)?{token,events:r.events}:null);
-   }catch{if(alive&&!c.signal.aborted)setResult(null);}
+    if(alive&&!c.signal.aborted){const ok=r.status==='ready'&&Array.isArray(r.events);setResult(ok?{token,events:r.events}:null);setLoadFailed(!ok);}
+   }catch{if(alive&&!c.signal.aborted){setResult(null);setLoadFailed(true);}}
    finally{if(ctrl===c){ctrl=undefined;if(alive&&document.visibilityState==='visible')timer=window.setTimeout(()=>{timer=undefined;void load();},30000);}}
   }
   function refresh(){stop();if(document.visibilityState==='visible')void load();else setResult(null);}
@@ -50,19 +51,19 @@ export function StationaryInbox({token,historyTarget}:{token:string;historyTarge
   return()=>{alive=false;stop();document.removeEventListener('visibilitychange',refresh);window.removeEventListener('pageshow',refresh);};
  },[token]);
  const events=result?.token===token?result.events.map(e=>({...e,acknowledgedAt:(confirmed?.token===token?confirmed.keys[noticeKey(e)]:undefined)??e.acknowledgedAt})):[];
- if(!enabled||!events.length)return null;
+ if((!enabled||!events.length)&&!historyTarget)return null;
  const latest=events.find(e=>!e.acknowledgedAt);
  return <>
- {latest&&<section aria-label="แจ้งเตือนตำแหน่งรถ" className="space-y-2 rounded-xl border border-border p-3">
+ {enabled&&showLatest&&latest&&<section aria-label="แจ้งเตือนตำแหน่งรถ" className="space-y-2 rounded-xl border border-border p-3">
   {latest&&<div className="flex items-start justify-between gap-2">
    <p className="min-w-0 flex-1 text-sm" role="status">{latest.label}: {description(latest)}</p>
    {latest.acknowledgedAt===null&&<button type="button" onClick={()=>void acknowledge(latest)} disabled={pending!==null}
     className="min-h-11 shrink-0 rounded-lg border border-border bg-surface px-3 text-sm font-semibold text-action-ink disabled:opacity-60">{pending===noticeKey(latest)?'กำลังบันทึก':'รับทราบ'}</button>}
   </div>}
   {ackError&&<p role="alert" className="text-xs text-muted-foreground">ยังบันทึกรับทราบไม่ได้ ลองอีกครั้ง</p>} </section>}
- {historyTarget&&createPortal(<details><summary className="cursor-pointer py-3 text-xs text-action-ink underline">ดูแจ้งเตือนย้อนหลัง</summary>
-   <ol className="space-y-2 pt-2">{events.map(e=><li key={noticeKey(e)} className="text-sm">{e.label}: {description(e)} · <time dateTime={e.observedAt}>{format.format(new Date(e.observedAt))}</time>{e.acknowledgedAt&&<span className="text-xs text-muted-foreground"> · รับทราบแล้ว</span>}</li>)}</ol>
-  </details>,historyTarget)}
+ {historyTarget&&createPortal(<section aria-label="ประวัติแจ้งเตือน" className="space-y-3 rounded-xl border border-border bg-surface p-3"><h2 className="font-semibold">ประวัติแจ้งเตือน</h2>
+   {!enabled?<p className="text-sm text-muted-foreground">ยังไม่เปิดประวัติแจ้งเตือนประเภทนี้</p>:loadFailed?<p role="status" className="text-sm text-muted-foreground">ยังโหลดรายการแจ้งเตือนไม่ได้ กรุณาลองใหม่</p>:!result||result.token!==token?<p role="status" className="text-sm text-muted-foreground">กำลังตรวจสอบรายการ…</p>:events.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีประวัติแจ้งเตือน</p>:<ol className="space-y-2">{events.map(e=><li key={noticeKey(e)} className="text-sm">{e.label}: {description(e)} · <time dateTime={e.observedAt}>{format.format(new Date(e.observedAt))}</time>{e.acknowledgedAt&&<span className="text-xs text-muted-foreground"> · รับทราบแล้ว</span>}</li>)}</ol>}
+  </section>,historyTarget)}
  </>;
 }
 export function StationaryPreference({token,scope}:{token:string;scope:VehicleLocationScope}){

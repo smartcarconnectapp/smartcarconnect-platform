@@ -81,7 +81,7 @@ test('clipboard one action, duplicate legacy scope, fallback and uncertain retry
  const footer=page.locator('footer');
  await expect(footer.getByRole('button',{name:'หน้าหลัก',exact:true})).toHaveCount(1);
  await expect(footer.getByRole('button',{name:'สินค้าที่บันทึก',exact:true})).toHaveCount(1);
- await expect(footer.locator('button')).toHaveCount(2);
+ await expect(footer.locator('button')).toHaveCount(4);
  await expect(footer.getByRole('button',{name:/เพิ่มสินค้า|บันทึกสินค้า/})).toHaveCount(0);
  await page.setViewportSize({width:360,height:780});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await footer.getByRole('button',{name:'สินค้าที่บันทึก',exact:true}).click();
@@ -91,7 +91,7 @@ test('clipboard one action, duplicate legacy scope, fallback and uncertain retry
  await home.getByRole('button',{name:'อ่านเพิ่มเติม'}).click();
  await expect(home.getByText(/อาจได้รับค่าคอมมิชชัน/)).toBeVisible();
  await expect(quick).toBeVisible();
- await expect(footer.locator('button')).toHaveCount(2);
+ await expect(footer.locator('button')).toHaveCount(4);
  const reads=()=>page.evaluate(()=>((window as any).__clipboardFixture).reads);
  const change=(value:string,mode='ok')=>page.evaluate(({value,mode})=>Object.assign((window as any).__clipboardFixture,{value,mode}),{value,mode});
  const later=()=>home.getByRole('button',{name:'ไว้ภายหลัง'}).click();

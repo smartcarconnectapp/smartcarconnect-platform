@@ -101,7 +101,9 @@ test('M53 owner sets staff capabilities and driver accepts one vehicle without a
  expect(grants[0].invitationId).not.toEqual(grants[1].invitationId);
  employee=true;
  await page.reload();
- await page.getByRole('button',{name:'คำเชิญบริษัท (2)',exact:true}).click();
+ const mainNav=page.getByRole('navigation',{name:'การนำทางหลัก'});
+ await mainNav.getByRole('button',{name:'จัดการ',exact:true}).click();
+ await page.getByRole('button',{name:'คำเชิญและสิทธิ์ขับรถ (2)',exact:true}).click();
  const inbox=page.getByRole('region',{name:'คำเชิญและสิทธิ์ขับรถ',exact:true});
  const carA=inbox.locator('article').filter({hasText:a.nickname});
  const carB=inbox.locator('article').filter({hasText:b.nickname});
@@ -109,13 +111,14 @@ test('M53 owner sets staff capabilities and driver accepts one vehicle without a
  await expect(carA.getByText('ตอบรับสิทธิ์ขับรถแล้ว')).toBeVisible();
  await expect(carB.getByRole('button',{name:'ตอบรับสิทธิ์ขับคันนี้'})).toBeVisible();
  expect(sent.at(-1)).toEqual({action:'company-driver-accept',organizationId:org,invitationId:grants[0].invitationId});
- await expect(page.getByRole('button',{name:'รถส่วนตัว',exact:true})).toBeVisible();
- await expect(page.getByRole('button',{name:'รถบริษัท',exact:true})).toBeVisible();
+ await expect(mainNav.getByRole('button',{name:'จัดการ',exact:true})).toHaveAttribute('aria-current','page');
  page.once('dialog',d=>void d.accept());
  await carA.getByRole('button',{name:'ยกเลิกสิทธิ์ขับของฉัน'}).click();
  await expect(carA).toHaveCount(0);
  await expect(carB.getByRole('button',{name:'ตอบรับสิทธิ์ขับคันนี้'})).toBeVisible();
  expect(grants.map(g=>g.vehicleId)).toEqual([b.id]);
+ await mainNav.getByRole('button',{name:'หน้าหลัก',exact:true}).click();
+ await expect(page.getByRole('button',{name:'รถส่วนตัว',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'รถบริษัท',exact:true}).click();
  await page.getByRole('button',{name:'เลือกรถบริษัท '+a.nickname}).click();
  await page.getByRole('button',{name:'ค่าใช้จ่ายรถ',exact:true}).click();

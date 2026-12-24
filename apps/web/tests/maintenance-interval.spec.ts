@@ -58,8 +58,9 @@ test('M56 confirms each service interval without silently reusing the previous o
  await page.getByRole('navigation',{name:'เมนูงานรถ'}).getByRole('button',{name:'ซ่อมบำรุง',exact:true}).click();
  const form=page.getByRole('region',{name:'ประวัติซ่อมบำรุง'});
  await expect(form.getByLabel('เลขไมล์จริง ณ วันที่ทำงาน (กม.)')).toBeVisible();
- await form.getByRole('button',{name:'เปลี่ยนน้ำมันเครื่อง',exact:true}).click();
- await expect(form.getByLabel('งานที่ทำ',{exact:true})).toHaveValue('เปลี่ยนน้ำมันเครื่อง');
+ await form.getByLabel('งานที่ทำ',{exact:true}).fill('ถ่ายน้ำมันเครื่อง');
+ await expect(form.getByRole('button',{name:'เปลี่ยนน้ำมันเครื่อง',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(form.getByLabel('งานที่ทำ',{exact:true})).toHaveValue('ถ่ายน้ำมันเครื่อง');
  const next=form.getByLabel('เปลี่ยนน้ำมันเครื่อง: ระยะถึงรอบถัดไป (กม.)');
  await expect(next).toHaveValue('');
  await expect(next).toHaveJSProperty('required',true);
@@ -82,7 +83,7 @@ test('M56 confirms each service interval without silently reusing the previous o
  await page.getByRole('button',{name:'กลับเมนูรถ',exact:true}).click();
  await expect(dash.getByRole('button',{name:'ดูเลขไมล์จริงล่าสุด'})).toContainText('100,000 กม.');
  await expect(dash.getByRole('button',{name:'ดูเลขไมล์จริงล่าสุด'})).not.toContainText('≈');
- await page.route('**/api/maintenance/*',r=>r.fulfill({json:{status:'ready',vehicleId:vehicle,periodId:period,asOf:'2026-12-24',variantKnown:true,items:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง',state:'DUE',reason:'SERVICE_INTERVAL',dueKm:107000,dueDate:null,actualKm:100000,actualAt:'2026-12-24T00:00:00Z',lastServiceAt:null,evidence:null}],documents:[],warranties:[],eligible:[]}}));
+ await page.route('**/api/maintenance/*',r=>r.fulfill({json:{status:'ready',vehicleId:vehicle,periodId:period,asOf:'2026-12-24',variantKnown:true,items:[{code:'ENGINE_OIL',name:'เปลี่ยนน้ำมันเครื่อง',state:'DUE',reason:'SERVICE_INTERVAL',planMode:'INTERVAL',personalKmInterval:10000,dueKm:107000,dueDate:null,actualKm:100000,actualAt:'2026-12-24T00:00:00Z',lastServiceAt:null,evidence:null}],documents:[],warranties:[],eligible:[]}}));
  await page.getByRole('navigation',{name:'เมนูงานรถ'}).getByRole('button',{name:'แผนดูแลรถ',exact:true}).click();
  const plan=page.getByRole('region',{name:'แผนดูแลรถ'});
  await expect(plan.getByRole('button',{name:'บันทึกงานที่ทำแล้ว'})).toBeVisible();
@@ -90,7 +91,7 @@ test('M56 confirms each service interval without silently reusing the previous o
  await plan.getByRole('button',{name:'บันทึกงานที่ทำแล้ว'}).click();
  await expect(form.getByLabel('งานที่ทำ',{exact:true})).toHaveValue('เปลี่ยนน้ำมันเครื่อง');
  await expect(form.getByLabel('เลขไมล์จริง ณ วันที่ทำงาน (กม.)')).toHaveValue('');
- await expect(next).toHaveValue('');
+ await expect(next).toHaveValue('10000');
  await form.getByLabel('เลขไมล์จริง ณ วันที่ทำงาน (กม.)').fill('100500');
  await next.fill('7000');
  await expect(form.getByText('ครบกำหนดที่ 107,500 กม.')).toBeVisible();
@@ -101,4 +102,10 @@ test('M56 confirms each service interval without silently reusing the previous o
  await page.getByRole('button',{name:'กลับเมนูรถ',exact:true}).click();
  await expect(dash.getByRole('button',{name:'ดูเลขไมล์จริงล่าสุด'})).toContainText('100,500 กม.');
  await expect(dash.getByRole('button',{name:'ดูเลขไมล์จริงล่าสุด'})).not.toContainText('100,300');
+ await page.getByRole('navigation',{name:'เมนูงานรถ'}).getByRole('button',{name:'ซ่อมบำรุง',exact:true}).click();
+ await form.getByLabel('งานที่ทำ',{exact:true}).fill('ถ่ายน้ำมันเครื่อง');
+ await expect(next).toHaveValue('10000');
+ await next.fill('8000');
+ await expect(next).toHaveValue('8000');
+ expect(writes).toBe(2);
 });

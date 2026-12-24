@@ -556,7 +556,17 @@ public final class PersonalLocationService extends Service {
         long begin=SystemClock.elapsedRealtimeNanos();
         LocationListener listener=new LocationListener(){
             @Override public void onLocationChanged(Location l){
-                if(!cancelled&&l.getElapsedRealtimeNanos()>=begin&&l.hasAccuracy()&&fix.compareAndSet(null,l))latch.countDown();
+                if(cancelled||!permission()||!l.hasAccuracy()||!FreshFixQuality.valid(l.getAccuracy(),
+                        l.getElapsedRealtimeNanos(),begin))return;
+                // Wait within the existing acquisition budget for a sound fix, rather than
+                // immediately reporting a cell-sized uncertainty radius as the best measurement.
+                Location prior=fix.get();
+                long measured=TimeUnit.NANOSECONDS.toMillis(l.getElapsedRealtimeNanos());
+                if(prior==null||FreshFixQuality.replace(prior.getAccuracy(),
+                        TimeUnit.NANOSECONDS.toMillis(prior.getElapsedRealtimeNanos()),l.getAccuracy(),measured)){
+                    fix.set(l);
+                    if(FreshFixQuality.preferred(l.getAccuracy()))latch.countDown();
+                }
             }
             @Override public void onStatusChanged(String provider,int status,android.os.Bundle extras){}
             @Override public void onProviderEnabled(String provider){}
@@ -564,7 +574,7 @@ public final class PersonalLocationService extends Service {
         };
         try{
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000L,0f,listener,Looper.getMainLooper());
-            if(!latch.await(wait,TimeUnit.MILLISECONDS)&&fix.get()==null){
+            if(!latch.await(wait,TimeUnit.MILLISECONDS)){
                 long extra=LocationDeliverySchedule.extraFixBudget(cycleBegan,SystemClock.elapsedRealtime(),deadline,
                     !cancelled&&permission()&&lm.isProviderEnabled(LocationManager.GPS_PROVIDER));
                 if(extra>0){
@@ -573,7 +583,11 @@ public final class PersonalLocationService extends Service {
                     latch.await(extra,TimeUnit.MILLISECONDS);
                 }
             }
-            return cancelled||!permission()||SystemClock.elapsedRealtime()>=deadline?null:fix.get();
+            Location selected=fix.get();
+            if(cancelled||!permission()||SystemClock.elapsedRealtime()>=deadline||selected==null)return null;
+            if(!FreshFixQuality.recent(TimeUnit.NANOSECONDS.toMillis(selected.getElapsedRealtimeNanos()),
+                    SystemClock.elapsedRealtime()))return null;
+            return selected;
         }
         catch(SecurityException refused){return null;}
         finally{lm.removeUpdates(listener);}

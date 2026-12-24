@@ -182,6 +182,9 @@ enum RequestState {
 }
 // D01
 model AppUser {
+  renewalPushSubscriptions RenewalPushSubscription[]
+  renewalNoticesReceived ProviderRenewalNotice[] @relation("RenewalNoticeRecipient")
+  renewalNoticesIssued ProviderRenewalNotice[] @relation("RenewalNoticeActor")
   issuedProviderOrgGrants ProviderOrganizationGrant[]
   companyStaffEdits CompanyStaffCapability[] @relation("M53CompanyStaffEditor")
   companyDrivingInvitesReceived CompanyVehicleDriverGrant[] @relation("M53CompanyDriverRecipient")
@@ -487,6 +490,7 @@ model VehicleMembership {
 }
 // D15
 model VehicleOwnershipPeriod {
+  renewalNotices ProviderRenewalNotice[]
   companyDrivingInvites CompanyVehicleDriverGrant[]
   id String @id @default(uuid()) @db.Uuid
   vehicleId String @db.Uuid
@@ -923,6 +927,7 @@ enum ServiceProviderKind {
 }
 
 model ServiceProvider {
+  renewalNotices ProviderRenewalNotice[]
   organizationGrants ProviderOrganizationGrant[]
   providerKind ServiceProviderKind?
   id String @id @default(uuid()) @db.Uuid
@@ -3610,5 +3615,39 @@ model ProviderOwnerInviteLink {
   consumer AppUser? @relation("ProviderOwnerInvite_consumer",fields:[consumedById],references:[id],onDelete:Restrict)
   @@index([createdById])
   @@index([consumedById])
+  @@schema("scc")
+}
+
+model RenewalPushSubscription {
+  endpoint String @id
+  userId String @db.Uuid
+  sessionId String @db.Uuid
+  vapidKey String
+  registeredAt DateTime @default(now()) @db.Timestamptz(6)
+  user AppUser @relation(fields:[userId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  @@index([userId])
+  @@schema("scc")
+}
+
+model ProviderRenewalNotice {
+  providerId String @db.Uuid
+  periodId String @db.Uuid
+  recipientId String @db.Uuid
+  actorId String @db.Uuid
+  documentType String
+  expiresOn DateTime @db.Date
+  batchId String @db.Uuid
+  requestedAt DateTime @default(now()) @db.Timestamptz(6)
+  dispatchStartedAt DateTime? @db.Timestamptz(6)
+  outcome String @default("pending")
+  acceptedAt DateTime? @db.Timestamptz(6)
+  acknowledgedAt DateTime? @db.Timestamptz(6)
+  provider ServiceProvider @relation(fields:[providerId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  period VehicleOwnershipPeriod @relation(fields:[periodId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  recipient AppUser @relation("RenewalNoticeRecipient",fields:[recipientId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  actor AppUser @relation("RenewalNoticeActor",fields:[actorId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  @@id([providerId,periodId,documentType,expiresOn])
+  @@index([recipientId,requestedAt(sort: Desc)],map:"ProviderRenewalNotice_recipient_idx")
+  @@index([batchId],map:"ProviderRenewalNotice_batch_idx")
   @@schema("scc")
 }

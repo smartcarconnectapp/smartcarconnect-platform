@@ -15,7 +15,7 @@ function icon(size,file){const h=Buffer.alloc(13);h.writeUInt32BE(size);h.writeU
 icon(192,'icon-192.png');icon(512,'icon-512.png');icon(512,'maskable-512.png');
 function walk(path,prefix=''){return readdirSync(path,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(join(path,e.name),prefix+e.name+'/'):[prefix+e.name]);}
 // Only current build shell assets are cached; private captures use authenticated no-store API.
-const files=walk(dir).filter(p=>p!=='sw.js'&&!p.startsWith('route-watch-push/')&&!p.startsWith('ocr/')).sort();const hash=createHash('sha256');hash.update('scc-shell-v5-online-navigation');for(const p of files){hash.update(p);hash.update(readFileSync(join(dir,p)));}const cache='scc-shell-'+hash.digest('hex').slice(0,16);
+const files=walk(dir).filter(p=>p!=='sw.js'&&!p.startsWith('route-watch-push/')&&!p.startsWith('renewal-push/')&&!p.startsWith('ocr/')).sort();const hash=createHash('sha256');hash.update('scc-shell-v5-online-navigation');for(const p of files){hash.update(p);hash.update(readFileSync(join(dir,p)));}const cache='scc-shell-'+hash.digest('hex').slice(0,16);
 const urls=files.map(p=>'/'+p);
 writeFileSync(join(dir,'sw.js'),`const CACHE=${JSON.stringify(cache)}, ASSETS=${JSON.stringify(urls)};
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS.map(url=>new Request(new URL(url,self.location.origin),{cache:'reload'})))).then(()=>self.skipWaiting())));

@@ -3,6 +3,7 @@ const origin='https://dlgqnjsyseshrsetdvte.supabase.co',provider='80000000-0000-
 async function signInFixture(page:Page,account:string){await page.addInitScript(({account})=>{const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:account==='provider'?'google':'custom:line'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));},{account});}
 async function setup(page:Page,account:string,hasExisting=false){
  const calls:Record<string,unknown>[]=[];let issued=false,claimed=false,closed=false;
+ await page.route('**/api/partners/renewal-notices',r=>r.fulfill({status:404,json:{status:'unavailable'}}));
  await page.route('**/api/identity/config',r=>r.fulfill({json:{url:origin,publishableKey:'sb_publishable_fixture_only',providers:['google','custom:line','facebook'],manualLinking:true}}));
  await page.route(origin+'/**',r=>r.abort());
  await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:account,providers:[account==='provider'?'google':'custom:line']}}));

@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-test('Provider ecosystem compact table, scoped filters, provisional form and organization invite',async({page})=>{
+test('Provider ecosystem responsive list and table, expiry states, scoped filters, provisional form and organization invite',async({page})=>{
  const origin='https://dlgqnjsyseshrsetdvte.supabase.co',provider='80000000-0000-4000-8000-000000000831';
  const calls:Record<string,unknown>[]=[];
  await page.route('**/api/identity/config',r=>r.fulfill({json:{url:origin,publishableKey:'sb_publishable_fixture_only',providers:['google'],manualLinking:true}}));
@@ -12,7 +12,7 @@ test('Provider ecosystem compact table, scoped filters, provisional form and org
  await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
  const intake='81000000-0000-4000-8000-000000000831',link='82000000-0000-4000-8000-000000000831',grant='83000000-0000-4000-8000-000000000831';
  let newDraft:Record<string,unknown>|null=null,accepted=false;
- const baseRows=[{key:'I:'+intake,id:intake,kind:'INTAKE',state:'DRAFT',vehicleName:'รถตัวอย่าง A',ownerName:'ลูกค้า A',tax:'2026-12-21',compulsory:null,insurance:null},{key:'L:'+link,id:link,kind:'LINK',state:'ACTIVE',vehicleName:'รถตัวอย่าง B',ownerName:'ลูกค้า B',tax:'2026-12-25',compulsory:null,insurance:null}];
+ const baseRows=[{key:'I:'+intake,id:intake,kind:'INTAKE',state:'DRAFT',vehicleName:'รถตัวอย่าง A',ownerName:'ลูกค้า A',tax:'2026-12-21',compulsory:null,insurance:null},{key:'L:'+link,id:link,kind:'LINK',state:'ACTIVE',vehicleName:'รถตัวอย่าง B',ownerName:'ลูกค้า B',tax:'2026-12-25',compulsory:'2026-12-23',insurance:'2027-02-23'}];
  await page.route('**/api/partners/workspace',r=>{const p=r.request().postDataJSON();calls.push(p);let data:Record<string,unknown>={status:'ready'};
  if(p.action==='workspaces')data.workspaces=[{id:provider,name:'สถานบริการจำลอง',verification:'UNVERIFIED'}];
  else if(p.action==='customerRows'){const rows=[...baseRows,...(newDraft?[{key:'I:'+newDraft.intakeId,id:newDraft.intakeId,kind:'INTAKE',state:'DRAFT',vehicleName:newDraft.vehicleName,ownerName:newDraft.ownerName,tax:newDraft.taxExpiresOn,compulsory:null,insurance:null}]:[])];data.rows=rows.filter(x=>(!p.query||String(x.vehicleName).includes(p.query))&&(p.due!=='OVERDUE'||String(x.tax)<'2026-12-23'));data.today='2026-12-23';data.next=null;}
@@ -24,22 +24,38 @@ test('Provider ecosystem compact table, scoped filters, provisional form and org
  await page.addInitScript(()=>{const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));});
  await page.goto('/');await page.getByRole('button',{name:'รถลูกค้า',exact:true}).click();
  const box=page.getByRole('region',{name:'รถลูกค้า',exact:true});
- await expect(box.getByRole('table')).toBeVisible();
+ const mobile=(page.viewportSize()?.width??1280)<640;
+ if(mobile)await page.setViewportSize({width:360,height:800});
+ const list=box.getByRole('list',{name:'รายการรถลูกค้า'}),table=box.getByRole('table');
+ const surface=mobile?list:table;
+ const visibleRows=mobile?list.getByRole('listitem'):table.getByRole('row');
+ const count=async(n:number)=>expect(visibleRows).toHaveCount(n+(mobile?0:1));
+ await expect(surface).toBeVisible();await expect(mobile?table:list).toHaveCount(0);
  await expect(box.getByLabel('ระยะวันครบกำหนด')).toHaveValue('DUE90');
- await expect(box.getByRole('row')).toHaveCount(3);
- await expect(box.getByText('เกิน 2 วัน',{exact:true})).toBeVisible();
- await box.getByLabel('ระยะวันครบกำหนด').selectOption('OVERDUE');await expect(box.getByRole('row')).toHaveCount(2);
- const popupPromise=page.waitForEvent('popup');await box.getByRole('button',{name:'พิมพ์รายการตามตัวกรอง'}).click();const printPage=await popupPromise;await expect(printPage.getByRole('row')).toHaveCount(2);await expect(printPage.getByText('รถตัวอย่าง A',{exact:true})).toBeVisible();await expect(printPage.getByText('รถตัวอย่าง B',{exact:true})).toHaveCount(0);await printPage.close();
- await box.getByLabel('ระยะวันครบกำหนด').selectOption('ALL');await expect(box.getByRole('row')).toHaveCount(3);
- await box.getByLabel('ค้นหารถลูกค้า').fill('รถตัวอย่าง B');await box.getByRole('button',{name:'ค้นหา',exact:true}).click();await expect(box.getByRole('row')).toHaveCount(2);
+ await count(2);
+ await expect(surface.getByText('เกิน 2 วัน',{exact:true})).toHaveAttribute('data-deadline-state','overdue');
+ await expect(surface.getByText('2 วัน',{exact:true})).toHaveAttribute('data-deadline-state','soon');
+ await expect(surface.getByText('วันนี้',{exact:true})).toHaveAttribute('data-deadline-state','today');
+ await expect(surface.getByText('62 วัน',{exact:true})).toHaveAttribute('data-deadline-state','normal');
+ await expect(surface.locator('[data-deadline-state=unknown]')).toHaveCount(2);
+ await expect(surface.getByText('ลูกค้า A',{exact:!mobile})).toBeVisible();
+ await expect(box.getByRole('button',{name:'พิมพ์รายการตามตัวกรอง'})).toHaveCount(0);
+ expect(calls.some(p=>p.action==='providerOrgList')).toBe(false);
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ const heading=box.locator('[data-front-title-row]'),search=box.getByLabel('ค้นหารถลูกค้า');const h=await heading.boundingBox(),q=await search.boundingBox();expect(q!.y).toBeGreaterThanOrEqual(h!.y+h!.height);
+ await box.screenshot({path:test.info().outputPath('customer-list.png')});
+ await box.getByLabel('ระยะวันครบกำหนด').selectOption('OVERDUE');await count(1);
+ await box.locator('summary').filter({hasText:/^เพิ่มเติม$/}).click();const popupPromise=page.waitForEvent('popup');await box.getByRole('button',{name:'พิมพ์รายการตามตัวกรอง'}).click();const printPage=await popupPromise;await expect(printPage.getByRole('row')).toHaveCount(2);await expect(printPage.getByText('รถตัวอย่าง A',{exact:true})).toBeVisible();await expect(printPage.getByText('รถตัวอย่าง B',{exact:true})).toHaveCount(0);await printPage.close();
+ await box.getByLabel('ระยะวันครบกำหนด').selectOption('ALL');await count(2);
+ await box.getByLabel('ค้นหารถลูกค้า').fill('รถตัวอย่าง B');await box.getByRole('button',{name:'ค้นหา',exact:true}).click();await count(1);
  await box.getByRole('button',{name:'รถตัวอย่าง B',exact:true}).click();await expect(box.getByRole('button',{name:'บันทึกวันหมดอายุ'})).toBeVisible();
- await box.getByRole('button',{name:'กลับรายการรถลูกค้า'}).click();await expect(box.getByRole('row')).toHaveCount(2);
- await box.getByLabel('ค้นหารถลูกค้า').fill('');await box.getByRole('button',{name:'ค้นหา',exact:true}).click();await expect(box.getByRole('row')).toHaveCount(3);
+ await box.getByRole('button',{name:'กลับรายการรถลูกค้า'}).click();await count(1);
+ await box.getByLabel('ค้นหารถลูกค้า').fill('');await box.getByRole('button',{name:'ค้นหา',exact:true}).click();await count(2);
  await box.getByRole('button',{name:'เพิ่มรถ',exact:true}).click();
  await box.getByLabel('ชื่อรถ',{exact:true}).fill('รถทดสอบใหม่ 123');await box.getByLabel('ชื่อเจ้าของรถ',{exact:true}).fill('เจ้าของทดสอบ');await box.getByRole('button',{name:'บันทึกข้อมูลเบื้องต้น',exact:true}).click();
  await expect(box.getByRole('button',{name:'รถทดสอบใหม่ 123',exact:true})).toBeVisible();
  expect(calls.some(p=>p.action==='draft'&&p.ownerName==='เจ้าของทดสอบ'&&p.vehicleName==='รถทดสอบใหม่ 123'&&p.taxExpiresOn===null)).toBe(true);
- await box.locator('summary').filter({hasText:'คำเชิญจากบริษัท'}).click();await expect(box.getByText('เทศบาลจำลอง',{exact:true})).toBeVisible();
+ await box.locator('summary').filter({hasText:/^เพิ่มเติม$/}).click();await box.locator('summary').filter({hasText:'คำเชิญจากบริษัท'}).click();await expect(box.getByText('เทศบาลจำลอง',{exact:true})).toBeVisible();
  page.once('dialog',d=>void d.accept());await box.getByRole('button',{name:'ยืนยันรับดูแลรถบริษัท'}).click();await expect.poll(()=>accepted).toBe(true);
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });

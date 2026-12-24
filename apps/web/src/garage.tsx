@@ -19,7 +19,7 @@ import {LifecycleHistory} from './lifecycle-history';
 import {VehicleTransferPanel,ReceivedVehicleHistory} from './vehicle-transfer';
 import {useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import {NotificationPanel} from './notifications';
-import {Bell,CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck,ChartNoAxesCombined,Users} from 'lucide-react';
+import {Bell,CarFront,Plus,Archive,Pencil,RotateCcw,ArrowLeft,ChevronRight,Gauge,Fuel,Wallet,Wrench,CalendarCheck,FileCheck,ShieldCheck,ChartNoAxesCombined,Users,Link2} from 'lucide-react';
 import {NavigationContext,useNavigationGuard,readWorkLocation,rememberWorkLocation,clearWorkLocation} from './navigation';
 import {Button} from './components/ui/button';
 import {clearOwnerDraft} from './owner-draft-recovery';
@@ -147,7 +147,7 @@ export function GaragePanel({access,moreMode=false,drivingInvitations=false,pend
   </article>;
  }
  return <section aria-label="โรงรถส่วนตัว" data-vehicle-detail={selected?true:undefined} className="space-y-4">
-  {selected&&!form&&!privateForm&&<ScreenHeader title={carTitle(selected)} backLabel={captureReview?'ใช้ปุ่มกลับรายการรอบันทึกด้านล่าง':work?'กลับเมนูรถ':'กลับรายการรถ'} disabled={captureReview} onBack={back}/>}
+  {selected&&!form&&!privateForm&&<ScreenHeader title={carTitle(selected)} backLabel={captureReview?'ใช้ปุ่มกลับรายการรอบันทึกด้านล่าง':work?'กลับเมนูรถ':'กลับรายการรถ'} disabled={captureReview} onBack={back} action={!work&&!captureReview?<Button type="button" variant="secondary" className="shrink-0 gap-1.5 px-3" disabled={busy} onClick={()=>{if(canLeave()){remember(selected,"connections");setWork("connections");scrollTop();}}}><Link2 size={17} aria-hidden="true"/> เชื่อมโยงรถ</Button>:undefined}/>}
   {message&&<ScreenStatus>{message}</ScreenStatus>}
   {!snapshot&&!selected&&!form&&!privateForm&&!moreMode&&listHeader?.()}
   {!snapshot&&<><ScreenStatus tone={busy?'loading':'error'}>{busy?'กำลังตรวจสอบโรงรถ':'ยังไม่สามารถโหลดโรงรถ'}</ScreenStatus><Button disabled={busy} onClick={()=>setRetry(v=>v+1)}>ตรวจสอบอีกครั้ง</Button></>}
@@ -208,7 +208,7 @@ export function GaragePanel({access,moreMode=false,drivingInvitations=false,pend
    {!(import.meta.env.VITE_SCC_OWNER_VEHICLE_LOCATION_ENABLED==='true'||import.meta.env.VITE_SCC_B09_PERSONAL_GUEST_LOCATION_ENABLED==='true')&&<PersonalPhonePilot key={access.accountId+':'+selected.id+':'+selected.periodId} token={access.token} accountId={access.accountId} scope={{kind:'PERSONAL',scopeId:snapshot.garageId,vehicleId:selected.id,periodId:selected.periodId}}/>}
    </VehicleLocationTools>}
    {!work&&<SmartVehicleDashboard key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} periodId={selected.periodId} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
-   {!work&&<ActivityWorkspaceMenu actions={workMenu.filter(w=>(w.id!=='notifications'||PERSONAL_NOTICES)&&(w.id!=='drivers'||driverLinksEnabled||personalDriveEnabled))} latestActualKm={latestActualKm} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
+   {!work&&<ActivityWorkspaceMenu actions={workMenu.filter(w=>w.id!=='connections'&&(w.id!=='notifications'||PERSONAL_NOTICES)&&(w.id!=='drivers'||driverLinksEnabled||personalDriveEnabled))} latestActualKm={latestActualKm} onSelect={id=>{if(canLeave()){remember(selected,id);setWork(id);scrollTop();}}}/>}
 
    {(work==='odometer'||work==='energy')&&<UsagePanel key={work} ownedPeriodId={selected.periodId} mode={work} refreshRevision={usageRevision} onSaved={()=>setExpenseRevision(n=>n+1)} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}
    {work==='analytics'&&<AnalyticsPanel key={access.accountId+':'+selected.id+':'+selected.periodId} access={access} vehicleId={selected.id} vehicleName={selected.nickname||carTitle(selected)}/>}

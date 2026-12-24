@@ -1,12 +1,13 @@
 import {useEffect,useState} from 'react';
 import {Gauge,Wallet,ChevronRight,RefreshCw,CalendarCheck} from 'lucide-react';
 import type {GarageAccess} from './identity';
+import {validGpsEstimate} from './gps-mileage-estimate';
 
 type Work='odometer'|'expense'|'plan'|'tax'|'insurance';
 type Total={currency:string;amount:string;count:number};
 type Item={code:string;name?:string;state:string;dueDate?:string|null;dueKm?:number|null};
 type Doc={type:string;state:string;expiresOn:string|null;effectiveFrom:string|null;superseded:boolean};
-type Usage={latestActual:{valueKm:number}|null};
+type Usage={latestActual:{id?:string;valueKm:number}|null;gpsEstimate?:unknown};
 type Maintenance={asOf:string;items:Item[];documents:Doc[]};
 type Expenses={count:number;totals:Total[]};
 type Read<T>={kind:'loading'|'unavailable'}|{kind:'ready';value:T};
@@ -39,36 +40,43 @@ function attention(m:Maintenance):Attention[]{
 export function SmartVehicleDashboard({access,vehicleId,periodId,onSelect,showMileage=true}:{access:GarageAccess;vehicleId:string;periodId:string;onSelect:(work:Work)=>void;showMileage?:boolean}){
  const [data,setData]=useState<Data|null>(null),[refresh,setRefresh]=useState(0),[month,setMonth]=useState(monthNow),[expanded,setExpanded]=useState(false);
  useEffect(()=>{
-  let active=true,controller:AbortController|null=null;
+  let active=true,controller:AbortController|null=null,gpsEnabled=false,fullPending=false;
   const blank=(kind:typeof loading|typeof unavailable):Data=>({accountId:access.accountId,token:access.token,vehicleId,periodId,month,usage:kind,maintenance:kind,expenses:kind});
-  function load(){
+  function load(usageOnly=false){
    controller?.abort();if(!navigator.onLine){setData(blank(unavailable));return;}
-   const c=new AbortController();controller=c;setData(blank(loading));
+   const c=new AbortController();controller=c;if(!usageOnly){fullPending=true;setData(blank(loading));}
    async function read<T>(key:'usage'|'maintenance'|'expenses',details:Record<string,string>,check:(v:any)=>boolean){
     let result:Read<T>=unavailable;
     try{
      const response=await fetch('/api/'+key+'/list',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details}),signal:c.signal,cache:'no-store'});
      if(response.ok){const v=await response.json();if(v?.status==='ready'&&v.vehicleId===vehicleId&&v.periodId===periodId&&check(v))result={kind:'ready',value:v as T};}
     }catch{/* Show unavailable, not guessed values. */}
-    if(active&&controller===c){setData(d=>d?{...d,[key]:result}:d);}
+    if(active&&controller===c){if(key==="usage")gpsEnabled=result.kind==="ready"&&(result.value as Usage).gpsEstimate!==undefined;setData(d=>d?{...d,[key]:result}:d);}
    }
    const timer=window.setTimeout(()=>c.abort(),15000);
    void Promise.all([
     showMileage?read<Usage>('usage',{action:'list'},v=>v.latestActual===null||km(v.latestActual?.valueKm)):Promise.resolve(),
-    read<Maintenance>('maintenance',{action:'list'},v=>day(v.asOf)!==null&&Array.isArray(v.items)&&v.items.every((x:any)=>x&&typeof x.code==='string'&&typeof x.state==='string')&&Array.isArray(v.documents)&&v.documents.every((x:any)=>x&&typeof x.type==='string'&&typeof x.state==='string')),
-    read<Expenses>('expenses',{action:'list',period:month,scope:'vehicle'},v=>v.period===month&&v.scope==='vehicle'&&whole(v.count)&&Array.isArray(v.totals)&&v.totals.every((x:any)=>x&&typeof x.currency==='string'&&/^[A-Z]{3}$/.test(x.currency)&&typeof x.amount==='string'&&/^-?\d+(\.\d{1,2})?$/.test(x.amount)&&whole(x.count))&&new Set(v.totals.map((x:Total)=>x.currency)).size===v.totals.length&&v.totals.reduce((n:number,x:Total)=>n+x.count,0)===v.count)
-   ]).finally(()=>window.clearTimeout(timer));
+    usageOnly?Promise.resolve():read<Maintenance>('maintenance',{action:'list'},v=>day(v.asOf)!==null&&Array.isArray(v.items)&&v.items.every((x:any)=>x&&typeof x.code==='string'&&typeof x.state==='string')&&Array.isArray(v.documents)&&v.documents.every((x:any)=>x&&typeof x.type==='string'&&typeof x.state==='string')),
+    usageOnly?Promise.resolve():read<Expenses>('expenses',{action:'list',period:month,scope:'vehicle'},v=>v.period===month&&v.scope==='vehicle'&&whole(v.count)&&Array.isArray(v.totals)&&v.totals.every((x:any)=>x&&typeof x.currency==='string'&&/^[A-Z]{3}$/.test(x.currency)&&typeof x.amount==='string'&&/^-?\d+(\.\d{1,2})?$/.test(x.amount)&&whole(x.count))&&new Set(v.totals.map((x:Total)=>x.currency)).size===v.totals.length&&v.totals.reduce((n:number,x:Total)=>n+x.count,0)===v.count)
+   ]).finally(()=>{window.clearTimeout(timer);if(controller===c)fullPending=false;});
   }
   const online=()=>{const next=monthNow();if(next!==month)setMonth(next);else load();};
   const offline=()=>{controller?.abort();controller=null;setData(blank(unavailable));};
-  const foreground=()=>{if(document.visibilityState==='visible'){const next=monthNow();if(next!==month)setMonth(next);}};
-  load();window.addEventListener('online',online);window.addEventListener('offline',offline);document.addEventListener('visibilitychange',foreground);
-  return()=>{active=false;controller?.abort();window.removeEventListener('online',online);window.removeEventListener('offline',offline);document.removeEventListener('visibilitychange',foreground);};
+  const foreground=()=>{if(document.visibilityState==='visible'){const next=monthNow();if(next!==month)setMonth(next);else if(gpsEnabled&&!fullPending)load(true);}};
+  const gpsRefresh=(e:Event)=>{const x=(e as CustomEvent).detail;if(gpsEnabled&&!fullPending&&document.visibilityState==='visible'&&x?.vehicleId===vehicleId&&x?.periodId===periodId)load(true);};
+  load();window.addEventListener('online',online);window.addEventListener('offline',offline);document.addEventListener('visibilitychange',foreground);window.addEventListener('scc-mileage-available',gpsRefresh);
+  return()=>{active=false;controller?.abort();window.removeEventListener('online',online);window.removeEventListener('offline',offline);document.removeEventListener('visibilitychange',foreground);window.removeEventListener('scc-mileage-available',gpsRefresh);};
  },[access.accountId,access.token,vehicleId,periodId,month,refresh,showMileage]);
  // Scope fence also applies during the render before the new effect runs.
  const d=data&&data.accountId===access.accountId&&data.token===access.token&&data.vehicleId===vehicleId&&data.periodId===periodId&&data.month===month?data:null;
  const u=d?.usage??loading,e=d?.expenses??loading,m=d?.maintenance??loading;
- const todo=m.kind==='ready'?attention(m.value):[];
+ const todo=m.kind==='ready'?attention(m.value):[];const estimate=u.kind==='ready'?validGpsEstimate(u.value.gpsEstimate,u.value.latestActual):null;
+ if(estimate&&m.kind==='ready')for(const x of m.value.items){
+  if(!km(x.dueKm)||x.state==='DUE'||estimate.estimatedKm<x.dueKm-500||estimate.estimatedKm<=estimate.baselineKm)continue;
+  const prior=todo.find(a=>a.id==='task-'+x.code);
+  if(prior){prior.detail+=' · '+(estimate.estimatedKm>=x.dueKm?'ประมาณถึงกำหนด':'ประมาณใกล้กำหนด')+'จาก GPS';continue;}
+  todo.push({id:'estimated-'+x.code,label:x.name??taskNames[x.code]??x.code,detail:(estimate.estimatedKm>=x.dueKm?'ประมาณถึงกำหนด':'ประมาณใกล้กำหนด')+'จาก GPS · ตรวจเลขไมล์จริง',work:'plan',urgent:false});
+ }
  const incomplete=m.kind==='ready'&&(
   !m.value.items.length||m.value.items.some(x=>x.state==='UNKNOWN')||
   Object.keys(docNames).filter(t=>t!=='INSPECTION').some(t=>!m.value.documents.some(x=>x.type===t&&x.superseded===false&&x.state!=='UNKNOWN'&&x.state!=='FUTURE'&&day(x.expiresOn)!==null))
@@ -79,7 +87,7 @@ export function SmartVehicleDashboard({access,vehicleId,periodId,onSelect,showMi
  return <section aria-label="สรุปสถานะรถ" className="rounded-2xl border border-border bg-surface p-3 space-y-3">
   <header className="flex items-center justify-between gap-2"><h2 className="text-base font-semibold">ภาพรวมรถของคุณ</h2><button type="button" aria-label="อัปเดตสรุปสถานะรถ" className="grid size-11 shrink-0 place-items-center rounded-xl text-action-ink focus-visible:outline-2" onClick={()=>{setMonth(monthNow());setRefresh(n=>n+1);}}><RefreshCw size={18} aria-hidden="true"/></button></header>
   <div className={'grid gap-2 '+(showMileage?'grid-cols-2':'grid-cols-1')}>
-   {showMileage&&<button type="button" aria-label="ดูเลขไมล์จริงล่าสุด" className={metric} onClick={()=>onSelect('odometer')}><span className="flex items-center gap-1 text-xs text-muted-foreground"><Gauge size={15} aria-hidden="true"/>เลขไมล์จริงล่าสุด</span><strong className="block break-words text-base mt-1">{u.kind==='ready'?(u.value.latestActual?u.value.latestActual.valueKm.toLocaleString('th-TH')+' กม.':'ยังไม่ระบุ'):state(u)}</strong></button>}
+   {showMileage&&<button type="button" aria-label={estimate?"ดูเลขไมล์ล่าสุด":"ดูเลขไมล์จริงล่าสุด"} className={metric} onClick={()=>onSelect('odometer')}><span className="flex items-center gap-1 text-xs text-muted-foreground"><Gauge size={15} aria-hidden="true"/>เลขไมล์ล่าสุด</span><strong className="block break-words text-base mt-1">{estimate?'≈ '+estimate.estimatedKm.toLocaleString('th-TH')+' กม.':u.kind==='ready'?(u.value.latestActual?u.value.latestActual.valueKm.toLocaleString('th-TH')+' กม.':'ยังไม่ระบุ'):state(u)}</strong>{estimate&&<span className="block text-xs text-muted-foreground">ประมาณจาก GPS · จริง {estimate.baselineKm.toLocaleString('th-TH')} กม.{estimate.missingRounds?' · ข้อมูลบางรอบไม่ครบ':''}</span>}</button>}
    <button type="button" aria-label="ดูค่าใช้จ่ายเดือนนี้" className={metric} onClick={()=>onSelect('expense')}><span className="flex items-center gap-1 text-xs text-muted-foreground"><Wallet size={15} aria-hidden="true"/>ค่าใช้จ่ายเดือนนี้</span>{e.kind==='ready'?e.value.count===0?<strong className="block text-base mt-1">ยังไม่มีค่าใช้จ่าย</strong>:e.value.totals.map(t=><strong key={t.currency} className="block break-words text-base mt-1">{money(t.amount)} {t.currency==='THB'?'บาท':t.currency}</strong>):<strong className="block text-sm mt-1">{state(e)}</strong>}<span className="block text-xs text-muted-foreground mt-1">{currentMonthLabel}</span></button>
   </div>
   <div className="space-y-1"><h3 className="flex items-center gap-2 text-sm font-semibold"><CalendarCheck size={17} aria-hidden="true"/>สิ่งที่ควรดูแล</h3>

@@ -6,13 +6,14 @@ import {Button} from './components/ui/button';
 import type {GarageAccess} from './identity';
 import {ActivityChoices,textChoices} from './activity-choices';
 import {TemporaryEvidencePanel} from './temporary-evidence';
+import {validGpsEstimate} from './gps-mileage-estimate';
 
 type Kind='odometer'|'fuel'|'charging'|'estimate'|'reset'|'correction';
 type Odo={id:string;occurredAt:string;valueKm:number;superseded?:boolean;correctionOfId?:string|null;resetReason?:string|null};
 type Estimate={id:string;estimatedAt:string;estimatedKm:number};
 type Energy={id:string;occurredAt:string;kind:'FUEL'|'CHARGING';amount:number;quantity:number|null;unitPrice:number|null;fuelType:string|null;fullTank:boolean|null;quantitySource:string|null;station:string|null;note:string|null};
 type Metrics={from:string;to:string;distanceKm:number;litres:number;kmPerL:number;lPer100Km:number;fuelCostPerKm:number;derivedQuantity:boolean};
-type Snapshot={status:'ready';vehicleId:string;periodId:string;latestActual:Odo|null;latestEstimate:Estimate|null;odometer:Odo[];estimates:Estimate[];energy:Energy[];metrics:Metrics|null;historyLimit:number};
+type Snapshot={status:'ready';vehicleId:string;periodId:string;latestActual:Odo|null;latestEstimate:Estimate|null;gpsEstimate?:unknown;odometer:Odo[];estimates:Estimate[];energy:Energy[];metrics:Metrics|null;historyLimit:number};
 const labels:Record<Kind,string>={odometer:'เลขไมล์จริง',fuel:'เติมเชื้อเพลิง',charging:'ชาร์จไฟ',estimate:'เลขไมล์ประมาณการ',reset:'เปลี่ยนหรือรีเซ็ตมิเตอร์',correction:'แก้ไขเลขไมล์'};
 const fuelTypes:Record<string,string>={DIESEL:'ดีเซล',GASOLINE:'เบนซิน',GASOHOL:'แก๊สโซฮอล์',LPG:'LPG',CNG:'CNG / NGV (บันทึกยอดเงิน)',OTHER:'อื่น ๆ'};
 const inputClass='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
@@ -113,12 +114,13 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
  const history=choiceReceipt.current===choiceScope&&snapshot?.vehicleId===vehicleId?snapshot:null;
  const sameEnergy=history?.energy.filter(x=>x.kind===(draft?.kind==='fuel'?'FUEL':'CHARGING'))??[];
  const fuelChoices=textChoices(sameEnergy.map(x=>x.fuelType)).filter(x=>Object.hasOwn(fuelTypes,x.value)).map(x=>({...x,label:fuelTypes[x.value]}));
+ const gps=validGpsEstimate(snapshot?.gpsEstimate,snapshot?.latestActual);
  return <section className="rounded-2xl border border-border bg-surface p-4 space-y-4" aria-label="บันทึกการใช้งานรถ">
   <div><p className="text-xs text-muted-foreground">รถที่เลือก · {vehicleName}</p><h2 className="font-semibold text-lg">{mode==='odometer'?'เลขไมล์':'เติมน้ำมัน'}</h2></div>
   {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
   {notice&&<p role="status" className="text-sm text-emerald-700">{notice}</p>}
   {!snapshot&&!draft&&<Button disabled={busy} onClick={()=>void call({action:'list'})}>{busy?'กำลังโหลด':'โหลดข้อมูลการใช้งาน'}</Button>}
-  {snapshot&&<>{mode==='odometer'&&<div className="grid grid-cols-2 gap-2"><div className="rounded-xl bg-accent p-3"><p className="text-xs text-muted-foreground">เลขไมล์ล่าสุดที่บันทึก</p><p className="font-semibold text-xl">{snapshot.latestActual?number(snapshot.latestActual.valueKm)+' กม.':'ยังไม่มี'}</p></div><div className="rounded-xl border border-border p-3"><p className="text-xs text-muted-foreground">ค่าประมาณ (ไม่ใช่เลขไมล์จริง)</p><p className="font-semibold">{snapshot.latestEstimate?number(snapshot.latestEstimate.estimatedKm)+' กม.':'ยังไม่มี'}</p></div></div>}
+  {snapshot&&<>{mode==='odometer'&&<><div className="grid grid-cols-2 gap-2"><div className="rounded-xl bg-accent p-3"><p className="text-xs text-muted-foreground">เลขไมล์ล่าสุด{gps?' (ประมาณจาก GPS)':''}</p><p className="font-semibold text-xl">{gps?'≈ '+number(gps.estimatedKm)+' กม.':snapshot.latestActual?number(snapshot.latestActual.valueKm)+' กม.':'ยังไม่มี'}</p>{gps&&<p className="text-[11px] text-muted-foreground">ไม่ใช่เลขไมล์จริง{gps.missingRounds?' · บางรอบข้อมูลไม่ครบ':''}</p>}</div><div className="rounded-xl border border-border p-3"><p className="text-xs text-muted-foreground">เลขไมล์จริงที่บันทึก</p><p className="font-semibold">{snapshot.latestActual?number(snapshot.latestActual.valueKm)+' กม.':'ยังไม่มี'}</p></div></div>{snapshot.latestEstimate&&<p className="text-xs text-muted-foreground">ค่าประมาณที่เคยกรอกเอง: {number(snapshot.latestEstimate.estimatedKm)} กม. (ไม่ใช่เลขไมล์จริง)</p>}</>}
    {!readOnly&&!draft&&mode==='odometer'&&<><div className="grid grid-cols-1 gap-2"><Button className="col-span-2 bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>begin('odometer')}><Gauge size={18}/> บันทึกเลขไมล์</Button></div>{!shared&&!captureEntry&&<details className="text-sm"><summary className="cursor-pointer font-medium text-action-ink">ตัวเลือกเลขไมล์เพิ่มเติม</summary><div className="mt-2 flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>begin('estimate')}>บันทึกค่าประมาณ</Button><Button disabled={busy} onClick={()=>begin('reset')}>เปลี่ยน / รีเซ็ตมิเตอร์</Button></div></details>}</>}
    {autoStartEnergy&&energyEntryStarted&&!draft&&snapshot&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>begin('fuel')}>เติมน้ำมันรายการใหม่</Button>}
    {draft&&<form onSubmit={save} className="space-y-3 border-t border-border pt-3">

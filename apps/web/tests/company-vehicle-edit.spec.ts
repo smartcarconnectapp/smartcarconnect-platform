@@ -46,6 +46,19 @@ for(const role of ['OWNER','FLEET_MANAGER','FINANCE','DRIVER'] as const){
   await expect(page.getByRole('heading',{name:'Company car',exact:true})).toBeVisible();
   await expect(page.getByRole('navigation',{name:'เมนูงานรถ'})).toBeVisible();
   const connect=page.getByRole("button",{name:"เชื่อมโยงรถ",exact:true});if(role==="OWNER"){await expect(connect).toBeVisible();await connect.click();await expect(page.getByRole("button",{name:"เชิญสถานบริการผ่าน LINE"})).toBeVisible();await page.getByRole("button",{name:"กลับเมนูรถ",exact:true}).click();await expect(connect).toBeVisible();}else await expect(connect).toHaveCount(0);
+  if(role==='FLEET_MANAGER'){
+   let recorded=0;
+   await page.route('**/api/services/record',r=>{const b=r.request().postDataJSON();expect(b.vehicleId).toBe(id);expect(b.details.odometerKm).toBe('120000');expect(b.details.tasks).toEqual(['TRANSMISSION_FLUID']);expect(b.details.nextIntervalsKm).toEqual({TRANSMISSION_FLUID:'40000'});expect(b.details.payments).toEqual([]);recorded++;return r.fulfill({json:{status:'ready',vehicleId:id,periodId:period}});});
+   await page.getByRole('button',{name:'บันทึกการใช้งานรถ',exact:true}).click();
+   await page.getByLabel('ประเภทข้อมูล').selectOption('service');
+   await page.getByLabel('กำหนดรอบบำรุงรักษา (ไม่บังคับ)').selectOption('TRANSMISSION_FLUID');
+   await page.getByLabel('เลขไมล์ (ไม่บังคับ)').fill('120000');
+   await page.getByLabel('ระยะถึงรอบถัดไป (กม.)').fill('40000');
+   await expect(page.getByText('ครบกำหนดที่ 160,000 กม.')).toBeVisible();
+   await page.getByRole('button',{name:'บันทึกข้อมูล',exact:true}).click();
+   await expect(page.getByText('บันทึกข้อมูลรถบริษัทสำเร็จ')).toBeVisible();expect(recorded).toBe(1);
+   await page.getByRole('button',{name:'กลับรายการรถบริษัท',exact:true}).click();
+  }
   const details=page.getByRole('button',{name:'ข้อมูลรถ',exact:true});
   const infoGroup=page.getByText('ข้อมูลและการจัดการรถ',{exact:true});
   if(await infoGroup.count())await infoGroup.click();

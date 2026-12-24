@@ -1,4 +1,6 @@
-import {lazy,Suspense,useState} from 'react';
+import {lazy,Suspense,useState,useMemo} from 'react';
+import {useMapPointPlayback} from './use-map-point-playback';
+import {historySegments} from './owner-position-history';
 import {useLiveShareTrail} from './vehicle-live-share-trail';
 import {VehicleLocationMap} from './vehicle-location-map';
 import {readOwnerLocation,type VehicleLocationScope} from './vehicle-location-model';
@@ -14,7 +16,17 @@ export function VehicleLocationPanel({snapshot,scope,now,token}:{snapshot:unknow
   // This panel is only opened from the owner location UI: load street tiles on that action, not in the garage list.
   const [street,setStreet]=useState(true),[unavailable,setUnavailable]=useState(false);
   const source=import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'?'osm-standard':null;
-  const trail=useLiveShareTrail(token??'',scope,snapshot,v,Boolean(source&&street&&!unavailable&&import.meta.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED==='true'),liveRequested);
+  const trailEnabled=Boolean(source&&street&&!unavailable&&import.meta.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED==='true');
+  const trail=useLiveShareTrail(token??'',scope,snapshot,v,trailEnabled,liveRequested);
+  // Normal batch mode only; direct demand mode and saved history remain immediate.
+  const playbackKey=trailEnabled&&!liveRequested&&v.kind==='fresh'&&v.point&&token?
+   [scope.kind,scope.vehicleId,scope.periodId,scope.scopeId,scope.kind==='COMPANY'?scope.fleetUseId??'':'',(snapshot as {startedAt:string}).startedAt].join(':'):null;
+  const playback=useMapPointPlayback(playbackKey,token??'',v.point,trail?.points);
+  const shownTrail=useMemo(()=>{
+   if(!trail||!playback.point||!playbackKey)return trail;
+   const points=trail.points.filter(p=>p.occurredAt<=playback.point!.occurredAt);
+   return {markers:points.map(p=>[p.latitude,p.longitude] as [number,number]),lines:historySegments(points)};
+  },[trail,playback.point,playbackKey]);
   return <section className="space-y-2" aria-label="ตำแหน่งรถ">
     <p role={v.kind==='stale'?'alert':'status'}>{liveWaiting?'รอพิกัดใหม่จากโทรศัพท์':label[v.kind]}</p>
     {(v.kind!=='off'&&v.kind!=='unavailable')&&<p className="text-xs text-muted-foreground">{liveRequested?'ติดตามสดเมื่อโทรศัพท์รองรับ · แสดงเฉพาะพิกัดที่ได้รับจริง':'แผนที่อัปเดตอัตโนมัติเมื่อได้รับพิกัดใหม่ · โทรศัพท์ส่งตำแหน่งเป็นระยะระหว่างแชร์'}</p>}
@@ -23,12 +35,13 @@ export function VehicleLocationPanel({snapshot,scope,now,token}:{snapshot:unknow
       <p className="text-xs text-muted-foreground">ระบบได้รับ <time dateTime={v.point.receivedAt}>{thaiTime.format(new Date(v.point.receivedAt))}</time> · คลาดเคลื่อนประมาณ {Math.ceil(v.point.accuracyMeters).toLocaleString('th-TH')} ม.</p>
       {source&&!unavailable&&<button className="rounded-lg border border-border px-3 py-2 text-sm" type="button" onClick={()=>setStreet(x=>!x)}>{street?'กลับแผนที่ภาพรวม':'เปิดแผนที่ถนน (OpenStreetMap)'}</button>}
       {unavailable&&<p role="status" className="text-sm">แผนที่ถนนไม่พร้อม ยังดูพิกัดล่าสุดในแผนที่ภาพรวมได้</p>}
-      {trail&&<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-       <span>เส้นทางรอบแชร์นี้ · {trail.markers.length} จุดที่ได้รับจริง</span>
-       {trail.markers.length>1&&<span>เส้นประเชื่อมจุด ไม่ใช่เส้นทางตามถนน</span>}
+      {playback.behind&&playback.point&&<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>แผนที่กำลังแสดงพิกัดเวลา <time dateTime={playback.point.occurredAt}>{thaiTime.format(new Date(playback.point.occurredAt))}</time></span><button type="button" className="underline text-action-ink" onClick={playback.showLatest}>ดูจุดล่าสุด</button></div>}
+      {shownTrail&&<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+       <span>เส้นทางรอบแชร์นี้ · {shownTrail.markers.length} จุดที่ได้รับจริง</span>
+       {shownTrail.markers.length>1&&<span>เส้นประเชื่อมจุด ไม่ใช่เส้นทางตามถนน</span>}
       </div>}
       {source&&street&&!unavailable?<Suspense fallback={<p role="status">กำลังเปิดแผนที่ถนน</p>}>
-       <StreetMap liveTrail={!!trail} historyPoints={trail?.markers} historyTrace={trail?.lines} point={v.point} fresh={v.kind==='fresh'&&!liveWaiting} source={source} onUnavailable={()=>setUnavailable(true)}/>
+       <StreetMap liveTrail={!!shownTrail} historyPoints={shownTrail?.markers} historyTrace={shownTrail?.lines} point={playback.point} fresh={v.kind==='fresh'&&!liveWaiting} source={source} onUnavailable={()=>setUnavailable(true)}/>
       </Suspense>:<VehicleLocationMap point={v.point} fresh={v.kind==='fresh'&&!liveWaiting}/>}
     </>}
   </section>;

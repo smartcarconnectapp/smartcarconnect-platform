@@ -5,6 +5,7 @@ test.skip(process.env.VITE_SCC_PERSONAL_GPS_PILOT_ENABLED!=='true'||process.env.
 
 for(const scenario of ['PERSONAL','COMPANY','COMPANY_DRIVER'] as const)test(scenario+' owner-only map and card status',async({page,isMobile,baseURL})=>{
  const driver=scenario==='COMPANY_DRIVER',kind=scenario==='PERSONAL'?'PERSONAL':'COMPANY';
+ await page.clock.install();
  test.skip(kind==='COMPANY'&&process.env.VITE_SCC_B09_COMPANY_OWNER_LOCATION_ENABLED!=='true','Requires company owner position');
  test.skip(process.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED!=='true','Requires owner-only saved position');
  await page.route('**/api/**',r=>r.fulfill({status:404,json:{error:'not_in_fixture'}}));
@@ -177,6 +178,51 @@ for(const scenario of ['PERSONAL','COMPANY','COMPANY_DRIVER'] as const)test(scen
 
  // The same open panel shows a separately authorized saved point, never a live label.
  await expect(markers).toHaveCount(4);
+ // A four-point normal upload: show actual chronological samples in the browser,
+ // while latest receipt metadata remains immediate. No API from the playback tick.
+ const prior=Date.parse(sample),batch=[15,30,45,60].map((n,i)=>sampleRow(iso(prior+n*1000),15.701+(i+1)*0.0001));
+ await page.clock.pauseAt(new Date(Date.now()+1000));
+ stored.push(sampleRow(sample,latitude),...batch.slice(0,3));
+ sample=batch[3].occurredAt;latitude=batch[3].latitude;
+ await page.clock.fastForward(60_000);
+ await expect(panel.locator('time').first()).toHaveAttribute('datetime',sample);
+ await expect(markers).toHaveCount(5);
+ const readsWhilePlaying=savedReads;
+ await expect(panel.getByText('แผนที่กำลังแสดงพิกัดเวลา',{exact:false}).locator('time')).toHaveAttribute('datetime',batch[0].occurredAt);
+ await page.clock.fastForward(15_000);
+ await expect(markers).toHaveCount(6);
+ await expect(panel.getByText('แผนที่กำลังแสดงพิกัดเวลา',{exact:false}).locator('time')).toHaveAttribute('datetime',batch[1].occurredAt);
+ await page.clock.fastForward(15_000);
+ await expect(markers).toHaveCount(7);
+ await page.clock.fastForward(15_000);
+ await expect(markers).toHaveCount(8);
+ await expect(panel.getByRole('button',{name:'ดูจุดล่าสุด',exact:true})).toHaveCount(0);
+ expect(savedReads).toBe(readsWhilePlaying);
+ // Next upload: skip directly to the actual latest point, without a late timer rewinding.
+ const queueBatch=()=>{
+  const start=Date.parse(sample),lat=latitude;
+  const extra=[15,30,45,60].map((n,i)=>sampleRow(iso(start+n*1000),lat+(i+1)*0.0001));
+  stored.push(sampleRow(sample,latitude),...extra.slice(0,3));
+  sample=extra[3].occurredAt;latitude=extra[3].latitude;
+ };
+ queueBatch();
+ await page.clock.fastForward(60_000);
+ await expect(markers).toHaveCount(9);
+ await panel.getByRole('button',{name:'ดูจุดล่าสุด',exact:true}).click();
+ await expect(markers).toHaveCount(12);
+ await page.clock.fastForward(15_000);
+ await expect(markers).toHaveCount(12);
+ // Closing the map mid-batch cancels playback; reopening shows all known points.
+ queueBatch();
+ await page.clock.fastForward(60_000);
+ await expect(markers).toHaveCount(13);
+ await owner.getByRole('button',{name:'ตำแหน่งรถ',exact:true}).click();
+ await expect(panel).toHaveCount(0);
+ await page.clock.fastForward(15_000);
+ await owner.getByRole('button',{name:'ตำแหน่งรถ',exact:true}).click();
+ await expect(markers).toHaveCount(16);
+ await expect(panel.getByRole('button',{name:'ดูจุดล่าสุด',exact:true})).toHaveCount(0);
+ await page.clock.resume();
  await expect.poll(async()=>((await line.getAttribute('d'))??'').match(/M/g)?.length).toBe(2);
  await panel.getByRole('button',{name:'ดูเส้นทางทั้งเที่ยว'}).click();
  await expect(panel.getByRole('button',{name:'กลับไปที่ตำแหน่งรถ'})).toBeVisible();

@@ -57,6 +57,6 @@ export function useLiveShareTrail(token:string,scope:VehicleLocationScope,raw:un
  },[token,key,started,kind,vehicleId,periodId,scopeId,occurred,received,latitude,longitude,accuracy,liveDemand]);
  return useMemo(()=>{
   if(!key||data?.key!==key||data.token!==token)return null;
-  return {markers:data.points.map(p=>[p.latitude,p.longitude] as [number,number]),lines:historySegments(data.points)};
+  return {points:data.points,markers:data.points.map(p=>[p.latitude,p.longitude] as [number,number]),lines:historySegments(data.points)};
  },[data,key,token]);
 }

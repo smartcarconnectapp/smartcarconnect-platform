@@ -19,7 +19,7 @@ const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{
 const freshLine=():Line=>({id:crypto.randomUUID(),type:'PART',description:'',brand:'',code:'',quantity:'',unitCost:''});
 const freshWarranty=():Warranty=>({lineId:'',startsOn:'',endsOn:'',terms:'',providerRef:''});
 const categories=[['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','ซ่อมและอะไหล่'],['LABOR','ค่าแรง']];
-export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false,captureEntry=false,fleetUseId}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;readOnly?:boolean;shared?:boolean;captureEntry?:boolean;fleetUseId?:string}){
+export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false,captureEntry=false,fleetUseId,initialTask}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;readOnly?:boolean;shared?:boolean;captureEntry?:boolean;fleetUseId?:string;initialTask?:{code:string;name:string}}){
  const [data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const draftDirty=useRef(false);
  useNavigationGuard(!!draft&&draftDirty.current);
@@ -44,7 +44,7 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  useEffect(()=>{if(seen.current!==refreshRevision&&!draft&&!busy){seen.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,busy]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  const update=(p:Partial<Draft>)=>{if(!pending.current){draftDirty.current=true;setDraft(d=>d?{...d,...p}:d);}};
- const begin=()=>{if(readOnly)return;draftDirty.current=false;setDraft({id:crypto.randomUUID(),when:now(),work:'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:[],intervals:{},customCycle:false,customInterval:''});setError('');setNotice('');};
+ const begin=()=>{if(readOnly)return;draftDirty.current=false;setDraft({id:crypto.randomUUID(),when:now(),work:initialTask?.name??'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:initialTask?[initialTask.code]:[],intervals:{},customCycle:false,customInterval:''});setError('');setNotice('');};
  const captureStarted=useRef(false);
  useEffect(()=>{if(captureEntry&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin();}},[captureEntry,data,busy,draft]);
  const directStarted=useRef(false);
@@ -64,7 +64,7 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
   if(await call(pending.current)){const id=draft.id;pending.current=null;setDraft(null);setNotice('บันทึกงานซ่อมบำรุงสำเร็จ');onSaved(id);}
  }
  const disabled=busy||!!pending.current;
- const history=choiceReceipt.current===choiceScope&&data?.vehicleId===vehicleId?data.entries:[];
+ const history=choiceReceipt.current===choiceScope&&data?.vehicleId===vehicleId?data.entries:[]; const quickTasks=(data?.tasks??[]).filter(t=>["ENGINE_OIL","OIL_FILTER","AIR_FILTER","TIRE_ROTATION"].includes(t.code));
  return <section aria-label="ประวัติซ่อมบำรุง" className="rounded-2xl border border-border bg-surface p-4 space-y-4">
   <div className="flex items-center gap-2"><Wrench size={22}/><h2 className="font-semibold text-lg">ซ่อมบำรุงรถ</h2></div><p className="text-sm text-muted-foreground">รถที่เลือก · {vehicleName}</p>
   {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{notice&&<p role="status" className="text-sm text-action-ink">{notice}</p>}
@@ -73,14 +73,17 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    <fieldset disabled={disabled} className="space-y-3">
     <ActivityChoices label="งานที่เคยบันทึก" choices={textChoices(history.map(x=>x.workType))} disabled={disabled} onChoose={v=>update({work:v})}/>
     <label className="block">งานที่ทำ<input className={control} required maxLength={240} placeholder="เช่น เปลี่ยนน้ำมันเครื่อง" value={draft.work} onChange={e=>update({work:e.target.value})}/></label>
-    <label className="block">วันเวลาที่ทำ (ประเทศไทย)<input type="datetime-local" className={control} required value={draft.when} onChange={e=>update({when:e.target.value})}/></label>
-    <details open={draft.tasks.length>0||undefined}>
+    <div role="group" className="flex flex-wrap gap-2" aria-label="เลือกงานบำรุงรักษาด่วน">{quickTasks.map(t=><button key={t.code} type="button" aria-pressed={draft.tasks.includes(t.code)} className={"min-h-11 rounded-xl border border-border px-3 py-2 text-sm "+(draft.tasks.includes(t.code)?"bg-accent font-semibold text-action-ink":"bg-surface")} onClick={()=>{const selected=draft.tasks.includes(t.code);update({work:!draft.work.trim()||draft.work===t.name?t.name:draft.work,customCycle:false,tasks:selected?draft.tasks.filter(c=>c!==t.code):[...draft.tasks,t.code]});}}>{t.name}</button>)}</div>
+    <label className="block font-medium">เลขไมล์จริง ณ วันที่ทำงาน (กม.)<input className={control} inputMode="numeric" placeholder="กรอกเลขบนหน้าปัดรถ" pattern="[0-9]{1,9}" maxLength={9} required={draft.customCycle||draft.tasks.some(c=>requiresInterval(c)||!!draft.intervals[c])} value={draft.km} onChange={e=>update({km:e.target.value})}/></label>
+    <p className="text-xs text-muted-foreground">บันทึกเป็นเลขไมล์จริงของรถและงานนี้ในครั้งเดียว ไม่ใช้ค่าประมาณแทน หากไม่ทราบและงานไม่ต้องกำหนดรอบ สามารถเว้นว่างได้</p>
+    <label className="block">ยอดจ่ายใหม่ (บาท)<input className={control} inputMode="decimal" value={draft.amount} onChange={e=>update({amount:e.target.value})}/></label>
+    <details>
      <summary className="font-medium text-action-ink">เลือกชนิดงานเพื่อคำนวณรอบถัดไป</summary>
      <div className="grid gap-2 pt-2">
       {data?.tasks.map(t=><label key={t.code} className="flex gap-2 text-sm"><input type="checkbox" checked={draft.tasks.includes(t.code)} onChange={e=>update({customCycle:false,tasks:e.target.checked?[...draft.tasks,t.code]:draft.tasks.filter(x=>x!==t.code)})}/>{t.name}</label>)}
      </div>
     </details>
-    <label className="block">เลขไมล์จริง ณ วันที่ทำงาน (กม.)<input className={control} inputMode="numeric" pattern="[0-9]{1,9}" maxLength={9} required={draft.customCycle||draft.tasks.some(c=>requiresInterval(c)||!!draft.intervals[c])} value={draft.km} onChange={e=>update({km:e.target.value})}/></label>
+
     {draft.tasks.map(code=>{
      const name=data?.tasks.find(x=>x.code===code)?.name??code, last=history.flatMap(s=>s.nextIntervals??[]).find(x=>x.code===code);
      const value=draft.intervals[code]??'', due=dueAt(draft.km,value);
@@ -96,10 +99,11 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
      {dueAt(draft.km,draft.customInterval)!==null&&<p aria-live="polite">ครบกำหนดที่ {dueAt(draft.km,draft.customInterval)!.toLocaleString('th-TH')} กม.</p>}
      <p className="text-xs">ครั้งถัดไปให้เลือกชื่อจาก “งานที่เคยบันทึก” เพื่อใช้รอบของงานเดิม</p></>}
     </div>}
-    <label className="block">ยอดจ่ายใหม่ (บาท)<input className={control} inputMode="decimal" value={draft.amount} onChange={e=>update({amount:e.target.value})}/></label>
+
     <p className="text-xs text-muted-foreground">เว้นว่างเมื่อยังไม่ทราบยอด หากบันทึกค่าใช้จ่ายไว้แล้วให้เลือกเชื่อมรายการเดิมด้านล่างแทน</p>
     <label className="flex gap-2 text-sm"><input type="checkbox" checked={draft.noPayment} onChange={e=>update({noPayment:e.target.checked})}/> ยืนยันว่าไม่มีค่าใช้จ่ายสำหรับงานนี้</label>
-    <details><summary className="font-medium text-action-ink">รายละเอียดเพิ่มเติม / เชื่อมค่าใช้จ่ายเดิม</summary><div className="space-y-3 pt-3">
+    <p className="text-xs text-muted-foreground">วันเวลาที่ทำ: {draft.when.replace("T"," ")} (เวลาไทย)</p>
+    <details><summary className="font-medium text-action-ink">รายละเอียดเพิ่มเติม / เชื่อมค่าใช้จ่ายเดิม</summary><div className="space-y-3 pt-3"><label className="block">วันเวลาที่ทำ (ประเทศไทย)<input type="datetime-local" className={control} required value={draft.when} onChange={e=>update({when:e.target.value})}/></label>
      <ActivityChoices label="อู่ / ศูนย์บริการที่เคยใช้" choices={textChoices(history.map(x=>x.provider))} disabled={disabled} onChoose={v=>update({provider:v})}/>
      <label className="block">อู่ / ศูนย์บริการ<input className={control} maxLength={240} value={draft.provider} onChange={e=>update({provider:e.target.value})}/></label>
      <label className="block">หมายเหตุ<input className={control} maxLength={500} value={draft.summary} onChange={e=>update({summary:e.target.value})}/></label>

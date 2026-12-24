@@ -22,8 +22,10 @@ import {InstallApp} from './install-app';
 import {B01Pairing,readB01PairSetup} from './b01-pairing';
 import {StationaryInbox} from './stationary-alerts';
 import {OwnerRoutePush} from './owner-route-push';
+import {hasProviderOwnerInvitation} from './provider-owner-invite-token';
 import {DriverInvitationEntry} from './driver-invitation-links';
 import './style.css';
+const ProviderOwnerInvitationEntry=React.lazy(()=>import('./provider-owner-invitation').then(m=>({default:m.ProviderOwnerInvitationEntry})));
 const FleetWorkspace=React.lazy(()=>import('./fleet-workspace').then(m=>({default:m.FleetWorkspace})));
 const PartnerWorkspace=React.lazy(()=>import('./partner-ecosystem').then(m=>({default:m.PartnerWorkspace})));
 const GaragePanel=React.lazy(()=>import('./garage').then(m=>({default:m.GaragePanel})));
@@ -44,6 +46,8 @@ function App(){
  const [guideOpen,setGuideOpen]=useState(false),[installGuideSignal,setInstallGuideSignal]=useState(0),[guideWork,setGuideWork]=useState<GarageWorkRequest|null>(null);
  const guideRequestId=useRef(0);
  const [identityPhase,setIdentityPhase]=useState<Phase>('loading');
+ const [ownerInvitePending,setOwnerInvitePending]=useState(hasProviderOwnerInvitation);
+ const [ownerInviteOpened]=useState(hasProviderOwnerInvitation);
  const [updateActive,setUpdateActive]=useState(false),[updateNotice,setUpdateNotice]=useState('');
  const updateRequested=useRef(false);
  const [alertHistoryTarget,setAlertHistoryTarget]=useState<HTMLDivElement|null>(null);
@@ -157,6 +161,7 @@ function App(){
   <header className="scc-home-header flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-4"><div className="flex min-w-0 items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><CarFront size={23}/></div><div className="scc-home-brand-copy"><p className="scc-home-brand-title text-lg font-bold tracking-tight">SmartCarConnect</p><p className="scc-home-brand-subtitle text-xs text-muted-foreground">พื้นที่ทดสอบส่วนตัว · DEV</p></div></div><div className="flex shrink-0 items-center gap-2"><button type="button" aria-label="ⓘ วิธีใช้งาน" aria-haspopup="dialog" onClick={()=>setGuideOpen(true)} className="quick-guide-trigger inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-accent px-3 text-sm font-semibold text-action-ink ring-1 ring-border focus-visible:outline-2 focus-visible:outline-offset-2"><CircleHelp size={18}/><span className="quick-guide-trigger-label">วิธีใช้งาน</span></button><button type="button" aria-label="เพิ่มเติม" disabled={resolving||!!garageAccess&&(!activeEntry||activeEntry.state==='checking')} aria-pressed={moreOpen||profileOpen} onClick={()=>{if(!garageAccess||selectWorkspace){navigate(!profileOpen);return;}if(moreOpen){navigate(false,true);return;}openManage();}} className="grid size-11 place-items-center rounded-full bg-accent text-action-ink ring-1 ring-border focus-visible:outline-2 focus-visible:outline-offset-2"><Ellipsis size={24}/></button></div></header>
   <QuickGuide open={guideOpen} hasGarageAccess={!!garageAccess&&!selectWorkspace} onClose={()=>setGuideOpen(false)} onAction={runGuideAction}/>
   <main id="main-content" tabIndex={-1} className="space-y-4 px-4 pt-5">
+  {ownerInviteOpened&&<RouteLoading><ProviderOwnerInvitationEntry access={garageAccess} onFinished={(claimed,company)=>{setOwnerInvitePending(false);if(claimed){if(garageAccess&&sessionKey){choosePersonal(garageAccess);setPersonalOverride(sessionKey);setEntry({session:sessionKey,state:'personal'});}setProfileOpen(false);setMoreOpen(false);setAlertsOpen(false);setSavedOpen(false);setHomeRevision(n=>n+1);front.refresh();front.choose(company?.companyId?{kind:'fleet',id:company.companyId,name:company.companyName??'รถบริษัท',role:'OWNER'}:{kind:'personal'});}}}/></RouteLoading>}
   <DriverInvitationEntry access={garageAccess}/>
   {garageAccess&&<><EvidenceWorkQueue key={garageAccess.accountId} access={garageAccess}/><EvidenceWorkQueue key={garageAccess.accountId+':company'} access={garageAccess} company/></>}
   <AccountantInviteEntry key={garageAccess?.accountId??'anonymous'} access={garageAccess}/>
@@ -164,7 +169,7 @@ function App(){
    {updateBanner()}
    {profileOpen?<ScreenHeader title="โปรไฟล์ของฉัน" backLabel="กลับหน้าหลัก" onBack={()=>navigate(false)}/>:null}
    <div className="scc-home-only contents"><InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen&&!alertsOpen))} openSignal={installGuideSignal}/></div>
-   <IdentityPanel profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
+   <IdentityPanel preferLine={ownerInvitePending} profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
    {garageAccess&&!selectWorkspace&&alertsOpen&&<ScreenHeader title="แจ้งเตือน" backLabel="กลับหน้าหลัก" onBack={()=>navigate(false,true)}/>}
    {garageAccess&&!selectWorkspace&&alertsOpen&&<OwnerRoutePush initialOpen key={garageAccess.accountId} access={garageAccess} onClose={()=>{if(location.hash==='#scc-route-alerts')history.replaceState(history.state,'',location.pathname+location.search);}}/>}
    {garageAccess&&!selectWorkspace&&<StationaryInbox key={garageAccess.accountId} token={garageAccess.token} historyTarget={alertHistoryTarget} showLatest={!profileOpen&&!savedOpen&&!moreOpen}/> }

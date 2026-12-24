@@ -55,7 +55,7 @@ function ProfileCard({profile}:{profile:ProfileDisplay}){
  <div className="min-w-0 flex-1"><p className="text-xs text-muted-foreground">บัญชีที่กำลังใช้งาน</p><p className="break-words font-semibold">{profile.name||'สมาชิก SmartCarConnect'}</p>
  <p className="break-all text-sm">{profile.email||'ผู้ให้บริการไม่ได้ระบุอีเมล'}</p><p className="mt-1 break-all text-xs text-muted-foreground">รหัสสมาชิกลงท้าย {profile.accountId.slice(-5)}</p></div></div>;
 }
-export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,onPhaseChange}:{profileOpen?:boolean;adminMode?:boolean;onGarageAccess?:(access:GarageAccess|null)=>void;onPhaseChange?:(phase:Phase)=>void}){
+export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=false,onGarageAccess,onPhaseChange}:{profileOpen?:boolean;adminMode?:boolean;preferLine?:boolean;onGarageAccess?:(access:GarageAccess|null)=>void;onPhaseChange?:(phase:Phase)=>void}){
  const {canLeave}=useContext(NavigationContext);
  const [profile,setProfile]=useState<ProfileDisplay|null>(null);
  const [rightsAccess,setRightsAccess]=useState<GarageAccess|null>(null),[rightsRevision,setRightsRevision]=useState(0);
@@ -169,7 +169,7 @@ export function IdentityPanel({profileOpen=false,adminMode=false,onGarageAccess,
    <div className="flex flex-wrap gap-4 pt-2 text-sm"><button type="button" disabled={busy} className="text-action-ink underline" onClick={()=>void requestAccount('export')}>ขอรับข้อมูลบัญชี</button><button type="button" disabled={busy} className="text-error underline" onClick={()=>void requestAccount('delete')}>ส่งคำขอลบบัญชี</button></div>
    {profileOpen&&rightsAccess&&<AccountRequestStatus access={rightsAccess} refreshRevision={rightsRevision}/>}
   </>:<>
-   {choices.map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={!ready||busy||!config?.providers.includes(x.id)} onClick={()=>void login(x.id)}>เข้าสู่ระบบด้วย {x.name}</Button>)}
+   {(preferLine?[choices[1],choices[0],choices[2]]:choices).map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={!ready||busy||!config?.providers.includes(x.id)} onClick={()=>void login(x.id)}>เข้าสู่ระบบด้วย {x.name}</Button>)}
    <p className="text-xs text-muted-foreground">สำรวจแอปแบบผู้เยี่ยมชมได้โดยไม่ต้องสมัคร ยังไม่บันทึกข้อมูลส่วนตัว</p><p className="text-xs text-muted-foreground">หากเข้าใช้ไม่ได้ ให้กู้คืนบัญชีที่ผู้ให้บริการเดิม หรือใช้บัญชีที่เคยเชื่อมไว้</p>
   </>}
   <PrivacyNotice/>

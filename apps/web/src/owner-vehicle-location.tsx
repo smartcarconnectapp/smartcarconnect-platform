@@ -3,6 +3,7 @@ import {MapPin, LocateFixed} from 'lucide-react';
 import {VehicleLocationPanel} from './vehicle-location-panel';
 import {OwnerRouteWatch} from './owner-route-watch';
 import {StationaryPreference} from './stationary-alerts';
+import {MissionStops} from './mission-stops';
 import {SpeedPreference} from './speed-alerts';
 import {OwnerSavedPosition} from './owner-position-history';
 import {personalPhoneLink} from './personal-phone-link';
@@ -125,7 +126,7 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
    </div>
    {!hideShareControls&&kind==='PERSONAL'&&state?.kind!=='unavailable'&&state&&<p className="text-xs text-muted-foreground">{on?'เปิดแชร์ตำแหน่งอยู่':'ปิดแชร์ตำแหน่งอยู่'}</p>}
    {!fromAlert&&import.meta.env.VITE_SCC_OWNER_ROUTE_WATCH_ENABLED==='true'&&<OwnerRouteWatch key={scopeKey+':'+accountId} scope={scope} token={token} point={state?.point??null} onOpenMap={()=>setOpen(true)}/>}
-   {!pilot&&!fromAlert&&!fleetUseId&&freshOwner&&<><SpeedPreference token={token} scope={scope}/><StationaryPreference token={token} scope={scope}/></>}
+   {!pilot&&!fromAlert&&!fleetUseId&&freshOwner&&<><SpeedPreference token={token} scope={scope}/><StationaryPreference token={token} scope={scope}/><MissionStops key={scopeKey} token={token} scope={scope} point={state?.point??null}/></>}
    {!open&&state?.kind==='stale'&&<p role="alert" className="text-sm text-error">ยังไม่ได้รับตำแหน่งใหม่จากโทรศัพท์</p>}
    {open&&panel}
  </section>;

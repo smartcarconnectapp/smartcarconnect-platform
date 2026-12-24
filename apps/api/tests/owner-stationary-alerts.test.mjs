@@ -55,3 +55,43 @@ test('inbox exposes only the server-verified acknowledgement timestamp',async()=
   assert.deepEqual(await (await call({action:'inbox'},'fixture')).json(),{status:'ready',events:[{...fixed,acknowledgedAt:value}]});
  });
 });
+
+test('mission configuration is closed before feature enablement and validates exact scope, bounds and uniqueness',async()=>{
+ const {createOwnerStationaryAlerts}=await import('../dist/owner-stationary-alerts.js');
+ const calls=[];const z={id:id(11),label:'Hotel A',latitude:15,longitude:100,radiusMeters:100,dwellMinutes:30,notifyOverrun:false};
+ const query=async(sql,args)=>{calls.push({sql,args});return {rows:[{result:{status:'ready',stops:[z],missionStatus:null}}]};};
+ await serve(createOwnerStationaryAlerts(query,false,false),async call=>{
+  assert.equal((await call({...scope,action:'mission-get'},'fixture')).status,403);assert.equal(calls.length,0);
+ });
+ await serve(createOwnerStationaryAlerts(query,false,true),async call=>{
+  assert.equal((await call({...scope,action:'mission-get'})).status,401);
+  assert.equal((await call({...scope,action:'mission-set',stops:[z,z]},'fixture')).status,400);
+  assert.equal((await call({...scope,action:'mission-set',stops:[{...z,radiusMeters:10}]},'fixture')).status,400);
+  assert.equal((await call({...scope,action:'mission-set',stops:[{...z,accountId:id(99)}]},'fixture')).status,400);
+  const r=await call({...scope,action:'mission-set',stops:[z]},'fixture');
+  assert.deepEqual(await r.json(),{status:'ready',stops:[z],missionStatus:null});
+  assert.match(calls.at(-1).sql,/gps_mission_owner_v1/);
+  assert.deepEqual(calls.at(-1).args,[id(1),id(2),'COMPANY',id(4),id(5),id(6),'set',JSON.stringify([z])]);
+ });
+});
+test('mission notice response includes authorized stop label but never raw coordinates or unknown fields',async()=>{
+ const event={...fixed,missionLabel:'Hotel C',missionThresholdMinutes:15,latitude:15,longitude:100,raw:'private'};
+ await serve(async()=>({status:'ready',events:[event]}),async call=>{
+  assert.deepEqual(await (await call({action:'inbox'},'fixture')).json(),{status:'ready',events:[{...fixed,missionLabel:'Hotel C',missionThresholdMinutes:15}]});
+ });
+});
+test('edge callback preserves M93 response and triggers stop push only on pending flag',async()=>{
+ const {createPersonalPhoneLocationStore}=await import('../dist/personal-phone-location.js');
+ const calls=[],notices=[],speed=[];
+ const store=createPersonalPhoneLocationStore(async(sql,args)=>{calls.push({sql,args});return{rows:[{result:{status:'ready',accepted:4,speedPushPending:true,stopPushPending:true}}]};},'personal',false,false,true,false,()=>true,true,s=>speed.push(s),s=>notices.push(s));
+ const selection={shareId:id(10),vehicleId:id(4),periodId:id(5),scopeId:id(6)};
+ const reply=await store(id(20),'digest','batch-speed-v1',selection,{events:[]});
+ assert.equal(reply.accepted,4);assert.match(calls[0].sql,/gps_mission_batch_v1/);assert.equal(calls[0].args.at(-1),true);
+ assert.deepEqual(notices,[id(10)]);assert.deepEqual(speed,[id(10)]);
+});
+
+test('outside mission stop is distinct from ordinary stationary notice',async()=>{
+ await serve(async()=>({status:'ready',events:[{...fixed,missionOutside:true,latitude:15}]}),async call=>{
+  assert.deepEqual(await (await call({action:'inbox'},'fixture')).json(),{status:'ready',events:[{...fixed,missionOutside:true}]});
+ });
+});

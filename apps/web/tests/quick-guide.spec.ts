@@ -107,3 +107,11 @@ test('guide explains current roles and offers safe anonymous navigation',async({
  await expect(d).toHaveCount(0);
  await expect(page.getByRole('navigation',{name:'การนำทางหลัก'}).getByRole('button',{name:'แจ้งเตือน',exact:true})).toHaveCount(0);
 });
+
+test('guide describes mission stops only when available',async({page})=>{
+ await page.route('**/api/identity/config',r=>r.fulfill({status:503,json:{error:'identity_unconfigured'}}));
+ await page.goto('/');await page.getByRole('button',{name:'ⓘ วิธีใช้งาน'}).click();
+ const b=page.getByRole('dialog').getByRole('button',{name:/^แจ้งเตือนรถจอดนานและจุดจอดภารกิจ/});
+ if(process.env.VITE_SCC_OWNER_MISSION_STOPS_ENABLED!=='true'){await expect(b).toHaveCount(0);return;}
+ await b.click();await expect(page.getByText(/รถจอดในจุดที่อนุญาตไม่เตือน/)).toBeVisible();
+});

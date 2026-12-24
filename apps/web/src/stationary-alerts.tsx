@@ -1,15 +1,16 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {createPortal} from 'react-dom';
+import {StopPushToggle} from './stop-push-toggle';
 import type {VehicleLocationScope} from './vehicle-location-model';
 
 const endpoint='/api/vehicles/owner-stationary-alerts';
 const enabled=import.meta.env.VITE_SCC_OWNER_STATIONARY_ALERTS_ENABLED==='true';
 type BaseNotice={id:string;label:string;observedAt:string;acknowledgedAt?:string|null};
-type Notice=BaseNotice&({kind:'stationary'|'signal_lost';observedMinutes:number}|{kind:'overspeed';limitKmh:number;peakKmh:number;observedSeconds:number});
+type Notice=BaseNotice&({kind:'stationary'|'signal_lost';observedMinutes:number;missionLabel?:string;missionThresholdMinutes?:number;missionOutside?:boolean}|{kind:'overspeed';limitKmh:number;peakKmh:number;observedSeconds:number});
 type Pref={enabled:boolean;thresholdMinutes:number};
 const description=(e:Notice)=>e.kind==='overspeed'?'ความเร็วประมาณ '+e.peakKmh+' กม./ชม. เกินกำหนด '+e.limitKmh+' กม./ชม. ต่อเนื่อง '+e.observedSeconds+' วินาที':e.kind==='signal_lost'
  ? 'ยังไม่ได้รับตำแหน่งจากโทรศัพท์อย่างน้อย '+e.observedMinutes+' นาที'
- : 'อยู่บริเวณเดิมอย่างน้อย '+e.observedMinutes+' นาที';
+ : e.missionLabel?'จอดที่ '+e.missionLabel+' '+e.observedMinutes+' นาที เกินเวลาภารกิจ '+e.missionThresholdMinutes+' นาที':(e.missionOutside?'จอดนอกจุดภารกิจอย่างน้อย ':'อยู่บริเวณเดิมอย่างน้อย ')+e.observedMinutes+' นาที';
 const format=new Intl.DateTimeFormat('th-TH',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Bangkok'});
 async function call(token:string,input:Record<string,unknown>,signal:AbortSignal){
  const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(input),cache:'no-store',signal});
@@ -97,11 +98,12 @@ export function StationaryPreference({token,scope}:{token:string;scope:VehicleLo
   <button type="button" aria-expanded={open} className="min-h-11 rounded-lg border border-border px-3 text-sm" onClick={()=>{setOpen(x=>!x);setPref(null);setMessage('');}}>ตั้งค่าแจ้งเตือนจอดนาน</button>
   {open&&(!value?<p role="status" className="text-sm">{message||'กำลังตรวจสิทธิ์…'}</p>:<form onSubmit={save} className="space-y-2 rounded-xl border border-border p-3">
    <fieldset disabled={saving} className="space-y-2">
-    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={value.enabled} onChange={e=>field({...value,enabled:e.target.checked})}/>แจ้งเมื่อรถอยู่บริเวณเดิม</label>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={value.enabled} onChange={e=>field({...value,enabled:e.target.checked})}/>{import.meta.env.VITE_SCC_OWNER_MISSION_STOPS_ENABLED==='true'?'แจ้งเมื่อรถจอดนานนอกจุดภารกิจ':'แจ้งเมื่อรถอยู่บริเวณเดิม'}</label>
     <label className="block text-sm">แจ้งเมื่อผ่าน (นาที) <input name="stationary-minutes" className="min-h-10 w-24 rounded border border-border bg-surface px-2" type="number" min="5" max="120" step="1" required value={Number.isNaN(value.thresholdMinutes)?'':value.thresholdMinutes} onChange={e=>field({...value,thresholdMinutes:e.target.valueAsNumber})}/></label>
     <button type="submit" className="min-h-11 rounded-lg border border-border px-3 text-sm">บันทึกการตั้งค่า</button>
    </fieldset>
    {message&&<p role="status" className="text-sm">{message}</p>}
   </form>)}
+  {open&&<StopPushToggle token={token}/>}
  </section>;
 }

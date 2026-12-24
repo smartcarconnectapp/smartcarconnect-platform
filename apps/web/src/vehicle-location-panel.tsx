@@ -1,6 +1,7 @@
 import {lazy,Suspense,useState,useMemo} from 'react';
 import {useMapPointPlayback} from './use-map-point-playback';
 import {historySegments} from './owner-position-history';
+import {displaySpeed} from './gps-display-speed';
 import {useLiveShareTrail} from './vehicle-live-share-trail';
 import {VehicleLocationMap} from './vehicle-location-map';
 import {readOwnerLocation,type VehicleLocationScope} from './vehicle-location-model';
@@ -27,6 +28,11 @@ export function VehicleLocationPanel({snapshot,scope,now,token}:{snapshot:unknow
    const points=trail.points.filter(p=>p.occurredAt<=playback.point!.occurredAt);
    return {markers:points.map(p=>[p.latitude,p.longitude] as [number,number]),lines:historySegments(points)};
   },[trail,playback.point,playbackKey]);
+  const speed=useMemo(()=>{
+   if(import.meta.env.VITE_SCC_OWNER_SPEED_ALERTS_ENABLED!=='true'||!trail||!playback.point||v.kind!=='fresh')return null;
+   const i=trail.points.findIndex(p=>p.occurredAt===playback.point!.occurredAt&&p.receivedAt===playback.point!.receivedAt);
+   return i>0?displaySpeed(trail.points[i-1],trail.points[i]):null;
+  },[trail,playback.point,v.kind]);
   return <section className="space-y-2" aria-label="ตำแหน่งรถ">
     <p role={v.kind==='stale'?'alert':'status'}>{liveWaiting?'รอพิกัดใหม่จากโทรศัพท์':label[v.kind]}</p>
     {(v.kind!=='off'&&v.kind!=='unavailable')&&<p className="text-xs text-muted-foreground">{liveRequested?'ติดตามสดเมื่อโทรศัพท์รองรับ · แสดงเฉพาะพิกัดที่ได้รับจริง':'แผนที่อัปเดตอัตโนมัติเมื่อได้รับพิกัดใหม่ · โทรศัพท์ส่งตำแหน่งเป็นระยะระหว่างแชร์'}</p>}
@@ -36,6 +42,7 @@ export function VehicleLocationPanel({snapshot,scope,now,token}:{snapshot:unknow
       {source&&!unavailable&&<button className="rounded-lg border border-border px-3 py-2 text-sm" type="button" onClick={()=>setStreet(x=>!x)}>{street?'กลับแผนที่ภาพรวม':'เปิดแผนที่ถนน (OpenStreetMap)'}</button>}
       {unavailable&&<p role="status" className="text-sm">แผนที่ถนนไม่พร้อม ยังดูพิกัดล่าสุดในแผนที่ภาพรวมได้</p>}
       {playback.behind&&playback.point&&<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>แผนที่กำลังแสดงพิกัดเวลา <time dateTime={playback.point.occurredAt}>{thaiTime.format(new Date(playback.point.occurredAt))}</time></span><button type="button" className="underline text-action-ink" onClick={playback.showLatest}>ดูจุดล่าสุด</button></div>}
+      {import.meta.env.VITE_SCC_OWNER_SPEED_ALERTS_ENABLED==='true'&&street&&source&&!unavailable&&<p className="text-sm text-muted-foreground">ความเร็ว {speed===null?'ไม่ทราบ':`ประมาณ ${speed} กม./ชม.`}</p>}
       {shownTrail&&<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
        <span>เส้นทางรอบแชร์นี้ · {shownTrail.markers.length} จุดที่ได้รับจริง</span>
        {shownTrail.markers.length>1&&<span>เส้นประเชื่อมจุด ไม่ใช่เส้นทางตามถนน</span>}

@@ -4,9 +4,10 @@ import type {VehicleLocationScope} from './vehicle-location-model';
 
 const endpoint='/api/vehicles/owner-stationary-alerts';
 const enabled=import.meta.env.VITE_SCC_OWNER_STATIONARY_ALERTS_ENABLED==='true';
-type Notice={id:string;kind:'stationary'|'signal_lost';label:string;observedAt:string;observedMinutes:number;acknowledgedAt?:string|null};
+type BaseNotice={id:string;label:string;observedAt:string;acknowledgedAt?:string|null};
+type Notice=BaseNotice&({kind:'stationary'|'signal_lost';observedMinutes:number}|{kind:'overspeed';limitKmh:number;peakKmh:number;observedSeconds:number});
 type Pref={enabled:boolean;thresholdMinutes:number};
-const description=(e:Notice)=>e.kind==='signal_lost'
+const description=(e:Notice)=>e.kind==='overspeed'?'ความเร็วประมาณ '+e.peakKmh+' กม./ชม. เกินกำหนด '+e.limitKmh+' กม./ชม. ต่อเนื่อง '+e.observedSeconds+' วินาที':e.kind==='signal_lost'
  ? 'ยังไม่ได้รับตำแหน่งจากโทรศัพท์อย่างน้อย '+e.observedMinutes+' นาที'
  : 'อยู่บริเวณเดิมอย่างน้อย '+e.observedMinutes+' นาที';
 const format=new Intl.DateTimeFormat('th-TH',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Bangkok'});

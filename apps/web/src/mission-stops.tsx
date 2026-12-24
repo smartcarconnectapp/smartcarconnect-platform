@@ -21,21 +21,53 @@ export function MissionStops({token,scope,point}:{token:string;scope:VehicleLoca
  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false),[choose,setChoose]=useState(false),[mapError,setMapError]=useState(false);
  const controller=useRef<AbortController|null>(null);
  const generation=useRef(0);
+ const locationRequest=useRef(0),locationPending=useRef(false);
+ const [locating,setLocating]=useState(false),[locationMessage,setLocationMessage]=useState('');
+ const cancelLocation=()=>{locationRequest.current++;locationPending.current=false;setLocating(false);setLocationMessage('');};
  useEffect(()=>{setOpen(false);setPayload(null);setDraft(null);setChoose(false);setMessage('');},[key,token]);
  useEffect(()=>{
-  const n=++generation.current;setBusy(false);setPayload(null);setDraft(null);setChoose(false);setMessage('');
+  const n=++generation.current;cancelLocation();setBusy(false);setPayload(null);setDraft(null);setChoose(false);setMessage('');
   if(!enabled||!open)return;
   const c=new AbortController();controller.current=c;
   void call(token,scope,null,AbortSignal.any([c.signal,AbortSignal.timeout(8000)]))
    .then(p=>{if(n===generation.current)setPayload(p);}).catch(()=>{if(n===generation.current&&!c.signal.aborted)setMessage('ยังโหลดจุดจอดไม่ได้ ลองปิดแล้วเปิดใหม่');});
-  return()=>{generation.current++;controller.current?.abort();controller.current=null;};
+  return()=>{generation.current++;locationRequest.current++;locationPending.current=false;controller.current?.abort();controller.current=null;};
  },[open,key,token]);
  if(!enabled||(scope.kind==='COMPANY'&&scope.fleetUseId))return null;
- const edit=(s:Stop)=>{setDraft(s);setChoose(false);setMapError(false);setMessage('');};
- const update=(change:Partial<Stop>)=>setDraft(s=>s?{...s,...change}:s);
+ const edit=(s:Stop)=>{cancelLocation();setDraft(s);setChoose(false);setMapError(false);setMessage('');};
+ const update=(change:Partial<Stop>)=>{
+  if('latitude'in change||'longitude'in change||'radiusMeters'in change)cancelLocation();
+  setDraft(s=>s?{...s,...change}:s);
+ };
+ const useCurrentPosition=()=>{
+  if(!draft||busy||locationPending.current)return;
+  if(!window.isSecureContext||!navigator.geolocation){setLocationMessage('เครื่องนี้ไม่รองรับการใช้พิกัดปัจจุบัน กรุณาเลือกจุดบนแผนที่');return;}
+  const n=++locationRequest.current,scopeGeneration=generation.current,stopId=draft.id;
+  const limit=Number.isFinite(draft.radiusMeters)?Math.min(100,Math.max(25,draft.radiusMeters)):100;
+  locationPending.current=true;setLocating(true);setLocationMessage('กำลังขอพิกัดจากเครื่องนี้…');
+  const current=()=>n===locationRequest.current&&scopeGeneration===generation.current&&locationPending.current;
+  const finish=()=>{locationPending.current=false;setLocating(false);};
+  const fail=(message:string)=>{if(!current())return;finish();setLocationMessage(message);};
+  try{
+   // One explicit request only. Do not start GPS sharing, watchPosition, or send any coordinates to the server here.
+   navigator.geolocation.getCurrentPosition(position=>{
+    if(!current())return;
+    const {latitude,longitude,accuracy}=position.coords;
+    if(!Number.isFinite(latitude)||Math.abs(latitude)>85||!Number.isFinite(longitude)||Math.abs(longitude)>180||
+       !Number.isFinite(accuracy)||accuracy<0||!Number.isFinite(position.timestamp)||Math.abs(Date.now()-position.timestamp)>60000){
+     fail('ไม่ได้พิกัดปัจจุบันที่เชื่อถือได้ กรุณาลองใหม่หรือเลือกจุดบนแผนที่');return;
+    }
+    if(accuracy>limit){fail('พิกัดคลาดเคลื่อนประมาณ '+Math.ceil(accuracy)+' เมตร ยังไม่เหมาะกับรัศมีนี้ กรุณาลองใหม่หรือเลือกจุดบนแผนที่');return;}
+    finish();
+    setDraft(s=>s?.id===stopId?{...s,latitude:Number(latitude.toFixed(6)),longitude:Number(longitude.toFixed(6))}:s);
+    setLocationMessage('ได้พิกัดจากเครื่องนี้แล้ว · คลาดเคลื่อนประมาณ '+Math.ceil(accuracy)+' เมตร ตรวจสอบก่อนบันทึก');
+   },error=>fail(error.code===1?'ยังไม่ได้อนุญาตตำแหน่ง ให้เปิดสิทธิ์ตำแหน่งของเบราว์เซอร์แล้วลองใหม่':'หาตำแหน่งปัจจุบันไม่ได้ กรุณาลองใหม่หรือเลือกจุดบนแผนที่'),
+   {enableHighAccuracy:true,maximumAge:0,timeout:15000});
+  }catch{fail('หาตำแหน่งปัจจุบันไม่ได้ กรุณาลองใหม่หรือเลือกจุดบนแผนที่');}
+ };
  const save=async(stops:Stop[])=>{
-  if(controller.current?.signal.aborted||busy||!payload||stops.length>20||!stops.every(valid))return;
-  const n=generation.current,c=new AbortController();controller.current=c;setBusy(true);setMessage('');
+  if(controller.current?.signal.aborted||busy||locationPending.current||!payload||stops.length>20||!stops.every(valid))return;
+  const n=generation.current,c=new AbortController();controller.current=c;cancelLocation();setBusy(true);setMessage('');
   try{const saved=await call(token,scope,stops,AbortSignal.any([c.signal,AbortSignal.timeout(8000)]));
    if(n===generation.current){setPayload(saved);setDraft(null);setChoose(false);setMessage('บันทึกจุดจอดแล้ว');}
   }catch{if(n===generation.current)setMessage('ยังบันทึกไม่ได้ ลองอีกครั้ง');}
@@ -57,17 +89,17 @@ export function MissionStops({token,scope,point}:{token:string;scope:VehicleLoca
    {draft&&payload&&<form className="space-y-3" onSubmit={e=>{e.preventDefault();if(!valid(draft))return;void save([...payload.stops.filter(s=>s.id!==draft.id),{...draft,label:draft.label.trim()}]);}}>
     <fieldset disabled={busy} className="space-y-2">
      <label className="block text-sm">ชื่อจุดจอด<input required maxLength={80} className="mt-1 block min-h-11 w-full rounded border border-border bg-surface px-2" value={draft.label} onChange={e=>update({label:e.target.value})}/></label>
-     <div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={()=>{setChoose(v=>!v);setMapError(false);}}>{choose?'ปิดแผนที่เลือกจุด':'เลือกจุดบนแผนที่'}</button>
+     <div className="flex flex-wrap gap-2"><button type="button" className={button+" bg-accent font-medium"} disabled={locating} onClick={useCurrentPosition}>{locating?'กำลังหาพิกัด…':'ใช้พิกัดปัจจุบัน'}</button><button type="button" className={button} onClick={()=>{cancelLocation();setChoose(v=>!v);setMapError(false);}}>{choose?'ปิดแผนที่เลือกจุด':'เลือกจุดบนแผนที่'}</button>
       {point&&<button type="button" className={button} onClick={()=>update({latitude:point.latitude,longitude:point.longitude})}>ใช้พิกัดรถล่าสุด</button>}</div>
      {choose&&<Suspense fallback={<p role="status">กำลังเปิดแผนที่</p>}><StreetMap point={Number.isFinite(draft.latitude)&&Number.isFinite(draft.longitude)?{latitude:draft.latitude,longitude:draft.longitude,accuracyMeters:draft.radiusMeters||0}:point} fresh={false} source="osm-standard" onUnavailable={()=>setMapError(true)} onChoose={([latitude,longitude])=>update({latitude,longitude})}/></Suspense>}
-     {mapError&&<p role="status" className="text-sm">โหลดแผนที่ไม่ได้ ยังสามารถกรอกพิกัดได้</p>}
+     {locationMessage&&<p role="status" className="text-sm">{locationMessage}</p>}{mapError&&<p role="status" className="text-sm">โหลดแผนที่ไม่ได้ ยังสามารถกรอกพิกัดได้</p>}
      <div className="grid grid-cols-2 gap-2"><label className="min-w-0 text-sm">ละติจูด<input required type="number" min="-85" max="85" step="any" className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2" value={Number.isFinite(draft.latitude)?draft.latitude:''} onChange={e=>update({latitude:e.target.valueAsNumber})}/></label>
      <label className="min-w-0 text-sm">ลองจิจูด<input required type="number" min="-180" max="180" step="any" className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2" value={Number.isFinite(draft.longitude)?draft.longitude:''} onChange={e=>update({longitude:e.target.valueAsNumber})}/></label></div>
      <div className="grid grid-cols-2 gap-2"><label className="text-sm">รัศมี (เมตร)<input required type="number" min="25" max="2000" step="1" className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2" value={Number.isFinite(draft.radiusMeters)?draft.radiusMeters:''} onChange={e=>update({radiusMeters:e.target.valueAsNumber})}/></label>
      <label className="text-sm">เวลาภารกิจ (นาที)<input required type="number" min="5" max="480" step="1" className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2" value={Number.isFinite(draft.dwellMinutes)?draft.dwellMinutes:''} onChange={e=>update({dwellMinutes:e.target.valueAsNumber})}/></label></div>
      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.notifyOverrun} onChange={e=>update({notifyOverrun:e.target.checked})}/>แจ้งเตือนหากเกินเวลาภารกิจ</label>
-     <div className="flex flex-wrap gap-2"><button className={button} type="submit" disabled={!valid(draft)}>บันทึกจุดจอด</button>
-      <button type="button" className={button} onClick={()=>{setDraft(null);setChoose(false);}}>ยกเลิก</button>
+     <div className="flex flex-wrap gap-2"><button className={button} type="submit" disabled={locating||!valid(draft)}>บันทึกจุดจอด</button>
+      <button type="button" className={button} onClick={()=>{cancelLocation();setDraft(null);setChoose(false);}}>ยกเลิก</button>
       {payload.stops.some(s=>s.id===draft.id)&&<button type="button" className={button} onClick={()=>{if(window.confirm('นำจุดจอดนี้ออกจากรายการหรือไม่?'))void save(payload.stops.filter(s=>s.id!==draft.id));}}>ลบจุดจอด</button>}</div>
     </fieldset>
    </form>}

@@ -96,6 +96,7 @@ test('M53 owner sets staff capabilities and driver accepts one vehicle without a
   await panel.getByRole('button',{name:'ส่งคำเชิญขับรถคันนี้'}).click();
   await expect(panel.getByText('พนักงานทดสอบ · รอตอบรับ')).toBeVisible();
   expect(sent[i+1]).toMatchObject({action:'company-driver-issue',organizationId:org,vehicleId:v.id,periodId:v.periodId,recipientCode:recipient,endsAt:null});
+  await page.getByRole('button',{name:'กลับเมนูรถ',exact:true}).first().click();
   await page.getByRole('button',{name:'กลับรายการรถบริษัท',exact:true}).click();
  }
  expect(grants[0].invitationId).not.toEqual(grants[1].invitationId);

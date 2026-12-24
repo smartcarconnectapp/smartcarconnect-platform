@@ -3,7 +3,7 @@ import {ChevronRight,Gauge} from 'lucide-react';
 
 export type ActivityAction<T extends string>={id:T;label:string;Icon:LucideIcon};
 const groups=[
- {label:'บันทึกประจำวัน',ids:['energy','expense'],layout:'primary'},
+ {label:'บันทึกประจำวัน',ids:['quick','energy','expense'],layout:'primary'},
  {label:'ดูแลและบำรุงรักษา',ids:['service','plan','care','products'],layout:'care'},
  {label:'เอกสารและความคุ้มครอง',ids:['tax','insurance'],layout:'rows'},
  {label:'ข้อมูลและการจัดการรถ',ids:['details','received','connections'],layout:'secondary'}

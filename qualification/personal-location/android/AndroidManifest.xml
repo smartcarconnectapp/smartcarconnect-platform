@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smartcarconnect.releasebridge" android:versionCode="17" android:versionName="0.1.0-rc17-live">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smartcarconnect.releasebridge" android:versionCode="18" android:versionName="0.1.0-rc18-diagnostic">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

@@ -29,7 +29,11 @@ final class ProtectedTransport {
         return request("/api/vehicles/owner-edge-archive-claim",bearer,new JSONObject().put("requestId",requestId).toString());
     }
     Reply phoneGps(PhoneLocationKind kind,String bearer,JSONObject body)throws Exception{
-        return request(kind.endpoint,bearer,body.toString(),"permit".equals(body.optString("action")));
+        return phoneGps(kind,bearer,body,null);
+    }
+    Reply phoneGps(PhoneLocationKind kind,String bearer,JSONObject body,String diagnostic)throws Exception{
+        boolean permit="permit".equals(body.optString("action"));
+        return request(kind.endpoint,bearer,body.toString(),permit,permit?diagnostic:null);
     }
     DurableDeviceRenewal.Wire durableDeviceWire(){
         return new DurableDeviceRenewal.Wire(){
@@ -46,8 +50,8 @@ final class ProtectedTransport {
             }
         };
     }
-    private Reply request(String path,String bearer,String json)throws Exception{return request(path,bearer,json,false);}
-    private Reply request(String path,String bearer,String json,boolean liveCapable)throws Exception{
+    private Reply request(String path,String bearer,String json)throws Exception{return request(path,bearer,json,false,null);}
+    private Reply request(String path,String bearer,String json,boolean liveCapable,String diagnostic)throws Exception{
         HttpsURLConnection c=(HttpsURLConnection)new URL(ORIGIN+path).openConnection();
         synchronized(this){if(closed)throw new IOException("Connection closed");if(active!=null)throw new IOException("Request in flight");active=c;}
         try{
@@ -58,6 +62,7 @@ final class ProtectedTransport {
             if(bearer!=null)c.setRequestProperty("Authorization","Bearer "+bearer);
             c.setRequestProperty("Content-Type","application/json");
             if(liveCapable)c.setRequestProperty("X-SCC-Edge-Live-Capable","1");
+            if(diagnostic!=null&&diagnostic.length()<=96)c.setRequestProperty("X-SCC-Edge-Diagnostic",diagnostic);
             byte[] body=json.getBytes(StandardCharsets.UTF_8);
             c.setFixedLengthStreamingMode(body.length);
             try(OutputStream stream=c.getOutputStream()){stream.write(body);}

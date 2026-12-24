@@ -29,6 +29,8 @@ final class EdgeCaptureSession implements AutoCloseable {
     private final BooleanSupplier permitted;
     private volatile long leaseEnd=0;
     private volatile boolean closed=false,registered=false,failed=false;
+    private volatile int diagnosticCallbacks=0,diagnosticValid=0,diagnosticStored=0;
+    private volatile long diagnosticLastFix=-1;
     private Location best;
     private long candidateSince=-1,lastEmitted=-1,requestBegan;
     private final LocationListener listener=new LocationListener(){
@@ -76,12 +78,15 @@ final class EdgeCaptureSession implements AutoCloseable {
         });
     }
     private void accept(Location point){
+        diagnosticCallbacks=EdgeDiagnosticSnapshot.increment(diagnosticCallbacks);
         if(!mayCapture()){pause();return;}
         if(point==null||!point.hasAccuracy()||!FreshFixQuality.valid(point.getAccuracy(),point.getElapsedRealtimeNanos(),requestBegan))return;
         long elapsed=TimeUnit.NANOSECONDS.toMillis(point.getElapsedRealtimeNanos()),now=SystemClock.elapsedRealtime();
         if(!FreshFixQuality.recent(elapsed,now))return;
         boolean mock=android.os.Build.VERSION.SDK_INT>=31?point.isMock():point.isFromMockProvider();
         if(mock)return;
+        diagnosticValid=EdgeDiagnosticSnapshot.increment(diagnosticValid);
+        diagnosticLastFix=elapsed;
         cadence.observe(elapsed,point.hasSpeed(),point.hasSpeedAccuracy(),point.hasSpeed()?point.getSpeed():0f,
             point.hasSpeedAccuracy()?point.getSpeedAccuracyMetersPerSecond():0f,point.getAccuracy());
         if(!cadence.due(elapsed)||lastEmitted>=0&&elapsed-lastEmitted<EdgeCapturePolicy.MOVING_MS)return;
@@ -102,6 +107,7 @@ final class EdgeCaptureSession implements AutoCloseable {
             if(!mayCapture())return;
             archive.append(scopeHash,share,id,time,wall,row);
             lastEmitted=sample;cadence.emitted(sample);
+            diagnosticStored=EdgeDiagnosticSnapshot.increment(diagnosticStored);
         }catch(Exception localFailure){failed=true;pause();}
     }
     JSONArray pending()throws Exception{if(closed||!mayCapture())return new JSONArray();return archive.pendingForActiveShare(scopeHash,share,System.currentTimeMillis());}
@@ -119,6 +125,12 @@ final class EdgeCaptureSession implements AutoCloseable {
         archive.acknowledge(share,ids); // mark upload-ineligible only, not a server receipt
     }
     boolean failed(){return failed;}
+    String diagnostic(){
+        boolean enabled=false;
+        try{enabled=gps.isProviderEnabled(LocationManager.GPS_PROVIDER);}catch(RuntimeException ignored){}
+        return EdgeDiagnosticSnapshot.capture(enabled,registered,mayCapture(),diagnosticCallbacks,diagnosticValid,diagnosticStored,
+            EdgeDiagnosticSnapshot.age(diagnosticLastFix,SystemClock.elapsedRealtime()));
+    }
     @Override public void close(){
         closed=true;leaseEnd=0;handler.removeCallbacks(leaseCheck);
         handler.post(()->{

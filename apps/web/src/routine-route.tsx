@@ -1,6 +1,7 @@
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import type {VehicleLocationScope} from './vehicle-location-model';
 import {RoutinePushToggle} from './routine-push-toggle';
+import {CompanyRouteCopy} from './company-route-copy';
 const MapView=lazy(()=>import('./street-location-map').then(x=>({default:x.StreetLocationMap})));
 type Line=[number,number][];
 type Saved={id:string;name:string;alignment:Line};
@@ -50,6 +51,7 @@ export function RoutineRoute({token,scope,roundKey}:{token:string;scope:VehicleL
     <label className="block text-sm">ชื่อเส้นทาง<input className={input} value={name} maxLength={80} onChange={e=>setName(e.target.value)} placeholder="เช่น เส้นทางส่งของประจำ"/></label>
     <button type="button" className={button} disabled={busy||!mapReady||!name.trim()} onClick={()=>void run(async signal=>{await call({action:'save',name:name.trim(),roundKey,shapeChecksum:preview.shapeChecksum},false,signal);if(!signal.aborted){setPreview(null);await refresh(signal);setMsg('บันทึกเส้นทางเรียบร้อยแล้ว');}})}>ยืนยันบันทึกเส้นทาง</button>
    </div>}
+   {policy&&kind==="COMPANY"&&<CompanyRouteCopy token={token} scope={scope} onCopied={id=>void run(async signal=>{await refresh(signal);if(!signal.aborted){setPending(id);setMsg("บันทึกสำเนาแล้ว หากต้องการเฝ้าระวัง ให้บันทึกการเฝ้าระวังด้านล่าง");}})}/>}
    {policy&&<div className="space-y-2">
     <label className="block text-sm">เส้นทางที่เฝ้าระวัง<select className={input} value={pending} onChange={e=>setPending(e.target.value)}><option value="">ไม่เฝ้าระวังเส้นทาง</option>{routes.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
     <label className="block text-sm">ระยะเบี่ยงเบนที่อนุญาต (เมตร)<input type="number" className={input} min={50} max={3000} step={50} value={tolerance} onChange={e=>setTolerance(Number(e.target.value))}/></label>

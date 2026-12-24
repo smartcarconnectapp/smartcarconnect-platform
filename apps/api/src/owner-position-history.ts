@@ -8,10 +8,11 @@ type Scope={kind:'PERSONAL'|'COMPANY';vehicleId:string;periodId:string;scopeId:s
 type Query=(sql:string,params:unknown[])=>Promise<{rows:{result?:unknown}[]}>;
 export type OwnerPositionHistory=((subject:string,session:string,scope:Scope)=>Promise<unknown>)&{
  routineDrafts?:(subject:string,session:string,scope:Scope,details:Body)=>Promise<unknown>;
+ companyRouteCopy?:(subject:string,session:string,scope:Scope,details:Body)=>Promise<unknown>;
  routineRoute?:(subject:string,session:string,scope:Scope,details:Body,policy:boolean)=>Promise<unknown>;
  edgePage?:(subject:string,session:string,scope:Scope,details:Body)=>Promise<unknown>;
 };
-export function createOwnerPositionHistory(query:Query,edgeEnabled=false,companyGrantEnabled=false,edgeVehicleAllowed:(vehicle:string)=>boolean=()=>true,routineEnabled=false):OwnerPositionHistory{
+export function createOwnerPositionHistory(query:Query,edgeEnabled=false,companyGrantEnabled=false,edgeVehicleAllowed:(vehicle:string)=>boolean=()=>true,routineEnabled=false,companyRoutineCopyEnabled=false):OwnerPositionHistory{
  const read:OwnerPositionHistory=async(subject,session,s)=>
   (await query('SELECT scc.owner_position_history($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text) AS result',
   [subject,session,s.vehicleId,s.periodId,s.scopeId,s.kind])).rows[0]?.result;
@@ -24,6 +25,9 @@ export function createOwnerPositionHistory(query:Query,edgeEnabled=false,company
  if(edgeEnabled&&routineEnabled)read.routineRoute=async(subject,session,s,d,policy)=>!edgeVehicleAllowed(s.vehicleId)?{status:"closed"}:
   (await query("SELECT scc."+ (policy?"gps_routine_policy_owner_v1":"gps_routine_route_owner_v1")+"($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::boolean,$8::jsonb) AS result",
   [subject,session,s.vehicleId,s.periodId,s.scopeId,s.kind,companyGrantEnabled,JSON.stringify(d)])).rows[0]?.result;
+ if(edgeEnabled&&routineEnabled&&companyRoutineCopyEnabled)read.companyRouteCopy=async(subject,session,s,d)=>s.kind!=='COMPANY'?{status:'denied'}:!edgeVehicleAllowed(s.vehicleId)?{status:'closed'}:
+  (await query('SELECT scc.gps_routine_company_copy_v1($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::jsonb) AS result',
+  [subject,session,s.vehicleId,s.periodId,s.scopeId,s.kind,JSON.stringify(d)])).rows[0]?.result;
  return read;
 }
 const fields=['kind','vehicleId','periodId','scopeId'] as const;
@@ -65,12 +69,12 @@ function point(x:unknown){
 }
 export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,store:OwnerPositionHistory|undefined,read:(req:IncomingMessage)=>Promise<Body|null>,suggest?:RouteSuggester){
  const path='/api/vehicles/owner-position-history';
- const target=req.url?.split('?')[0],estimate=target===path+'-road-estimate',draft=target===path+'-routine-draft',savedDrafts=target===path+'-routine-drafts',edgePage=target===path+'-edge-page',routineRoute=target===path+'-routine-route',routinePolicy=target===path+'-routine-policy';
- if(target!==path&&!estimate&&!draft&&!savedDrafts&&!edgePage&&!routineRoute&&!routinePolicy)return false;
+ const target=req.url?.split('?')[0],estimate=target===path+'-road-estimate',draft=target===path+'-routine-draft',savedDrafts=target===path+'-routine-drafts',edgePage=target===path+'-edge-page',routineRoute=target===path+'-routine-route',routinePolicy=target===path+'-routine-policy',companyCopy=target===path+'-routine-company-copy';
+ if(target!==path&&!estimate&&!draft&&!savedDrafts&&!edgePage&&!routineRoute&&!routinePolicy&&!companyCopy)return false;
  res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('X-Content-Type-Options','nosniff');
  const send=(code:number,b:unknown)=>{res.writeHead(code);res.end(JSON.stringify(b));return true;};
  const unavailable={status:'unavailable'};
- if(!store||((routineRoute||routinePolicy)&&!store.routineRoute)||(edgePage&&!store.edgePage)||((estimate||draft)&&!suggest)||req.url!==target)return send(404,unavailable);
+ if(!store||(companyCopy&&!store.companyRouteCopy)||((routineRoute||routinePolicy)&&!store.routineRoute)||(edgePage&&!store.edgePage)||((estimate||draft)&&!suggest)||req.url!==target)return send(404,unavailable);
  if(req.method!=='POST')return send(405,{status:'invalid'});
  try{
   const a=await identity?.verify(req.headers.authorization);
@@ -78,19 +82,24 @@ export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerR
   if(a.kind!=='verified')return send(401,{status:'denied'});
   const {subject,sessionId}=a;
   const b=await read(req);
-  if(routineRoute||routinePolicy){
+  if(routineRoute||routinePolicy||companyCopy){
    const scope=object(b?.scope),d=object(b?.details);
    if(!b||Object.keys(b).length!==2||!scope||Object.keys(scope).length!==4||!d||
      (scope.kind!=='PERSONAL'&&scope.kind!=='COMPANY')||!fields.slice(1).every(k=>typeof scope[k]==='string'&&uuid.test(scope[k] as string)))return send(400,{status:'invalid'});
    const hash=(x:unknown)=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
    const id=(x:unknown)=>typeof x==='string'&&uuid.test(x);
-   const valid=routineRoute?
+   if(companyCopy&&scope.kind!=='COMPANY')return send(403,{status:'denied'});
+   const valid=companyCopy?
+    (d.action==='company-list'&&Object.keys(d).length===3&&typeof d.search==='string'&&d.search.length<=100&&(d.after===null||id(d.after)))||
+    (d.action==='company-preview'&&Object.keys(d).length===2&&id(d.sourceRouteId))||
+    (d.action==='company-copy'&&Object.keys(d).length===4&&id(d.sourceRouteId)&&hash(d.shapeChecksum)&&draftName(d.name)):
+    routineRoute?
     (d.action==='list'&&Object.keys(d).length===1)||(d.action==='preview'&&Object.keys(d).length===2&&hash(d.roundKey))||
     (d.action==='save'&&Object.keys(d).length===4&&hash(d.roundKey)&&hash(d.shapeChecksum)&&draftName(d.name)):
     (d.action==='get'&&Object.keys(d).length===1)||(d.action==='set'&&Object.keys(d).length===3&&(d.routeId===null||id(d.routeId))&&number(d.toleranceMeters,50,3000)&&Number.isInteger(d.toleranceMeters))||
     (d.action==='ack'&&Object.keys(d).length===2&&id(d.noticeId));
    if(!valid)return send(400,{status:'invalid'});
-   const r=object(await store.routineRoute!(subject,sessionId,scope as Scope,d,routinePolicy));
+   const r=object(await (companyCopy?store.companyRouteCopy!(subject,sessionId,scope as Scope,d):store.routineRoute!(subject,sessionId,scope as Scope,d,routinePolicy)));
    if(r?.status==='closed')return send(404,unavailable);
    if(r?.status==='denied')return send(403,{status:'denied'});
    if(r?.status==='invalid')return send(400,{status:'invalid'});
@@ -98,6 +107,21 @@ export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerR
    if(['name_exists','route_limit','conflict'].includes(String(r?.status)))return send(409,{status:r?.status});
    const actual=object(r?.scope);
    if(r?.status!=='ready'||!actual||fields.some(k=>actual[k]!==scope[k]))return send(503,unavailable);
+   if(companyCopy){
+    if(d.action==='company-list'){
+     if(!Array.isArray(r.routes)||r.routes.length>50||typeof r.hasMore!=='boolean'||(r.hasMore?!id(r.nextAfter):r.nextAfter!==null))return send(503,unavailable);
+     const routes=r.routes.map(object);
+     if(routes.some(x=>!x||!id(x.id)||!draftName(x.name)||typeof x.vehicleLabel!=='string'||x.vehicleLabel.length>100))return send(503,unavailable);
+     return send(200,{status:'ready',scope,routes:routes.map(x=>({id:x!.id,name:x!.name,vehicleLabel:x!.vehicleLabel})),hasMore:r.hasMore,nextAfter:r.nextAfter});
+    }
+    if(d.action==='company-preview'){
+     if(r.sourceRouteId!==d.sourceRouteId||!draftName(r.name)||!alignment(r.alignment)||!hash(r.shapeChecksum))return send(503,unavailable);
+     return send(200,{status:'ready',scope,sourceRouteId:r.sourceRouteId,name:r.name,alignment:r.alignment,shapeChecksum:r.shapeChecksum});
+    }
+    const saved=object(r.savedRoute);
+    if(!saved||!id(saved.id)||!draftName(saved.name)||!alignment(saved.alignment))return send(503,unavailable);
+    return send(200,{status:'ready',scope,savedRoute:{id:saved.id,name:saved.name,alignment:saved.alignment}});
+   }
    return send(200,r);
   }
   if(edgePage){

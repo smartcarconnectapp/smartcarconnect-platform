@@ -7,17 +7,22 @@ type Body=Record<string,unknown>;
 type Selection={shareId:string;vehicleId:string;periodId:string;scopeId:string};
 type Action='start'|'stop'|'permit'|'ingest'|'audience'|'batch-v1'|'batch-speed-v1'|'start-edge-v1';
 type LocationKind='personal'|'company'|'personal-guest';
-export type PersonalPhoneLocationStore=((device:string,digest:string,action:Action,selection:Selection,payload:Body)=>Promise<unknown>) & {batchEnabled?:boolean;speedEnabled?:boolean;edgeAllowed?:(device:string,scope:Selection)=>boolean};
+export type PersonalPhoneLocationStore=((device:string,digest:string,action:Action,selection:Selection,payload:Body)=>Promise<unknown>) & {batchEnabled?:boolean;speedEnabled?:boolean;routineEnabled?:boolean;edgeAllowed?:(device:string,scope:Selection)=>boolean};
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const handset=/^Bearer (sccad1\.([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.[A-Za-z0-9_-]{43})$/;
 const keys=['shareId','vehicleId','periodId','scopeId'] as const;
 const iso=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v));
 const fields={'start-edge-v1':['consent','permission','archiveConsent'],'batch-v1':['events'],'batch-speed-v1':['events'],audience:[],start:['consent','permission'],stop:[],permit:[],ingest:['eventId','occurredAt','latitude','longitude','accuracyMeters']} as const;
 const codes={ready:200,denied:403,invalid:400,conflict:409,rate_limited:429} as const;
-export function createPersonalPhoneLocationStore(query:(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>,kind:LocationKind='personal',allowWatch=false,positionPilot=false,allowBatch=false,companyGrant=false,edgeAllowed:(device:string,scope:Selection)=>boolean=()=>true,allowSpeed=false,notifySpeed?:(share:string)=>void,notifyStop?:(share:string)=>void):PersonalPhoneLocationStore {
+export function createPersonalPhoneLocationStore(query:(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>,kind:LocationKind='personal',allowWatch=false,positionPilot=false,allowBatch=false,companyGrant=false,edgeAllowed:(device:string,scope:Selection)=>boolean=()=>true,allowSpeed=false,notifySpeed?:(share:string)=>void,notifyStop?:(share:string)=>void,allowRoutine=false):PersonalPhoneLocationStore {
  const store:PersonalPhoneLocationStore=async(device,digest,action,s,payload)=>{
   if(action==='permit'&&allowSpeed&&allowBatch&&!positionPilot&&edgeAllowed(device,s)){
    return (await query('SELECT scc.gps_speed_permit_v1($1::text,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid) AS result',[kind==='company'&&companyGrant?'company-grant':kind,device,digest,s.shareId,s.vehicleId,s.periodId,s.scopeId])).rows[0]?.result;
+  }
+  if(action==='start-edge-v1'&&payload.routineNoticePolicy!==undefined){
+   if(!allowRoutine||!allowBatch||positionPilot||!edgeAllowed(device,s)||payload.routineNoticePolicy!=='ROUTINE_ROUTE_V1')return {status:'denied'};
+   return (await query('SELECT scc.gps_routine_start_v1($1::text,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result',
+    [kind==='company'&&companyGrant?'company-grant':kind,device,digest,s.shareId,s.vehicleId,s.periodId,s.scopeId,JSON.stringify(payload)])).rows[0]?.result;
   }
   if(action==='batch-v1'||action==='batch-speed-v1'||action==='start-edge-v1'){
    if(!allowBatch||positionPilot||!edgeAllowed(device,s)||(action==='batch-speed-v1'&&!allowSpeed))return {status:'denied'};
@@ -43,7 +48,7 @@ export function createPersonalPhoneLocationStore(query:(text:string,params:unkno
   return result;
  };
  store.batchEnabled=allowBatch&&!positionPilot;store.speedEnabled=allowSpeed&&store.batchEnabled;
- store.edgeAllowed=edgeAllowed;
+ store.routineEnabled=allowRoutine&&store.batchEnabled;store.edgeAllowed=edgeAllowed;
  return store;
 }
 function validBatch(events:unknown,speed=false): events is Body[] {
@@ -80,6 +85,11 @@ export async function handlePersonalPhoneLocation(req:IncomingMessage,res:Server
     keys.some(k=>typeof p[k]!=='string'||!uuid.test(p[k] as string)))return send(400,{status:'invalid'});
   const isStart=action==='start'||action==='start-edge-v1';
   const actionFields:string[]=isStart&&kind==='personal-guest'?[...fields[action],'audienceOwnerId']:[...fields[action]];
+  if(Object.hasOwn(p,'routineNoticePolicy')){
+   if(action!=='start-edge-v1'||p.routineNoticePolicy!=='ROUTINE_ROUTE_V1')return send(400,{status:'invalid'});
+   if(store.routineEnabled!==true)return send(404,{status:'unavailable'});
+   actionFields.push('routineNoticePolicy');
+  }
   if(Object.hasOwn(p,'watchPolicy')){
    if(action!=='start'||p.watchPolicy!=='OWNER_WATCH_V1')return send(400,{status:'invalid'});
    actionFields.push('watchPolicy');

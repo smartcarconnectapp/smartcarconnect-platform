@@ -19,7 +19,7 @@ const money=(s:string)=>{const [a,b='']=s.split('.');return a.replace(/\B(?=(\d{
 const freshLine=():Line=>({id:crypto.randomUUID(),type:'PART',description:'',brand:'',code:'',quantity:'',unitCost:''});
 const freshWarranty=():Warranty=>({lineId:'',startsOn:'',endsOn:'',terms:'',providerRef:''});
 const categories=[['MAINTENANCE','บำรุงรักษา'],['REPAIR_PARTS','ซ่อมและอะไหล่'],['LABOR','ค่าแรง']];
-export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false,captureEntry=false,fleetUseId,initialTask}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;readOnly?:boolean;shared?:boolean;captureEntry?:boolean;fleetUseId?:string;initialTask?:{code:string;name:string;interval?:string}}){
+export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSaved,readOnly=false,shared=false,captureEntry=false,fleetUseId}:{access:GarageAccess;vehicleId:string;vehicleName:string;refreshRevision:number;onSaved:(id?:string)=>void;readOnly?:boolean;shared?:boolean;captureEntry?:boolean;fleetUseId?:string}){
  const [data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [planDefaults,setPlanDefaults]=useState<{scope:string;values:Record<string,string>}|null>(null);
  const autoTask=useRef<string|null>(null);
@@ -36,7 +36,7 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    .then(async r=>r.ok?await r.json():null).then(v=>{
     if(!current||c.signal.aborted||v?.status!=='ready'||v.vehicleId!==vehicleId||v.periodId!==data.periodId)return;
     const values=plannedIntervals(v.items);setPlanDefaults({scope:planScope,values});
-    if(!pending.current)setDraft(d=>{if(!d)return d;const additions=Object.fromEntries(d.tasks.filter(k=>!Object.hasOwn(d.intervals,k)&&values[k]).map(k=>[k,values[k]]));return Object.keys(additions).length?{...d,intervals:{...d.intervals,...additions}}:d;});
+
    }).catch(()=>{});
   return()=>{current=false;c.abort();};
  },[planScope,readOnly]);
@@ -59,7 +59,7 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  useEffect(()=>{if(seen.current!==refreshRevision&&!draft&&!busy){seen.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,busy]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  const update=(p:Partial<Draft>)=>{if(!pending.current){draftDirty.current=true;setDraft(d=>d?{...d,...p}:d);}};
- const begin=()=>{if(readOnly)return;autoTask.current=null;draftDirty.current=false;setDraft({id:crypto.randomUUID(),when:now(),work:initialTask?.name??'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:initialTask?[initialTask.code]:[],intervals:initialTask&&(initialTask.interval||defaults[initialTask.code])?{[initialTask.code]:initialTask.interval||defaults[initialTask.code]}:{},customCycle:false,customInterval:''});setError('');setNotice('');};
+ const begin=()=>{if(readOnly)return;autoTask.current=null;draftDirty.current=false;setDraft({id:crypto.randomUUID(),when:now(),work:'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:[],intervals:{},customCycle:false,customInterval:''});setError('');setNotice('');};
  const captureStarted=useRef(false);
  useEffect(()=>{if(captureEntry&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin();}},[captureEntry,data,busy,draft]);
  const directStarted=useRef(false);
@@ -69,7 +69,7 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
   autoTask.current=null;
   const task=data?.tasks.find(t=>t.code===code);
   const intervals={...draft.intervals};
-  if(checked&&!Object.hasOwn(intervals,code)&&defaults[code])intervals[code]=defaults[code];
+
   update({work:checked&&!draft.work.trim()?(task?.name??draft.work):draft.work,customCycle:false,tasks:checked?[...new Set([...draft.tasks,code])]:draft.tasks.filter(c=>c!==code),intervals});
  }
  function changeWork(work:string){
@@ -78,7 +78,7 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
   const manual=draft.tasks.filter(c=>c!==autoTask.current);
   if(manual.length){update({work});return;}
   const intervals={...draft.intervals};
-  if(match&&!Object.hasOwn(intervals,match)&&defaults[match])intervals[match]=defaults[match];
+
   autoTask.current=match;
   update({work,tasks:match?[match]:[],intervals,customCycle:match?false:draft.customCycle});
  }
@@ -119,11 +119,11 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
     </details>
 
     {draft.tasks.map(code=>{
-     const name=data?.tasks.find(x=>x.code===code)?.name??code, last=history.flatMap(s=>s.nextIntervals??[]).find(x=>x.code===code);
+     const name=data?.tasks.find(x=>x.code===code)?.name??code;
      const value=draft.intervals[code]??'', due=dueAt(draft.km,value);
      return <div key={code} className="space-y-1 rounded-xl border border-border p-3">
       <label className="block">{name}: ระยะถึงรอบถัดไป (กม.)<input className={control} inputMode="numeric" pattern="[1-9][0-9]{0,6}" maxLength={7} required={requiresInterval(code)} value={value} onChange={e=>update({intervals:{...draft.intervals,[code]:e.target.value}})}/></label>
-      {defaults[code]&&<span className="text-xs text-muted-foreground">รอบจากแผนดูแลรถ {Number(defaults[code]).toLocaleString('th-TH')} กม. · แก้ไขได้</span>}{last&&<Button type="button" className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>update({intervals:{...draft.intervals,[code]:String(last.intervalKm)}})}>ใช้ระยะจากครั้งก่อน ({last.intervalKm.toLocaleString('th-TH')} กม.)</Button>}
+      {defaults[code]&&<div className="flex flex-wrap gap-2"><Button type="button" className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>update({intervals:{...draft.intervals,[code]:defaults[code]}})}>ใช้ระยะจากแผน ({Number(defaults[code]).toLocaleString('th-TH')} กม.)</Button><Button type="button" className="bg-surface text-action-ink ring-1 ring-border" onClick={()=>update({intervals:{...draft.intervals,[code]:''}})}>กำหนดเอง</Button></div>}
       {due!==null&&<p className="text-sm" aria-live="polite">ครบกำหนดที่ {due.toLocaleString('th-TH')} กม.</p>}
      </div>;
     })}

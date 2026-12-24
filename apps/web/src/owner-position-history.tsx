@@ -3,6 +3,7 @@ import {History,MapPin} from 'lucide-react';
 import type {LocationPoint,VehicleLocationScope} from './vehicle-location-model';
 import type {HistoryMapSample} from './street-location-map';
 import {confirmedRoundSummary,recordingWindows,selectTripPoint,summarizeTrip,type TripLeg} from './owner-trip-summary';
+const EdgeRoundHistory=lazy(()=>import('./edge-round-history').then(x=>({default:x.EdgeRoundHistory})));
 const Street=lazy(()=>import('./street-location-map').then(x=>({default:x.StreetLocationMap})));
 const thai=new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'medium',timeZone:'Asia/Bangkok'});
 export type HistoryPoint=LocationPoint&{segmentStart:boolean;round?:number};
@@ -93,6 +94,8 @@ function readRoadEstimate(raw:unknown,scope:VehicleLocationScope,through:string,
 }
 export function OwnerPositionHistory({token,scope,showLatest=false}:{token:string;scope:VehicleLocationScope;showLatest?:boolean}){
  const [mode,setMode]=useState<'latest'|'history'|null>(null);
+ const [edgeFallback,setEdgeFallback]=useState(false),[legacyTools,setLegacyTools]=useState(false);
+ useEffect(()=>{setEdgeFallback(false);setLegacyTools(false);},[scope.vehicleId,scope.periodId,scope.scopeId,scope.kind,token]);
  const active=mode==='latest'&&!showLatest?null:mode;
  const button='inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
  if(import.meta.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED!=='true')return null;
@@ -101,7 +104,7 @@ export function OwnerPositionHistory({token,scope,showLatest=false}:{token:strin
    {showLatest&&<button className={button} type="button" aria-expanded={active==='latest'} onClick={()=>setMode(x=>x==='latest'?null:'latest')}><MapPin size={16} aria-hidden="true"/>ตำแหน่งรถ</button>}
    <button className={button} type="button" aria-expanded={active==='history'} onClick={()=>setMode(x=>x==='history'?null:'history')}><History size={16} aria-hidden="true"/>{active==='history'?'ปิดประวัติตำแหน่ง':'ดูประวัติตำแหน่ง'}</button>
   </div>
-  {active&&<PositionHistoryBody key={active} token={token} scope={scope} latest={active==='latest'}/>}
+  {active==='history'&&import.meta.env.VITE_SCC_GPS_EDGE_HISTORY_ENABLED==='true'&&!edgeFallback?<><Suspense fallback={<p role="status">กำลังเปิดประวัติ</p>}><EdgeRoundHistory token={token} scope={scope} onFallback={()=>setEdgeFallback(true)}/></Suspense><button type='button' className='text-sm text-muted-foreground' onClick={()=>setLegacyTools(x=>!x)}>เครื่องมือเส้นทางเดิม</button>{legacyTools&&<PositionHistoryBody key='legacy' token={token} scope={scope} latest={false}/>}</>:active&&<PositionHistoryBody key={active} token={token} scope={scope} latest={active==='latest'}/>}
  </section>;
 }
 export function OwnerSavedPosition({token,scope}:{token:string;scope:VehicleLocationScope}){

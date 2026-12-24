@@ -3,17 +3,22 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 
 type Body=Record<string,unknown>;
 type Selection={shareId:string;vehicleId:string;periodId:string;scopeId:string};
-type Action='start'|'stop'|'permit'|'ingest'|'audience';
+type Action='start'|'stop'|'permit'|'ingest'|'audience'|'batch-v1'|'start-edge-v1';
 type LocationKind='personal'|'company'|'personal-guest';
-export type PersonalPhoneLocationStore=(device:string,digest:string,action:Action,selection:Selection,payload:Body)=>Promise<unknown>;
+export type PersonalPhoneLocationStore=((device:string,digest:string,action:Action,selection:Selection,payload:Body)=>Promise<unknown>) & {batchEnabled?:boolean;edgeAllowed?:(device:string,scope:Selection)=>boolean};
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const handset=/^Bearer (sccad1\.([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.[A-Za-z0-9_-]{43})$/;
 const keys=['shareId','vehicleId','periodId','scopeId'] as const;
 const iso=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v));
-const fields={audience:[],start:['consent','permission'],stop:[],permit:[],ingest:['eventId','occurredAt','latitude','longitude','accuracyMeters']} as const;
+const fields={'start-edge-v1':['consent','permission','archiveConsent'],'batch-v1':['events'],audience:[],start:['consent','permission'],stop:[],permit:[],ingest:['eventId','occurredAt','latitude','longitude','accuracyMeters']} as const;
 const codes={ready:200,denied:403,invalid:400,conflict:409,rate_limited:429} as const;
-export function createPersonalPhoneLocationStore(query:(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>,kind:LocationKind='personal',allowWatch=false,positionPilot=false):PersonalPhoneLocationStore {
- return async(device,digest,action,s,payload)=>{
+export function createPersonalPhoneLocationStore(query:(text:string,params:unknown[])=>Promise<{rows:Array<{result?:unknown}>}>,kind:LocationKind='personal',allowWatch=false,positionPilot=false,allowBatch=false,companyGrant=false,edgeAllowed:(device:string,scope:Selection)=>boolean=()=>true):PersonalPhoneLocationStore {
+ const store:PersonalPhoneLocationStore=async(device,digest,action,s,payload)=>{
+  if(action==='batch-v1'||action==='start-edge-v1'){
+   if(!allowBatch||positionPilot||!edgeAllowed(device,s))return {status:'denied'};
+   return (await query((action==='batch-v1'?'SELECT scc.gps_edge_batch_v1(':'SELECT scc.gps_edge_start_v1(')+'$1::text,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result',
+    [kind==='company'&&companyGrant?'company-grant':kind,device,digest,s.shareId,s.vehicleId,s.periodId,s.scopeId,JSON.stringify(payload)])).rows[0]?.result;
+  }
   if(positionPilot&&(kind!=='personal'||allowWatch||payload.watchPolicy!==undefined))return {status:'denied'};
   if((positionPilot&&action==='start')||payload.watchPolicy!==undefined){
    if(action!=='start'||(positionPilot
@@ -26,6 +31,26 @@ export function createPersonalPhoneLocationStore(query:(text:string,params:unkno
   return (await query(kind==='personal-guest'?'SELECT scc.b09_personal_guest_phone_location($1::uuid,$2::text,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result':kind==='company'?'SELECT scc.b09_company_phone_location_for_vehicle($1::uuid,$2::text,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result':'SELECT scc.b09_personal_phone_location($1::uuid,$2::text,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::jsonb) AS result',
   [device,digest,action,s.shareId,s.vehicleId,s.periodId,s.scopeId,JSON.stringify(payload)])).rows[0]?.result;
  };
+ store.batchEnabled=allowBatch&&!positionPilot;
+ store.edgeAllowed=edgeAllowed;
+ return store;
+}
+function validBatch(events:unknown): events is Body[] {
+ if(!Array.isArray(events)||events.length<1||events.length>16)return false;
+ const ids=new Set<string>();
+ let previous=-Infinity;
+ for(const e of events){
+  if(!e||typeof e!=='object'||Array.isArray(e)||Object.keys(e).length!==5||
+    !['eventId','occurredAt','latitude','longitude','accuracyMeters'].every(k=>Object.hasOwn(e,k))||
+    typeof e.eventId!=='string'||!uuid.test(e.eventId)||ids.has(e.eventId)||!iso(e.occurredAt)||
+    typeof e.latitude!=='number'||!Number.isFinite(e.latitude)||Math.abs(e.latitude)>90||
+    typeof e.longitude!=='number'||!Number.isFinite(e.longitude)||Math.abs(e.longitude)>180||
+    typeof e.accuracyMeters!=='number'||!Number.isFinite(e.accuracyMeters)||e.accuracyMeters<0||e.accuracyMeters>10000)return false;
+  const at=Date.parse(e.occurredAt);
+  if(at-previous<12_000)return false;
+  previous=at;ids.add(e.eventId);
+ }
+ return true;
 }
 export async function handlePersonalPhoneLocation(req:IncomingMessage,res:ServerResponse,store:PersonalPhoneLocationStore|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:LocationKind='personal'){
  const path=kind==='personal-guest'?'/api/vehicles/personal-guest-phone-location':kind==='company'?'/api/vehicles/company-phone-location':'/api/vehicles/personal-phone-location';
@@ -40,17 +65,24 @@ export async function handlePersonalPhoneLocation(req:IncomingMessage,res:Server
  if(!match)return send(401,{status:'denied'});
  try {
   const p=await readBody(req), action=p?.action;
-  if(!p||(action!=='start'&&action!=='stop'&&action!=='permit'&&action!=='ingest'&&(action!=='audience'||kind!=='personal-guest'))||
+  if(!p||(action!=='start'&&action!=='stop'&&action!=='permit'&&action!=='ingest'&&action!=='batch-v1'&&action!=='start-edge-v1'&&(action!=='audience'||kind!=='personal-guest'))||
     keys.some(k=>typeof p[k]!=='string'||!uuid.test(p[k] as string)))return send(400,{status:'invalid'});
-  const actionFields:string[]=action==='start'&&kind==='personal-guest'?[...fields.start,'audienceOwnerId']:[...fields[action]];
+  const isStart=action==='start'||action==='start-edge-v1';
+  const actionFields:string[]=isStart&&kind==='personal-guest'?[...fields[action],'audienceOwnerId']:[...fields[action]];
   if(Object.hasOwn(p,'watchPolicy')){
    if(action!=='start'||p.watchPolicy!=='OWNER_WATCH_V1')return send(400,{status:'invalid'});
    actionFields.push('watchPolicy');
   }
   const all:string[]=['action',...keys,...actionFields];
   if(Object.keys(p).length!==all.length||!all.every(k=>Object.hasOwn(p,k)))return send(400,{status:'invalid'});
-  if(action==='start'&&(p.consent!==true||p.permission!==true||(kind==='personal-guest'&&(typeof p.audienceOwnerId!=='string'||!uuid.test(p.audienceOwnerId)))))return send(403,{status:'denied'});
+  if(isStart&&(p.consent!==true||p.permission!==true||(kind==='personal-guest'&&(typeof p.audienceOwnerId!=='string'||!uuid.test(p.audienceOwnerId)))))return send(403,{status:'denied'});
   const s=Object.fromEntries(keys.map(k=>[k,p[k]])) as Selection;
+  const edgeAvailable=store.batchEnabled===true&&(store.edgeAllowed?.(match[2],s)??true);
+  if((action==='batch-v1'||action==='start-edge-v1')&&!edgeAvailable)return send(404,{status:'unavailable'});
+  if(action==='start-edge-v1'&&p.archiveConsent!==true)return send(403,{status:'denied'});
+  if(action==='batch-v1'){
+   if(!validBatch(p.events))return send(400,{status:'invalid'});
+  }
   const payload=Object.fromEntries(actionFields.map(k=>[k,p[k]]));
   const digest=createHash('sha256').update(match[1],'utf8').digest('hex');
   const data=await store(match[2],digest,action,s,payload) as Body|null;
@@ -58,9 +90,13 @@ export async function handlePersonalPhoneLocation(req:IncomingMessage,res:Server
   if(data.status!=='ready')return send(codes[data.status as keyof typeof codes],{status:data.status});
   if(action==='audience'&&kind==='personal-guest'&&typeof data.audienceOwnerId==='string'&&uuid.test(data.audienceOwnerId)&&typeof data.ownerLabel==='string'&&data.ownerLabel===data.ownerLabel.trim()&&data.ownerLabel.length>0&&data.ownerLabel.length<=120&&!/[\x00-\x1f\x7f\u202a-\u202e]/.test(data.ownerLabel))return send(200,{status:'ready',audienceOwnerId:data.audienceOwnerId,ownerLabel:data.ownerLabel});
   if(action==='stop')return send(200,{status:'ready',sharingState:'stopped'});
+  if(action==='batch-v1'&&validBatch(p.events)&&Array.isArray(data.eventIds)&&data.eventIds.length===p.events.length&&
+    data.eventIds.every((id,i)=>id===(p.events as Body[])[i].eventId)&&Number.isInteger(data.accepted)&&Number.isInteger(data.replayed)&&
+    Number(data.accepted)>=0&&Number(data.replayed)>=0&&Number(data.accepted)+Number(data.replayed)===p.events.length)
+   return send(200,{status:'ready',eventIds:data.eventIds,accepted:data.accepted,replayed:data.replayed});
   if(action==='ingest'&&typeof data.replayed==='boolean')return send(200,{status:'ready',replayed:data.replayed});
-  if((action==='start'||action==='permit')&&iso(data.endsAt)&&iso(data.serverNow)&&Date.parse(data.endsAt)>Date.parse(data.serverNow))
-   return send(200,{status:'ready',sharingState:'sharing',endsAt:data.endsAt,serverNow:data.serverNow});
+  if((isStart||action==='permit')&&iso(data.endsAt)&&iso(data.serverNow)&&Date.parse(data.endsAt)>Date.parse(data.serverNow))
+   return send(200,{status:'ready',sharingState:'sharing',endsAt:data.endsAt,serverNow:data.serverNow,...(action==='permit'&&edgeAvailable?{edgeBatchVersion:1}:{})});
   return send(503,{status:'unavailable'});
  }catch{return send(503,{status:'unavailable'});}
 }

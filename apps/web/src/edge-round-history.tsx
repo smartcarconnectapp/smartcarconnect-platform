@@ -2,6 +2,7 @@ import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import type {VehicleLocationScope} from './vehicle-location-model';
 import type {HistoryPoint} from './owner-position-history';
 import {confirmedRoundSummary} from './owner-trip-summary';
+import {summarizeDisplaySpeed} from './gps-display-speed';
 const Street=lazy(()=>import('./street-location-map').then(x=>({default:x.StreetLocationMap})));
 type Round={roundKey:string;startedAt:string;endedAt:string|null;state:'active'|'stopped'|'ended_without_stop';edge:boolean;partial:boolean};
 type Page={roundKey:string|null;snapshotAt:string;rounds:Round[];points:HistoryPoint[];hasMore:boolean;nextAfter:string|null};
@@ -88,6 +89,8 @@ export function EdgeRoundHistory({token,scope,onFallback}:{token:string;scope:Ve
   }catch{if(!c.signal.aborted)setMessage('ยังเปิดประวัติบนเครื่องไม่ได้');}finally{if(!c.signal.aborted)setArchiveBusy(false);}
  };
  const trace=useMemo(()=>accurateEdgeTrace(points),[points]),summary=round&&page&&!page.hasMore?confirmedRoundSummary(points.map(p=>({...p,accuracyMeters:p.accuracyMeters<=30?p.accuracyMeters:10000})),round.startedAt,round.endedAt):null;
+ const speedSummary=useMemo(()=>import.meta.env.VITE_SCC_OWNER_SPEED_ALERTS_ENABLED==='true'&&round&&page&&!page.hasMore?summarizeDisplaySpeed(points):null,[round,page,points]);
+ const minutes=(seconds:number)=>Math.round(seconds/60);
  const last=points.filter(p=>p.accuracyMeters>0&&p.accuracyMeters<=30).at(-1);
  const btn='min-h-11 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
  return <div className="space-y-3 rounded-xl border border-border p-3">
@@ -113,6 +116,7 @@ export function EdgeRoundHistory({token,scope,onFallback}:{token:string;scope:Ve
    {round.partial&&<p className="text-sm">ข้อมูลรอบนี้เก็บได้บางส่วน</p>}
    {page?.hasMore&&<button type="button" className={btn} disabled={busy} onClick={()=>void loadRound(round,true)}>โหลดพิกัดถัดไป</button>}
    {summary&&<p className="text-sm">ระยะจากพิกัดที่ใช้ได้: {summary.distanceMeters===null?'ข้อมูลไม่พอ':(summary.distanceMeters/1000).toFixed(2)+' กม. (ประมาณ)'}</p>}
+   {speedSummary&&<p className="text-sm text-muted-foreground">ความเร็วสูงสุดจากพิกัด {speedSummary.peakKmh===null?'ไม่ทราบ':'ประมาณ '+speedSummary.peakKmh+' กม./ชม.'} · เคลื่อนที่ {minutes(speedSummary.movingSeconds)} นาที · หยุดเคลื่อนที่ {minutes(speedSummary.stoppedSeconds)} นาที{speedSummary.unknownSeconds>0?' · ข้อมูลไม่พอ '+minutes(speedSummary.unknownSeconds)+' นาที':''}</p>}
    {last&&import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&!mapUnavailable&&<Suspense fallback={<p>กำลังเปิดแผนที่</p>}>
     <Street key={round.roundKey} point={last} fresh={false} source="osm-standard" historyTrace={trace} onUnavailable={()=>setMapUnavailable(true)}/>
    </Suspense>}

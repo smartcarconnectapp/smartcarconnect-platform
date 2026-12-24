@@ -46,6 +46,7 @@ import {test,expect} from '@playwright/test';
  await expect(page.getByText('โหลดแล้ว 2 จุด (ยังไม่ครบรอบ)',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'โหลดพิกัดถัดไป'}).click();
  await expect(page.getByText('โหลดแล้ว 4 จุด',{exact:true})).toBeVisible();
+ if(process.env.VITE_SCC_OWNER_SPEED_ALERTS_ENABLED==='true')await expect(page.getByText('ความเร็วสูงสุดจากพิกัด ไม่ทราบ',{exact:false})).toBeVisible();
  expect(calls[2].after).toBe(point(1).occurredAt);
  await page.getByLabel('เลือกรอบเดินทาง').selectOption(other);
  await expect(page.getByText('โหลดแล้ว 2 จุด',{exact:true})).toBeVisible();

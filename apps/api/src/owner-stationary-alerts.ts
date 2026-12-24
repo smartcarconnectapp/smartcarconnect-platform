@@ -2,25 +2,40 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {Identity} from './identity.js';
 type Row=Record<string,unknown>;
 type Query=(sql:string,params:unknown[])=>Promise<{rows:{result?:unknown}[]}>;
-type Input={action:'inbox'|'get'|'set'|'acknowledge';noticeId?:string;noticeKind?:'stationary'|'signal_lost';kind?:'PERSONAL'|'COMPANY';vehicleId?:string;periodId?:string;scopeId?:string;thresholdMinutes?:number;enabled?:boolean};
+type Input={action:'inbox'|'get'|'set'|'acknowledge'|'speed-get'|'speed-set';noticeId?:string;noticeKind?:'stationary'|'signal_lost'|'overspeed';kind?:'PERSONAL'|'COMPANY';vehicleId?:string;periodId?:string;scopeId?:string;thresholdMinutes?:number;limitKmh?:number;enabled?:boolean};
 export type OwnerStationaryAlerts=(subject:string,session:string,input:Input)=>Promise<unknown>;
-export const createOwnerStationaryAlerts=(query:Query):OwnerStationaryAlerts=>async(subject,session,input)=>
- (input.action==='inbox'||input.action==='acknowledge')?
- (await query('SELECT scc.owner_location_notice_inbox($1::uuid,$2::uuid,$3::uuid,$4::text) AS result',
- [subject,session,input.noticeId??null,input.noticeKind??null])).rows[0]?.result:
- (await query('SELECT scc.owner_stationary_alerts($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::text,$8::integer,$9::boolean) AS result',
+export const createOwnerStationaryAlerts=(query:Query,speedEnabled=false):OwnerStationaryAlerts=>async(subject,session,input)=>{
+ const speed=async(action:string)=>(await query('SELECT scc.gps_speed_owner_v1($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::text,$8::integer,$9::boolean,$10::uuid) AS result',
+ [subject,session,input.kind??null,input.vehicleId??null,input.periodId??null,input.scopeId??null,action,input.limitKmh??null,input.enabled??null,input.noticeId??null])).rows[0]?.result;
+ if(input.action==='speed-get'||input.action==='speed-set'||input.noticeKind==='overspeed')
+  return speedEnabled?speed(input.noticeKind==='overspeed'?'ack':input.action.slice(6)):{status:'denied'};
+ if(input.action==='inbox'||input.action==='acknowledge'){
+  const original=(await query('SELECT scc.owner_location_notice_inbox($1::uuid,$2::uuid,$3::uuid,$4::text) AS result',
+   [subject,session,input.noticeId??null,input.noticeKind??null])).rows[0]?.result;
+  if(!speedEnabled||input.action!=='inbox')return original;
+  const old=object(original);if(old?.status!=='ready'||!Array.isArray(old.events))return original;
+  try{const recent=object(await speed('inbox'));
+   if(recent?.status==='ready'&&Array.isArray(recent.events))return {status:'ready',events:[...old.events,...recent.events].sort((a,b)=>String(b?.observedAt??'').localeCompare(String(a?.observedAt??''))).slice(0,20)};
+  }catch{/* Existing stationary notifications are independent of speed. */}
+  return original;
+ }
+ return (await query('SELECT scc.owner_stationary_alerts($1::uuid,$2::uuid,$3::text,$4::uuid,$5::uuid,$6::uuid,$7::text,$8::integer,$9::boolean) AS result',
  [subject,session,input.kind??null,input.vehicleId??null,input.periodId??null,input.scopeId??null,input.action,input.thresholdMinutes??null,input.enabled??null])).rows[0]?.result;
+};
 const object=(x:unknown)=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Row:null;
 const uuid=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(x);
 const threshold=(x:unknown):x is number=>typeof x==='number'&&Number.isInteger(x)&&x>=5&&x<=120;
+const speedLimit=(x:unknown):x is number=>typeof x==='number'&&Number.isInteger(x)&&x>=20&&x<=200;
 const validTime=(x:unknown):x is string=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x)&&Number.isFinite(Date.parse(x));
 function parse(b:Row|null):Input|null{
  if(!b)return null;
  if(b.action==='inbox'&&Object.keys(b).length===1)return {action:'inbox'};
- if(b.action==='acknowledge'&&Object.keys(b).length===3&&uuid(b.noticeId)&&(b.noticeKind==='stationary'||b.noticeKind==='signal_lost'))
+ if(b.action==='acknowledge'&&Object.keys(b).length===3&&uuid(b.noticeId)&&(b.noticeKind==='stationary'||b.noticeKind==='signal_lost'||b.noticeKind==='overspeed'))
   return {action:'acknowledge',noticeId:b.noticeId,noticeKind:b.noticeKind};
- if((b.action!=='get'&&b.action!=='set')||(b.kind!=='PERSONAL'&&b.kind!=='COMPANY')||!uuid(b.vehicleId)||!uuid(b.periodId)||!uuid(b.scopeId))return null;
+ if((b.action!=='get'&&b.action!=='set'&&b.action!=='speed-get'&&b.action!=='speed-set')||(b.kind!=='PERSONAL'&&b.kind!=='COMPANY')||!uuid(b.vehicleId)||!uuid(b.periodId)||!uuid(b.scopeId))return null;
  const scope={kind:b.kind,vehicleId:b.vehicleId,periodId:b.periodId,scopeId:b.scopeId} as const;
+ if(b.action==='speed-get'&&Object.keys(b).length===5)return {action:'speed-get',...scope};
+ if(b.action==='speed-set'&&Object.keys(b).length===7&&speedLimit(b.limitKmh)&&typeof b.enabled==='boolean')return {action:'speed-set',...scope,limitKmh:b.limitKmh,enabled:b.enabled};
  if(b.action==='get'&&Object.keys(b).length===5)return {action:'get',...scope};
  if(b.action==='set'&&Object.keys(b).length===7&&threshold(b.thresholdMinutes)&&typeof b.enabled==='boolean')return {action:'set',...scope,thresholdMinutes:b.thresholdMinutes,enabled:b.enabled};
  return null;
@@ -43,8 +58,9 @@ export async function handleOwnerStationaryAlerts(req:IncomingMessage,res:Server
   if(r?.status!=='ready')return send(503,{status:'unavailable'});
   if(input.action==='inbox'){
    if(!Array.isArray(r.events))return send(503,{status:'unavailable'});
-   const events=r.events.slice(0,20).flatMap(q=>{
+   const events=r.events.slice(0,20).flatMap<Row>(q=>{
     const e=object(q);
+    if(e?.kind==='overspeed'&&uuid(e.id)&&validTime(e.observedAt)&&typeof e.label==='string'&&speedLimit(e.limitKmh)&&typeof e.peakKmh==='number'&&Number.isInteger(e.peakKmh)&&e.peakKmh>e.limitKmh&&e.peakKmh<=360&&typeof e.observedSeconds==='number'&&Number.isInteger(e.observedSeconds)&&e.observedSeconds>=30&&e.observedSeconds<=28800)return [{id:e.id,kind:e.kind,label:e.label.slice(0,100),observedAt:e.observedAt,limitKmh:e.limitKmh,peakKmh:e.peakKmh,observedSeconds:e.observedSeconds,...(e.acknowledgedAt===null||validTime(e.acknowledgedAt)?{acknowledgedAt:e.acknowledgedAt}:{})}];
     if(!e||(e.kind!=='stationary'&&e.kind!=='signal_lost')||!uuid(e.id)||!validTime(e.observedAt)||typeof e.label!=='string'||typeof e.observedMinutes!=='number'||
      !Number.isInteger(e.observedMinutes)||e.observedMinutes<5||e.observedMinutes>480)return [];
     return [{id:e.id,kind:e.kind,observedAt:e.observedAt,label:e.label.slice(0,100),observedMinutes:e.observedMinutes,
@@ -55,6 +71,10 @@ export async function handleOwnerStationaryAlerts(req:IncomingMessage,res:Server
   if(input.action==='acknowledge'){
    if(r.noticeId!==input.noticeId||r.noticeKind!==input.noticeKind||!validTime(r.acknowledgedAt))return send(503,{status:'unavailable'});
    return send(200,{status:'ready',noticeId:r.noticeId,noticeKind:r.noticeKind,acknowledgedAt:r.acknowledgedAt});
+  }
+  if(input.action==='speed-get'||input.action==='speed-set'){
+   if(!speedLimit(r.limitKmh)||typeof r.enabled!=='boolean')return send(503,{status:'unavailable'});
+   return send(200,{status:'ready',limitKmh:r.limitKmh,enabled:r.enabled});
   }
   if(!threshold(r.thresholdMinutes)||typeof r.enabled!=='boolean')return send(503,{status:'unavailable'});
   return send(200,{status:'ready',thresholdMinutes:r.thresholdMinutes,enabled:r.enabled});

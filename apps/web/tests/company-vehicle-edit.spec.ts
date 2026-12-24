@@ -11,6 +11,9 @@ for(const role of ['OWNER','FLEET_MANAGER','FINANCE','DRIVER'] as const){
   await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:'garage-fixture',selectedVehicleId:null,vehicles:[],privateAvailable:false,catalog}}));
   await page.route('**/api/family',r=>r.fulfill({json:{status:'ready',incoming:[],outgoing:[],shared:[]}}));
   await page.route('**/api/partners/workspace',r=>r.fulfill({json:{status:'ready',workspaces:[]}}));
+  let summaryRequests=0;
+  await page.route('**/api/usage/list',r=>{const body=r.request().postDataJSON();summaryRequests++;expect(body.vehicleId).toBe(id);expect(body.details.action).toBe('list');return r.fulfill({json:{status:'ready',vehicleId:id,periodId:period,latestActual:{valueKm:12345}}});});
+  await page.route('**/api/maintenance/list',r=>{const body=r.request().postDataJSON();expect(body.vehicleId).toBe(id);expect(body.details.action).toBe('list');return r.fulfill({json:{status:'ready',vehicleId:id,periodId:period,asOf:'2026-12-24',items:[],documents:[]}});});
   await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
   await page.route('**/api/fleet/workspace',r=>{
    const body=r.request().postDataJSON();
@@ -24,8 +27,26 @@ for(const role of ['OWNER','FLEET_MANAGER','FINANCE','DRIVER'] as const){
   await page.addInitScript(()=>{const id='00000000-0000-4000-8000-000000000001',exp=Math.floor(Date.now()/1000)+3600;const jwt=btoa(JSON.stringify({alg:'HS256',typ:'JWT'})).replace(/=/g,'')+'.'+btoa(JSON.stringify({sub:id,exp,role:'authenticated'})).replace(/=/g,'')+'.fixture';localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));});
   await page.goto('/');
   await page.getByRole('button',{name:role==='DRIVER'?'รถที่ได้รับมอบหมาย':'รถบริษัท',exact:true}).click();
+  const home=page.getByRole('region',{name:'รถบริษัท',exact:true});
+  await expect(home.getByRole('button',{name:'ตรวจสอบบริษัทและคำเชิญ',exact:true})).toHaveCount(0);
+  await expect(home.getByRole('button',{name:'โหลดข้อมูลบริษัทล่าสุด',exact:true})).toHaveCount(0);
+  await expect(home.getByText('รหัสบัญชีสำหรับรับคำเชิญ',{exact:true})).toHaveCount(0);
+  const card=page.locator('#scc-fleet-car-'+id);
+  await expect(card.getByRole('button',{name:'เลือกรถบริษัท Company car'})).toBeVisible();
+  await expect(card).toHaveClass(/rounded-2xl/);
+  if(role==='OWNER'){
+   await expect(card.getByTestId('vehicle-summary-เลขไมล์')).toContainText('12,345 กม.');
+   await expect(page.locator('[data-front-title-row]').getByRole('button',{name:'เพิ่มรถ',exact:true})).toBeVisible();
+   await page.locator('[data-front-title-row]').getByRole('button',{name:'เพิ่มรถ',exact:true}).click();
+   await expect(page.getByRole('heading',{name:'เพิ่มรถบริษัท',exact:true})).toBeVisible();
+   await page.getByRole('button',{name:'ยกเลิก',exact:true}).click();
+  }else{await expect(card.getByTestId('vehicle-summary-เลขไมล์')).toHaveCount(0);expect(summaryRequests).toBe(0);}
   await page.getByRole('button',{name:'เลือกรถบริษัท Company car'}).click();
+  await expect(page.getByRole('heading',{name:'Company car',exact:true})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'เมนูงานรถ'})).toBeVisible();
   const details=page.getByRole('button',{name:'ข้อมูลรถ',exact:true});
+  const infoGroup=page.getByText('ข้อมูลและการจัดการรถ',{exact:true});
+  if(await infoGroup.count())await infoGroup.click();
   if(role!=='OWNER'){await expect(details).toHaveCount(0);expect(reads).toBe(0);expect(writes).toBe(0);return;}
   await details.click();const panel=page.getByRole('region',{name:'ข้อมูลรถ',exact:true});
   await expect(panel.getByText(/Company car/)).toBeVisible();

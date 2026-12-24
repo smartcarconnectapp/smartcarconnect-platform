@@ -46,7 +46,7 @@ function expiry(r:Result<Maintenance>,type:string):Metric{
  if(days===0)return {value:'วันนี้',detail,tone:bad};
  return {value:number(days)+' วัน',detail,tone:days<=30?warn:muted};
 }
-export function VehicleSummary({access,vehicleId,periodId}:{access:GarageAccess;vehicleId:string;periodId:string}){
+export function VehicleSummary({access,vehicleId,periodId,fleetUseId}:{access:GarageAccess;vehicleId:string;periodId:string;fleetUseId?:string}){
  const [usage,setUsage]=useState<Result<Usage>>({kind:'loading'}),[maintenance,setMaintenance]=useState<Result<Maintenance>>({kind:'loading'});
  useEffect(()=>{
   let current=true,ctrl:AbortController|null=null;
@@ -55,7 +55,7 @@ export function VehicleSummary({access,vehicleId,periodId}:{access:GarageAccess;
    ctrl?.abort();if(!navigator.onLine){reset();return;}
    const c=new AbortController();ctrl=c;setUsage({kind:'loading'});setMaintenance({kind:'loading'});
    async function read<T extends Usage|Maintenance>(path:string,check:(v:T)=>boolean):Promise<Result<T>>{
-    try{const res=await fetch(path,{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{action:'list'}}),signal:c.signal,cache:'no-store'});if(!res.ok)return {kind:'unavailable'};
+    try{const res=await fetch(path,{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{action:'list',...(fleetUseId?{fleetUseId}:{})}}),signal:c.signal,cache:'no-store'});if(!res.ok)return {kind:'unavailable'};
      const v=await res.json() as T;return v.status==='ready'&&v.vehicleId===vehicleId&&v.periodId===periodId&&check(v)?{kind:'ready',value:v}:{kind:'unavailable'};
     }catch{return {kind:'unavailable'};}
    }
@@ -68,7 +68,7 @@ export function VehicleSummary({access,vehicleId,periodId}:{access:GarageAccess;
   const online=()=>void load(),offline=()=>{ctrl?.abort();ctrl=null;reset();};
   void load();window.addEventListener('online',online);window.addEventListener('offline',offline);
   return()=>{current=false;ctrl?.abort();window.removeEventListener('online',online);window.removeEventListener('offline',offline);};
- },[access.token,vehicleId,periodId]);
+ },[access.token,vehicleId,periodId,fleetUseId]);
  const metrics=[{label:'เลขไมล์',Icon:Gauge,...mileage(usage)},{label:'น้ำมันเครื่อง',Icon:Droplets,...oil(maintenance)},{label:'ภาษีรถ',Icon:CalendarDays,...expiry(maintenance,'ROAD_TAX')},{label:'ประกันภัย',Icon:ShieldCheck,...expiry(maintenance,'VOLUNTARY_INSURANCE')}];
  return <span className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] leading-5 sm:text-xs">{metrics.map(({label,Icon,value,detail,tone})=><span key={label} data-testid={'vehicle-summary-'+label} title={label+': '+detail} className={'inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap '+tone}><Icon aria-hidden="true" size={12}/><span className="sr-only">{label}: </span><span>{value}</span></span>)}</span>;
 }

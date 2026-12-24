@@ -3,6 +3,7 @@ import type {VehicleLocationScope} from './vehicle-location-model';
 import type {HistoryPoint} from './owner-position-history';
 import {confirmedRoundSummary} from './owner-trip-summary';
 import {summarizeDisplaySpeed} from './gps-display-speed';
+import {RoutineRoute} from './routine-route';
 const Street=lazy(()=>import('./street-location-map').then(x=>({default:x.StreetLocationMap})));
 type Round={roundKey:string;startedAt:string;endedAt:string|null;state:'active'|'stopped'|'ended_without_stop';edge:boolean;partial:boolean};
 type Page={roundKey:string|null;snapshotAt:string;rounds:Round[];points:HistoryPoint[];hasMore:boolean;nextAfter:string|null};
@@ -109,6 +110,7 @@ export function EdgeRoundHistory({token,scope,onFallback}:{token:string;scope:Ve
    </select>
    {catalog.hasMore&&<button type="button" className={btn} disabled={busy} onClick={()=>void moreRounds()}>โหลดรอบเพิ่มเติม</button>}
   </div>}
+  {import.meta.env.VITE_SCC_GPS_ROUTINE_ROUTE_ENABLED==="true"&&<RoutineRoute token={token} scope={scope} roundKey={round?.edge&&round.state==="stopped"&&!round.partial?round.roundKey:null}/>}
   {round&&<section className="space-y-2">
    <p className="text-sm">{fmt.format(new Date(round.startedAt))}{round.endedAt?' – '+fmt.format(new Date(round.endedAt)):''}</p>
    <p className="text-sm">โหลดแล้ว {points.length} จุด{page?.hasMore?' (ยังไม่ครบรอบ)':''}</p>

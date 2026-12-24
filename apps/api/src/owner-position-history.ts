@@ -8,9 +8,10 @@ type Scope={kind:'PERSONAL'|'COMPANY';vehicleId:string;periodId:string;scopeId:s
 type Query=(sql:string,params:unknown[])=>Promise<{rows:{result?:unknown}[]}>;
 export type OwnerPositionHistory=((subject:string,session:string,scope:Scope)=>Promise<unknown>)&{
  routineDrafts?:(subject:string,session:string,scope:Scope,details:Body)=>Promise<unknown>;
+ routineRoute?:(subject:string,session:string,scope:Scope,details:Body,policy:boolean)=>Promise<unknown>;
  edgePage?:(subject:string,session:string,scope:Scope,details:Body)=>Promise<unknown>;
 };
-export function createOwnerPositionHistory(query:Query,edgeEnabled=false,companyGrantEnabled=false,edgeVehicleAllowed:(vehicle:string)=>boolean=()=>true):OwnerPositionHistory{
+export function createOwnerPositionHistory(query:Query,edgeEnabled=false,companyGrantEnabled=false,edgeVehicleAllowed:(vehicle:string)=>boolean=()=>true,routineEnabled=false):OwnerPositionHistory{
  const read:OwnerPositionHistory=async(subject,session,s)=>
   (await query('SELECT scc.owner_position_history($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text) AS result',
   [subject,session,s.vehicleId,s.periodId,s.scopeId,s.kind])).rows[0]?.result;
@@ -20,6 +21,9 @@ export function createOwnerPositionHistory(query:Query,edgeEnabled=false,company
  if(edgeEnabled)read.edgePage=async(subject,session,s,d)=>!edgeVehicleAllowed(s.vehicleId)?{status:'closed'}:
   (await query('SELECT scc.gps_edge_owner_history_v1($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::boolean,$8::text,$9::timestamptz,$10::timestamptz) AS result',
   [subject,session,s.vehicleId,s.periodId,s.scopeId,s.kind,companyGrantEnabled,d.roundKey,d.after,d.snapshotAt])).rows[0]?.result;
+ if(edgeEnabled&&routineEnabled)read.routineRoute=async(subject,session,s,d,policy)=>!edgeVehicleAllowed(s.vehicleId)?{status:"closed"}:
+  (await query("SELECT scc."+ (policy?"gps_routine_policy_owner_v1":"gps_routine_route_owner_v1")+"($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::boolean,$8::jsonb) AS result",
+  [subject,session,s.vehicleId,s.periodId,s.scopeId,s.kind,companyGrantEnabled,JSON.stringify(d)])).rows[0]?.result;
  return read;
 }
 const fields=['kind','vehicleId','periodId','scopeId'] as const;
@@ -61,12 +65,12 @@ function point(x:unknown){
 }
 export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,store:OwnerPositionHistory|undefined,read:(req:IncomingMessage)=>Promise<Body|null>,suggest?:RouteSuggester){
  const path='/api/vehicles/owner-position-history';
- const target=req.url?.split('?')[0],estimate=target===path+'-road-estimate',draft=target===path+'-routine-draft',savedDrafts=target===path+'-routine-drafts',edgePage=target===path+'-edge-page';
- if(target!==path&&!estimate&&!draft&&!savedDrafts&&!edgePage)return false;
+ const target=req.url?.split('?')[0],estimate=target===path+'-road-estimate',draft=target===path+'-routine-draft',savedDrafts=target===path+'-routine-drafts',edgePage=target===path+'-edge-page',routineRoute=target===path+'-routine-route',routinePolicy=target===path+'-routine-policy';
+ if(target!==path&&!estimate&&!draft&&!savedDrafts&&!edgePage&&!routineRoute&&!routinePolicy)return false;
  res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('X-Content-Type-Options','nosniff');
  const send=(code:number,b:unknown)=>{res.writeHead(code);res.end(JSON.stringify(b));return true;};
  const unavailable={status:'unavailable'};
- if(!store||(edgePage&&!store.edgePage)||((estimate||draft)&&!suggest)||req.url!==target)return send(404,unavailable);
+ if(!store||((routineRoute||routinePolicy)&&!store.routineRoute)||(edgePage&&!store.edgePage)||((estimate||draft)&&!suggest)||req.url!==target)return send(404,unavailable);
  if(req.method!=='POST')return send(405,{status:'invalid'});
  try{
   const a=await identity?.verify(req.headers.authorization);
@@ -74,6 +78,28 @@ export async function handleOwnerPositionHistory(req:IncomingMessage,res:ServerR
   if(a.kind!=='verified')return send(401,{status:'denied'});
   const {subject,sessionId}=a;
   const b=await read(req);
+  if(routineRoute||routinePolicy){
+   const scope=object(b?.scope),d=object(b?.details);
+   if(!b||Object.keys(b).length!==2||!scope||Object.keys(scope).length!==4||!d||
+     (scope.kind!=='PERSONAL'&&scope.kind!=='COMPANY')||!fields.slice(1).every(k=>typeof scope[k]==='string'&&uuid.test(scope[k] as string)))return send(400,{status:'invalid'});
+   const hash=(x:unknown)=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+   const id=(x:unknown)=>typeof x==='string'&&uuid.test(x);
+   const valid=routineRoute?
+    (d.action==='list'&&Object.keys(d).length===1)||(d.action==='preview'&&Object.keys(d).length===2&&hash(d.roundKey))||
+    (d.action==='save'&&Object.keys(d).length===4&&hash(d.roundKey)&&hash(d.shapeChecksum)&&draftName(d.name)):
+    (d.action==='get'&&Object.keys(d).length===1)||(d.action==='set'&&Object.keys(d).length===3&&(d.routeId===null||id(d.routeId))&&number(d.toleranceMeters,50,3000)&&Number.isInteger(d.toleranceMeters))||
+    (d.action==='ack'&&Object.keys(d).length===2&&id(d.noticeId));
+   if(!valid)return send(400,{status:'invalid'});
+   const r=object(await store.routineRoute!(subject,sessionId,scope as Scope,d,routinePolicy));
+   if(r?.status==='closed')return send(404,unavailable);
+   if(r?.status==='denied')return send(403,{status:'denied'});
+   if(r?.status==='invalid')return send(400,{status:'invalid'});
+   if(['trip_incomplete','route_too_complex'].includes(String(r?.status)))return send(422,{status:r?.status});
+   if(['name_exists','route_limit','conflict'].includes(String(r?.status)))return send(409,{status:r?.status});
+   const actual=object(r?.scope);
+   if(r?.status!=='ready'||!actual||fields.some(k=>actual[k]!==scope[k]))return send(503,unavailable);
+   return send(200,r);
+  }
   if(edgePage){
    const hash=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
    const edgeScope=b&&{kind:b.kind,vehicleId:b.vehicleId,periodId:b.periodId,scopeId:b.scopeId};

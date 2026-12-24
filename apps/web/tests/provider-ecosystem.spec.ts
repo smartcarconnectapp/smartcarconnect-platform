@@ -11,11 +11,11 @@ test('Provider ecosystem responsive list and table, expiry states, scoped filter
  await page.route('**/api/fleet/workspace',r=>r.fulfill({json:{status:'ready',workspaces:[],items:[],eligibleGarages:[]}}));
  await page.route('**/api/health/ready',r=>r.fulfill({json:{status:'ready',revision:'fixture'}}));
  const intake='81000000-0000-4000-8000-000000000831',link='82000000-0000-4000-8000-000000000831',grant='83000000-0000-4000-8000-000000000831';
- let newDraft:Record<string,unknown>|null=null,accepted=false;
- const baseRows=[{key:'I:'+intake,id:intake,kind:'INTAKE',state:'DRAFT',vehicleName:'รถตัวอย่าง A',ownerName:'ลูกค้า A',tax:'2026-12-21',compulsory:null,insurance:null},{key:'L:'+link,id:link,kind:'LINK',state:'ACTIVE',vehicleName:'รถตัวอย่าง B',ownerName:'ลูกค้า B',tax:'2026-12-25',compulsory:'2026-12-23',insurance:'2027-02-23'}];
+ let newDraft:Record<string,unknown>|null=null,accepted=false,largeMode=false;
+ const baseRows=[{key:'I:'+intake,id:intake,kind:'INTAKE',state:'DRAFT',vehicleName:'รถตัวอย่าง A',ownerName:'ลูกค้า A',tax:'2026-12-21',compulsory:null,insurance:null},{key:'L:'+link,id:link,kind:'LINK',state:'ACTIVE',vehicleName:'รถตัวอย่าง B',ownerName:'ลูกค้า B',tax:'2026-12-25',compulsory:'2026-12-23',insurance:'2027-02-23'},{key:'L:far',id:'far',kind:'LINK',state:'ACTIVE',vehicleName:'รถตัวอย่าง C',ownerName:'ลูกค้า C',tax:'2027-03-23',compulsory:null,insurance:null}];
  await page.route('**/api/partners/workspace',r=>{const p=r.request().postDataJSON();calls.push(p);let data:Record<string,unknown>={status:'ready'};
  if(p.action==='workspaces')data.workspaces=[{id:provider,name:'สถานบริการจำลอง',verification:'UNVERIFIED'}];
- else if(p.action==='customerRows'){const rows=[...baseRows,...(newDraft?[{key:'I:'+newDraft.intakeId,id:newDraft.intakeId,kind:'INTAKE',state:'DRAFT',vehicleName:newDraft.vehicleName,ownerName:newDraft.ownerName,tax:newDraft.taxExpiresOn,compulsory:null,insurance:null}]:[])];data.rows=rows.filter(x=>(!p.query||String(x.vehicleName).includes(p.query))&&(p.due!=='OVERDUE'||String(x.tax)<'2026-12-23'));data.today='2026-12-23';data.next=null;}
+ else if(p.action==='customerRows'){const rows=[...baseRows,...(newDraft?[{key:'I:'+newDraft.intakeId,id:newDraft.intakeId,kind:'INTAKE',state:'DRAFT',vehicleName:newDraft.vehicleName,ownerName:newDraft.ownerName,tax:newDraft.taxExpiresOn,compulsory:null,insurance:null}]:[]),...(largeMode?Array.from({length:201},(_,i)=>({key:'L:bulk-'+String(i).padStart(3,'0'),id:'bulk-'+i,kind:'LINK',state:'ACTIVE',vehicleName:'รถกลุ่มใหญ่ '+String(i).padStart(3,'0'),ownerName:'ลูกค้ากลุ่มใหญ่',tax:'2027-04-01',compulsory:null,insurance:null})):[])];const sortDate=(r:typeof rows[number])=>[r.tax,r.compulsory,r.insurance].filter((d):d is string=>typeof d==='string').sort()[0]??'9999-12-31';const day='2026-12-23',horizon=p.due==='OVERDUE'?-1:Number(String(p.due).slice(3)),until=new Date(Date.parse(day+'T00:00:00Z')+(Number.isFinite(horizon)?horizon:0)*86400000).toISOString().slice(0,10);const matching=rows.filter(x=>(!p.query||[x.vehicleName,x.ownerName].some(v=>String(v).includes(p.query)))&&(p.due==='ALL'||sortDate(x)<=until)).sort((a,b)=>sortDate(a).localeCompare(sortDate(b))||a.key.localeCompare(b.key));const filtered=matching.filter(x=>!p.after||sortDate(x)>p.after.date||(sortDate(x)===p.after.date&&x.key>p.after.key));const pageRows=filtered.slice(0,100);data.rows=pageRows;data.today=day;data.next=filtered.length>100?{date:sortDate(pageRows[99]),key:pageRows[99].key}:null;}
  else if(p.action==='providerOrgList')data.grants=[{id:grant,organizationName:'เทศบาลจำลอง',providerName:'สถานบริการจำลอง',state:accepted?'ACTIVE':'PENDING',readCategories:['BASIC','COMPLIANCE'],writeCategories:['COMPLIANCE']}];
  else if(p.action==='acceptOrg'){accepted=true;data.state='ACTIVE';}
  else if(p.action==='portfolio')data.links=[{id:link,state:'ACTIVE',basic:{nickname:'รถตัวอย่าง B',ownerName:'ลูกค้า B'},categories:['BASIC','COMPLIANCE'],writeCategories:['COMPLIANCE'],compliance:[]}];
@@ -31,7 +31,7 @@ test('Provider ecosystem responsive list and table, expiry states, scoped filter
  const visibleRows=mobile?list.getByRole('listitem'):table.getByRole('row');
  const count=async(n:number)=>expect(visibleRows).toHaveCount(n+(mobile?0:1));
  await expect(surface).toBeVisible();await expect(mobile?table:list).toHaveCount(0);
- await expect(box.getByLabel('ระยะวันครบกำหนด')).toHaveValue('DUE90');
+ await expect(box.getByLabel('ระยะวันครบกำหนด')).toHaveValue('DUE30');
  await count(2);
  await expect(surface.getByText('เกิน 2 วัน',{exact:true})).toHaveAttribute('data-deadline-state','overdue');
  await expect(surface.getByText('2 วัน',{exact:true})).toHaveAttribute('data-deadline-state','soon');
@@ -46,7 +46,10 @@ test('Provider ecosystem responsive list and table, expiry states, scoped filter
  await box.screenshot({path:test.info().outputPath('customer-list.png')});
  await box.getByLabel('ระยะวันครบกำหนด').selectOption('OVERDUE');await count(1);
  await box.locator('summary').filter({hasText:/^เพิ่มเติม$/}).click();const popupPromise=page.waitForEvent('popup');await box.getByRole('button',{name:'พิมพ์รายการตามตัวกรอง'}).click();const printPage=await popupPromise;await expect(printPage.getByRole('row')).toHaveCount(2);await expect(printPage.getByText('รถตัวอย่าง A',{exact:true})).toBeVisible();await expect(printPage.getByText('รถตัวอย่าง B',{exact:true})).toHaveCount(0);await printPage.close();
- await box.getByLabel('ระยะวันครบกำหนด').selectOption('ALL');await count(2);
+ await box.getByLabel('ระยะวันครบกำหนด').selectOption('ALL');await count(3);
+ await box.getByLabel('ระยะวันครบกำหนด').selectOption('DUE30');await count(2);await expect(surface.getByText('รถตัวอย่าง C',{exact:true})).toHaveCount(0);
+ await box.getByLabel('ค้นหารถลูกค้า').fill('ลูกค้า C');await box.getByRole('button',{name:'ค้นหา',exact:true}).click();await count(1);await expect(box.getByLabel('ระยะวันครบกำหนด')).toHaveValue('ALL');await expect(surface.getByText('รถตัวอย่าง C',{exact:true})).toBeVisible();
+ await box.getByLabel('ค้นหารถลูกค้า').fill('');await box.getByRole('button',{name:'ค้นหา',exact:true}).click();await count(2);await expect(box.getByLabel('ระยะวันครบกำหนด')).toHaveValue('DUE30');
  await box.getByLabel('ค้นหารถลูกค้า').fill('รถตัวอย่าง B');await box.getByRole('button',{name:'ค้นหา',exact:true}).click();await count(1);
  await box.getByRole('button',{name:'รถตัวอย่าง B',exact:true}).click();await expect(box.getByRole('button',{name:'บันทึกวันหมดอายุ'})).toBeVisible();
  await box.getByRole('button',{name:'กลับรายการรถลูกค้า'}).click();await count(1);
@@ -57,5 +60,8 @@ test('Provider ecosystem responsive list and table, expiry states, scoped filter
  expect(calls.some(p=>p.action==='draft'&&p.ownerName==='เจ้าของทดสอบ'&&p.vehicleName==='รถทดสอบใหม่ 123'&&p.taxExpiresOn===null)).toBe(true);
  await box.locator('summary').filter({hasText:/^เพิ่มเติม$/}).click();await box.locator('summary').filter({hasText:'คำเชิญจากบริษัท'}).click();await expect(box.getByText('เทศบาลจำลอง',{exact:true})).toBeVisible();
  page.once('dialog',d=>void d.accept());await box.getByRole('button',{name:'ยืนยันรับดูแลรถบริษัท'}).click();await expect.poll(()=>accepted).toBe(true);
+ largeMode=true;await box.getByLabel('ค้นหารถลูกค้า').fill('');await box.getByRole('button',{name:'ค้นหา',exact:true}).click();await count(2);await box.getByLabel('ระยะวันครบกำหนด').selectOption('ALL');await count(100);
+ await box.getByRole('button',{name:'แสดงเพิ่ม',exact:true}).click();await count(200);await box.getByRole('button',{name:'แสดงเพิ่ม',exact:true}).click();await count(205);await expect(box.getByRole('button',{name:'แสดงเพิ่ม',exact:true})).toHaveCount(0);
+ await expect(surface.getByText('รถกลุ่มใหญ่ 200',{exact:true})).toBeVisible();
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });

@@ -10,6 +10,7 @@ for(const role of ['OWNER','FLEET_MANAGER','FINANCE','DRIVER'] as const){
   await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
   await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId:'garage-fixture',selectedVehicleId:null,vehicles:[],privateAvailable:false,catalog}}));
   await page.route('**/api/family',r=>r.fulfill({json:{status:'ready',incoming:[],outgoing:[],shared:[]}}));
+  await page.route("**/api/partners/links",r=>r.fulfill({json:{status:"ready",links:[],people:[]}}));
   await page.route('**/api/partners/workspace',r=>r.fulfill({json:{status:'ready',workspaces:[]}}));
   let summaryRequests=0;
   await page.route('**/api/usage/list',r=>{const body=r.request().postDataJSON();summaryRequests++;expect(body.vehicleId).toBe(id);expect(body.details.action).toBe('list');return r.fulfill({json:{status:'ready',vehicleId:id,periodId:period,latestActual:{valueKm:12345}}});});
@@ -44,6 +45,7 @@ for(const role of ['OWNER','FLEET_MANAGER','FINANCE','DRIVER'] as const){
   await page.getByRole('button',{name:'เลือกรถบริษัท Company car'}).click();
   await expect(page.getByRole('heading',{name:'Company car',exact:true})).toBeVisible();
   await expect(page.getByRole('navigation',{name:'เมนูงานรถ'})).toBeVisible();
+  const connect=page.getByRole("button",{name:"เชื่อมโยงรถ",exact:true});if(role==="OWNER"){await expect(connect).toBeVisible();await connect.click();await expect(page.getByRole("button",{name:"เชิญสถานบริการผ่าน LINE"})).toBeVisible();await page.getByRole("button",{name:"กลับเมนูรถ",exact:true}).click();await expect(connect).toBeVisible();}else await expect(connect).toHaveCount(0);
   const details=page.getByRole('button',{name:'ข้อมูลรถ',exact:true});
   const infoGroup=page.getByText('ข้อมูลและการจัดการรถ',{exact:true});
   if(await infoGroup.count())await infoGroup.click();
@@ -60,6 +62,6 @@ for(const role of ['OWNER','FLEET_MANAGER','FINANCE','DRIVER'] as const){
   await page.getByRole('navigation',{name:'การนำทางหลัก'}).getByRole('button',{name:'หน้าหลัก',exact:true}).click();
   await expect(page.getByRole('button',{name:'เลือกรถบริษัท Company updated'})).toBeVisible();
   await page.getByRole('button',{name:'เลือกรถบริษัท Personal shared'}).click();
-  await expect(details).toHaveCount(0);await expect(page.getByRole('button',{name:'แก้ข้อมูลรถ'})).toHaveCount(0);expect(writes).toBe(1);
+  await expect(details).toHaveCount(0);await expect(connect).toHaveCount(0);await expect(page.getByRole('button',{name:'แก้ข้อมูลรถ'})).toHaveCount(0);expect(writes).toBe(1);
  });
 }

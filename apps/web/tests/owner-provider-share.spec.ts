@@ -29,7 +29,7 @@ async function setup(page:Page,account:string){
 }
 test('owner uses vehicle connections to create and share one link then revoke',async({page})=>{
  const calls=await setup(page,'owner');await signIn(page,'owner');await page.addInitScript(()=>Object.defineProperty(navigator,'share',{configurable:true,value:async(data:ShareData)=>sessionStorage.setItem('m89-shared',data.url??'')}));
- await page.goto('/');await page.getByText('รถ M89 จำลอง',{exact:true}).click();await page.getByText('ข้อมูลและการจัดการรถ',{exact:true}).click();await page.getByRole('button',{name:'ผู้ที่เชื่อมโยงกับรถ',exact:true}).click();
+ await page.goto('/');await page.getByText('รถ M89 จำลอง',{exact:true}).click();const visible=page.getByRole("button",{name:"เชื่อมโยงรถ",exact:true});await expect(visible).toBeVisible();await expect(page.getByRole("button",{name:"ผู้ที่เชื่อมโยงกับรถ",exact:true})).toHaveCount(0);await visible.click();
  await page.getByRole('button',{name:'เชิญสถานบริการผ่าน LINE'}).click();const box=page.getByRole('region',{name:'เชิญสถานบริการผ่าน LINE'});
  page.once('dialog',d=>void d.accept());await box.getByRole('button',{name:'สร้างลิงก์',exact:true}).click();
  await box.getByRole('button',{name:'แชร์ลิงก์ทาง LINE'}).click();await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('m89-shared'))).toBe(new URL(link,page.url()).href);

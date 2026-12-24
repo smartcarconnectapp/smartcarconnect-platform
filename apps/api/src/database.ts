@@ -122,7 +122,7 @@ export function createDatabase(env: NodeJS.ProcessEnv) {
     return r?.status==='ready'?r as TransferResult:{status:['invalid','denied','conflict','limit'].includes(r?.status)?r.status:'unavailable'};
    }catch{return {status:'unavailable'};}
   },providerLink:async(subject:string,session:string,payload:unknown):Promise<TransferResult>=>{
-   try{const {rows}=await pool.query('SELECT scc.a16_provider_link($1::uuid,$2::uuid,$3::jsonb) AS result',[subject,session,JSON.stringify(payload)]);const r=rows[0]?.result;
+   try{const action=(payload as {action?:unknown}|null)?.action;const statement=typeof action==='string'&&['providerShareStatus','providerShareIssue','providerShareRevoke','providerSharePreview','providerShareClaim'].includes(action)?'SELECT scc.owner_provider_share_action($1::uuid,$2::uuid,$3::jsonb) AS result':'SELECT scc.a16_provider_link($1::uuid,$2::uuid,$3::jsonb) AS result';const {rows}=await pool.query(statement,[subject,session,JSON.stringify(payload)]);const r=rows[0]?.result;
     return r?.status==='ready'?r as TransferResult:{status:['invalid','denied','conflict','limit'].includes(r?.status)?r.status:'unavailable'};
    }catch{return {status:'unavailable'};}
   },vehicleTransfer:async(subject:string,session:string,payload:unknown):Promise<TransferResult>=>{

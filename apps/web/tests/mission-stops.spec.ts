@@ -47,6 +47,22 @@ test('owner adds three mission stops, edits dwell, acknowledges overrun and sepa
   return r.fulfill({json:{status:'ready',registered,publicKey:'A'.repeat(87)}});
  });
  await page.route('https://tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64')}));
+ await page.context().grantPermissions(['geolocation']);
+ await page.context().setGeolocation({latitude:15.123456,longitude:100.123456,accuracy:8});
+ await page.addInitScript(()=>{
+  const g=navigator.geolocation,real=g.getCurrentPosition.bind(g);
+  const state:any={calls:0,mode:'native',options:null,release:null};
+  (window as any).__missionGeo=state;
+  Object.defineProperty(g,'getCurrentPosition',{value:(ok:PositionCallback,fail:PositionErrorCallback,options:PositionOptions)=>{
+   state.calls++;state.options=options;
+   const fix=(accuracy:number)=>({coords:{latitude:15.9,longitude:100.9,accuracy},timestamp:Date.now()} as GeolocationPosition);
+   if(state.mode==='denied'){fail({code:1} as GeolocationPositionError);return;}
+   if(state.mode==='inaccurate'){ok(fix(600));return;}
+   if(state.mode==='late'){state.release=()=>ok(fix(5));return;}
+   real(ok,fail,options);
+  }});
+  Object.defineProperty(g,'watchPosition',{value:()=>{throw Error('continuous location must not start');}});
+ });
  await page.goto('/');
  const inbox=page.getByRole('region',{name:'แจ้งเตือนตำแหน่งรถ',exact:true});
  await expect(inbox.getByRole('status')).toContainText('จอดที่ Hotel A 32 นาที เกินเวลาภารกิจ 30 นาที');
@@ -61,19 +77,42 @@ test('owner adds three mission stops, edits dwell, acknowledges overrun and sepa
   await settings.getByRole('button',{name:'+ เพิ่มจุดจอด'}).click();
   await settings.getByLabel('ชื่อจุดจอด').fill(label);
   if(index===0){
-   await settings.getByRole('button',{name:'เลือกจุดบนแผนที่'}).click();
-   const map=settings.getByRole('region',{name:'แผนที่สำหรับวาดเส้นทาง'});
-   await expect(map).toBeVisible();await map.click({position:{x:100,y:100}});
-   await expect(settings.getByLabel('ละติจูด')).not.toHaveValue('');
+   expect(await page.evaluate(()=>(window as any).__missionGeo.calls)).toBe(0);
+   const locate=settings.getByRole('button',{name:'ใช้พิกัดปัจจุบัน',exact:true});
+   await page.evaluate(()=>(window as any).__missionGeo.mode='denied');await locate.click();
+   await expect(settings.getByText(/ยังไม่ได้อนุญาตตำแหน่ง/)).toBeVisible();
+   await expect(settings.getByLabel('ละติจูด')).toHaveValue('');
+   await page.evaluate(()=>(window as any).__missionGeo.mode='inaccurate');await locate.click();
+   await expect(settings.getByText(/คลาดเคลื่อนประมาณ 600 เมตร/)).toBeVisible();
+   await expect(settings.getByLabel('ละติจูด')).toHaveValue('');
+   await page.evaluate(()=>(window as any).__missionGeo.mode='late');await locate.click();
+   await expect(settings.getByRole('button',{name:'กำลังหาพิกัด…'})).toBeDisabled();
+   await settings.getByLabel('ละติจูด').fill('15.12');
+   await page.evaluate(()=>(window as any).__missionGeo.release());
+   await expect(settings.getByLabel('ละติจูด')).toHaveValue('15.12');
+   await page.evaluate(()=>(window as any).__missionGeo.mode='native');await locate.click();
+   await expect(settings.getByLabel('ละติจูด')).toHaveValue('15.123456');
+   await expect(settings.getByLabel('ลองจิจูด')).toHaveValue('100.123456');
+   await expect(settings.getByText(/ได้พิกัดจากเครื่องนี้แล้ว/)).toBeVisible();
+   expect(await page.evaluate(()=>(window as any).__missionGeo.options)).toEqual({enableHighAccuracy:true,maximumAge:0,timeout:15000});
+   expect(missionWrites).toHaveLength(0);
+  }else{
+   if(index===1){
+    await settings.getByRole('button',{name:'เลือกจุดบนแผนที่'}).click();
+    const map=settings.getByRole('region',{name:'แผนที่สำหรับวาดเส้นทาง'});
+    await expect(map).toBeVisible();await map.click({position:{x:100,y:100}});
+    await expect(settings.getByLabel('ละติจูด')).not.toHaveValue('');
+   }
+   await settings.getByLabel('ละติจูด').fill(String(15+index*.02));
+   await settings.getByLabel('ลองจิจูด').fill('100');
   }
-  await settings.getByLabel('ละติจูด').fill(String(15+index*.02));
-  await settings.getByLabel('ลองจิจูด').fill('100');
   await settings.getByLabel('รัศมี (เมตร)').fill('120');
   await settings.getByLabel('เวลาภารกิจ (นาที)').fill(String(30+index*15));
   if(index===2)await settings.getByLabel('แจ้งเตือนหากเกินเวลาภารกิจ').check();
   await settings.getByRole('button',{name:'บันทึกจุดจอด',exact:true}).click();
   await expect(settings.getByText(label,{exact:true})).toBeVisible();
  }
+ expect(stops[0]).toMatchObject({latitude:15.123456,longitude:100.123456});
  expect(stops.map((s:any)=>[s.label,s.dwellMinutes,s.notifyOverrun])).toEqual([['Hotel A',30,false],['Hotel B',45,false],['Hotel C',60,true]]);
  await settings.getByRole('button',{name:'แก้ไข',exact:true}).nth(1).click();
  await settings.getByLabel('เวลาภารกิจ (นาที)').fill('50');

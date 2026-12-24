@@ -7,7 +7,7 @@ type Business=Extract<FrontContext,{kind:'fleet'|'partner'}>;
 type Discovery={account:string;contexts:Business[];pending:number;driving:number;complete:boolean};
 const personal:FrontContext={kind:'personal'};
 const storageKey='scc-front-context-v1';
-function readChoice(account:string):string|null{try{const p=JSON.parse(sessionStorage.getItem(storageKey)??'null');return p?.account===account&&typeof p.key==='string'?p.key:null;}catch{return null;}}
+function readChoice(account:string):string|null{try{const p=JSON.parse(sessionStorage.getItem(storageKey)??'null');return p?.account===account&&typeof p.key==='string'?(p.key==='invitations'?'personal':p.key):null;}catch{return null;}}
 function writeChoice(account:string,key:string){try{sessionStorage.setItem(storageKey,JSON.stringify({account,key}));}catch{/* no persistence if storage unavailable */}}
 const fleetRoles:Record<string,string>={OWNER:'เจ้าของบริษัท',FLEET_MANAGER:'ผู้จัดการรถ',FINANCE:'ฝ่ายบัญชี',DRIVER:'พนักงานขับรถ'};
 export const contextKey=(c:FrontContext)=>c.kind==='fleet'||c.kind==='partner'?c.kind+':'+c.id:c.kind;
@@ -45,7 +45,7 @@ export function useFrontOffice(access:GarageAccess|null,enabled:boolean){
  return {context,current,choose:(c:FrontContext)=>{if(access){const key=contextKey(c);setChoice({account:access.accountId,key});writeChoice(access.accountId,key);}},refresh:()=>setRetry(n=>n+1)};
 }
 /** List title and context tabs occupy one heading row, not a second navigation card. */
-export function FrontContextBar({current,context,onChoose,onRefresh,action}:{current:Discovery|null;context:FrontContext;onChoose:(c:FrontContext)=>void;onRefresh:()=>void;action?:ReactNode}){
+export function FrontContextBar({current,context,onChoose,onRefresh,action,onManage}:{current:Discovery|null;context:FrontContext;onChoose:(c:FrontContext)=>void;onRefresh:()=>void;action?:ReactNode;onManage?:()=>void}){
  const fleets=current?.contexts.filter(c=>c.kind==='fleet')??[];
  const partners=current?.contexts.filter(c=>c.kind==='partner')??[];
  const tabs=[{label:'รถส่วนตัว',context:personal},...(fleets.length?[{label:fleets.every(x=>x.role==='DRIVER')?'รถที่ได้รับมอบหมาย':'รถบริษัท',context:fleets[0]}]:[]),...(partners.length?[{label:'รถลูกค้า',context:partners[0]}]:[])];
@@ -70,11 +70,13 @@ export function FrontContextBar({current,context,onChoose,onRefresh,action}:{cur
  {choices.length>1&&<label className="block text-xs font-semibold text-muted-foreground">{context.kind==='fleet'?'เลือกบริษัท':'เลือกสถานบริการ'}
  <select className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground" value={contextKey(context)} onChange={e=>{const c=choices.find(x=>contextKey(x)===e.target.value);if(c)onChoose(c);}}>
  {choices.map(c=><option key={contextKey(c)} value={contextKey(c)}>{c.name}</option>)}</select></label>}
+ {onManage&&context.kind!=='invitations'&&<button type="button" onClick={onManage} className="inline-flex min-h-11 items-center gap-1 rounded-xl border border-border bg-surface px-3 text-sm font-semibold text-action-ink hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2"><span aria-hidden="true">+</span> เพิ่มบริษัท / สถานบริการ</button>}
  {current&&!current.complete&&<button type="button" onClick={onRefresh} className="min-h-11 px-2 text-xs text-action-ink underline">ตรวจสอบพื้นที่เพิ่มเติมอีกครั้ง</button>}
  </section>;
 }
 
-/** Secondary invitation management stays below the vehicle list. */
+export const frontInvitationAvailable=(current:Discovery|null)=>!!current&&(current.pending>0||current.driving>0||companyAccessEnabled);
+/** Legacy shared component; main navigation now uses the management screen. */
 export function FrontInvitationLink({current,context,onChoose}:{current:Discovery|null;context:FrontContext;onChoose:(c:FrontContext)=>void}){
  return <>{current&&(current.pending>0||current.driving>0||companyAccessEnabled)&&<button type="button" aria-current={context.kind==='invitations'?'page':undefined} className="min-h-11 text-xs text-action-ink underline" onClick={()=>onChoose(context.kind==='invitations'?personal:{kind:'invitations'})}>{context.kind==='invitations'?'กลับรถส่วนตัว':current.pending?'คำเชิญบริษัท ('+current.pending+')':'คำเชิญและสิทธิ์ขับรถ'}</button>}</>;
 }

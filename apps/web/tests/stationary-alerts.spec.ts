@@ -33,12 +33,13 @@ test('owner sees stationary notices without viewing a map and can change a vehic
   return r.fulfill({json:{status:'ready',thresholdMinutes:20,enabled:true}});
  });
  await page.goto('/');
- const secondary=page.locator('[data-home-secondary-actions]');
+ const nav=page.getByRole('navigation',{name:'การนำทางหลัก'});
+ const history=page.getByRole('region',{name:'ประวัติแจ้งเตือน',exact:true});
  const inbox=page.getByRole('region',{name:'แจ้งเตือนตำแหน่งรถ',exact:true});
  await expect(inbox.getByRole('status')).toHaveText('รถทดสอบ: อยู่บริเวณเดิมอย่างน้อย 20 นาที');
- await expect(secondary.locator('summary')).toBeVisible();
  await expect(page.locator('[data-front-list-header]')).toBeVisible();
- await expect.poll(()=>page.evaluate(()=>{const header=document.querySelector('[data-front-list-header]'), secondary=document.querySelector('[data-home-secondary-actions]');return !!(header&&secondary&&(header.compareDocumentPosition(secondary)&Node.DOCUMENT_POSITION_FOLLOWING));})).toBe(true);
+ await expect(page.locator('[data-home-secondary-actions]')).toHaveCount(0);
+ await expect(nav.getByRole('button',{name:'แจ้งเตือน',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'ตำแหน่งรถ',exact:true})).toBeVisible();
  await expect(page.getByRole('img',{name:'แผนที่ถนนแสดงตำแหน่งรถล่าสุด'})).toHaveCount(0);
  failAck=true;
@@ -51,22 +52,21 @@ test('owner sees stationary notices without viewing a map and can change a vehic
  await inbox.getByRole('button',{name:'รับทราบ',exact:true}).click();
  await expect(inbox.getByRole('status')).toHaveCount(0);
  await page.reload();
- await expect(secondary.getByText('ดูแจ้งเตือนย้อนหลัง')).toBeVisible();
  await expect(inbox.getByRole('status')).toHaveCount(0);
- await secondary.getByText('ดูแจ้งเตือนย้อนหลัง').click();
- await expect(secondary.getByText('· รับทราบแล้ว',{exact:true})).toHaveCount(2);
+ await nav.getByRole('button',{name:'แจ้งเตือน',exact:true}).click();
+ await expect(history.getByText('· รับทราบแล้ว',{exact:true})).toHaveCount(2);
+ await expect(nav.getByRole('button',{name:'แจ้งเตือน',exact:true})).toHaveAttribute('aria-current','page');
  newNotice=true;await page.evaluate(()=>dispatchEvent(new Event('pageshow')));
  await expect(inbox.getByRole('status')).toContainText('ยังไม่ได้รับตำแหน่ง');
  expect(acks.at(-1)).toEqual({action:'acknowledge',noticeId:id(9),noticeKind:'signal_lost'});
  if(process.env.VITE_SCC_COMPANY_ACCESS_GRANTS_ENABLED==='true'){
-  const invite=secondary.getByRole('button');
-  await expect(invite).toBeVisible();
-  await invite.click();
-  await expect(secondary.getByRole('button')).toHaveAttribute('aria-current','page');
-  await secondary.getByRole('button').click();
+  await nav.getByRole('button',{name:'จัดการ',exact:true}).click();
+  await page.getByRole('button',{name:'คำเชิญและสิทธิ์ขับรถ',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'คำเชิญบริษัท',exact:true})).toBeVisible();
  }
+ await nav.getByRole('button',{name:'หน้าหลัก',exact:true}).click();
  await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
- await expect(secondary).toBeHidden();
+ await expect(history).toHaveCount(0);
  await page.getByText('ตำแหน่งและประวัติ',{exact:true}).click();
  await page.getByRole('button',{name:'ตั้งค่าแจ้งเตือนจอดนาน'}).click();
  const settings=page.getByRole('region',{name:'ตั้งค่าแจ้งเตือนรถอยู่บริเวณเดิม'});

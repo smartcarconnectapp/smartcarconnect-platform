@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {GpsLiveDemand} from './gps-live-demand.js';
+import type {EdgeDiagnostics} from './gps-edge-diagnostics.js';
 
 type Body=Record<string,unknown>;
 type Selection={shareId:string;vehicleId:string;periodId:string;scopeId:string};
@@ -53,7 +54,7 @@ function validBatch(events:unknown): events is Body[] {
  }
  return true;
 }
-export async function handlePersonalPhoneLocation(req:IncomingMessage,res:ServerResponse,store:PersonalPhoneLocationStore|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:LocationKind='personal',liveDemand?:GpsLiveDemand){
+export async function handlePersonalPhoneLocation(req:IncomingMessage,res:ServerResponse,store:PersonalPhoneLocationStore|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:LocationKind='personal',liveDemand?:GpsLiveDemand,diagnostics?:EdgeDiagnostics){
  const path=kind==='personal-guest'?'/api/vehicles/personal-guest-phone-location':kind==='company'?'/api/vehicles/company-phone-location':'/api/vehicles/personal-phone-location';
  if(req.url?.split('?')[0]!==path)return false;
  res.setHeader('Content-Type','application/json; charset=utf-8');
@@ -86,7 +87,12 @@ export async function handlePersonalPhoneLocation(req:IncomingMessage,res:Server
   }
   const payload=Object.fromEntries(actionFields.map(k=>[k,p[k]]));
   const digest=createHash('sha256').update(match[1],'utf8').digest('hex');
-  const data=await store(match[2],digest,action,s,payload) as Body|null;
+  let data:Body|null=null;
+  try{data=await store(match[2],digest,action,s,payload) as Body|null;}
+  catch{if(edgeAvailable&&(action==='permit'||action==='batch-v1'))diagnostics?.log(match[2],action,'unavailable',undefined,0,false);throw Error('Store unavailable');}
+  const diag=Boolean(edgeAvailable&&diagnostics?.allowed(match[2]));
+  if(diag&&action==='batch-v1')diagnostics?.log(match[2],action,typeof data?.status==='string'?data.status:'unavailable',undefined,Array.isArray(p.events)?p.events.length:0,false);
+  if(diag&&action==='permit'&&data?.status!=='ready')diagnostics?.log(match[2],action,typeof data?.status==='string'?data.status:'unavailable',undefined,0,false);
   if(!data||typeof data.status!=='string'||!Object.hasOwn(codes,data.status))return send(503,{status:'unavailable'});
   if(data.status!=='ready')return send(codes[data.status as keyof typeof codes],{status:data.status});
   if(action==='audience'&&kind==='personal-guest'&&typeof data.audienceOwnerId==='string'&&uuid.test(data.audienceOwnerId)&&typeof data.ownerLabel==='string'&&data.ownerLabel===data.ownerLabel.trim()&&data.ownerLabel.length>0&&data.ownerLabel.length<=120&&!/[\x00-\x1f\x7f\u202a-\u202e]/.test(data.ownerLabel))return send(200,{status:'ready',audienceOwnerId:data.audienceOwnerId,ownerLabel:data.ownerLabel});
@@ -99,7 +105,8 @@ export async function handlePersonalPhoneLocation(req:IncomingMessage,res:Server
   if((isStart||action==='permit')&&iso(data.endsAt)&&iso(data.serverNow)&&Date.parse(data.endsAt)>Date.parse(data.serverNow)){
    const interval=action==='permit'&&edgeAvailable&&req.headers['x-scc-edge-live-capable']==='1'?
       liveDemand?.interval(kind==='company'?'COMPANY':'PERSONAL',s,data.endsAt):undefined;
-   return send(200,{status:'ready',sharingState:'sharing',endsAt:data.endsAt,serverNow:data.serverNow,...(action==='permit'&&edgeAvailable?{edgeBatchVersion:1}:{}),...(interval?{edgeLiveIntervalSeconds:interval}:{})});
+   if(diag&&action==='permit')diagnostics?.log(match[2],action,'ready',req.headers['x-scc-edge-diagnostic'],0,Boolean(interval));
+   return send(200,{status:'ready',sharingState:'sharing',endsAt:data.endsAt,serverNow:data.serverNow,...(action==='permit'&&edgeAvailable?{edgeBatchVersion:1}:{}),...(interval?{edgeLiveIntervalSeconds:interval}:{}),...(diag&&action==='permit'?{edgeDiagnosticVersion:1}:{})});
   }
   return send(503,{status:'unavailable'});
  }catch{return send(503,{status:'unavailable'});}

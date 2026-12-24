@@ -352,7 +352,8 @@ public final class PersonalLocationService extends Service {
         ConnectivityWake network=new ConnectivityWake();
         boolean registered=false;
         ProtectedTransport http=new ProtectedTransport();wire=http;
-        EdgeCaptureSession edge=null;boolean edgeAbandoned=false;
+        EdgeCaptureSession edge=null;boolean edgeAbandoned=false,diagnosticEnabled=false;
+        int previousBatchSize=0,previousBatchHttp=0;
         try{
             if(connectivity!=null)try{connectivity.registerDefaultNetworkCallback(network);registered=true;}
                 catch(RuntimeException unavailable){android.util.Log.i("SccGpsCycle","network_callback_unavailable");}
@@ -464,7 +465,9 @@ public final class PersonalLocationService extends Service {
                 if(!selected.optString("devicePrefix").equals(DurableDeviceRenewal.prefix(token))){exitReason="credential_changed";break;}
                 try{
                     stage="permit";
-                    ProtectedTransport.Reply permit=http.phoneGps(kind,token,action(selected,"permit"));
+                    String diagnostic=diagnosticEnabled?EdgeDiagnosticSnapshot.report(edge==null?null:edge.diagnostic(),previousBatchSize,previousBatchHttp,edgeAbandoned):null;
+                    ProtectedTransport.Reply permit=http.phoneGps(kind,token,action(selected,"permit"),diagnostic);
+                    diagnosticEnabled=permit.ok()&&permit.data.optInt("edgeDiagnosticVersion",0)==1;
                     long permitLeft=left(permit);
                     prefs.edit().putInt("lastPermitHttp",permit.code).putLong("lastPermitTimeMs",System.currentTimeMillis()).apply();
                     android.util.Log.i("SccGpsCycle","cycle="+cycle+" permit http="+permit.code+" valid="+(permitLeft>0));
@@ -498,9 +501,11 @@ public final class PersonalLocationService extends Service {
                                 edge.renewPermit(Math.min(permitLeft,Math.max(0L,deadline-began)),began);
                                 stage="edge_batch";
                                 org.json.JSONArray events=edge.pending();
+                                previousBatchSize=events.length();previousBatchHttp=0;
                                 boolean edgeAck=false;
                                 if(events.length()>0&&!cancelled&&permission()&&SystemClock.elapsedRealtime()<deadline){
                                     ProtectedTransport.Reply receipt=http.phoneGps(kind,token,action(selected,"batch-v1").put("events",events));
+                                    previousBatchHttp=receipt.code;
                                     if(receipt.ok()){
                                         edge.acknowledge(events,receipt.data);edgeAck=true;
                                         health.acknowledge(SystemClock.elapsedRealtime());clearDeliveryWarning();status("ระบบได้รับตำแหน่งแล้ว");

@@ -4,38 +4,57 @@ import type {GarageWorkRequest} from './garage';
 
 type GuideWork=GarageWorkRequest['work'];
 export type GuideAction=
- |{type:'home'|'install'|'profile'|'help'|'saved'|'more'}
+ |{type:'home'|'install'|'profile'|'help'|'saved'|'more'|'alerts'}
  |{type:'work';work:GuideWork};
 type ActionButton={label:string;action:GuideAction};
 type Topic={id:string;title:string;icon:string;summary:string;steps:string[];actions:ActionButton[]};
 
 const topics:Topic[]=[
- {id:'start',title:'เริ่มต้นใช้งาน',icon:'🚀',summary:'เข้าสู่ระบบ เพิ่มรถ แล้วเริ่มบันทึกข้อมูลรถได้ทันที',steps:['เข้าสู่ระบบด้วยบัญชีที่คุณใช้ประจำ','เพิ่มรถ หรือเลือกรถที่บันทึกไว้แล้ว','เลือกหัวข้อที่ต้องการบันทึก ข้อมูลที่ยังไม่ทราบข้ามไว้ก่อนได้'],actions:[{label:'ไปหน้าหลัก',action:{type:'home'}}]},
+ {id:'start',title:'เริ่มต้นใช้งาน',icon:'🚀',summary:'เข้าสู่บัญชีเดิม แล้วเลือกดูแลรถส่วนตัวหรือเริ่มจัดการกิจการ',steps:['เข้าสู่ระบบด้วยบัญชีที่คุณใช้ประจำ','เพิ่มรถส่วนตัว หรือกด “เพิ่มบริษัท / สถานบริการ” เพื่อเริ่มจัดการกิจการ','เลือกหน้าหลักเพื่อดูรถที่คุณมีสิทธิ์ใช้งาน ข้อมูลที่ยังไม่ทราบข้ามไว้ก่อนได้'],actions:[{label:'ไปหน้าหลัก',action:{type:'home'}}]},
  {id:'install',title:'สร้างไอคอนที่หน้าจอ',icon:'📱',summary:'เปิด SmartCarConnect จากไอคอนบนหน้าจอได้สะดวกขึ้น',steps:['ถ้าเปิดจาก LINE ให้เปิดต่อในเบราว์เซอร์ภายนอกก่อน','iPhone ใช้เมนูแชร์ แล้วเลือกเพิ่มไปยังหน้าจอโฮม','Android ใช้เมนูเบราว์เซอร์เพิ่มเว็บแอปหรือติดตั้ง เมื่อมีตัวเลือก'],actions:[{label:'เปิดคำแนะนำสร้างไอคอน',action:{type:'install'}}]},
- {id:'vehicles',title:'จัดการรถ',icon:'🚘',summary:'เลือกรถเพื่อดูข้อมูลและประวัติ หากต้องการจัดการรถหลายคันใช้เมนูเพิ่มเติม',steps:['เลือกรถที่ต้องการดูหรือบันทึก','เปิด “เพิ่มเติม” เพื่อดูประวัติการครอบครอง ส่งต่อรถ หรือรถที่เก็บเข้าคลัง','ครอบครัวและรถบริษัทแสดงตามสิทธิ์ที่คุณได้รับ'],actions:[{label:'เปิดเมนูจัดการรถ',action:{type:'more'}}]},
+ {id:'vehicles',title:'จัดการรถ',icon:'🚘',summary:'เลือกรถเพื่อดูรายละเอียดหรือบันทึกข้อมูล',steps:['ที่หน้าหลัก เลือกแท็บรถส่วนตัว รถบริษัท หรือรถลูกค้า ตามสิทธิ์ที่มี','แตะการ์ดรถเพื่อดูรายละเอียดหรือบันทึกข้อมูล','เมนู “จัดการ” ใช้ดูประวัติการครอบครอง ส่งต่อรถ หรือรถที่เก็บเข้าคลัง'],actions:[{label:'เปิดเมนูจัดการ',action:{type:'more'}}]},
+ {id:'navigation',title:'เมนูหลัก 4 ส่วน',icon:'🧭',summary:'รู้จักทางเข้าที่ใช้บ่อยจากแถบด้านล่าง',steps:['หน้าหลัก: ดูรถที่มีสิทธิ์และเลือกคันที่ต้องการ','แจ้งเตือน: ดูรายการเตือนและประวัติย้อนหลัง','สินค้าที่บันทึก: เก็บและกลับมาดูสินค้าที่สนใจ','จัดการ: เพิ่มบริษัทหรือสถานบริการ ดูคำเชิญ สิทธิ์ และโปรไฟล์'],actions:[{label:'ไปหน้าหลัก',action:{type:'home'}},{label:'เปิดเมนูจัดการ',action:{type:'more'}}]},
+ {id:'share',title:'แชร์ตำแหน่งขณะขับรถ',icon:'📍',summary:'เปิดและหยุดแชร์ได้จากสวิตช์บนการ์ดรถ',steps:['เปิดหน้าหลักบนโทรศัพท์และเลือกรถที่คุณมีสิทธิ์ขับ','กดสวิตช์ “แชร์” ที่การ์ดรถ ครั้งแรกบน Android ให้ติดตั้งหรือเชื่อมแอปช่วยส่งตำแหน่งหากระบบแจ้ง และอนุญาตตามที่เครื่องขอ','ยืนยันการแชร์เมื่อระบบถาม ไม่ต้องเปิดรายละเอียดรถเพื่อส่งตำแหน่ง','เมื่อเลิกใช้รถ กดสวิตช์ “แชร์” ให้ปิดและยืนยันหยุดแชร์ ตรวจว่าหยุดแล้ว'],actions:[{label:'ไปหน้าหลักเพื่อแชร์',action:{type:'home'}}]},
+ {id:'location',title:'ดูตำแหน่งและประวัติการเดินทาง',icon:'🗺️',summary:'เจ้าของรถดูตำแหน่งล่าสุดและรอบแชร์ได้ตามสิทธิ์',steps:['เลือก “ตำแหน่ง” บนการ์ดรถที่คุณมีสิทธิ์ดู','เปิด “ดูประวัติตำแหน่ง” แล้วเลือกรอบแชร์ที่ต้องการ','รอบแชร์เริ่มเมื่อเปิดแชร์และสิ้นสุดเมื่อหยุดแชร์ เส้นทางและระยะทางเป็นค่าประมาณจากข้อมูลที่ได้รับ','ตรวจเวลาและความแม่นยำของพิกัด ตำแหน่งล่าสุดอาจไม่ใช่ตำแหน่งสดเมื่อหยุดแชร์หรือขาดสัญญาณ'],actions:[{label:'ไปหน้าหลักเพื่อเลือกรถ',action:{type:'home'}}]},
+ {id:'alerts',title:'แจ้งเตือนและรับทราบ',icon:'🔔',summary:'ดูคำเตือนที่เกี่ยวข้องและเปิดประวัติเมื่อต้องการ',steps:['เปิด “แจ้งเตือน” ที่แถบเมนูล่าง','ดูรายละเอียดแจ้งเตือนตามสิทธิ์และการตั้งค่าของรถ','เมื่ออ่านแล้วกด “รับทราบ” หากมีปุ่ม รายการยังดูย้อนหลังได้','การรับแจ้งเตือนบนเครื่องอาจต้องเปิดสิทธิ์แจ้งเตือนตามที่เครื่องรองรับ'],actions:[{label:'เปิดแจ้งเตือน',action:{type:'alerts'}}]},
+ {id:'company',title:'เพิ่มและจัดการบริษัท',icon:'🏢',summary:'เจ้าของกิจการใช้บัญชีเดิมจัดการรถและพนักงานได้',steps:['กด “เพิ่มบริษัท / สถานบริการ” ที่หน้าหลัก หรือเลือก “จัดการ”','เลือก “เพิ่มหรือจัดการบริษัท / หน่วยงาน” ใส่ชื่อบริษัทและกดเพิ่ม','กลับหน้าหลัก เลือกแท็บ “รถบริษัท” และบริษัทที่ต้องการ หากมีหลายบริษัท','เพิ่มหรือเชื่อมรถตามสิทธิ์ และเชิญฝ่ายบัญชีหรือผู้จัดการจากพื้นที่บริษัท'],actions:[{label:'ไปเมนูจัดการบริษัท',action:{type:'more'}}]},
+ {id:'driver',title:'เชิญคนขับและกำหนดสิทธิ์',icon:'👥',summary:'ส่งคำเชิญให้คนขับใช้บัญชีของตนเอง',steps:['เจ้าของเลือกรถที่ต้องการเชิญ เปิดส่วนคนขับหรือ “เชิญคนขับ” ตามสิทธิ์','กำหนดสิทธิ์และส่งลิงก์คำเชิญให้คนขับ','คนขับเปิดลิงก์ เข้าบัญชีของตัวเอง และกด “ยืนยันรับคำเชิญ” ตรวจสถานะตามที่ระบบแสดง','กลับหน้าหลัก คนขับจะเห็นรถที่มีสิทธิ์ เจ้าของตรวจสอบหรือยกเลิกสิทธิ์ได้จากรถและเมนูจัดการ'],actions:[{label:'ไปหน้าหลักเพื่อเลือกรถ',action:{type:'home'}},{label:'ดูคำเชิญในเมนูจัดการ',action:{type:'more'}}]},
+ {id:'provider',title:'เริ่มใช้สำหรับสถานบริการ',icon:'🛠️',summary:'สำหรับอู่ ร้านยาง สำนักงานประกัน และผู้ให้บริการรถ',steps:['กด “เพิ่มบริษัท / สถานบริการ” บนหน้าหลัก','เลือก “เพิ่มหรือจัดการสถานบริการ” กรอกชื่อและประเภท แล้วกด “เพิ่มสถานบริการ”','กลับหน้าหลัก เลือกแท็บ “รถลูกค้า” และสถานบริการที่ต้องการ','รายการรถและข้อมูลที่เข้าถึงได้ขึ้นอยู่กับสิทธิ์ที่เจ้าของรถอนุญาต'],actions:[{label:'ไปเมนูจัดการสถานบริการ',action:{type:'more'}}]},
+ {id:'customers',title:'จัดการรถลูกค้าและกำหนดต่ออายุ',icon:'📋',summary:'เพิ่มรถลูกค้า ค้นหา ดูวันครบกำหนด และพิมพ์รายการ',steps:['เลือก “รถลูกค้า” ที่หน้าหลักของสถานบริการ แล้วกด “เพิ่มรถ” เพื่อบันทึกข้อมูลเบื้องต้น','ส่งคำเชิญให้เจ้าของรถยืนยันตามขั้นตอน รายการที่ยังไม่ยืนยันจะแสดงสถานะรอ','ค้นหารถหรือเลือกระยะวันครบกำหนด เช่น ภายใน 30 วัน แล้วกดไอคอนพิมพ์เพื่อพิมพ์รายการตามตัวกรอง','แตะชื่อรถเพื่อดูรายละเอียด บันทึกบริการหรือต่ออายุเอกสารได้เฉพาะสิทธิ์ที่ได้รับ'],actions:[{label:'ไปหน้าหลักเพื่อเปิดรถลูกค้า',action:{type:'home'}}]},
+ {id:'provider-link',title:'เชื่อมรถกับสถานบริการ',icon:'🤝',summary:'ให้สถานบริการดูแลรถส่วนตัวหรือรถบริษัทตามขอบเขตที่เลือก',steps:['เจ้าของรถขอรหัสสถานบริการ แล้วเปิดส่วนผู้ให้บริการของรถ หรือ “สถานบริการที่ดูแลรถบริษัท” สำหรับรถที่บริษัทเป็นเจ้าของ','เลือกข้อมูลที่อนุญาตให้ดู และสิทธิ์บันทึกเฉพาะที่ต้องการ แล้วส่งคำเชิญ','ผู้รับยืนยันรับสิทธิ์ เมื่อเชื่อมแล้วจะเห็นเฉพาะขอบเขตที่อนุญาต','เจ้าของรถยังเป็นเจ้าของข้อมูลและยกเลิกความสัมพันธ์ได้จากส่วนที่จัดการสิทธิ์'],actions:[{label:'ไปหน้าหลักเพื่อเลือกรถ',action:{type:'home'}},{label:'เปิดเมนูจัดการ',action:{type:'more'}}]},
  {id:'fuel',title:'เติมน้ำมันและชาร์จไฟ',icon:'⛽',summary:'บันทึกยอดจริงเพื่อดูประวัติและค่าใช้จ่ายของรถ',steps:['เลือกรถที่ต้องการบันทึก','เลือก “เติมน้ำมัน / ชาร์จไฟ”','กรอกข้อมูลที่ทราบ แล้วกดบันทึก'],actions:[{label:'เริ่มบันทึกน้ำมันหรือชาร์จไฟ',action:{type:'work',work:'energy'}}]},
  {id:'odometer',title:'บันทึกเลขไมล์',icon:'🔢',summary:'ใช้เลขจากหน้าปัดรถ เพื่อให้ประวัติระยะทางถูกต้อง',steps:['เลือกรถ','เลือก “เลขไมล์”','กรอกเลขที่เห็นบนหน้าปัด หากยังไม่ทราบให้กลับมาบันทึกภายหลัง'],actions:[{label:'เริ่มบันทึกเลขไมล์',action:{type:'work',work:'odometer'}}]},
  {id:'maintenance',title:'ซ่อมบำรุงและแผนดูแล',icon:'🔧',summary:'แยกงานที่ทำแล้วออกจากงานที่วางแผนไว้',steps:['“ซ่อมบำรุง” ใช้บันทึกงานที่ทำจริง','“แผนดูแลรถ” ใช้กำหนดงานหรือระยะครั้งถัดไป','เลือกข้อมูลที่ทราบได้ ไม่ต้องเดารายละเอียด'],actions:[{label:'บันทึกงานซ่อมบำรุง',action:{type:'work',work:'service'}},{label:'เปิดแผนดูแลรถ',action:{type:'work',work:'plan'}}]},
  {id:'expenses',title:'บันทึกค่าใช้จ่าย',icon:'💰',summary:'เก็บค่าใช้จ่ายไว้ดูย้อนหลังตามรถที่เลือก',steps:['เลือกรถ','เลือก “ค่าใช้จ่าย”','เลือกหมวด กรอกยอดจริง แล้วบันทึก'],actions:[{label:'เริ่มบันทึกค่าใช้จ่าย',action:{type:'work',work:'expense'}}]},
  {id:'cover',title:'ภาษี พ.ร.บ. และประกันภัย',icon:'📅',summary:'บันทึกข้อมูลและวันที่จากเอกสารของรถ',steps:['เลือกรถ','เลือก “ภาษีและ พ.ร.บ.” หรือ “ประกันภัย”','ตรวจสอบวันที่กับเอกสารจริงก่อนบันทึก'],actions:[{label:'บันทึกภาษีหรือ พ.ร.บ.',action:{type:'work',work:'tax'}},{label:'บันทึกประกันภัย',action:{type:'work',work:'insurance'}}]},
  {id:'products',title:'บันทึกสินค้าเพื่อซื้อซ้ำ',icon:'🛒',summary:'เก็บลิงก์สินค้าไว้กลับมาดูหรือซื้อซ้ำได้',steps:['เปิด “สินค้าที่บันทึก” แล้วเพิ่มลิงก์สินค้า','ตรวจชื่อ ราคา และรายละเอียดกับร้านค้าก่อนซื้อ','เมื่อซื้อผ่าน Affiliate Link ที่ระบบแสดง SmartCarConnect อาจได้รับค่าคอมมิชชัน การบันทึกสินค้าไม่ใช่การสั่งซื้อ และไม่จำเป็นต้องซื้อ'],actions:[{label:'เปิดสินค้าที่บันทึก',action:{type:'saved'}}]},
- {id:'account',title:'บัญชีและความปลอดภัย',icon:'🔐',summary:'ดูบัญชีที่เชื่อมและการตั้งค่าของคุณได้ในโปรไฟล์',steps:['เปิด “โปรไฟล์ของฉัน”','ตรวจช่องทางที่เชื่อม หรือเลือกการจัดการบัญชีที่ต้องการ','อย่าส่งรหัสผ่านหรือรหัสยืนยันให้ผู้อื่น'],actions:[{label:'เปิดโปรไฟล์',action:{type:'profile'}}]},
- {id:'help',title:'ขอความช่วยเหลือ',icon:'💬',summary:'ส่งคำขอจากแบบฟอร์มสมาชิกในโปรไฟล์',steps:['เปิดโปรไฟล์แล้วเลื่อนลงไปที่ “ขอความช่วยเหลือ”','เลือกหัวข้อและอธิบายปัญหาสั้น ๆ','ไม่ใส่รหัสผ่าน ทะเบียนรถ เบอร์โทร หรือข้อมูลลับ'],actions:[{label:'เปิดโปรไฟล์เพื่อขอความช่วยเหลือ',action:{type:'help'}}]}
+ {id:'account',title:'บัญชีและความปลอดภัย',icon:'🔐',summary:'ดูบัญชีที่เชื่อมและการตั้งค่าของคุณได้ในโปรไฟล์',steps:['เปิด “จัดการ” แล้วเลือก “โปรไฟล์ของฉัน”','ตรวจช่องทางที่เชื่อม หรือเลือกการจัดการบัญชีที่ต้องการ','อย่าส่งรหัสผ่านหรือรหัสยืนยันให้ผู้อื่น'],actions:[{label:'เปิดโปรไฟล์',action:{type:'profile'}}]},
+ {id:'help',title:'ขอความช่วยเหลือ',icon:'💬',summary:'ส่งคำขอจากแบบฟอร์มสมาชิกในโปรไฟล์',steps:['เปิด “จัดการ” แล้วเลือกโปรไฟล์และเลื่อนลงไปที่ “ขอความช่วยเหลือ”','เลือกหัวข้อและอธิบายปัญหาสั้น ๆ','ไม่ใส่รหัสผ่าน ทะเบียนรถ เบอร์โทร หรือข้อมูลลับ'],actions:[{label:'เปิดโปรไฟล์เพื่อขอความช่วยเหลือ',action:{type:'help'}}]}
+];
+
+const topicGroups=[
+ {title:'เริ่มใช้งาน',ids:['start','install','navigation','vehicles']},
+ {title:'สำหรับคนขับและเจ้าของรถ',ids:['share','location','alerts','driver']},
+ {title:'สำหรับบริษัทและสถานบริการ',ids:['company','provider','customers','provider-link']},
+ {title:'บันทึกและดูแลรถส่วนตัว',ids:['fuel','odometer','maintenance','expenses','cover','products']},
+ {title:'บัญชีและความช่วยเหลือ',ids:['account','help']}
 ];
 
 export function QuickGuide({open,hasGarageAccess,onClose,onAction}:{open:boolean;hasGarageAccess:boolean;onClose:()=>void;onAction:(action:GuideAction)=>boolean|void}){
  const [topicId,setTopicId]=useState<string|null>(null),[notice,setNotice]=useState('');
  const dialogRef=useRef<HTMLDialogElement|null>(null),closeRef=useRef<HTMLButtonElement|null>(null);
+ const scrollRef=useRef<HTMLDivElement|null>(null);
  const topic=topics.find(x=>x.id===topicId)??null;
  useEffect(()=>{
-  if(!open)return;
+  if(!open){setTopicId(null);setNotice('');return;}
   const previous=document.activeElement as HTMLElement|null,oldOverflow=document.body.style.overflow;
   if(!dialogRef.current?.open)dialogRef.current?.showModal();
   document.body.style.overflow='hidden';closeRef.current?.focus();
   return()=>{if(dialogRef.current?.open)dialogRef.current.close();document.body.style.overflow=oldOverflow;previous?.focus();};
  },[open]);
+ useEffect(()=>{if(open)scrollRef.current?.scrollTo(0,0);},[open,topicId]);
  function activate(action:GuideAction){
-  const next=!hasGarageAccess&&['work','more','saved'].includes(action.type)?{type:'home'} as GuideAction:action;
+  const next=!hasGarageAccess&&['work','more','saved','alerts'].includes(action.type)?{type:'home'} as GuideAction:action;
   const result=onAction(next);
   if(result===false){setNotice('กรุณาบันทึก ตรวจสอบ หรือยกเลิกรายการเดิมก่อนออกจากหน้านี้');return;}
   setNotice('');onClose();
@@ -46,19 +65,19 @@ export function QuickGuide({open,hasGarageAccess,onClose,onAction}:{open:boolean
     <div><p className="flex items-center gap-2 text-xs font-semibold text-action-ink"><CircleHelp size={16}/>คู่มือฉบับย่อ</p><h2 id="quick-guide-title" className="mt-1 text-xl font-bold">{topic?.title??'วิธีใช้งาน SmartCarConnect'}</h2></div>
     <button ref={closeRef} type="button" aria-label="ปิดวิธีใช้งาน" onClick={onClose} className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-action-ink focus-visible:outline-2 focus-visible:outline-offset-2"><X size={20}/></button>
    </header>
-   {!topic?<div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 sm:p-4">
+   {!topic?<div ref={scrollRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 sm:p-4">
     <p className="px-1 pb-1 text-sm text-muted-foreground">เลือกหัวข้อที่ต้องการ อ่านสั้น ๆ แล้วไปยังหน้าที่เกี่ยวข้องได้เลย</p>
-    {topics.map(item=><button key={item.id} type="button" onClick={()=>{setTopicId(item.id);setNotice('');}} className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-border bg-surface px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2">
+    {topicGroups.map(group=><section key={group.title} aria-label={group.title} className="space-y-2"><h3 className="px-1 pt-2 text-xs font-semibold text-muted-foreground">{group.title}</h3>{group.ids.map(id=>topics.find(item=>item.id===id)!).map(item=><button key={item.id} type="button" onClick={()=>{setTopicId(item.id);setNotice('');}} className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-border bg-surface px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2">
      <span aria-hidden="true" className="text-xl">{item.icon}</span><span className="min-w-0 flex-1"><span className="block font-semibold">{item.title}</span><span className="block text-xs text-muted-foreground">{item.summary}</span></span><ArrowRight size={18} className="shrink-0 text-action-ink"/>
-    </button>)}
-   </div>:<div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+    </button>)}</section>)}
+   </div>:<div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
     <button type="button" onClick={()=>{setTopicId(null);setNotice('');}} className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-action-ink underline"><ArrowLeft size={17}/>ทุกหัวข้อ</button>
     <p className="text-sm leading-relaxed text-muted-foreground">{topic.summary}</p>
     <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed">{topic.steps.map((step,i)=><li key={i}>{step}</li>)}</ol>
     <div className="flex flex-wrap gap-2 border-t border-border pt-3">
      {topic.actions.map((item,i)=>{
-      const needsVehicle=!hasGarageAccess&&['work','more','saved'].includes(item.action.type);
-      const label=needsVehicle?'เข้าสู่ระบบและเลือกรถ':item.label;
+      const needsVehicle=!hasGarageAccess&&['work','more','saved','alerts'].includes(item.action.type);
+      const label=needsVehicle?'เข้าสู่ระบบเพื่อใช้งาน':item.label;
       return <button key={i} type="button" onClick={()=>activate(item.action)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2">{label}<ArrowRight size={17}/></button>;
      })}
     </div>

@@ -67,6 +67,9 @@ function App(){
   if(action.type==='more'){
    clearWorkLocation();setHomeRevision(n=>n+1);setCareContext(null);setProfileOpen(false);setAlertsOpen(false);setSavedOpen(false);setMoreOpen(true);window.scrollTo(0,0);return true;
   }
+  if(action.type==='alerts'){
+   openAlerts();return true;
+  }
   if(action.type==='saved'){
    setCareContext(null);setProfileOpen(false);setMoreOpen(false);setAlertsOpen(false);setSavedOpen(true);window.scrollTo(0,0);return true;
   }

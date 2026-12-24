@@ -36,6 +36,18 @@ test('quick guide opens the selected vehicle form without changing vehicle or wr
  await page.goto('/');
  await expect(page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/})).toBeVisible();
  await page.getByRole('button',{name:'ⓘ วิธีใช้งาน'}).click();
+ const dialog=page.getByRole('dialog');
+ await expect(dialog.getByRole('heading',{name:'สำหรับบริษัทและสถานบริการ'})).toBeVisible();
+ await dialog.getByRole('button',{name:/^เริ่มใช้สำหรับสถานบริการ/}).click();
+ await expect(dialog.getByText(/เลือก “เพิ่มหรือจัดการสถานบริการ”/)).toBeVisible();
+ await dialog.getByRole('button',{name:'ไปเมนูจัดการสถานบริการ'}).click();
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'เพิ่มหรือจัดการสถานบริการ',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'ⓘ วิธีใช้งาน'}).click();
+ await dialog.getByRole('button',{name:/^แจ้งเตือนและรับทราบ/}).click();
+ await dialog.getByRole('button',{name:'เปิดแจ้งเตือน'}).click();
+ await expect(page.getByRole('navigation',{name:'การนำทางหลัก'}).getByRole('button',{name:'แจ้งเตือน',exact:true})).toHaveAttribute('aria-current','page');
+ await page.getByRole('button',{name:'ⓘ วิธีใช้งาน'}).click();
  await page.getByRole('button',{name:/บันทึกเลขไมล์/}).click();
  await page.getByRole('button',{name:'เริ่มบันทึกเลขไมล์'}).click();
  await expect(page.getByRole('region',{name:'บันทึกการใช้งานรถ'})).toBeVisible();
@@ -70,4 +82,28 @@ test('quick guide launcher stays compact on narrow phones and keeps an accessibl
  await page.setViewportSize({width:768,height:900});
  await page.goto('/');
  await expect(page.locator('.quick-guide-trigger-label')).toBeVisible();
+});
+
+test('guide explains current roles and offers safe anonymous navigation',async({page})=>{
+ await page.route('**/api/identity/config',r=>r.fulfill({status:503,json:{error:'identity_unconfigured'}}));
+ await page.goto('/');
+ await page.getByRole('button',{name:'ⓘ วิธีใช้งาน'}).click();
+ const d=page.getByRole('dialog');
+ for(const [title,step] of [
+  ['เมนูหลัก 4 ส่วน','จัดการ: เพิ่มบริษัทหรือสถานบริการ'],
+  ['แชร์ตำแหน่งขณะขับรถ','กดสวิตช์ “แชร์” ให้ปิด'],
+  ['ดูตำแหน่งและประวัติการเดินทาง','ตำแหน่งล่าสุดอาจไม่ใช่ตำแหน่งสด'],
+  ['เชิญคนขับและกำหนดสิทธิ์','ยืนยันรับคำเชิญ'],
+  ['เพิ่มและจัดการบริษัท','เพิ่มหรือจัดการบริษัท / หน่วยงาน'],
+  ['จัดการรถลูกค้าและกำหนดต่ออายุ','พิมพ์รายการตามตัวกรอง'],
+  ['เชื่อมรถกับสถานบริการ','ส่วนที่จัดการสิทธิ์']
+ ]){
+  await d.getByRole('button',{name:new RegExp('^'+title)}).click();
+  await expect(d.getByRole('list').getByText(step,{exact:false})).toBeVisible();
+  await d.getByRole('button',{name:'ทุกหัวข้อ'}).click();
+ }
+ await d.getByRole('button',{name:/^แจ้งเตือนและรับทราบ/}).click();
+ await d.getByRole('button',{name:'เข้าสู่ระบบเพื่อใช้งาน'}).click();
+ await expect(d).toHaveCount(0);
+ await expect(page.getByRole('navigation',{name:'การนำทางหลัก'}).getByRole('button',{name:'แจ้งเตือน',exact:true})).toHaveCount(0);
 });

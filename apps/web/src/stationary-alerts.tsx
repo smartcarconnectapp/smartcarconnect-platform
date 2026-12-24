@@ -1,7 +1,6 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {StopPushToggle} from './stop-push-toggle';
-import {RoutinePushToggle} from './routine-push-toggle';
 import type {VehicleLocationScope} from './vehicle-location-model';
 
 const endpoint='/api/vehicles/owner-stationary-alerts';
@@ -106,6 +105,5 @@ export function StationaryPreference({token,scope}:{token:string;scope:VehicleLo
    {message&&<p role="status" className="text-sm">{message}</p>}
   </form>)}
   {open&&<StopPushToggle token={token}/>}
-  {open&&<RoutinePushToggle token={token}/>}
  </section>;
 }

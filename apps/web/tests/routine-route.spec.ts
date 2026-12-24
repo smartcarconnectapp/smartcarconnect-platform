@@ -46,6 +46,20 @@ test('first-use route preview, explicit save, activate, acknowledge, disable wit
   return r.fulfill({json:{status:'ready',events:[{id:id(8),kind:'off_route',label:'เส้นทางส่งของ',distanceMeters:350,toleranceMeters:200,observedAt:'2026-12-24T12:01:00.000Z',acknowledgedAt:acknowledged?'2026-12-24T12:02:00.000Z':null}]}});
  });
  await page.route('https://tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64')}));
+ let registered=false;const pushActions:string[]=[];
+ await page.addInitScript(()=>{
+  let subscription:any=null;
+  const manager={getSubscription:async()=>subscription,subscribe:async(options:any)=>{subscription={endpoint:'https://fcm.googleapis.com/fcm/send/routine-browser-fixture',options,unsubscribe:async()=>{subscription=null;return true;}};return subscription;}};
+  const registration={scope:location.origin+'/routine-push/',active:{state:'activated'},pushManager:manager};
+  const sw=navigator.serviceWorker,original=sw.getRegistration.bind(sw),register=sw.register.bind(sw);
+  Object.defineProperty(sw,'getRegistration',{value:async(path:string)=>path==='/routine-push/'?(subscription?registration:undefined):original(path)});
+  Object.defineProperty(sw,'register',{value:async(path:string,options:any)=>path==='/routine-push/sw.js'?registration:register(path,options)});
+  Object.defineProperty(Notification,'requestPermission',{value:async()=> 'granted'});
+ });
+ await page.route('**/api/vehicles/owner-routine-push',r=>{
+  const p=r.request().postDataJSON();pushActions.push(p.action);if(p.action==='register')registered=true;if(p.action==='revoke')registered=false;
+  return r.fulfill({json:{status:'ready',registered,publicKey:'A'.repeat(87)}});
+ });
  await page.goto('/');
  const alert=page.getByRole('status').filter({hasText:'ออกนอกเส้นทางประมาณ 350 ม.'});
  await expect(alert).toBeVisible();
@@ -69,4 +83,11 @@ test('first-use route preview, explicit save, activate, acknowledge, disable wit
  await page.getByRole('button',{name:'บันทึกการเฝ้าระวัง'}).click();
  await expect(page.getByText('ปิดการเฝ้าระวังแล้ว')).toBeVisible();
  expect(writes).toBe(3);
+ if(process.env.VITE_SCC_OWNER_ROUTINE_PUSH_ENABLED==='true'){
+  expect(pushActions).not.toContain('register');
+  await page.getByRole('button',{name:'เปิดรับแจ้งเตือนออกนอกเส้นทางบนเครื่องนี้'}).click();
+  await page.getByRole('button',{name:'ปิดแจ้งเตือนออกนอกเส้นทางบนเครื่องนี้'}).click();
+  await expect(page.getByRole('button',{name:'เปิดรับแจ้งเตือนออกนอกเส้นทางบนเครื่องนี้'})).toBeVisible();
+  expect(pushActions.filter(x=>x!=='status')).toEqual(['register','revoke']);
+ }
 });

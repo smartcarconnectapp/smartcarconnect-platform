@@ -98,7 +98,7 @@ export function EdgeRoundHistory({token,scope,onFallback}:{token:string;scope:Ve
   <div className="flex flex-wrap gap-2"><button type="button" className={btn} onClick={()=>void refresh()} disabled={busy}>อัปเดต</button>
    {/Android/i.test(navigator.userAgent)&&<button type="button" className={btn} onClick={()=>void openArchive()} disabled={archiveBusy}>ประวัติบนโทรศัพท์</button>}
   </div>
-  <p className="text-xs text-muted-foreground">ประวัติบนระบบ: รอบที่ใช้การเก็บแบบใหม่ไม่เกิน 7 วัน</p>
+  <p className="text-xs text-muted-foreground">ประวัติบนระบบ: เก็บ 7 วันที่รถมีข้อมูลตำแหน่งล่าสุด (วันที่ไม่ได้ส่งตำแหน่งไม่นับ)</p>
   {message&&<p role="status" className="text-sm text-muted-foreground">{message}</p>}
   {busy&&<p role="status">กำลังโหลด</p>}
   {catalog&&catalog.rounds.length===0&&<p>ยังไม่มีรอบเดินทางในช่วงที่ดูได้</p>}

@@ -130,7 +130,7 @@ test('cold guest stays within shell budget and can open lazy guide offline from 
  console.log('COLD_GUEST_JS_BYTES='+bytes);
  expect(bytes).toBeGreaterThan(0);
  expect(bytes).toBeLessThanOrEqual(650000);
- expect(resources.some(p=>p.includes('/quick-guide-'))).toBe(false);
+ expect(resources.some(p=>p.includes('/quick-guide-')||p.includes('/saved-products-')||p.includes('/admin-workspace-'))).toBe(false);
  const precached=await page.evaluate(async()=>{for(const key of await caches.keys()){if(key.startsWith('scc-shell-')&&(await (await caches.open(key)).keys()).some(r=>/assets\/quick-guide-.*\.js$/.test(r.url)))return true;}return false;});
  expect(precached).toBe(true);
  await context.setOffline(true);

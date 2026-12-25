@@ -53,8 +53,10 @@ test('UX10 keyboard skip and shell navigation use measurable focus, contrast and
  await page.goto('/');await expect(page.getByRole('heading',{name:'ดูแลรถในที่เดียว'})).toBeVisible();
  const nav=page.getByRole('navigation',{name:'การนำทางหลัก'});await expect(nav).toHaveCount(1);
  const main=page.locator('#main-content');await expect(main).toHaveCount(1);
- await page.keyboard.press('Tab');const skip=page.getByRole('link',{name:'ข้ามไปยังเนื้อหาหลัก'});await expect(skip).toBeFocused();
- await page.keyboard.press('Enter');await expect(main).toBeFocused();expect(new URL(page.url()).hash).toBe('');
+ const skip=page.getByRole('link',{name:'ข้ามไปยังเนื้อหาหลัก'});
+ await expect(skip).toHaveCSS('opacity','0');
+ await page.keyboard.press('Tab');await expect(skip).toBeFocused();await expect(skip).toHaveCSS('opacity','1');
+ await page.keyboard.press('Enter');await expect(main).toBeFocused();await expect(skip).toHaveCSS('opacity','0');expect(new URL(page.url()).hash).toBe('');
  const more=page.getByRole('button',{name:'เพิ่มเติม',exact:true});await more.focus();await page.keyboard.press('Enter');await expect(page.getByRole('heading',{name:'โปรไฟล์ของฉัน'})).toBeVisible();await expect(main).toBeFocused();
  const back=page.getByRole('button',{name:'กลับหน้าหลัก'});await back.focus();await expect(back).toBeFocused();
  const metrics=await back.evaluate(e=>{const s=getComputedStyle(e);return {height:e.getBoundingClientRect().height,width:e.getBoundingClientRect().width,outline:s.outlineWidth,color:s.outlineColor};});

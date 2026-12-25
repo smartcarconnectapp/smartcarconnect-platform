@@ -39,9 +39,12 @@ export function RoutineRoute({token,scope,roundKey}:{token:string;scope:VehicleL
  const button='min-h-11 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
  const input='min-h-11 w-full rounded-lg border border-border bg-background p-2 text-sm';
  return <section className="space-y-3 rounded-xl border border-border p-3">
-  <button className={button} type="button" onClick={()=>setOpen(x=>!x)}>{open?'ซ่อนเส้นทางประจำ':'เส้นทางประจำ / เตือนออกนอกเส้นทาง'}</button>
+  <button className={button+' w-full text-left'} type="button" aria-expanded={open} onClick={()=>setOpen(x=>!x)}>{open?'ซ่อนเส้นทางประจำ':'เส้นทางประจำ / เตือนออกนอกเส้นทาง'}</button>
   {open&&<>
-   <p className="text-xs text-muted-foreground">บันทึกจากรอบเดินทางจริง เส้นทางยังอยู่แม้ประวัติ GPS เก่าถูกล้างเมื่อครบ 7 วันที่รถมีข้อมูลตำแหน่งล่าสุด การเฝ้าระวังเริ่มเมื่อผู้ขับเปิดแชร์รอบใหม่และยินยอม</p>
+   <div className="rounded-lg bg-accent p-3 space-y-1"><p className="text-sm font-medium">{policy?policy.routeId?'ตั้งค่าเฝ้าระวังไว้: '+(routes.find(r=>r.id===policy.routeId)?.name??'เส้นทางที่บันทึกไว้'):'ยังไม่ได้ตั้งเส้นทางเฝ้าระวัง':'กำลังตรวจสอบเส้นทาง'}</p><p className="text-xs text-muted-foreground">มีผลเมื่อผู้ขับยินยอมและเปิดแชร์รอบใหม่</p></div>
+   <p className="text-sm font-medium">1. เลือกรอบเดินทางและบันทึกเส้นทาง</p>
+   {!roundKey&&<p className="text-xs text-muted-foreground">เลือกรอบที่ปิดแชร์และมีพิกัดครบก่อน หรือใช้เส้นทางที่บันทึกไว้ด้านล่าง</p>}
+   <p className="text-xs text-muted-foreground">เส้นทางที่บันทึกจะยังอยู่แม้ประวัติ GPS เก่าถูกล้าง</p>
    {msg&&<p role="status">{msg}</p>}
    {roundKey&&<button type="button" className={button} disabled={busy} onClick={()=>void run(async signal=>{setPreview(null);setMapReady(false);setMapError(false);const p=await call({action:'preview',roundKey},false,signal);if(!shape(p.alignment)||typeof p.shapeChecksum!=='string')throw Error('unavailable');if(!signal.aborted)setPreview(p);})}>บันทึกรอบนี้เป็นเส้นทางประจำ</button>}
    {preview&&<div className="space-y-2">
@@ -52,7 +55,7 @@ export function RoutineRoute({token,scope,roundKey}:{token:string;scope:VehicleL
     <button type="button" className={button} disabled={busy||!mapReady||!name.trim()} onClick={()=>void run(async signal=>{await call({action:'save',name:name.trim(),roundKey,shapeChecksum:preview.shapeChecksum},false,signal);if(!signal.aborted){setPreview(null);await refresh(signal);setMsg('บันทึกเส้นทางเรียบร้อยแล้ว');}})}>ยืนยันบันทึกเส้นทาง</button>
    </div>}
    {policy&&kind==="COMPANY"&&<CompanyRouteCopy token={token} scope={scope} onCopied={id=>void run(async signal=>{await refresh(signal);if(!signal.aborted){setPending(id);setMsg("บันทึกสำเนาแล้ว หากต้องการเฝ้าระวัง ให้บันทึกการเฝ้าระวังด้านล่าง");}})}/>}
-   {policy&&<div className="space-y-2">
+   {policy&&<div className="space-y-2"><p className="text-sm font-medium">2. เลือกเส้นทางและเปิดการเฝ้าระวัง</p>
     <label className="block text-sm">เส้นทางที่เฝ้าระวัง<select className={input} value={pending} onChange={e=>setPending(e.target.value)}><option value="">ไม่เฝ้าระวังเส้นทาง</option>{routes.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
     <label className="block text-sm">ระยะเบี่ยงเบนที่อนุญาต (เมตร)<input type="number" className={input} min={50} max={3000} step={50} value={tolerance} onChange={e=>setTolerance(Number(e.target.value))}/></label>
     <button type="button" className={button} disabled={busy||!Number.isInteger(tolerance)||tolerance<50||tolerance>3000} onClick={()=>void run(async signal=>{await call({action:'set',routeId:pending||null,toleranceMeters:tolerance},true,signal);await refresh(signal);if(!signal.aborted)setMsg(pending?'กำหนดเส้นทางแล้ว มีผลในการแชร์รอบใหม่':'ปิดการเฝ้าระวังแล้ว');})}>บันทึกการเฝ้าระวัง</button>

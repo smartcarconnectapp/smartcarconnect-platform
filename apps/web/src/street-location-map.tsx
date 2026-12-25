@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {circle,circleMarker,map,tileLayer,latLng,latLngBounds,polyline, type Polyline, type Circle, type CircleMarker, type Map} from 'leaflet';
+import {canvas,circle,circleMarker,map,tileLayer,latLng,latLngBounds,polyline, type Canvas, type Polyline, type Circle, type CircleMarker, type Map} from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type {LocationPoint} from './vehicle-location-model';
 
@@ -17,7 +17,7 @@ const precisionLimit=85.05112878;
 export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,onChoose,anchors,fitRoute,onReady,historyPoints,historySamples,historyTrace,historyRoad,routineGapRoad,liveTrail=false}:{point:Pick<LocationPoint,'latitude'|'longitude'|'accuracyMeters'>|null;fresh:boolean;source:KnownSource;onUnavailable:()=>void;
  route?:[number,number][];trace?:[number,number][][];onChoose?:(point:[number,number])=>void;anchors?:[number,number][];fitRoute?:boolean;onReady?:()=>void;historyPoints?:[number,number][];historySamples?:HistoryMapSample[];historyTrace?:[number,number][][];historyRoad?:[number,number][][];routineGapRoad?:[number,number][][];liveTrail?:boolean}){
  const host=useRef<HTMLDivElement>(null);
- const view=useRef<{map:Map;pin:CircleMarker;accuracy:Circle;route:Polyline;trace:Polyline;historyLine:Polyline;historyRoad:Polyline;routineGap:Polyline;stops:CircleMarker[];samples:CircleMarker[]}|null>(null);
+ const view=useRef<{map:Map;pin:CircleMarker;accuracy:Circle;route:Polyline;trace:Polyline;historyLine:Polyline;historyRoad:Polyline;routineGap:Polyline;stops:CircleMarker[];samples:CircleMarker[];denseRenderer?:Canvas}|null>(null);
  const position=useRef(point);position.current=point;
  const unavailable=useRef(onUnavailable);unavailable.current=onUnavailable;
  const choose=useRef(onChoose);choose.current=onChoose;
@@ -70,16 +70,23 @@ export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,
   for(const pin of v.samples)pin.remove();
   const samples=historySamples?.filter(p=>Math.abs(p.latitude)<=precisionLimit);
   const visible=samples?samples.map(p=>[p.latitude,p.longitude] as [number,number]):(historyPoints??[]).filter(([lat])=>Math.abs(lat)<=precisionLimit);
+  // Keep every measured marker, but avoid hundreds of SVG nodes on slower phones.
+  // Use a dedicated lower map pane so the current position remains above the history.
+  if(visible.length>200&&!v.denseRenderer){
+   const pane=v.map.createPane('scc-history-dense');pane.style.zIndex='399';
+   v.denseRenderer=canvas({pane:'scc-history-dense',padding:0.1});
+  }
+  const renderer=visible.length>200?v.denseRenderer:undefined;
   v.samples=visible.map((p,i)=>{
    const sample=samples?.[i];
-   const dot=circleMarker(p,{radius:5,color:'#fff',weight:1,fillColor:'#2f7fa0',fillOpacity:.82,className:'scc-position-history-point',interactive:!!sample,bubblingMouseEvents:false}).addTo(v.map);
-   if(sample){
+   const dot=circleMarker(p,{radius:5,color:'#fff',weight:1,fillColor:'#2f7fa0',fillOpacity:.82,className:'scc-position-history-point',interactive:!!sample,bubblingMouseEvents:false,...(renderer?{renderer}:{})}).addTo(v.map);
+   if(sample)dot.bindPopup(()=>{
     const detail=document.createElement('div');
     const title=document.createElement('strong');title.textContent='จุดที่ '+sample.sequence;
     const time=document.createElement('div');time.textContent=historyTime.format(new Date(sample.occurredAt));
     const accuracy=document.createElement('div');accuracy.textContent='คลาดเคลื่อนประมาณ '+Math.ceil(sample.accuracyMeters)+' ม.';
-    detail.append(title,time,accuracy);dot.bindPopup(detail);
-   }
+    detail.append(title,time,accuracy);return detail;
+   });
    return dot;
   });
   v.accuracy.bringToFront();v.pin.bringToFront();

@@ -6,8 +6,11 @@ test('quick guide opens the existing home-screen icon instructions',async({page}
  const launcher=page.getByRole('button',{name:'ⓘ วิธีใช้งาน'});
  await expect(launcher).toBeVisible();
  await expect(page.getByText('DEV',{exact:true})).toHaveCount(0);
+ const guideResources=()=>page.evaluate(()=>performance.getEntriesByType('resource').filter(r=>/assets\/quick-guide-.*\.js$/.test(r.name)).length);
+ expect(await guideResources()).toBe(0);
  await launcher.click();
  await expect(page.getByRole('dialog',{name:'วิธีใช้งาน SmartCarConnect'})).toBeVisible();
+ expect(await guideResources()).toBeGreaterThan(0);
  await page.getByRole('dialog').getByRole('button',{name:/^สร้างไอคอนที่หน้าจอ/}).click();
  await expect(page.getByText(/iPhone ใช้เมนูแชร์/)).toBeVisible();
  await page.getByRole('button',{name:'เปิดคำแนะนำสร้างไอคอน'}).click();
@@ -114,4 +117,23 @@ test('guide describes mission stops only when available',async({page})=>{
  const b=page.getByRole('dialog').getByRole('button',{name:/^แจ้งเตือนรถจอดนานและจุดจอดภารกิจ/});
  if(process.env.VITE_SCC_OWNER_MISSION_STOPS_ENABLED!=='true'){await expect(b).toHaveCount(0);return;}
  await b.click();await expect(page.getByText(/รถจอดในจุดที่อนุญาตไม่เตือน/)).toBeVisible();
+});
+test('cold guest stays within shell budget and can open lazy guide offline from precache',async({page,context})=>{
+ await page.route('**/api/**',r=>r.fulfill({status:503,json:{status:'unavailable'}}));
+ await page.goto('/');
+ const launcher=page.getByRole('button',{name:'ⓘ วิธีใช้งาน'});
+ await expect(launcher).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>Boolean(navigator.serviceWorker.controller))).toBe(true);
+ const resources=await page.evaluate(()=>[...new Set(performance.getEntriesByType('resource').map(r=>new URL(r.name).pathname).filter(p=>p.startsWith('/assets/')&&p.endsWith('.js')))]);
+ const {statSync}=await import('node:fs');
+ const bytes=resources.reduce((sum,p)=>sum+statSync('dist'+p).size,0);
+ console.log('COLD_GUEST_JS_BYTES='+bytes);
+ expect(bytes).toBeGreaterThan(0);
+ expect(bytes).toBeLessThanOrEqual(650000);
+ expect(resources.some(p=>p.includes('/quick-guide-'))).toBe(false);
+ const precached=await page.evaluate(async()=>{for(const key of await caches.keys()){if(key.startsWith('scc-shell-')&&(await (await caches.open(key)).keys()).some(r=>/assets\/quick-guide-.*\.js$/.test(r.url)))return true;}return false;});
+ expect(precached).toBe(true);
+ await context.setOffline(true);
+ try{await launcher.click();await expect(page.getByRole('dialog',{name:'วิธีใช้งาน SmartCarConnect'})).toBeVisible();}
+ finally{await context.setOffline(false);}
 });

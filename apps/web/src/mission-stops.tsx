@@ -19,6 +19,7 @@ export function MissionStops({token,scope,point}:{token:string;scope:VehicleLoca
  const key=[scope.kind,scope.scopeId,scope.vehicleId,scope.periodId].join(':');
  const [open,setOpen]=useState(false),[payload,setPayload]=useState<Payload|null>(null),[draft,setDraft]=useState<Stop|null>(null);
  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false),[choose,setChoose]=useState(false),[mapError,setMapError]=useState(false);
+ const [manualCoordinates,setManualCoordinates]=useState(false);
  const controller=useRef<AbortController|null>(null);
  const generation=useRef(0);
  const locationRequest=useRef(0),locationPending=useRef(false);
@@ -34,7 +35,7 @@ export function MissionStops({token,scope,point}:{token:string;scope:VehicleLoca
   return()=>{generation.current++;locationRequest.current++;locationPending.current=false;controller.current?.abort();controller.current=null;};
  },[open,key,token]);
  if(!enabled||(scope.kind==='COMPANY'&&scope.fleetUseId))return null;
- const edit=(s:Stop)=>{cancelLocation();setDraft(s);setChoose(false);setMapError(false);setMessage('');};
+ const edit=(s:Stop)=>{cancelLocation();setDraft(s);setChoose(false);setManualCoordinates(false);setMapError(false);setMessage('');};
  const update=(change:Partial<Stop>)=>{
   if('latitude'in change||'longitude'in change||'radiusMeters'in change)cancelLocation();
   setDraft(s=>s?{...s,...change}:s);
@@ -77,9 +78,9 @@ export function MissionStops({token,scope,point}:{token:string;scope:VehicleLoca
  return <section className="space-y-2" aria-label="จุดจอดภารกิจ">
   <button type="button" aria-expanded={open} className={button} onClick={()=>setOpen(v=>!v)}>จุดจอดภารกิจ</button>
   {open&&<div className="space-y-3 rounded-xl border border-border p-3">
-   <p className="text-sm text-muted-foreground">จุดที่อนุญาตจะไม่เตือนตามเวลาจอดนานทั่วไป กำหนดเวลาแต่ละจุดได้ และเลือกเตือนเมื่อเกินเวลาภารกิจ</p>
+   <p className="text-sm text-muted-foreground">เพิ่มสถานที่ที่รถจอดทำงานได้ เช่น โรงแรมหรือจุดส่งของ กำหนดระยะและเวลาตามงานได้</p>
    {payload&&<>{payload.missionStatus&&<p className="rounded-lg bg-accent p-2 text-sm">อยู่ที่ {payload.missionStatus.label} · {payload.missionStatus.observedMinutes} / {payload.missionStatus.dwellMinutes} นาที · ตรวจล่าสุด {time.format(new Date(payload.missionStatus.observedAt))}</p>}
-    {payload.stops.length===0?<p className="text-sm">ยังไม่มีจุดจอดภารกิจ</p>:<ul className="space-y-2">{payload.stops.map(s=><li key={s.id} className="flex items-center justify-between gap-2 border-b border-border py-2">
+    {payload.stops.length===0?(!draft&&<p className="text-sm">ยังไม่มีจุดจอดภารกิจ</p>):<ul className="space-y-2">{payload.stops.map(s=><li key={s.id} className="flex items-center justify-between gap-2 border-b border-border py-2">
      <div className="min-w-0"><p className="truncate font-medium">{s.label}</p><p className="text-xs text-muted-foreground">{s.radiusMeters} ม. · {s.dwellMinutes} นาที · {s.notifyOverrun?'เตือนเมื่อเกินเวลา':'ไม่เตือนในจุดนี้'}</p></div>
      <button type="button" className={button} disabled={busy} onClick={()=>edit(s)}>แก้ไข</button>
     </li>)}</ul>}
@@ -89,16 +90,20 @@ export function MissionStops({token,scope,point}:{token:string;scope:VehicleLoca
    {draft&&payload&&<form className="space-y-3" onSubmit={e=>{e.preventDefault();if(!valid(draft))return;void save([...payload.stops.filter(s=>s.id!==draft.id),{...draft,label:draft.label.trim()}]);}}>
     <fieldset disabled={busy} className="space-y-2">
      <label className="block text-sm">ชื่อจุดจอด<input required maxLength={80} className="mt-1 block min-h-11 w-full rounded border border-border bg-surface px-2" value={draft.label} onChange={e=>update({label:e.target.value})}/></label>
-     <div className="flex flex-wrap gap-2"><button type="button" className={button+" bg-accent font-medium"} disabled={locating} onClick={useCurrentPosition}>{locating?'กำลังหาพิกัด…':'ใช้พิกัดปัจจุบัน'}</button><button type="button" className={button} onClick={()=>{cancelLocation();setChoose(v=>!v);setMapError(false);}}>{choose?'ปิดแผนที่เลือกจุด':'เลือกจุดบนแผนที่'}</button>
+     <div className="space-y-1"><p className="font-medium text-sm">ตำแหน่งจุดจอด</p><p className="text-xs text-muted-foreground">เลือกพิกัดด้วยโทรศัพท์หรือจากแผนที่ ไม่จำเป็นต้องกรอกตัวเลข</p></div>
+     <div className="grid gap-2 sm:flex sm:flex-wrap"><button type="button" className={button+" bg-accent font-medium"} disabled={locating} onClick={useCurrentPosition}>{locating?'กำลังหาพิกัด…':'ใช้พิกัดปัจจุบัน'}</button><button type="button" className={button} onClick={()=>{cancelLocation();setChoose(v=>!v);setMapError(false);}}>{choose?'ปิดแผนที่เลือกจุด':'เลือกจุดบนแผนที่'}</button>
       {point&&<button type="button" className={button} onClick={()=>update({latitude:point.latitude,longitude:point.longitude})}>ใช้พิกัดรถล่าสุด</button>}</div>
      {choose&&<Suspense fallback={<p role="status">กำลังเปิดแผนที่</p>}><StreetMap point={Number.isFinite(draft.latitude)&&Number.isFinite(draft.longitude)?{latitude:draft.latitude,longitude:draft.longitude,accuracyMeters:draft.radiusMeters||0}:point} fresh={false} source="osm-standard" onUnavailable={()=>setMapError(true)} onChoose={([latitude,longitude])=>update({latitude,longitude})}/></Suspense>}
      {locationMessage&&<p role="status" className="text-sm">{locationMessage}</p>}{mapError&&<p role="status" className="text-sm">โหลดแผนที่ไม่ได้ ยังสามารถกรอกพิกัดได้</p>}
-     <div className="grid grid-cols-2 gap-2"><label className="min-w-0 text-sm">ละติจูด<input required type="number" min="-85" max="85" step="any" className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2" value={Number.isFinite(draft.latitude)?draft.latitude:''} onChange={e=>update({latitude:e.target.valueAsNumber})}/></label>
-     <label className="min-w-0 text-sm">ลองจิจูด<input required type="number" min="-180" max="180" step="any" className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2" value={Number.isFinite(draft.longitude)?draft.longitude:''} onChange={e=>update({longitude:e.target.valueAsNumber})}/></label></div>
-     <div className="grid grid-cols-2 gap-2"><label className="text-sm">รัศมี (เมตร)<input required type="number" min="25" max="2000" step="1" className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2" value={Number.isFinite(draft.radiusMeters)?draft.radiusMeters:''} onChange={e=>update({radiusMeters:e.target.valueAsNumber})}/></label>
+     <p role="status" className={'text-xs '+(Number.isFinite(draft.latitude)&&Number.isFinite(draft.longitude)?'text-action-ink':'text-muted-foreground')}>{Number.isFinite(draft.latitude)&&Number.isFinite(draft.longitude)?'เลือกพิกัดแล้ว ตรวจสอบก่อนบันทึก':'ยังไม่ได้เลือกพิกัด'}</p>
+     <button type="button" className="min-h-11 text-sm underline text-action-ink" aria-expanded={manualCoordinates} onClick={()=>setManualCoordinates(x=>!x)}>{manualCoordinates?'ซ่อนตัวเลขพิกัด':'กรอกพิกัดเอง'}</button>
+     {manualCoordinates&&<div className="grid grid-cols-2 gap-2"><label className="min-w-0 text-sm">ละติจูด<input required type="number" min="-85" max="85" step="any" className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2" value={Number.isFinite(draft.latitude)?draft.latitude:''} onChange={e=>update({latitude:e.target.valueAsNumber})}/></label>
+     <label className="min-w-0 text-sm">ลองจิจูด<input required type="number" min="-180" max="180" step="any" className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2" value={Number.isFinite(draft.longitude)?draft.longitude:''} onChange={e=>update({longitude:e.target.valueAsNumber})}/></label></div>}
+     <p className="font-medium text-sm">ขอบเขตและเวลาจอด</p>
+     <div className="grid grid-cols-2 gap-2"><label className="min-w-0 text-sm">รัศมี (เมตร)<input required type="number" min="25" max="2000" step="1" className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2" value={Number.isFinite(draft.radiusMeters)?draft.radiusMeters:''} onChange={e=>update({radiusMeters:e.target.valueAsNumber})}/></label>
      <label className="text-sm">เวลาภารกิจ (นาที)<input required type="number" min="5" max="480" step="1" className="mt-1 min-h-11 w-full rounded border border-border bg-surface px-2" value={Number.isFinite(draft.dwellMinutes)?draft.dwellMinutes:''} onChange={e=>update({dwellMinutes:e.target.valueAsNumber})}/></label></div>
      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.notifyOverrun} onChange={e=>update({notifyOverrun:e.target.checked})}/>แจ้งเตือนหากเกินเวลาภารกิจ</label>
-     <div className="flex flex-wrap gap-2"><button className={button} type="submit" disabled={locating||!valid(draft)}>บันทึกจุดจอด</button>
+     <div className="grid gap-2 sm:flex sm:flex-wrap"><button className={button+' bg-accent font-semibold disabled:opacity-50'} type="submit" disabled={locating||!valid(draft)}>บันทึกจุดจอด</button>
       <button type="button" className={button} onClick={()=>{cancelLocation();setDraft(null);setChoose(false);}}>ยกเลิก</button>
       {payload.stops.some(s=>s.id===draft.id)&&<button type="button" className={button} onClick={()=>{if(window.confirm('นำจุดจอดนี้ออกจากรายการหรือไม่?'))void save(payload.stops.filter(s=>s.id!==draft.id));}}>ลบจุดจอด</button>}</div>
     </fieldset>

@@ -24,7 +24,7 @@ function waitWorker(reg:ServiceWorkerRegistration):Promise<ServiceWorkerRegistra
   w.addEventListener('statechange',check);check();
  });
 }
-export function OwnerRoutePush({access,onClose,initialOpen=false}:{access:GarageAccess;onClose:()=>void;initialOpen?:boolean}){
+export function OwnerRoutePush({access,onClose,initialOpen=false,managePush=true}:{access:GarageAccess;onClose:()=>void;initialOpen?:boolean;managePush?:boolean}){
  const [eligible,setEligible]=useState<boolean|null>(null),[current,setCurrent]=useState<Status|null>(null),[busy,setBusy]=useState(false);
  const [message,setMessage]=useState(''),[events,setEvents]=useState<Incident[]>([]),[chosen,setChosen]=useState('');
  const [open,setOpen]=useState(initialOpen||location.hash==='#scc-route-alerts'),[changed,setChanged]=useState(0);
@@ -93,10 +93,10 @@ export function OwnerRoutePush({access,onClose,initialOpen=false}:{access:Garage
   <button type="button" className="font-semibold underline" aria-expanded={open} onClick={()=>{if(open){setChosen('');onClose();}setOpen(!open);}}>แจ้งเตือนรถ</button>
   {open&&<>
    <p className="text-sm">เมื่อรถออกนอกเส้นทางที่กำหนด ระบบแจ้งเตือนโดยไม่แสดงชื่อรถหรือพิกัดบนหน้าจอล็อก</p>
-   {supported&&current&&<button type="button" className="rounded border px-3 py-2 text-sm" disabled={busy} onClick={()=>void toggle(!current.registered)}>
+   {managePush&&supported&&current&&<button type="button" className="rounded border px-3 py-2 text-sm" disabled={busy} onClick={()=>void toggle(!current.registered)}>
     {current.registered?'ปิดแจ้งเตือนบนเครื่องนี้':'เปิดแจ้งเตือนบนเครื่องนี้'}
    </button>}
-   {!supported&&<p className="text-sm">{ios?'บน iPhone หรือ iPad ให้เพิ่ม SmartCarConnect ลงหน้าจอโฮมแล้วเปิดจากไอคอน':'เครื่องนี้ไม่รองรับการแจ้งเตือนนอกหน้าเว็บ'} คุณยังดูเหตุจากหน้ารถได้</p>}
+   {managePush&&!supported&&<p className="text-sm">{ios?'บน iPhone หรือ iPad ให้เพิ่ม SmartCarConnect ลงหน้าจอโฮมแล้วเปิดจากไอคอน':'เครื่องนี้ไม่รองรับการแจ้งเตือนนอกหน้าเว็บ'} คุณยังดูเหตุจากหน้ารถได้</p>}
    {message&&<p role="status" className="text-sm">{message}</p>}
    {events.length===0&&!message&&<p className="text-sm">ไม่มีเหตุออกนอกเส้นทางในรอบที่กำลังแชร์</p>}
    {events.length>0&&<ul className="space-y-2">{events.map(e=><li key={e.id}><button type="button" className="text-left underline" aria-expanded={chosen===e.id} onClick={()=>setChosen(chosen===e.id?'':e.id)}>

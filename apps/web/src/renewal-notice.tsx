@@ -20,7 +20,7 @@ export async function renewalCall(access:GarageAccess,body:Record<string,unknown
  if(!r.ok)throw Object.assign(Error('renewal'),{status:r.status});
  const j=await r.json();if(j.status!=='ready')throw Error('renewal');return j;
 }
-export function RenewalNoticeInbox({access,compact=false}:{access:GarageAccess;compact?:boolean}){
+export function RenewalNoticeInbox({access,compact=false,managePush=true}:{access:GarageAccess;compact?:boolean;managePush?:boolean}){
  const [status,setStatus]=useState<Status|null>(null),[events,setEvents]=useState<Event[]>([]),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[loaded,setLoaded]=useState(false),[refresh,setRefresh]=useState(0);
  const generation=useRef(0),lock=useRef(false);
  useEffect(()=>{const g=++generation.current;lock.current=false;setBusy(false);setStatus(null);setEvents([]);setLoaded(false);setMessage('');
@@ -41,8 +41,8 @@ export function RenewalNoticeInbox({access,compact=false}:{access:GarageAccess;c
  if(!status&&location.hash!=='#scc-renewal-alerts')return null;if(!loaded&&!status)return null;
  return <section aria-label="แจ้งเตือนต่ออายุรถ" className="space-y-2 rounded-xl border border-border bg-surface p-3">
   {!compact&&<h2 className="font-semibold">แจ้งเตือนต่ออายุรถ</h2>}
-  {status&&supported()&&<Button type="button" disabled={busy} className="w-full" onClick={()=>void toggle()}>{status.registered?'ปิดแจ้งเตือนบนเครื่องนี้':'เปิดรับแจ้งเตือนต่ออายุ'}</Button>}
-  {status&&!supported()&&<p className="text-sm">เครื่องนี้ยังไม่รองรับ Web Push หากใช้ iPhone ให้เพิ่มแอปลงหน้าจอโฮมก่อน</p>}
+  {managePush&&status&&supported()&&<Button type="button" disabled={busy} className="w-full" onClick={()=>void toggle()}>{status.registered?'ปิดแจ้งเตือนบนเครื่องนี้':'เปิดรับแจ้งเตือนต่ออายุ'}</Button>}
+  {managePush&&status&&!supported()&&<p className="text-sm">เครื่องนี้ยังไม่รองรับ Web Push หากใช้ iPhone ให้เพิ่มแอปลงหน้าจอโฮมก่อน</p>}
   {message&&<p role="status" className="text-sm">{message}</p>}
   {!compact&&<><button type="button" className="text-sm underline text-action-ink" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>ตรวจสอบแจ้งเตือนล่าสุด</button>{loaded&&status&&!events.length&&<p className="text-sm text-muted-foreground">ไม่มีแจ้งเตือนต่ออายุ</p>}
   {events.map(e=><article key={e.id} className="rounded-xl border border-border p-3 space-y-1"><p className="font-semibold">{e.vehicleName}</p><p className="text-sm">{e.providerName}</p><p className="text-sm">{e.types.map(t=>label[t]??t).join(' + ')} หมดอายุ {new Date(e.expiresOn+'T00:00:00+07:00').toLocaleDateString('th-TH',{timeZone:'Asia/Bangkok'})}</p>{e.acknowledgedAt?<p className="text-sm text-action-ink">รับทราบแล้ว {format(e.acknowledgedAt)}</p>:<Button type="button" className="w-full" disabled={busy} onClick={()=>void acknowledge(e.id)}>รับทราบ</Button>}</article>)}</>}

@@ -34,7 +34,7 @@ public final class PersonalLocationService extends Service {
     private static final String COMPANY_CHANNEL="scc_company_location",GUEST_CHANNEL="scc_guest_location";
     private static final String PREFS="scc_personal_stop_v1", PENDING="pendingStop";
     private static final int NOTE=945, DELIVERY_NOTE=947;
-    private static final String DELIVERY_CHANNEL="scc_personal_delivery_health";
+    private static final String DELIVERY_CHANNEL="scc_personal_delivery_health_safe";
     private static final class ConnectivityWake extends ConnectivityManager.NetworkCallback {
         long generation;
         private Network validated;
@@ -81,6 +81,7 @@ public final class PersonalLocationService extends Service {
     }
     private static volatile PersonalStopReceipt lastStop;
     private volatile boolean cancelled;
+    private volatile boolean speedMonitoring;
     private String workChannel=CHANNEL;
     private volatile Thread worker;
     private volatile ProtectedTransport wire;
@@ -90,6 +91,9 @@ public final class PersonalLocationService extends Service {
         return beginAfterUserConsent(a,kind,vehicleId,periodId,scopeId,guest,routeWatch,false);
     }
     static boolean beginAfterUserConsent(Activity a,PhoneLocationKind kind,String vehicleId,String periodId,String scopeId,GuestLocationAudience guest,boolean routeWatch,boolean edgeArchiveConsent){
+        return beginAfterUserConsent(a,kind,vehicleId,periodId,scopeId,guest,routeWatch,edgeArchiveConsent,false);
+    }
+    static boolean beginAfterUserConsent(Activity a,PhoneLocationKind kind,String vehicleId,String periodId,String scopeId,GuestLocationAudience guest,boolean routeWatch,boolean edgeArchiveConsent,boolean routineConsent){
         if(kind==null||active||a.isFinishing()||!PersonalLocationLease.uuid(vehicleId)||!PersonalLocationLease.uuid(periodId)||!PersonalLocationLease.uuid(scopeId)||
            !a.hasWindowFocus()||a.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED||
            (Build.VERSION.SDK_INT>=33&&a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED))
@@ -103,6 +107,7 @@ public final class PersonalLocationService extends Service {
             if(guest!=null)start.putExtra("audienceOwnerId",guest.ownerId).putExtra("audienceCheckedElapsed",guest.checkedElapsed());
             if(routeWatch)start.putExtra("routeWatch",true);
             if(edgeArchiveConsent&&!routeWatch)start.putExtra("edgeArchiveConsent",true);
+            if(edgeArchiveConsent&&!routeWatch&&routineConsent)start.putExtra("routineConsent",true);
             a.startForegroundService(start);
             return true;
         }catch(RuntimeException e){return false;}
@@ -272,6 +277,7 @@ public final class PersonalLocationService extends Service {
                 audienceOwnerId=i.getStringExtra("audienceOwnerId");
                 routeWatch=i.getBooleanExtra("routeWatch",false);
                 if(!routeWatch&&i.getBooleanExtra("edgeArchiveConsent",false))selection.put("edgeArchiveConsent",true);
+                if(!routeWatch&&selection.optBoolean("edgeArchiveConsent",false)&&i.getBooleanExtra("routineConsent",false))selection.put("routineConsent",true);
                 if(kind==PhoneLocationKind.PERSONAL_GUEST){
                     if(!PersonalLocationLease.uuid(audienceOwnerId)||!GuestLocationAudience.fresh(i.getLongExtra("audienceCheckedElapsed",-1L),SystemClock.elapsedRealtime())){
                         stopSelf();return START_NOT_STICKY;
@@ -302,18 +308,27 @@ public final class PersonalLocationService extends Service {
     private boolean permission(){return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
     private Notification notice(String msg){
         PendingIntent stop=PendingIntent.getService(this,946,new Intent(this,PersonalLocationService.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this,workChannel).setContentTitle("SmartCarConnect").setContentText(msg)
+        return new Notification.Builder(this,workChannel).setContentTitle("SmartCarConnect").setContentText(speedMonitoring?msg+" · ตรวจความเร็ว":msg)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(new Notification.Action.Builder(null,"หยุดแชร์",stop).build()).build();
     }
     private void status(String msg){if(!cancelled)getSystemService(NotificationManager.class).notify(NOTE,notice(msg));}
-    private void deliveryWarning(DeliveryHealth health){
-        if(cancelled||!health.warnOnce(SystemClock.elapsedRealtime()))return;
+    private void deliveryWarning(DeliveryHealth health,EdgeCaptureSession edge){
+        if(cancelled||!permission())return;
+        boolean observing=edge!=null&&edge.observingFixes();
+        DeliveryHealth.Warning warning=health.warning(SystemClock.elapsedRealtime(),observing,
+            edge==null?-1:edge.lastRecovery(),edge==null?-1:edge.lastValidFix());
+        if(warning==DeliveryHealth.Warning.NONE)return;
+        String reason=warning==DeliveryHealth.Warning.NO_FRESH_FIX?"ยังไม่ได้พิกัด GPS ใหม่":
+            warning==DeliveryHealth.Warning.NO_UPLOAD_RECEIPT?"พบพิกัด แต่ระบบยังไม่ยืนยันการรับ":"ระบบยังไม่ยืนยันการรับตำแหน่ง";
+        String message=reason+" เมื่อจอดในที่ปลอดภัยแล้ว ให้ตรวจสอบและเริ่มแชร์ใหม่หากจำเป็น";
         NotificationManager nm=getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(DELIVERY_CHANNEL,"การแจ้งเตือนส่งตำแหน่ง",NotificationManager.IMPORTANCE_HIGH));
+        nm.createNotificationChannel(new NotificationChannel(DELIVERY_CHANNEL,"แจ้งเตือนการส่งตำแหน่ง",NotificationManager.IMPORTANCE_LOW));
+        if(cancelled||!permission())return;
         nm.notify(DELIVERY_NOTE,new Notification.Builder(this,DELIVERY_CHANNEL).setContentTitle("SmartCarConnect")
-            .setContentText("ยังไม่ได้รับตำแหน่งจากโทรศัพท์").setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true).build());
+            .setContentText(reason).setStyle(new Notification.BigTextStyle().bigText(message))
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation).setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setOnlyAlertOnce(true).build());
     }
     private void clearDeliveryWarning(){getSystemService(NotificationManager.class).cancel(DELIVERY_NOTE);}
     private void cancel(){cancelled=true;ProtectedTransport t=wire;if(t!=null)t.close();Thread w=worker;if(w!=null)w.interrupt();}
@@ -394,7 +409,8 @@ public final class PersonalLocationService extends Service {
                         selected.put("devicePrefix",DurableDeviceRenewal.prefix(token));
                         if(!routeWatch&&selected.optBoolean("edgeArchiveConsent",false)&&EdgeArchiveConsent.allows(this,token)){
                             start.put("action","start-edge-v1").put("archiveConsent",true);
-                        }else selected.remove("edgeArchiveConsent");
+                            if(selected.optBoolean("routineConsent",false))start.put("routineNoticePolicy","ROUTINE_ROUTE_V1");
+                        }else {selected.remove("edgeArchiveConsent");selected.remove("routineConsent");}
                         if(!prefs.edit().putString(PENDING,selected.toString()).commit()){exitReason="journal_failed";return;}
                         pendingThisRun=true;
                     }
@@ -402,6 +418,12 @@ public final class PersonalLocationService extends Service {
                     long sent=SystemClock.elapsedRealtime();
                     if(!ShareConnectivityPolicy.mayStart(cancelled,permission(),sent,startBy))break;
                     ProtectedTransport.Reply receipt=http.phoneGps(kind,token,start);
+                    if((receipt.code==404||receipt.code==400)&&start.has("routineNoticePolicy")){
+                        // Capability disappeared between claim and start; retain normal edge sharing.
+                        start.remove("routineNoticePolicy");selected.remove("routineConsent");
+                        if(!prefs.edit().putString(PENDING,selected.toString()).commit())return;
+                        starting.retry(SystemClock.elapsedRealtime(),generation,false);continue;
+                    }
                     if(receipt.code==404&&"start-edge-v1".equals(start.optString("action"))){
                         // Closed capability or rolled back server: use the authorized, existing share flow only.
                         start.put("action","start");start.remove("archiveConsent");selected.remove("edgeArchiveConsent");
@@ -448,7 +470,7 @@ public final class PersonalLocationService extends Service {
                 long generation;
                 for(;;){
                     if(cancelled||!permission())break;
-                    if(!motionPaused)deliveryWarning(health);
+                    if(!motionPaused)deliveryWarning(health,edge);
                     synchronized(network){
                         long wait=Math.min(deadline,schedule.due(network.generation))-SystemClock.elapsedRealtime();
                         if(wait<=0)break;
@@ -489,6 +511,7 @@ public final class PersonalLocationService extends Service {
                     // Use the new protocol only for explicitly consented, version-matched shares.
                     boolean useEdge=!edgeAbandoned&&!routeWatch&&selected.optBoolean("edgeArchiveConsent",false)&&
                         EdgeArchiveConsent.allows(this,token)&&permit.data.optInt("edgeBatchVersion",0)==1;
+                    speedMonitoring=useEdge&&permit.data.optInt("edgeSpeedVersion",0)==1;
                     if(!useEdge&&edge!=null){edge.close();edge=null;edgeAbandoned=true;}
                     if(useEdge){
                         if(edge==null){
@@ -498,13 +521,20 @@ public final class PersonalLocationService extends Service {
                         if(edge!=null){
                             if(edge.failed()){edge.close();edge=null;edgeAbandoned=true;}
                             else{
-                                edge.renewPermit(Math.min(permitLeft,Math.max(0L,deadline-began)),began);
+                                edge.speedAllowed(speedMonitoring);
+                                edge.renewPermit(Math.min(permitLeft,Math.max(0L,deadline-began)),began,java.time.Instant.parse(permit.data.getString("serverNow")).toEpochMilli());
                                 stage="edge_batch";
                                 org.json.JSONArray events=edge.pending();
                                 previousBatchSize=events.length();previousBatchHttp=0;
                                 boolean edgeAck=false;
                                 if(events.length()>0&&!cancelled&&permission()&&SystemClock.elapsedRealtime()<deadline){
-                                    ProtectedTransport.Reply receipt=http.phoneGps(kind,token,action(selected,"batch-v1").put("events",events));
+                                    org.json.JSONArray measured=speedMonitoring?edge.measuredEvents(events):null;
+                                    ProtectedTransport.Reply receipt=http.phoneGps(kind,token,action(selected,measured!=null?"batch-speed-v1":"batch-v1").put("events",measured!=null?measured:events));
+                                    // Never sacrifice the original coordinate delivery for an unavailable optional speed protocol.
+                                    if(measured!=null&&(receipt.code==400||receipt.code==404)){
+                                        edge.speedAllowed(false);speedMonitoring=false;
+                                        receipt=http.phoneGps(kind,token,action(selected,"batch-v1").put("events",events));
+                                    }
                                     previousBatchHttp=receipt.code;
                                     if(receipt.ok()){
                                         edge.acknowledge(events,receipt.data);edgeAck=true;
@@ -514,13 +544,13 @@ public final class PersonalLocationService extends Service {
                                         edge.suspend();schedule.retry(SystemClock.elapsedRealtime(),generation,false);continue;
                                     }else if(receipt.code==400||receipt.code==409){
                                         // Keep encrypted history, but abandon malformed/conflicting upload payloads.
-                                        edge.discardUpload(events);deliveryWarning(health);
+                                        edge.discardUpload(events);deliveryWarning(health,edge);
                                     }else if(receipt.code==404){
                                         edge.close();edge=null;edgeAbandoned=true;
                                     }else{schedule.retry(SystemClock.elapsedRealtime(),generation,receipt.retry());continue;}
                                 }
                                 if(edge!=null){
-                                    if(!edgeAck)deliveryWarning(health);
+                                    if(!edgeAck)deliveryWarning(health,edge);
                                     int liveSeconds=permit.data.optInt("edgeLiveIntervalSeconds",60);
                                     schedule.edge(began,liveSeconds);
                                     android.util.Log.i("SccGpsCycle","edge_upload_interval_ms="+LocationDeliverySchedule.edgeInterval(liveSeconds)+" pending="+events.length()+" ack="+edgeAck);
@@ -529,7 +559,7 @@ public final class PersonalLocationService extends Service {
                                 }
                             }
                         }
-                        if(edgeAbandoned)status("แชร์ตำแหน่งแบบเดิม ไม่เก็บประวัติเพิ่มบนเครื่อง");
+                        if(edgeAbandoned){speedMonitoring=false;status("แชร์ตำแหน่งแบบเดิม ไม่เก็บประวัติเพิ่มบนเครื่อง");}
                     }
                     if(!LocationDeliverySchedule.packetFresh(SystemClock.elapsedRealtime(),packetCreated))pendingPacket=null;
                     stage="gps";
@@ -583,7 +613,7 @@ public final class PersonalLocationService extends Service {
                     if(!saveResume(prefs,selected,routeWatch,deadline,epoch,LocationDeliverySchedule.nextNormal(began,acceptedFixAt)))
                         android.util.Log.i("SccGpsCycle","resume_cadence_not_saved");
                 }
-                else if(!cancelled&&!motionPaused)deliveryWarning(health);
+                else if(!cancelled&&!motionPaused)deliveryWarning(health,edge);
                 if(retry){status("รอเชื่อมต่อเพื่อส่งตำแหน่ง");schedule.retry(SystemClock.elapsedRealtime(),generation,networkFailure);}
                 else schedule.normal(began,acceptedFixAt);
             }

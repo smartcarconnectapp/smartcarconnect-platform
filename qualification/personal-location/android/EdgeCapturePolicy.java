@@ -4,6 +4,15 @@ package app.smartcarconnect.releasebridge;
 final class EdgeCapturePolicy {
     static final long MOVING_MS=15_000L, STOPPED_MS=60_000L, LONG_STOPPED_MS=120_000L;
     static final long LEASE_MS=90_000L, BATCH_MS=60_000L, UPLOAD_MAX_AGE_MS=9*60_000L;
+    // GNSS recovery uses elapsed callback time, not emitted/stored point cadence.
+    static final long WATCHDOG_TICK_MS=15_000L, CALLBACK_SILENCE_MS=90_000L;
+    enum Subscription { NONE, REMOVE, REGISTER, RECYCLE }
+    static Subscription subscription(long now,boolean allowed,boolean providerEnabled,boolean registered,long lastCallbackOrRegistration){
+        if(!allowed||!providerEnabled)return registered?Subscription.REMOVE:Subscription.NONE;
+        if(!registered)return Subscription.REGISTER;
+        return now>=lastCallbackOrRegistration&&now-lastCallbackOrRegistration>=CALLBACK_SILENCE_MS
+            ?Subscription.RECYCLE:Subscription.NONE;
+    }
     enum Motion { MOVING, STATIONARY, UNKNOWN }
     private long stationarySince=-1,lastEmission=-1;
     private Motion state=Motion.UNKNOWN;

@@ -88,14 +88,14 @@ export function GaragePanel({access,moreMode=false,drivingInvitations=false,pend
  useEffect(()=>{setSnapshot(null);setPrivateForm(null);void call('list');return()=>{++current.current;request.current?.abort();pending.current=false;};},[access.token,retry]);
  const create=()=>{setFirstCreated(null);setForm({id:crypto.randomUUID(),editing:false,details:{...empty}});};
  function edit(v:Vehicle){setForm({id:v.id,editing:true,details:{nickname:v.nickname??'',make:v.make??'',model:v.model??'',variant:v.variant??'',engine:v.engine??'',transmission:v.transmission??'',drivetrain:v.drivetrain??'',makeId:v.makeId??'',modelId:v.modelId??'',variantId:v.variantId??'',vehicleType:v.vehicleType??'',modelYear:v.modelYear?.toString()??''}});}
- async function save(e:React.FormEvent){e.preventDefault();if(!form||pending.current||!navigator.onLine)return;const {details}=form;
+ async function save(e:React.FormEvent){e.preventDefault();if(!form||pending.current)return;if(!navigator.onLine){setMessage('ออฟไลน์ กรุณาเชื่อมต่ออินเทอร์เน็ตแล้วกดบันทึกอีกครั้ง ข้อมูลที่กรอกยังอยู่');return;}const {details}=form;
   if(![details.nickname,details.make,details.model,details.makeId].some(v=>v.trim())){setMessage('ระบุชื่อรถ ยี่ห้อ หรือรุ่น อย่างน้อยหนึ่งรายการ');return;}
   const y=normalizeVehicleYear(details.modelYear);if(y&&!/^[0-9]{4}$/.test(y)){setMessage('ระบุปี ค.ศ. เป็นตัวเลขสี่หลัก');return;}
   const payload={...details,makeId:details.makeId||null,modelId:details.modelId||null,variantId:details.variantId||null,vehicleType:details.vehicleType||null,modelYear:y?Number(y):null};
   if(await call(form.editing?'edit':'create',form.id,payload))setForm(null);
  }
  async function privateCall(action:'read'|'write',id:string,details?:{registration:string;vin:string}){
-  if(pending.current||!navigator.onLine)return;
+  if(pending.current)return;if(!navigator.onLine){setMessage(action==='write'?'ออฟไลน์ กรุณาเชื่อมต่ออินเทอร์เน็ตแล้วกดบันทึกอีกครั้ง ข้อมูลที่กรอกยังอยู่':'ออฟไลน์ กรุณาเชื่อมต่ออินเทอร์เน็ตแล้วเปิดข้อมูลส่วนตัวอีกครั้ง');return;}
   const seq=++current.current;request.current?.abort();const ctrl=new AbortController();request.current=ctrl;pending.current=true;setBusy(true);setBlocking(true);setMessage('');
   try{
    const r=await fetch('/api/garage/identifiers/'+action,{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId:id,details:details??null}),cache:'no-store',signal:ctrl.signal});

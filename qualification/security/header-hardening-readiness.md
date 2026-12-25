@@ -1,0 +1,8 @@
+# Security header candidate
+Local source only. Global nosniff, DENY and no-referrer; existing specialized headers and rewrites preserved. No intended iframe integration found; LINE webview is not iframe. Leaflet explicitly uses origin referrer for OSM tiles and test checks that element override. Synthetic loopback tests are not proof of Vercel edge or actual login. After authorized publication, read back both aliases, callback, worker, APK and API; exercise actual login/logout, invite, map, notifications, OCR, share target and device handoff.
+
+CSP next: report-only on authenticated HTML with default-src 'self', script-src 'self' (inspect inline bootstrap/OCR worker/WASM), object-src 'none', base-uri 'self', frame-ancestors 'none', exact configured connect-src Supabase and same-origin API, img-src exact OSM/Google avatar plus required blob/data, worker-src self/blob and style-src resources needed by Leaflet. Validate all provider flows before enforcement. Don't send reports containing sensitive URLs to external collectors. No Permissions-Policy changes without camera/GPS/push tests.
+
+Separate rate-limit qualification: synthetic burst 429 before expensive verify; per-IP and authenticated subject quotas with bounded cardinality and expiry, trusted proxy headers only, retry-after and recovery, protect current phone-batch cadence and worker endpoints, cross-account isolation. No live load or paid resource.
+
+Separate account-rights completion: review and explicit authorization, current dependency handling, request ownership, authenticated artifact TTL, actual deletion/export coverage incl GPS retained dates, M98 endpoint and push subscriptions; synthetic other-tenant denial, idempotent deletion/audit and failure recovery, no real-data deletes.

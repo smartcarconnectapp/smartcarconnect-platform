@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import {checkSmartCarAndroidApp} from './android-install-detection';
-import {nativeHomeShareIntentLink} from './personal-phone-link';
+import {nativeHomeShareIntentLink,personalPhoneLink,personalGuestPhoneLink,companyDriverPhoneLink} from './personal-phone-link';
 import {ConnectPersonalPhone} from './personal-device-enrollment';
 import {releasePhoneOrigin} from './device-enrollment-link';
 type Scope={kind:'PERSONAL'|'PERSONAL_GUEST'|'COMPANY';vehicleId:string;periodId:string;scopeId:string};
@@ -9,12 +9,21 @@ const valid=(v:unknown):v is string=>typeof v==='string'&&v.length===36&&/^[a-f0
 const btn='inline-flex min-h-11 items-center rounded-lg border border-border px-3 py-2 text-sm font-semibold text-action-ink';
 export const homeShareEnabled=()=>import.meta.env.VITE_SCC_HOME_SHARE_ENABLED==='true'&&location.origin===releasePhoneOrigin&&/Android/i.test(navigator.userAgent);
 
-export function HomeShareCard({scope,vehicleName,token,accountId,download,offlineStopLink}:{scope:Scope;vehicleName:string;token:string;accountId:string;download:ReactNode;offlineStopLink:string|null}){
+type Props={scope:Scope;vehicleName:string;token:string;accountId:string;download:ReactNode;offlineStopLink:string|null};
+class ShareContextDenied extends Error {}
+export function HomeShareCard(props:Props){
+ const {scope,accountId}=props;
+ // Last confirmed state belongs to one exact account and admitted vehicle scope.
+ return <ScopedHomeShareCard key={JSON.stringify([accountId,scope.kind,scope.vehicleId,scope.periodId,scope.scopeId])} {...props}/>;
+}
+function ScopedHomeShareCard({scope,vehicleName,token,accountId,download,offlineStopLink}:Props){
  const {kind,vehicleId,periodId,scopeId}=scope;
- const [status,setStatus]=useState<Status|null>(null),[online,setOnline]=useState(navigator.onLine);
+ const [receipt,setReceipt]=useState<{token:string;status:Status}|null>(null),[online,setOnline]=useState(navigator.onLine);
  const [unavailable,setUnavailable]=useState(false),[pending,setPending]=useState<'start'|'stop'|null>(null);
  const [setup,setSetup]=useState<'install'|'pair'|'unknown'|null>(null),[href,setHref]=useState<string|null>(null),[message,setMessage]=useState('');
  const [disclose,setDisclose]=useState(false);
+ const currentToken=useRef(token);currentToken.current=token;
+ const status=receipt?.token===token?receipt.status:null;
  const approvedRecipient=useRef<string|null>(null);
  const recipientKey=JSON.stringify([accountId,kind,vehicleId,periodId,scopeId,status?.audienceOwnerId,status?.recipient]);
  const needsDisclosure=kind!=='PERSONAL';
@@ -31,7 +40,7 @@ export function HomeShareCard({scope,vehicleName,token,accountId,download,offlin
  const post=useCallback(async (action:string,params:object,c:AbortController)=>{
   const r=await fetch('/api/b09/home-share/'+action,{method:'POST',cache:'no-store',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
     signal:AbortSignal.any([c.signal,AbortSignal.timeout(8000)]),body:JSON.stringify({kind,vehicleId,periodId,scopeId,...params})});
-  if(!r.ok)throw Error();return r.json();
+  if(!r.ok){if(r.status>=400&&r.status<500&&r.status!==408&&r.status!==429)throw new ShareContextDenied();throw Error();}return r.json();
  },[token,kind,vehicleId,periodId,scopeId]);
  const refresh=useCallback(async ()=>{
   if(poll.current||!navigator.onLine||document.visibilityState!=='visible')return;
@@ -40,25 +49,28 @@ export function HomeShareCard({scope,vehicleName,token,accountId,download,offlin
    const x=await post('context',{},c);
    if(x?.status!=='ready'||typeof x.recipient!=='string'||(x.deviceId!==null&&!valid(x.deviceId))||
       (kind==='PERSONAL_GUEST'?!valid(x.audienceOwnerId):x.audienceOwnerId!==null)||
-      !['sharing','stopped','unavailable'].includes(x.sharingState))throw Error();
-   if(!c.signal.aborted){setStatus(x);setUnavailable(false);}
-  }catch{if(!c.signal.aborted)setUnavailable(true);}
+      !['sharing','stopped','unavailable'].includes(x.sharingState))throw new ShareContextDenied();
+   if(!c.signal.aborted&&currentToken.current===token){setReceipt({token,status:x});setUnavailable(false);setMessage(previous=>previous==='ยังตรวจสอบสิทธิ์แชร์ไม่ได้'?'':previous);}
+  }catch(e){if(!c.signal.aborted&&currentToken.current===token){setUnavailable(true);if(e instanceof ShareContextDenied){gesture.current?.abort();gesture.current=null;setReceipt(null);setPending(null);setHref(null);setSetup(null);setDisclose(false);setMessage('ยังตรวจสอบสิทธิ์แชร์ไม่ได้');}}}
   finally{if(poll.current===c)poll.current=null;}
- },[post,kind]);
+ },[post,kind,token]);
  useEffect(()=>{
-  const sync=()=>{setOnline(navigator.onLine);void refresh();};sync();
+  const sync=()=>{setOnline(navigator.onLine);if(!navigator.onLine){poll.current?.abort();poll.current=null;setUnavailable(true);}else void refresh();};sync();
   const timer=window.setInterval(sync,pending?2000:15000);
   window.addEventListener('online',sync);window.addEventListener('offline',sync);window.addEventListener('pageshow',sync);document.addEventListener('visibilitychange',sync);
   return()=>{poll.current?.abort();poll.current=null;window.clearInterval(timer);window.removeEventListener('online',sync);window.removeEventListener('offline',sync);
    window.removeEventListener('pageshow',sync);document.removeEventListener('visibilitychange',sync);};
  },[refresh,pending]);
- useEffect(()=>()=>gesture.current?.abort(),[]);
+ useEffect(()=>{
+  setPending(null);setHref(null);setSetup(null);setDisclose(false);setMessage('');
+  return()=>{gesture.current?.abort();gesture.current=null;};
+ },[token]);
  useEffect(()=>{
   if(!pending)return;
-  if(status?.sharingState===(pending==='start'?'sharing':'stopped')){setPending(null);setHref(null);setMessage('');return;}
+  if(online&&!unavailable&&status?.sharingState===(pending==='start'?'sharing':'stopped')){setPending(null);setHref(null);setMessage('');return;}
   const t=window.setTimeout(()=>{setPending(null);setHref(null);if(pending==='start')setSetup('unknown');setMessage('ยังไม่ได้รับการยืนยันจากโทรศัพท์');},26_000);
   return()=>window.clearTimeout(t);
- },[pending,status?.sharingState]);
+ },[pending,status?.sharingState,online,unavailable]);
  async function change(confirmedRecipient=false){
   if(!status||pending||gesture.current||!online||unavailable||(status.deviceId&&status.sharingState==='unavailable'))return;
   const action=status.sharingState==='sharing'?'stop':'start';
@@ -67,36 +79,42 @@ export function HomeShareCard({scope,vehicleName,token,accountId,download,offlin
   try{
    if(action==='start'){
     const checked=await checkSmartCarAndroidApp(navigator,import.meta.env.VITE_SCC_HOME_SHARE_ANDROID_ASSOCIATION_VERIFIED==='true');
-    if(c.signal.aborted)return;
+    if(c.signal.aborted||currentToken.current!==token||gesture.current!==c)return;
     if(checked.status==='missing'||!status.deviceId){setSetup(checked.status==='missing'?'install':checked.status==='unknown'?'unknown':'pair');return;}
    }
    if(!status.deviceId)return;
    setPending(action);
    const x=await post('issue',{action,deviceId:status.deviceId,audienceOwnerId:status.audienceOwnerId,consent:action==='start'},c);
-   if(c.signal.aborted)return;
+   if(c.signal.aborted||currentToken.current!==token||gesture.current!==c)return;
    const link=x?.status==='ready'?nativeHomeShareIntentLink(x.requestId,navigator.userAgent):null;if(!link)throw Error();
    setHref(link);try{location.assign(link);}catch{/* Keep the explicit tap fallback on this same card. */}
-  }catch{if(!c.signal.aborted){setPending(null);setHref(null);setMessage('ยังส่งคำสั่งไม่ได้ ลองอีกครั้งเมื่อเชื่อมต่อได้');}}
+  }catch(e){if(!c.signal.aborted&&currentToken.current===token&&gesture.current===c){setPending(null);setHref(null);setUnavailable(true);if(e instanceof ShareContextDenied){setReceipt(null);setSetup(null);setDisclose(false);}setMessage('ยังส่งคำสั่งไม่ได้ ลองอีกครั้งเมื่อเชื่อมต่อได้');}}
   finally{if(gesture.current===c)gesture.current=null;}
  }
  const on=status?.sharingState==='sharing';
+ const unknown=!online||unavailable||!status||status.sharingState==='unavailable';
+ const expectedStop=kind==='PERSONAL'?personalPhoneLink(scope,'stop'):kind==='PERSONAL_GUEST'?personalGuestPhoneLink(scope,'stop'):companyDriverPhoneLink(scope,'stop');
+ const canLocalStop=unknown&&on&&!!status?.deviceId&&!!expectedStop&&offlineStopLink===expectedStop;
+ const statusText=unknown?(!online||unavailable?(on?'ตรวจสถานะล่าสุดไม่ได้ · ครั้งล่าสุดกำลังแชร์':'ตรวจสถานะล่าสุดไม่ได้'):!status?'กำลังตรวจสอบสิทธิ์แชร์':'ยังระบุโทรศัพท์หรือรอบแชร์ไม่ได้'):pending?'รอโทรศัพท์ยืนยัน':on?'กำลังแชร์ตำแหน่ง':'ไม่ได้แชร์ตำแหน่ง';
  return <div className="relative z-10 shrink-0 self-start">
-  <button type="button" role="switch" aria-label={'แชร์ตำแหน่ง '+vehicleName} aria-checked={on} className="inline-flex min-h-11 items-center gap-1 rounded-lg px-1 text-xs font-semibold text-action-ink disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2"
+  <button type="button" role="switch" aria-label={'แชร์ตำแหน่ง '+vehicleName} aria-checked={on} aria-description={statusText} className="inline-flex min-h-11 items-center gap-1 rounded-lg px-1 text-xs font-semibold text-action-ink disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2"
    disabled={!status||!online||unavailable||pending!==null||(status.deviceId!==null&&status.sharingState==='unavailable')} onClick={()=>void change()}>
    <span>แชร์</span>
-   <span aria-hidden="true" className={'flex h-4 w-8 shrink-0 items-center rounded-full p-0.5 '+(on?'justify-end bg-emerald-700':'justify-start bg-slate-500')}><span className="h-3 w-3 rounded-full bg-white"/></span>
+   <span aria-hidden="true" className={'flex h-4 w-8 shrink-0 items-center rounded-full p-0.5 '+(unknown?'justify-start bg-slate-400':on?'justify-end bg-emerald-700':'justify-start bg-slate-500')}><span className="h-3 w-3 rounded-full bg-white"/></span>
   </button>
-  {(disclose||setup||href||message||(!online&&on&&offlineStopLink))&&<div className="absolute right-0 top-full z-20 mt-1 grid w-52 max-w-[calc(100vw-2rem)] gap-2 rounded-xl border border-border bg-surface p-3 shadow-lg">
-  {disclose&&status&&<><p className="text-sm">แชร์ตำแหน่งรถคันนี้ให้ {status.recipient} เมื่อกดเปิด</p>
+  {(unknown||pending)&&<p role="status" className="max-w-40 text-xs text-muted-foreground break-words">{statusText}</p>}
+  {canLocalStop&&<a className={btn} href={expectedStop!} rel="noreferrer" referrerPolicy="no-referrer">หยุดแชร์บนเครื่อง</a>}
+  {canLocalStop&&<p className="max-w-40 text-xs text-muted-foreground">ยังยืนยันผลหยุดกับระบบไม่ได้</p>}
+  {(disclose||setup||href||message)&&<div className="absolute right-0 top-full z-20 mt-1 grid w-52 max-w-[calc(100vw-2rem)] gap-2 rounded-xl border border-border bg-surface p-3 shadow-lg">
+  {disclose&&online&&!unavailable&&status&&<><p className="text-sm">แชร์ตำแหน่งรถคันนี้ให้ {status.recipient} เมื่อกดเปิด</p>
    <button type="button" className={btn} onClick={acknowledge}>ยืนยันและแชร์</button>
    <button type="button" className={btn} onClick={()=>setDisclose(false)}>ยกเลิก</button></>}
-  {href&&<a className={btn} href={href} rel="noreferrer" referrerPolicy="no-referrer">เปิด SmartCarConnect บน Android</a>}
-  {!online&&on&&offlineStopLink&&<a className={btn} href={offlineStopLink} rel="noreferrer" referrerPolicy="no-referrer">เปิดแอปเพื่อหยุดบนเครื่อง</a>}
+  {href&&!unknown&&<a className={btn} href={href} rel="noreferrer" referrerPolicy="no-referrer">เปิด SmartCarConnect บน Android</a>}
   {(setup==='pair'||setup==='unknown')&&<ConnectPersonalPhone scope={scope} accountId={accountId}/>}
   {(setup==='install'||setup==='unknown')&&download}
   {message&&<p role="alert" className="text-sm">{message}</p>}
-  {!disclose&&<button type="button" className="min-h-11 text-sm text-action-ink" onClick={()=>{setMessage('');setSetup(null);setHref(null);}}>ปิด</button>}
+  {(!disclose||!online||unavailable)&&<button type="button" className="min-h-11 text-sm text-action-ink" onClick={()=>{setMessage('');setSetup(null);setHref(null);setDisclose(false);}}>ปิด</button>}
   </div>}
-  <p role="status" aria-live="polite" className="sr-only">{message||(!online||unavailable?'ตรวจสถานะล่าสุดไม่ได้':!status?'กำลังตรวจสอบสิทธิ์แชร์':pending?'รอโทรศัพท์ยืนยัน':on?'กำลังแชร์ตำแหน่ง':status.sharingState==='stopped'?'ไม่ได้แชร์ตำแหน่ง':'ยังระบุโทรศัพท์หรือรอบแชร์ไม่ได้')}</p>
+  {!unknown&&!pending&&<p role="status" className="sr-only">{statusText}</p>}
  </div>;
 }

@@ -24,7 +24,7 @@ function mileage(r:Result<Usage>):Metric{
  const km=r.value.latestActual?.valueKm;
  const estimate=validGpsEstimate(r.value.gpsEstimate,r.value.latestActual);return validKm(km)?{value:estimate?(gpsMileageIsApproximate(estimate)?'≈ ':'')+number(estimate.estimatedKm)+' กม.':number(km)+' กม.',detail:estimate&&gpsMileageIsApproximate(estimate)?'เลขไมล์ล่าสุดประมาณจาก GPS'+(estimate.missingRounds?' (ข้อมูลบางรอบไม่ครบ)':''):'เลขไมล์ล่าสุดที่บันทึก',tone:muted}:unknown;
 }
-function oil(r:Result<Maintenance>):Metric{
+function oil(r:Result<Maintenance>,usage:Result<Usage>):Metric{
  if(r.kind!=='ready')return r.kind==='loading'?loading:unavailable;
  const x=r.value.items.find(x=>x.code==='ENGINE_OIL');
  if(!x)return unknown;
@@ -33,7 +33,19 @@ function oil(r:Result<Maintenance>):Metric{
  if(x.state==='DUE')return {value:'ถึงกำหนด',detail,tone:bad};
  if(!['NOT_DUE','DUE_SOON'].includes(x.state)||!validKm(actual)||!validKm(target))return unknown;
  const remaining=target-actual;
- return remaining<=0?{value:'ถึงกำหนด',detail,tone:bad}:{value:'อีก '+number(remaining)+' กม.',detail,tone:x.state==='DUE_SOON'?warn:good};
+ if(remaining<=0)return {value:'ถึงกำหนด',detail,tone:bad};
+ if(usage.kind==='ready'){
+  const latest=usage.value.latestActual;
+  const gps=validGpsEstimate(usage.value.gpsEstimate,latest);
+  // Match the current GPS mileage shown beside this summary without altering the confirmed due target.
+  if(gps&&gpsMileageIsApproximate(gps)&&validKm(latest?.valueKm)&&gps.estimatedKm>Math.max(actual,latest.valueKm)){
+   const approximateRemaining=target-gps.estimatedKm;
+   const approximateDetail=detail+' · ประมาณจาก GPS · ตรวจเลขไมล์จริง';
+   return approximateRemaining<=0?{value:'ประมาณถึงกำหนด',detail:approximateDetail,tone:warn}:
+    {value:'≈ อีก '+number(approximateRemaining)+' กม.',detail:approximateDetail,tone:x.state==='DUE_SOON'||approximateRemaining<=500?warn:good};
+  }
+ }
+ return {value:'อีก '+number(remaining)+' กม.',detail,tone:x.state==='DUE_SOON'?warn:good};
 }
 function expiry(r:Result<Maintenance>,type:string):Metric{
  if(r.kind!=='ready')return r.kind==='loading'?loading:unavailable;
@@ -72,6 +84,6 @@ export function VehicleSummary({access,vehicleId,periodId,fleetUseId}:{access:Ga
   void load();document.addEventListener('visibilitychange',foreground);window.addEventListener('online',online);window.addEventListener('offline',offline);window.addEventListener('scc-mileage-available',gpsRefresh);
   return()=>{current=false;ctrl?.abort();window.removeEventListener('online',online);window.removeEventListener('offline',offline);window.removeEventListener('scc-mileage-available',gpsRefresh);document.removeEventListener('visibilitychange',foreground);};
  },[access.token,vehicleId,periodId,fleetUseId]);
- const metrics=[{label:'เลขไมล์',Icon:Gauge,...mileage(usage)},{label:'น้ำมันเครื่อง',Icon:Droplets,...oil(maintenance)},{label:'ภาษีรถ',Icon:CalendarDays,...expiry(maintenance,'ROAD_TAX')},{label:'ประกันภัย',Icon:ShieldCheck,...expiry(maintenance,'VOLUNTARY_INSURANCE')}];
+ const metrics=[{label:'เลขไมล์',Icon:Gauge,...mileage(usage)},{label:'น้ำมันเครื่อง',Icon:Droplets,...oil(maintenance,usage)},{label:'ภาษีรถ',Icon:CalendarDays,...expiry(maintenance,'ROAD_TAX')},{label:'ประกันภัย',Icon:ShieldCheck,...expiry(maintenance,'VOLUNTARY_INSURANCE')}];
  return <span className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] leading-5 sm:text-xs">{metrics.map(({label,Icon,value,detail,tone})=><span key={label} data-testid={'vehicle-summary-'+label} title={label+': '+detail} className={'inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap '+tone}><Icon aria-hidden="true" size={12}/><span className="sr-only">{label}: </span><span>{value}</span></span>)}</span>;
 }

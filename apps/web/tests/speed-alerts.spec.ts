@@ -23,7 +23,7 @@ test('owner sees speed notice, acknowledges, opts in per vehicle and explicitly 
  await page.route('**/api/garage',r=>r.fulfill({json:garage}));
  await page.route('**/api/garage/vehicles/*',r=>r.fulfill({json:garage}));
  await page.route('**/api/vehicles/owner-location',r=>r.fulfill({json:{status:'ready',view:'owner',scope,sharingState:'stopped',latest:null}}));
- const pushed:unknown[]=[],speedWrites:unknown[]=[];let acked=false,registered=false;
+ const pushed:unknown[]=[],speedWrites:unknown[]=[];let acked=false,registered=false,failRegister=true;
  await page.addInitScript(()=>{
   let subscription:any=null;
   const manager={getSubscription:async()=>subscription,subscribe:async(options:any)=>{
@@ -43,7 +43,7 @@ test('owner sees speed notice, acknowledges, opts in per vehicle and explicitly 
   return r.fulfill({json:{status:'ready',thresholdMinutes:20,enabled:true}});
  });
  await page.route('**/api/vehicles/owner-speed-push',r=>{
-  const p=r.request().postDataJSON();pushed.push(p);if(p.action==='register')registered=true;if(p.action==='revoke')registered=false;
+  const p=r.request().postDataJSON();pushed.push(p);if(p.action==='register'&&failRegister)return r.fulfill({status:503,json:{status:'unavailable'}});if(p.action==='register')registered=true;if(p.action==='revoke')registered=false;
   return r.fulfill({json:{status:'ready',registered,publicKey:'A'.repeat(87)}});
  });
  await page.goto('/');
@@ -61,9 +61,16 @@ test('owner sees speed notice, acknowledges, opts in per vehicle and explicitly 
  await settings.getByRole('button',{name:'บันทึกการตั้งค่า'}).click();
  await expect(settings.getByText('บันทึกแล้ว',{exact:true})).toBeVisible();
  expect(speedWrites).toEqual([{...scope,action:'speed-set',limitKmh:80,enabled:true}]);
+ await expect(settings.getByText('ยังไม่ได้เปิดรับแจ้งเตือนบนเครื่องนี้',{exact:true})).toBeVisible();
+ expect(pushed.filter((p:any)=>p.action!=='status')).toEqual([]);
  await settings.getByRole('button',{name:'เปิดรับแจ้งเตือนบนเครื่องนี้'}).click();
+ await expect(settings.getByText('ยังเปิดหรือปิดแจ้งเตือนไม่ได้ ตรวจสิทธิ์ของเครื่องแล้วลองใหม่',{exact:true})).toBeVisible();
+ await expect(settings.getByText('ยังไม่ได้เปิดรับแจ้งเตือนบนเครื่องนี้',{exact:true})).toBeVisible();
+ failRegister=false;
+ await settings.getByRole('button',{name:'เปิดรับแจ้งเตือนบนเครื่องนี้'}).click();
+ await expect(settings.getByText('เปิดรับแจ้งเตือนความเร็วบนเครื่องนี้แล้ว',{exact:true})).toBeVisible();
  await expect(settings.getByRole('button',{name:'ปิดแจ้งเตือนความเร็วบนเครื่องนี้'})).toBeVisible();
  await settings.getByRole('button',{name:'ปิดแจ้งเตือนความเร็วบนเครื่องนี้'}).click();
  await expect(settings.getByRole('button',{name:'เปิดรับแจ้งเตือนบนเครื่องนี้'})).toBeVisible();
- expect(pushed.filter((p:any)=>p.action!=='status')).toEqual([{action:'register',endpoint:'https://fcm.googleapis.com/fcm/send/speed-browser-fixture'},{action:'revoke',endpoint:'https://fcm.googleapis.com/fcm/send/speed-browser-fixture'}]);
+ expect(pushed.filter((p:any)=>p.action!=='status')).toEqual([{action:'register',endpoint:'https://fcm.googleapis.com/fcm/send/speed-browser-fixture'},{action:'register',endpoint:'https://fcm.googleapis.com/fcm/send/speed-browser-fixture'},{action:'revoke',endpoint:'https://fcm.googleapis.com/fcm/send/speed-browser-fixture'}]);
 });

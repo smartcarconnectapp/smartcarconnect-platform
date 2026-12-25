@@ -41,8 +41,9 @@ test('aggregate only, private URL/body/header absent, status and aborted counted
  t.mock.timers.tick(1);
  assert.equal(lines.length,1);
  const report=lines[0];
- assert.deepEqual(Object.keys(report),['event','total','success2xx','client4xx','server5xx','other','aborted','latencyBucketUpperMs','latencyCounts']);
+ assert.deepEqual(Object.keys(report),['event','total','success2xx','client4xx','server5xx','other','aborted','admissionLimited','latencyBucketUpperMs','latencyCounts']);
  assert.deepEqual([report.total,report.success2xx,report.client4xx,report.server5xx,report.other,report.aborted],[5,1,1,1,1,1]);
+ assert.equal(report.admissionLimited,0);
  assert.equal(report.latencyCounts.length,10);assert.equal(report.latencyCounts.reduce((a,b)=>a+b,0),5);
  assert.doesNotMatch(JSON.stringify(report),/private|Bearer|coordinates/);
  t.mock.timers.tick(60_000);assert.equal(lines.length,1);

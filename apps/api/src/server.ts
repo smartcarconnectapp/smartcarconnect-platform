@@ -30,7 +30,8 @@ import {handleB01,type B01Store} from './b01-android.js';
 import {handleAccountRightsRoute,type AccountRightsService} from './account-rights-route.js';
 import {handlePa03,type Pa03Service} from './platform-support.js';
 import type {CaptureService} from './pending-capture.js';
-import {createServer} from 'node:http';
+import {createServer,type IncomingMessage,type ServerResponse} from 'node:http';
+import {createRequestAdmission} from './request-admission.js';
 import {handleOwnerAndroidDownload,type InvitedAndroidVehicles} from './owner-android-download.js';
 import {shopeeAffiliateProbeUrl,testShopeeAffiliateLink} from './affiliate-link-probe.js';
 import {handleRenewalNotice,type RenewalNoticeService} from './renewal-notice.js';
@@ -55,7 +56,8 @@ async function readCuratedBody(req:import('node:http').IncomingMessage):Promise<
  const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));return data&&typeof data==='object'&&!Array.isArray(data)?data:null;}catch{return null;}
 }
 export function createApi(db:{edgeDiagnostics?:EdgeDiagnostics;liveDemand?:GpsLiveDemand;renewalNotice?:RenewalNoticeService;homeShareQuery?:HomeShareQuery;homeSharePilotSubject?:string;edgeArchiveAllowed?:(device:string,vehicle:string)=>boolean;edgeArchive?:EdgeArchiveStore;historyRoadSuggester?:RouteSuggester;routeSuggester?:RouteSuggester;ownerRoutePush?:OwnerRoutePushService;ownerRouteWatch?:OwnerRouteWatch;ownerPositionHistory?:OwnerPositionHistory;ownerStationaryAlerts?:OwnerStationaryAlerts;ownerSpeedPush?:OwnerSpeedPush;ownerStopPush?:OwnerStopPush;ownerRoutinePush?:OwnerRoutinePush;routineEnabled?:boolean;handoffOwner?:HandoffOwnerStore;ownerAndroidApk?:Buffer;androidDownloadInvitations?:InvitedAndroidVehicles;personalNotifications?:PersonalNotifications;personalGuestPhoneLocation?:PersonalPhoneLocationStore;personalGuestLocation?:CompanyDriverLocation;personalOwnerGuestLocation?:OwnerVehicleLocation;companyOwnerLocation?:OwnerVehicleLocation;companyPhoneLocation?:PersonalPhoneLocationStore;companyDriverLocation?:CompanyDriverLocation;b09PersonalDrive?:B09PersonalDrive;driverInvitationLinks?:B09PersonalDrive;b09CompanyIntakeEnabled?:boolean;durableDevice?:DurableDeviceStore;personalPhoneLocation?:PersonalPhoneLocationStore;ownerVehicleLocation?:OwnerVehicleLocation;b07fleet?:B07FleetStore;b07?:B07Store;b06?:B06Store;b05?:B05Store;b04?:B04Store;b03?:B03Store;b02?:B02Store;b01?:B01Store;accountRights?:AccountRightsService;pa03?:Pa03Service;health:()=>Promise<DatabaseHealth>;establishIdentity?:(subject:string,session:string)=>Promise<AccountIdentity>;requestAccountControl?:(subject:string,session:string,kind:'export'|'delete')=>Promise<AccountRequest>;fleet?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerIntake?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerWrite?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;partnerWorkspace?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;providerLink?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;vehicleTransfer?:(subject:string,session:string,payload:unknown)=>Promise<TransferResult>;personalHistory?:(subject:string,session:string,periodId:string|null,includeExpenses:boolean)=>Promise<LifecycleResult>;familyGarage?:(subject:string,session:string,payload:unknown)=>Promise<FamilyResult>;personalGarage?:(subject:string,session:string,action:GarageAction,vehicle:string|null,details:unknown)=>Promise<GarageResult>;personalUsage?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<UsageResult>;personalAnalytics?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<AnalyticsResult>;personalExpenses?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ExpenseResult>;personalServices?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ServiceResult>;personalMaintenance?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<MaintenanceResult>;memberOverview?:(subject:string,session:string)=>Promise<MemberOverviewResult>;backoffice?:(subject:string,session:string,payload:unknown)=>Promise<BackofficeResult>;affiliateAdmin?:(subject:string,session:string,payload:unknown)=>Promise<AffiliateResult>;catalogOffers?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;savedProducts?:(subject:string,session:string,payload:unknown)=>Promise<SavedResult>;curatedProducts?:(subject:string,session:string,payload:unknown)=>Promise<CuratedResult>;productMatches?:(subject:string,session:string,vehicle:string,details:unknown)=>Promise<ProductMatchResult>;vehicleIdentifiers?:(subject:string,session:string,vehicle:string,action:'read'|'write',details:unknown)=>Promise<IdentifierResult>},revision:string,identity?:Identity,evidence?:EvidenceService,capture?:CaptureService,push?:CommercePushTransport, probeAffiliateLink:(url:string,sourceUrl:string)=>Promise<boolean>=(url,sourceUrl)=>testShopeeAffiliateLink(url,fetch,sourceUrl)) {
- return createServer(async(req,res)=>{
+ const admission=createRequestAdmission();
+ const handle=async(req:IncomingMessage,res:ServerResponse)=>{
   const home=req.url==='/api/b09/home-share/context'?'context':req.url==='/api/b09/home-share/issue'?'issue':req.url==='/api/b09/home-share/claim'?'claim':null;
   if(home){await handleHomeShareHandoff(req,res,home,identity,db.homeShareQuery,readCuratedBody,db.homeSharePilotSubject,undefined,undefined,db.edgeArchiveAllowed,db.routineEnabled);return;}
   if(await handleOwnerAndroidDownload(req,res,identity,db.personalGarage,db.fleet,db.ownerAndroidApk,readCuratedBody,db.androidDownloadInvitations,db.homeShareQuery))return;
@@ -442,5 +444,19 @@ export function createApi(db:{edgeDiagnostics?:EdgeDiagnostics;liveDemand?:GpsLi
     return send(202,{status:'queued',requestId:request.requestId});
   }
   return send(404,{error:'not_found'});
+ };
+ // Hold the admission lease until the handler settles, even if its client
+ // disconnects. Releasing on socket close alone would allow abandoned DB work
+ // to accumulate. Provider/DB deadlines and body limits remain independent.
+ return createServer({headersTimeout:15_000,requestTimeout:60_000,connectionsCheckingInterval:1000},(req,res)=>{
+  const release=admission.enter(req,res);if(!release)return;
+  void handle(req,res).catch(()=>{
+   if(res.destroyed||res.writableEnded)return;
+   if(res.headersSent){res.destroy();return;}
+   res.shouldKeepAlive=false;
+   res.removeHeader('Content-Length');res.removeHeader('Content-Disposition');res.removeHeader('Content-Encoding');
+   res.writeHead(503,{'Connection':'close','Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+   res.end(JSON.stringify({status:'unavailable',error:'temporarily_unavailable'}));
+  }).finally(release);
  });
 }

@@ -1,5 +1,5 @@
 # Native lifecycle recovery boundary (RC23, source-only hardening)
- 
+
 No production behavior changed by this qualification. Android Service.onDestroy() does not provide an authoritative reason for destruction. It is not safe to treat this callback alone as evidence that a consenting driver wishes to continue sharing. A graceful service teardown therefore remains fail-closed, including removal of the saved resume marker and best-effort scoped server closure. The worker already cancels transport/collection and clears its warning. No recovery job is added.
 
 An abrupt OS process kill may be followed by Android START_STICKY null-intent recreation. This path is distinct: it may proceed only with the same confirmed journal, same share ID and boot count, no exact explicit Stop marker, unexpired monotonic deadline, current permission and device credential, and a new successful permit from the same authorized server scope. This never issues new consent. Permission loss, stopped/revoked server response, elapsed deadline, reboot, explicit Stop, or missing/mismatched marker denies resumption. The existing explicit Stop retry job is stop-only.

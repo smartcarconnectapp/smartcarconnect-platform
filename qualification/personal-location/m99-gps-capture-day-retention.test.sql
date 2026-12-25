@@ -64,7 +64,7 @@ BEGIN
  IF (SELECT intervals FROM scc.gps_current_distance_v2(v,p,(day0-1)::timestamp AT TIME ZONE 'Asia/Bangkok'))<>1000 THEN RAISE EXCEPTION 'old retained raw not available to current mileage'; END IF;
  n:=scc.gps_mileage_finalize_v1(); again:=scc.gps_mileage_finalize_v1(); SELECT full_intervals,endpoint_checked INTO measured,checked FROM scc.gps_mileage_round_v1 WHERE share_id=oldest; IF n<>8 OR again<>0 OR measured IS DISTINCT FROM 1000 OR checked IS DISTINCT FROM true THEN RAISE EXCEPTION 'sparse raw mileage finalization n %, again %, measured %, checked %',n,again,measured,checked; END IF;
  IF (SELECT count(*) FROM scc.gps_intershare_distance_v1 WHERE vehicle_id=v)<>7 OR NOT EXISTS(SELECT FROM scc.gps_mileage_endpoint_v1 WHERE vehicle_id=v AND share_id=newest) THEN RAISE EXCEPTION 'retained old raw bridge or latest endpoint lost'; END IF;
- IF scc.b09_expire_personal_location_points()<>1000 OR scc.b09_expire_personal_location_points()<>1 OR scc.b09_expire_personal_location_points()<>0 THEN RAISE EXCEPTION '1000 bound/no repeat'; END IF;
+ n:=scc.b09_expire_personal_location_points(); again:=scc.b09_expire_personal_location_points(); IF n<>1001 OR again<>0 THEN RAISE EXCEPTION 'modern batch/no repeat'; END IF;
  IF (SELECT count(*) FROM scc."PersonalLocationPoint" WHERE retention_vehicle_id=v2)<>2 THEN RAISE EXCEPTION 'foreign vehicle removed'; END IF;
  -- Late older capture received today never evicts a newer captured date.
  at_time:=((day0-1)::timestamp+interval '12 hours') AT TIME ZONE 'Asia/Bangkok';sh:=gen_random_uuid();

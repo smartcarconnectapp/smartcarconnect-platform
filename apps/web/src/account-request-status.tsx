@@ -13,6 +13,14 @@ function valid(v:unknown):v is Snapshot{
  const r=v as Record<string,unknown>;
  return r.status==='ready'&&validItems(r.exports)&&validItems(r.deletions)&&typeof r.moreExports==='boolean'&&typeof r.moreDeletions==='boolean';
 }
+const reviewLabels:Record<string,string>={deviceLink:'อุปกรณ์ที่เชื่อมโยง',personalGps:'การแชร์พิกัดของคุณ',vehicleGps:'ประวัติตำแหน่งรถที่คุณมีสิทธิ์เป็นเจ้าของ',retainedEndpoint:'พิกัดล่าสุดที่เก็บไว้สำหรับระยะทางสะสม',gpsMileage:'ข้อมูลเลขไมล์ที่คำนวณจาก GPS',vehiclePolicies:'แผนเส้นทาง จุดจอด ความเร็ว และแจ้งเตือนซ่อมบำรุง',notifications:'การสมัครและรับทราบแจ้งเตือน',providerAndDriverLinks:'การเชื่อมโยงคนขับและสถานบริการ'};
+function reviewMessage(v:unknown){
+ if(!v||typeof v!=='object')return '';
+ const r=v as Record<string,unknown>;
+ if(r.localDeviceReviewRequired!==true||r.operatorReviewRequired!==true||r.inventoryComplete!==false||Object.keys(reviewLabels).some(k=>typeof r[k]!=='boolean'))return '';
+ const found=Object.keys(reviewLabels).filter(k=>r[k]===true).map(k=>reviewLabels[k]);
+ return ' หมวดเพิ่มเติมที่ตรวจพบและต้องทบทวน: '+(found.length?found.join(' · '):'ยังไม่พบจากการตรวจเบื้องต้น')+' ข้อมูลที่เก็บบนโทรศัพท์ต้องตรวจสอบแยกต่างหาก และผลนี้ไม่ยืนยันว่าคำขอเสร็จสิ้น';
+}
 function format(v:string){return new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Bangkok'}).format(new Date(v));}
 export function AccountRequestStatus(props:{access:GarageAccess;refreshRevision?:number}){
  return <RequestStatus key={JSON.stringify([props.access.accountId,props.access.token])} {...props}/>;
@@ -66,10 +74,10 @@ function RequestStatus({access,refreshRevision=0}:{access:GarageAccess;refreshRe
    if(result.status!=='prepared'||result.kind!==kind||result.requestId!==r.id||result.completed!==false)throw Error();
    if(kind==='export'){
     if(result.completeness!=='PARTIAL'||result.released!==false||result.data!==undefined)throw Error();
-    setSummary({requestId:r.id,kind,message:'ตรวจสอบขอบเขตข้อมูลบัญชีเบื้องต้นแล้ว ยังต้องตรวจสอบข้อมูลรถ ข้อมูลอื่น และการส่งมอบคำขอ ขณะนี้ยังไม่มีการส่งสำเนาข้อมูล'});
+    setSummary({requestId:r.id,kind,message:'ตรวจสอบขอบเขตข้อมูลบัญชีเบื้องต้นแล้ว ยังต้องตรวจสอบข้อมูลรถ ข้อมูลอื่น และการส่งมอบคำขอ ขณะนี้ยังไม่มีการส่งสำเนาข้อมูล'+reviewMessage(result.reviewScope)});
    }else{
     if(result.reviewRequired!==true||result.executionAllowed!==false)throw Error();
-    setSummary({requestId:r.id,kind,message:'ตรวจสอบความสัมพันธ์เบื้องต้นแล้ว ต้องทบทวนสิทธิ์และการเก็บรักษาข้อมูลก่อนดำเนินการ ยังไม่ได้ลบบัญชีหรือประวัติรถ'});
+    setSummary({requestId:r.id,kind,message:'ตรวจสอบความสัมพันธ์เบื้องต้นแล้ว ต้องทบทวนสิทธิ์และการเก็บรักษาข้อมูลก่อนดำเนินการ ยังไม่ได้ลบบัญชีหรือประวัติรถ'+reviewMessage(result.reviewScope)});
    }
   }catch{if(operation.current===c)setNotice('ยังไม่สามารถตรวจสอบข้อมูลเบื้องต้นได้ คำขอเดิมไม่ได้ถูกยืนยันว่าเสร็จสิ้น');}
   finally{clearTimeout(timer);if(operation.current===c){operation.current=null;setPending(false);}}

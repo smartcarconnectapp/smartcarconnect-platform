@@ -40,5 +40,13 @@ export function SpeedPushToggle({token}:{token:string}){
   finally{if(n===generation.current){setBusy(false);lock.current=false;}}
  };
  if(!enabled)return null;
- return <div className="space-y-1 text-sm">{status&&supported()?<button type="button" disabled={busy} className="min-h-11 rounded-lg border border-border px-3" onClick={()=>void toggle()}>{status.registered?'ปิดแจ้งเตือนความเร็วบนเครื่องนี้':'เปิดรับแจ้งเตือนบนเครื่องนี้'}</button>:!supported()?<p>เครื่องนี้ยังไม่รองรับการแจ้งเตือนเบื้องหลัง</p>:null}{text&&<p role="status">{text}</p>}</div>;
+ return <div className="space-y-2 rounded-xl border border-border p-3 text-sm" aria-label="การแจ้งเตือนบนโทรศัพท์">
+  <p className="font-semibold">การแจ้งเตือนบนโทรศัพท์</p>
+  <p className="text-xs text-muted-foreground">การบันทึกความเร็วไม่เปิดแจ้งเตือนบนโทรศัพท์ให้อัตโนมัติ กรุณาเปิดรับบนเครื่องที่ต้องการแจ้งเตือนหนึ่งครั้ง</p>
+  {status&&supported()?<>
+   <p role="status">{status.registered?'เปิดรับแจ้งเตือนความเร็วบนเครื่องนี้แล้ว':'ยังไม่ได้เปิดรับแจ้งเตือนบนเครื่องนี้'}</p>
+   <button type="button" disabled={busy} className={`min-h-11 w-full rounded-lg border px-3 sm:w-auto ${status.registered?'border-border':'border-primary bg-primary text-primary-foreground'}`} onClick={()=>void toggle()}>{status.registered?'ปิดแจ้งเตือนความเร็วบนเครื่องนี้':'เปิดรับแจ้งเตือนบนเครื่องนี้'}</button>
+  </>:!supported()?<p role="status">เครื่องนี้ยังไม่รองรับการแจ้งเตือนเบื้องหลัง</p>:!text?<p role="status">กำลังตรวจสอบการแจ้งเตือนบนเครื่องนี้…</p>:null}
+  {text&&<p role="status">{text}</p>}
+ </div>;
 }

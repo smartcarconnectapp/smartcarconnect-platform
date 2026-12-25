@@ -22,6 +22,7 @@ import {InstallApp} from './install-app';
 import {B01Pairing,readB01PairSetup} from './b01-pairing';
 import {StationaryInbox} from './stationary-alerts';
 import {OwnerRoutePush} from './owner-route-push';
+import {PushDefaults} from './push-defaults';
 import {hasOwnerProviderShare} from './owner-provider-share-token';
 import {hasProviderOwnerInvitation} from './provider-owner-invite-token';
 import {DriverInvitationEntry} from './driver-invitation-links';
@@ -178,8 +179,9 @@ function App(){
    <div className="scc-home-only contents"><InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen&&!alertsOpen))} openSignal={installGuideSignal}/></div>
    <IdentityPanel preferLine={ownerInvitePending||providerShareOpened} profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
    {garageAccess&&!selectWorkspace&&alertsOpen&&<ScreenHeader title="แจ้งเตือน" backLabel="กลับหน้าหลัก" onBack={()=>navigate(false,true)}/>}
-   {garageAccess&&!selectWorkspace&&alertsOpen&&<RouteLoading><RenewalNoticeInbox key={garageAccess.accountId} access={garageAccess}/></RouteLoading>}
-   {garageAccess&&!selectWorkspace&&alertsOpen&&<OwnerRoutePush initialOpen key={garageAccess.accountId} access={garageAccess} onClose={()=>{if(location.hash==='#scc-route-alerts')history.replaceState(history.state,'',location.pathname+location.search);}}/>}
+   {garageAccess&&!selectWorkspace&&!resolving&&!profileOpen&&!savedOpen&&!moreOpen&&<PushDefaults key={'push-defaults:'+garageAccess.accountId} access={garageAccess} compact={!alertsOpen}/>}
+   {garageAccess&&!selectWorkspace&&alertsOpen&&<RouteLoading><RenewalNoticeInbox key={garageAccess.accountId} access={garageAccess} managePush={false}/></RouteLoading>}
+   {garageAccess&&!selectWorkspace&&alertsOpen&&<OwnerRoutePush initialOpen managePush={false} key={garageAccess.accountId} access={garageAccess} onClose={()=>{if(location.hash==='#scc-route-alerts')history.replaceState(history.state,'',location.pathname+location.search);}}/>}
    {garageAccess&&!selectWorkspace&&<StationaryInbox key={garageAccess.accountId} token={garageAccess.token} historyTarget={alertHistoryTarget} showLatest={!profileOpen&&!savedOpen&&!moreOpen}/> }
    {phoneEnrollmentStatus&&<p role="status" className="rounded-lg border border-border p-3 text-sm">{phoneEnrollmentStatus}</p>}
    {profileOpen&&garageAccess&&!selectWorkspace&&<><AdminEntryShortcut key={garageAccess.accountId} access={garageAccess}/><RouteLoading key={garageAccess.accountId}><SupportCases key={garageAccess.accountId} access={garageAccess}/></RouteLoading></>}

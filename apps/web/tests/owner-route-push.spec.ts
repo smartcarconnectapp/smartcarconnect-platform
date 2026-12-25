@@ -23,8 +23,8 @@ test('notification tap opens the owner inbox and permission is never requested a
   const jwt=enc({alg:'HS256',typ:'JWT'})+'.'+enc({sub:id,exp,role:'authenticated'})+'.fixture';
   localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',
    expires_at:exp,expires_in:3600,user:{id,aud:'authenticated',role:'authenticated',app_metadata:{provider:'facebook'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'}}));
-  let state:PushSubscription|null=null,permissionRequests=0,registeredWorker=false;
-  Object.defineProperty(Notification,'requestPermission',{value:async()=>{permissionRequests++;return 'granted';}});
+  let state:PushSubscription|null=null,permissionRequests=0,registeredWorker=false;let permission:NotificationPermission="default";Object.defineProperty(Notification,"permission",{get:()=>permission});
+  Object.defineProperty(Notification,'requestPermission',{value:async()=>{permissionRequests++;permission='granted';return 'granted';}});
   Object.defineProperty(window,'pushPromptCount',{get:()=>permissionRequests});
   const testRegistration={scope:location.origin+'/route-watch-push/',active:{state:'activated'},pushManager:{
    getSubscription:async()=>state,
@@ -44,11 +44,15 @@ test('notification tap opens the owner inbox and permission is never requested a
  const inbox=page.getByRole('region',{name:'แจ้งเตือนรถ'});
  await expect(inbox.getByText(/Fixture vehicle/)).toBeVisible();
  expect(await page.evaluate(()=>Reflect.get(window,'pushPromptCount'))).toBe(0);
- await inbox.getByRole('button',{name:'เปิดแจ้งเตือนบนเครื่องนี้'}).click();
- await expect(inbox.getByRole('button',{name:'ปิดแจ้งเตือนบนเครื่องนี้'})).toBeVisible();
+ await page.getByRole('button',{name:'ตั้งค่าการแจ้งเตือนบนเครื่องนี้',exact:true}).click();
+ const settings=page.getByRole('region',{name:'ตั้งค่าการแจ้งเตือนบนเครื่องนี้'});
+ const route=settings.getByLabel('เฝ้าระวังเส้นทาง',{exact:true}).locator('../..');
+ await expect(route.getByText('ปิดอยู่',{exact:true})).toBeVisible();
+ await settings.getByRole('button',{name:'เปิดรับแจ้งเตือนที่เลือก'}).click();
+ await expect(route.getByRole('button',{name:'ปิด',exact:true})).toBeVisible();
  expect(registered).toBe(true);
- await inbox.getByRole('button',{name:'ปิดแจ้งเตือนบนเครื่องนี้'}).click();
- await expect(inbox.getByRole('button',{name:'เปิดแจ้งเตือนบนเครื่องนี้'})).toBeVisible();
+ await route.getByRole('button',{name:'ปิด',exact:true}).click();
+ await expect(route.getByText('ปิดอยู่',{exact:true})).toBeVisible();
  expect(registered).toBe(false);
  allow=false;
  await page.reload();

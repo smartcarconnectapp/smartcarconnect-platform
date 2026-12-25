@@ -27,6 +27,7 @@ import {hasOwnerProviderShare} from './owner-provider-share-token';
 import {hasProviderOwnerInvitation} from './provider-owner-invite-token';
 import {DriverInvitationEntry} from './driver-invitation-links';
 import './style.css';
+const MaintenanceMileageInbox=React.lazy(()=>import('./maintenance-mileage-inbox').then(m=>({default:m.MaintenanceMileageInbox})));
 const RenewalNoticeInbox=React.lazy(()=>import('./renewal-notice').then(m=>({default:m.RenewalNoticeInbox})));
 const OwnerProviderShareEntry=React.lazy(()=>import('./owner-provider-share').then(m=>({default:m.OwnerProviderShareEntry})));
 const ProviderOwnerInvitationEntry=React.lazy(()=>import('./provider-owner-invitation').then(m=>({default:m.ProviderOwnerInvitationEntry})));
@@ -113,10 +114,10 @@ function App(){
  function switchFront(c:FrontContext){if(!canLeave())return;setProviderShareSearch(null);clearWorkLocation();setCareContext(null);setGuideWork(null);setHomeRevision(n=>n+1);front.choose(c);window.scrollTo(0,0);}
  function openManage(){if(!canLeave())return;clearWorkLocation();setHomeRevision(n=>n+1);setCareContext(null);setProfileOpen(false);setSavedOpen(false);setAlertsOpen(false);setMoreOpen(true);window.scrollTo(0,0);}
  function openAlerts(){if(!canLeave())return;setCareContext(null);setProfileOpen(false);setSavedOpen(false);setMoreOpen(false);setAlertsOpen(true);window.scrollTo(0,0);}
- useEffect(()=>{if(!garageAccess||selectWorkspace||adminPath)return;const handle=()=>{if(['#scc-route-alerts','#scc-renewal-alerts','#scc-speed-alerts','#scc-stop-alerts','#scc-routine-alerts'].includes(location.hash))openAlerts();};window.addEventListener('hashchange',handle);handle();return()=>window.removeEventListener('hashchange',handle);},[garageAccess?.accountId,selectWorkspace]);
+ useEffect(()=>{if(!garageAccess||selectWorkspace||adminPath)return;const handle=()=>{if(['#scc-route-alerts','#scc-renewal-alerts','#scc-speed-alerts','#scc-stop-alerts','#scc-routine-alerts','#scc-maintenance-alerts'].includes(location.hash))openAlerts();};window.addEventListener('hashchange',handle);handle();return()=>window.removeEventListener('hashchange',handle);},[garageAccess?.accountId,selectWorkspace]);
  const previousManage=useRef(false),previousAlerts=useRef(false);
  useEffect(()=>{if(previousManage.current&&!moreOpen)front.refresh();previousManage.current=moreOpen;},[moreOpen]);
- useEffect(()=>{if(previousAlerts.current&&!alertsOpen&&['#scc-route-alerts','#scc-renewal-alerts','#scc-speed-alerts','#scc-stop-alerts','#scc-routine-alerts'].includes(location.hash))history.replaceState(history.state,'',location.pathname+location.search);previousAlerts.current=alertsOpen;},[alertsOpen]);
+ useEffect(()=>{if(previousAlerts.current&&!alertsOpen&&['#scc-route-alerts','#scc-renewal-alerts','#scc-speed-alerts','#scc-stop-alerts','#scc-routine-alerts','#scc-maintenance-alerts'].includes(location.hash))history.replaceState(history.state,'',location.pathname+location.search);previousAlerts.current=alertsOpen;},[alertsOpen]);
  const listHeader=(action?:React.ReactNode)=><FrontContextBar current={front.current} context={front.context} onChoose={switchFront} onRefresh={()=>{if(canLeave())front.refresh();}} action={action} onManage={openManage}/>;
 
  const priorAccount=useRef<string|null>(null);
@@ -180,6 +181,7 @@ function App(){
    <IdentityPanel preferLine={ownerInvitePending||providerShareOpened} profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>
    {garageAccess&&!selectWorkspace&&alertsOpen&&<ScreenHeader title="แจ้งเตือน" backLabel="กลับหน้าหลัก" onBack={()=>navigate(false,true)}/>}
    {garageAccess&&!selectWorkspace&&!resolving&&!profileOpen&&!savedOpen&&!moreOpen&&<PushDefaults key={'push-defaults:'+garageAccess.accountId} access={garageAccess} compact={!alertsOpen}/>}
+   {garageAccess&&!selectWorkspace&&alertsOpen&&<RouteLoading><MaintenanceMileageInbox key={garageAccess.accountId} access={garageAccess}/></RouteLoading>}
    {garageAccess&&!selectWorkspace&&alertsOpen&&<RouteLoading><RenewalNoticeInbox key={garageAccess.accountId} access={garageAccess} managePush={false}/></RouteLoading>}
    {garageAccess&&!selectWorkspace&&alertsOpen&&<OwnerRoutePush initialOpen managePush={false} key={garageAccess.accountId} access={garageAccess} onClose={()=>{if(location.hash==='#scc-route-alerts')history.replaceState(history.state,'',location.pathname+location.search);}}/>}
    {garageAccess&&!selectWorkspace&&<StationaryInbox key={garageAccess.accountId} token={garageAccess.token} historyTarget={alertHistoryTarget} showLatest={!profileOpen&&!savedOpen&&!moreOpen}/> }

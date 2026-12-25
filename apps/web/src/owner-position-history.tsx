@@ -10,6 +10,7 @@ export type HistoryPoint=LocationPoint&{segmentStart:boolean;round?:number};
 type Point=HistoryPoint;
 type Data={token:string;scopeKey:string;points:Point[]|null;rounds?:ShareRound[]};
 const emptyPoints:Point[]=[];
+const HISTORY_DETAIL_PAGE_SIZE=50;
 const fields=['kind','vehicleId','periodId','scopeId'] as const;
 const obj=(x:unknown)=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null;
 const num=(x:unknown,min:number,max:number):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=max;
@@ -132,6 +133,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  const [value,setValue]=useState<Data|null>(null),[attempt,setAttempt]=useState(0);
  const [selected,setSelected]=useState<number|null>(null),[mapUnavailable,setMapUnavailable]=useState(false);
  const [tripOpen,setTripOpen]=useState(false),[tripPoints,setTripPoints]=useState<number[]>([]);
+ const [detailsOpen,setDetailsOpen]=useState(false),[detailPage,setDetailPage]=useState(0);
  const [windowStart,setWindowStart]=useState<number|null>(null);
  const [selectedRound,setSelectedRound]=useState<number|null>(null);
  const [tripHint,setTripHint]=useState('');
@@ -149,7 +151,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  useEffect(()=>()=>draftRequest.current?.abort(),[scopeKey,token,attempt]);
  useEffect(()=>{
   const c=new AbortController();
-  setValue(null);setSelected(null);setMapUnavailable(false);setTripOpen(false);setTripPoints([]);setTripHint('');setWindowStart(null);setSelectedRound(null);setDraft(null);setWaypoints({});setPickingGap(null);setChangedVia(false);setName('');setReviewed(false);setSaving(false);setSavedMessage('');setSavedList(null);setOpenedDraft(null);setListOpen(false);setListBusy(false);
+  setValue(null);setSelected(null);setMapUnavailable(false);setDetailsOpen(false);setDetailPage(0);setTripOpen(false);setTripPoints([]);setTripHint('');setWindowStart(null);setSelectedRound(null);setDraft(null);setWaypoints({});setPickingGap(null);setChangedVia(false);setName('');setReviewed(false);setSaving(false);setSavedMessage('');setSavedList(null);setOpenedDraft(null);setListOpen(false);setListBusy(false);
   const s={vehicleId,periodId,scopeId,kind};
   void(async()=>{let points:Point[]|null=null;
    let rounds:ShareRound[]|undefined;
@@ -183,6 +185,11 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  const selection=roundRows.find(({round})=>round.number===selectedRound)??visibleRounds[0]??otherRounds[0];
  const selectedShare=selection?.round, roundPoints=selection?.roundPoints??[], shareStats=selection?.stats;
  const mapPoints=selectedShare?roundPoints:points??emptyPoints;
+ const detailPageCount=Math.max(1,Math.ceil(mapPoints.length/HISTORY_DETAIL_PAGE_SIZE));
+ const shownDetailPage=Math.min(detailPage,detailPageCount-1);
+ const detailEnd=mapPoints.length-shownDetailPage*HISTORY_DETAIL_PAGE_SIZE;
+ const detailStart=Math.max(0,detailEnd-HISTORY_DETAIL_PAGE_SIZE);
+ const detailRows=detailsOpen?mapPoints.slice(detailStart,detailEnd).reverse():[];
  const roundNumber=selectedShare?.number,roundStart=selectedShare?.startedAt;
  const roundKey=roundNumber&&roundStart?`${roundNumber}:${roundStart}`:'';
  const draftKey=[scopeKey,roundKey].join('|');
@@ -285,7 +292,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
    const distance=stats.distanceMeters===null?'ข้อมูลไม่พอคำนวณระยะทาง':stats.distanceMeters===0?'ไม่พบการเคลื่อนที่ชัดเจน':(stats.missingIntervals||round.partial?'ระยะทางเท่าที่มีข้อมูล ≈ ':'ระยะทาง ≈ ')+km.format(stats.distanceMeters/1000)+' กม.';
    return <li key={round.number}><button type="button" aria-pressed={selectedShare?.number===round.number}
     className={'w-full rounded-lg border border-border px-3 py-2 text-left text-sm'+(selectedShare?.number===round.number?' bg-accent':'')}
-    disabled={saving} onClick={()=>{clearDraft();setSelectedRound(round.number);setSelected(null);setTripOpen(false);setTripPoints([]);setTripHint('');}}>
+    disabled={saving} onClick={()=>{clearDraft();setSelectedRound(round.number);setSelected(null);setDetailsOpen(false);setDetailPage(0);setTripOpen(false);setTripPoints([]);setTripHint('');}}>
     <span className="block font-medium">รอบที่ {round.number} · {thaiDay.format(new Date(round.startedAt))}</span>
     <span className="block">{roundClock.format(new Date(round.startedAt))} ถึง {round.endedAt?(sameDay?roundClock:thai).format(new Date(round.endedAt)):'กำลังแชร์'}</span>
     <span className="block text-muted-foreground">{stats.elapsedSeconds!==null?`รวม ${elapsed(stats.elapsedSeconds)} · `:''}{distance}</span>
@@ -403,8 +410,9 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
    {historySamples.length===0?<p role="status">ยังไม่มีพิกัดที่แม่นพอสำหรับแผนที่</p>:import.meta.env.VITE_SCC_MAP_TILE_PROVIDER==='osm-standard'&&!mapUnavailable?
      <Suspense fallback={<p role="status">กำลังเปิดแผนที่ประวัติ</p>}><Street key={scopeKey+':'+roundKey} point={mapHighlight} fresh={true} source="osm-standard" historySamples={historySamples} historyRoad={shownDraft?.view?.sampled??shownRoad?.data?.lines} routineGapRoad={shownDraft?.view?.inferred} anchors={manualPoints} onChoose={pickingGap!==null?pickWaypoint:undefined} onUnavailable={()=>setMapUnavailable(true)}/></Suspense>:
      <p role="status">แผนที่ถนนไม่พร้อม ยังดูรายการพิกัดตามเวลาได้</p>}
-   <details className="space-y-2">
+   <details open={detailsOpen} onToggle={e=>setDetailsOpen(e.currentTarget.open)} className="space-y-2">
     <summary className="cursor-pointer py-2 text-sm font-medium">ดูรายละเอียดจุดพิกัด</summary>
+   {detailsOpen&&<>
    {mapPoints.length>=3&&<section className="space-y-2 rounded-lg border border-border p-3" aria-label="สรุปเที่ยวไป–กลับ">
     <button type="button" className="min-h-11 rounded-lg border border-border px-3 text-sm" aria-expanded={tripOpen} onClick={()=>{setTripOpen(!tripOpen);setTripPoints([]);setTripHint('');}}>{tripOpen?'ปิดการเลือกเวลา':'เลือกเวลาแบ่งขาเอง'}</button>
     {tripOpen&&<>
@@ -419,8 +427,8 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
     </>}
    </section>}
    <ol className="max-h-64 space-y-1 overflow-y-auto" aria-label="รายการเวลาพิกัด">
-    {mapPoints.map((_,j)=>{
-     const i=mapPoints.length-1-j,p=mapPoints[i]!;
+    {detailRows.map((p,j)=>{
+     const i=detailEnd-1-j;
      return <li key={i} className="py-1">
        <button type="button" aria-pressed={i===selectedIndex} className={'min-h-11 w-full rounded-lg border border-border px-3 py-2 text-left text-sm'+(i===selectedIndex?' bg-accent':'')} onClick={()=>chooseHistoryPoint(i)}>
         จุดที่ {i+1} · <time dateTime={p.occurredAt}>{thai.format(new Date(p.occurredAt))}</time> · คลาดเคลื่อนประมาณ {Math.ceil(p.accuracyMeters)} ม.{p.accuracyMeters>100&&" · ไม่แสดงบนแผนที่"}
@@ -429,6 +437,12 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
      </li>;
     })}
    </ol>
+   {detailPageCount>1&&<nav aria-label="หน้ารายการพิกัด" className="flex flex-wrap items-center justify-between gap-2 text-sm">
+    <button type="button" className="min-h-11 rounded-lg border border-border px-3 disabled:opacity-50" disabled={shownDetailPage===0} onClick={()=>setDetailPage(p=>Math.max(0,p-1))}>ใหม่กว่า</button>
+    <span role="status">หน้า {shownDetailPage+1} / {detailPageCount} · {detailStart+1}–{detailEnd} จาก {mapPoints.length} จุด</span>
+    <button type="button" className="min-h-11 rounded-lg border border-border px-3 disabled:opacity-50" disabled={shownDetailPage+1>=detailPageCount} onClick={()=>setDetailPage(p=>Math.min(detailPageCount-1,p+1))}>เก่ากว่า</button>
+   </nav>}
+   </>}
    </details>
   </>}
  </div>;

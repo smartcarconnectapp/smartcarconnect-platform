@@ -3,7 +3,7 @@ import {AccountantInviteEntry} from './accountant-invitation';
 import React,{useEffect,useState,useRef,useCallback} from 'react';
 import {createRoot} from 'react-dom/client';
 import {CarFront,ShieldCheck,WifiOff,RefreshCw,Home,ArrowLeft,Bookmark,Ellipsis,CircleHelp,Bell,Settings} from 'lucide-react';
-import {QuickGuide,type GuideAction} from './quick-guide';
+import type {GuideAction} from './quick-guide';
 import type {GarageWorkRequest} from './garage';
 import {Button} from './components/ui/button';
 import {ScreenHeader,ScreenStatus,SkipToContent} from './components/ui/screen';
@@ -27,6 +27,7 @@ import {hasOwnerProviderShare} from './owner-provider-share-token';
 import {hasProviderOwnerInvitation} from './provider-owner-invite-token';
 import {DriverInvitationEntry} from './driver-invitation-links';
 import './style.css';
+const QuickGuide=React.lazy(()=>import('./quick-guide').then(m=>({default:m.QuickGuide})));
 const MaintenanceMileageInbox=React.lazy(()=>import('./maintenance-mileage-inbox').then(m=>({default:m.MaintenanceMileageInbox})));
 const RenewalNoticeInbox=React.lazy(()=>import('./renewal-notice').then(m=>({default:m.RenewalNoticeInbox})));
 const OwnerProviderShareEntry=React.lazy(()=>import('./owner-provider-share').then(m=>({default:m.OwnerProviderShareEntry})));
@@ -166,7 +167,7 @@ function App(){
  </main></div></NavigationContext.Provider>;
  return <NavigationContext.Provider value={{register,canLeave,canReload:()=>applyAllowed.current()}}><div className="scc-shell mx-auto max-w-2xl bg-background"><SkipToContent/>
   <header className="scc-home-header flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-4"><div className="flex min-w-0 items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><CarFront size={23}/></div><div className="scc-home-brand-copy"><p className="scc-home-brand-title text-lg font-bold tracking-tight">SmartCarConnect</p><p className="scc-home-brand-subtitle text-xs text-muted-foreground">ดูแลรถในที่เดียว</p></div></div><div className="flex shrink-0 items-center gap-2"><button type="button" aria-label="ⓘ วิธีใช้งาน" aria-haspopup="dialog" onClick={()=>setGuideOpen(true)} className="quick-guide-trigger inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-accent px-3 text-sm font-semibold text-action-ink ring-1 ring-border focus-visible:outline-2 focus-visible:outline-offset-2"><CircleHelp size={18}/><span className="quick-guide-trigger-label">วิธีใช้งาน</span></button><button type="button" aria-label="เพิ่มเติม" disabled={resolving||!!garageAccess&&(!activeEntry||activeEntry.state==='checking')} aria-pressed={moreOpen||profileOpen} onClick={()=>{if(!garageAccess||selectWorkspace){navigate(!profileOpen);return;}if(moreOpen){navigate(false,true);return;}openManage();}} className="grid size-11 place-items-center rounded-full bg-accent text-action-ink ring-1 ring-border focus-visible:outline-2 focus-visible:outline-offset-2"><Ellipsis size={24}/></button></div></header>
-  <QuickGuide open={guideOpen} hasGarageAccess={!!garageAccess&&!selectWorkspace} onClose={()=>setGuideOpen(false)} onAction={runGuideAction}/>
+  {guideOpen&&<RouteLoading><QuickGuide open={guideOpen} hasGarageAccess={!!garageAccess&&!selectWorkspace} onClose={()=>setGuideOpen(false)} onAction={runGuideAction}/></RouteLoading>}
   <main id="main-content" tabIndex={-1} className="space-y-4 px-4 pt-5">
   {providerShareOpened&&<RouteLoading><OwnerProviderShareEntry access={garageAccess} onFinished={store=>{setProviderShareOpened(false);if(store){setProviderShareSearch({id:store.id,query:store.vehicleName??""});setProfileOpen(false);setMoreOpen(false);setAlertsOpen(false);setSavedOpen(false);setHomeRevision(n=>n+1);front.refresh();front.choose({kind:"partner",id:store.id,name:store.name});}}}/></RouteLoading>}
   {ownerInviteOpened&&!providerShareOpened&&<RouteLoading><ProviderOwnerInvitationEntry access={garageAccess} onFinished={(claimed,company)=>{setOwnerInvitePending(false);if(claimed){if(garageAccess&&sessionKey){choosePersonal(garageAccess);setPersonalOverride(sessionKey);setEntry({session:sessionKey,state:'personal'});}setProfileOpen(false);setMoreOpen(false);setAlertsOpen(false);setSavedOpen(false);setHomeRevision(n=>n+1);front.refresh();front.choose(company?.companyId?{kind:'fleet',id:company.companyId,name:company.companyName??'รถบริษัท',role:'OWNER'}:{kind:'personal'});}}}/></RouteLoading>}

@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 test.use({serviceWorkers:'block'});
 test.skip(process.env.VITE_SCC_OWNER_MISSION_STOPS_ENABLED!=='true'||process.env.VITE_SCC_OWNER_STOP_PUSH_ENABLED!=='true','Requires local mission stop and push flags');
-test('owner adds three mission stops, edits dwell, acknowledges overrun and separately opts in stop push',async({page})=>{
+test('owner adds three mission stops, edits dwell, acknowledges overrun and separately opts in stop push',async({page},testInfo)=>{
  const origin='https://dlgqnjsyseshrsetdvte.supabase.co';
  const id=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
  const scope={kind:'PERSONAL',vehicleId:id(4),periodId:id(5),scopeId:id(6)};
@@ -76,6 +76,11 @@ test('owner adds three mission stops, edits dwell, acknowledges overrun and sepa
  for(const [index,label] of ['Hotel A','Hotel B','Hotel C'].entries()){
   await settings.getByRole('button',{name:'+ เพิ่มจุดจอด'}).click();
   await settings.getByLabel('ชื่อจุดจอด').fill(label);
+  await expect(settings.getByLabel('ละติจูด')).toHaveCount(0);
+  await expect(settings.getByText('ยังไม่ได้เลือกพิกัด',{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  if(index===0&&testInfo.project.name==='small-mobile')await settings.screenshot({path:testInfo.outputPath('mission-simple.png')});
+  await settings.getByRole('button',{name:'กรอกพิกัดเอง',exact:true}).click();
   if(index===0){
    expect(await page.evaluate(()=>(window as any).__missionGeo.calls)).toBe(0);
    const locate=settings.getByRole('button',{name:'ใช้พิกัดปัจจุบัน',exact:true});
@@ -96,6 +101,9 @@ test('owner adds three mission stops, edits dwell, acknowledges overrun and sepa
    await expect(settings.getByText(/ได้พิกัดจากเครื่องนี้แล้ว/)).toBeVisible();
    expect(await page.evaluate(()=>(window as any).__missionGeo.options)).toEqual({enableHighAccuracy:true,maximumAge:0,timeout:15000});
    expect(missionWrites).toHaveLength(0);
+   await settings.getByRole('button',{name:'ซ่อนตัวเลขพิกัด'}).click();
+   await expect(settings.getByLabel('ละติจูด')).toHaveCount(0);
+   await expect(settings.getByText('เลือกพิกัดแล้ว ตรวจสอบก่อนบันทึก')).toBeVisible();
   }else{
    if(index===1){
     await settings.getByRole('button',{name:'เลือกจุดบนแผนที่'}).click();

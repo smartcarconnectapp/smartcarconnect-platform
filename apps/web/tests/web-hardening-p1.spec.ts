@@ -45,7 +45,7 @@ test('home: failed or offline status is not a confirmed Stop; only earlier confi
  const stop=card.getByRole('link',{name:'หยุดแชร์บนเครื่อง'});
  await expect(stop).toHaveAttribute('href','https://smartcarconnect.vercel.app/gps/phone.html#vehicleId='+first.id+'&periodId='+first.periodId+'&scopeId='+garageId+'&action=stop');
  await expect(card.getByText('ยังยืนยันผลหยุดกับระบบไม่ได้')).toBeVisible();
- mode='ready';await refresh();await expect(sw).toBeEnabled();
+ mode='ready';await card.getByRole('button',{name:'ตรวจสถานะแชร์อีกครั้ง'}).click();await expect(sw).toBeEnabled();expect(issues).toBe(0);
  await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false}));await refresh();await expect(stop).toBeVisible();await expect(sw).toBeDisabled();
  await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>true}));await refresh();await expect(sw).toBeEnabled();
  mode='fail';await refresh();await expect(stop).toBeVisible();

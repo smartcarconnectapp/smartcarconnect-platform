@@ -88,7 +88,7 @@ function ScopedHomeShareCard({scope,vehicleName,token,accountId,download,offline
    if(c.signal.aborted||currentToken.current!==token||gesture.current!==c)return;
    const link=x?.status==='ready'?nativeHomeShareIntentLink(x.requestId,navigator.userAgent):null;if(!link)throw Error();
    setHref(link);try{location.assign(link);}catch{/* Keep the explicit tap fallback on this same card. */}
-  }catch(e){if(!c.signal.aborted&&currentToken.current===token&&gesture.current===c){setPending(null);setHref(null);setUnavailable(true);if(e instanceof ShareContextDenied){setReceipt(null);setSetup(null);setDisclose(false);}setMessage('ยังส่งคำสั่งไม่ได้ ลองอีกครั้งเมื่อเชื่อมต่อได้');}}
+  }catch(e){if(!c.signal.aborted&&currentToken.current===token&&gesture.current===c){setPending(null);setHref(null);setUnavailable(true);if(e instanceof ShareContextDenied){setReceipt(null);setSetup(null);setDisclose(false);}setMessage('ยังยืนยันคำสั่งไม่ได้ ให้ตรวจสถานะแชร์ก่อนลองใหม่เมื่อจอดรถอย่างปลอดภัย');}}
   finally{if(gesture.current===c)gesture.current=null;}
  }
  const on=status?.sharingState==='sharing';
@@ -103,6 +103,7 @@ function ScopedHomeShareCard({scope,vehicleName,token,accountId,download,offline
    <span aria-hidden="true" className={'flex h-4 w-8 shrink-0 items-center rounded-full p-0.5 '+(unknown?'justify-start bg-slate-400':on?'justify-end bg-emerald-700':'justify-start bg-slate-500')}><span className="h-3 w-3 rounded-full bg-white"/></span>
   </button>
   {(unknown||pending)&&<p role="status" className="max-w-40 text-xs text-muted-foreground break-words">{statusText}</p>}
+  {online&&unavailable&&!pending&&<button type="button" className="block min-h-11 text-left text-xs font-semibold text-action-ink underline" onClick={()=>void refresh()}>ตรวจสถานะแชร์อีกครั้ง</button>}
   {canLocalStop&&<a className={btn} href={expectedStop!} rel="noreferrer" referrerPolicy="no-referrer">หยุดแชร์บนเครื่อง</a>}
   {canLocalStop&&<p className="max-w-40 text-xs text-muted-foreground">ยังยืนยันผลหยุดกับระบบไม่ได้</p>}
   {(disclose||setup||href||message)&&<div className="absolute right-0 top-full z-20 mt-1 grid w-52 max-w-[calc(100vw-2rem)] gap-2 rounded-xl border border-border bg-surface p-3 shadow-lg">

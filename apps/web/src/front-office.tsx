@@ -4,7 +4,7 @@ import {useEffect,useRef,useState,type ReactNode} from 'react';
 import type {GarageAccess} from './identity';
 export type FrontContext={kind:'personal'}|{kind:'fleet'|'partner';id:string;name:string;role?:string}|{kind:'invitations'};
 type Business=Extract<FrontContext,{kind:'fleet'|'partner'}>;
-type Discovery={account:string;contexts:Business[];pending:number;driving:number;complete:boolean};
+type Discovery={account:string;contexts:Business[];pending:number;driving:number;complete:boolean;fleetReady:boolean;partnerReady:boolean};
 const personal:FrontContext={kind:'personal'};
 const storageKey='scc-front-context-v1';
 function readChoice(account:string):string|null{try{const p=JSON.parse(sessionStorage.getItem(storageKey)??'null');return p?.account===account&&typeof p.key==='string'?(p.key==='invitations'?'personal':p.key):null;}catch{return null;}}
@@ -12,17 +12,23 @@ function writeChoice(account:string,key:string){try{sessionStorage.setItem(stora
 const fleetRoles:Record<string,string>={OWNER:'เจ้าของบริษัท',FLEET_MANAGER:'ผู้จัดการรถ',FINANCE:'ฝ่ายบัญชี',DRIVER:'พนักงานขับรถ'};
 export const contextKey=(c:FrontContext)=>c.kind==='fleet'||c.kind==='partner'?c.kind+':'+c.id:c.kind;
 export function useFrontOffice(access:GarageAccess|null,enabled:boolean){
- const [data,setData]=useState<Discovery|null>(null),[choice,setChoice]=useState<{account:string;key:string}|null>(null),[retry,setRetry]=useState(0);
+ const [data,setData]=useState<Discovery|null>(null),[choice,setChoice]=useState<{account:string;key:string}|null>(null),[retry,setRetry]=useState(0),[discovering,setDiscovering]=useState(false);
  const priorAccount=useRef<string|null>(null);
  useEffect(()=>{if(priorAccount.current!==(access?.accountId??null)){if(!access||priorAccount.current!==null){try{sessionStorage.removeItem(storageKey);}catch{}}const key=access?readChoice(access.accountId):null;setChoice(access&&key?{account:access.accountId,key}:null);setData(null);priorAccount.current=access?.accountId??null;}},[access?.accountId]);
  useEffect(()=>{const refresh=()=>setRetry(n=>n+1);window.addEventListener(companyDriverGrantChanged,refresh);return()=>window.removeEventListener(companyDriverGrantChanged,refresh);},[]);
  const current=data&&data.account===access?.accountId?data:null;
  const choices=current?.contexts??[];
- const selected=choice?.account===access?.accountId?choice?.key:null;
+ const selected=choice?.account===access?.accountId?choice?.key:access?readChoice(access.accountId):null;
+ const selectedBusiness=selected?.startsWith('fleet:')?'fleet':selected?.startsWith('partner:')?'partner':null;
+ const matched=selectedBusiness?choices.find(c=>contextKey(c)===selected):undefined;
+ // A failed role discovery is not evidence that the user selected personal cars.
+ // Do not mount a different workspace or retain a stale privileged selection.
+ const selectionState=selectedBusiness&&!matched?(!current||discovering?'checking':(selectedBusiness==='fleet'?current.fleetReady:current.partnerReady)?'missing':'unavailable'):'ready';
  const automatic=personal;
  const context:FrontContext=selected==='personal'?personal:selected==='invitations'?((current?.pending||current?.driving||companyAccessEnabled)?{kind:'invitations'}:automatic):selected?(choices.find(c=>contextKey(c)===selected)??personal):automatic;
  useEffect(()=>{
-  if(!access||!enabled){setData(null);return;}
+  if(!access||!enabled){setData(null);setDiscovering(false);return;}
+  setDiscovering(true);
   const ctrl=new AbortController();let active=true;
   const timer=setTimeout(()=>ctrl.abort(),12000);
   const query=async(path:string,body?:object)=>{
@@ -38,11 +44,11 @@ export function useFrontOffice(access:GarageAccess|null,enabled:boolean){
    for(const w of pw)contexts.push({kind:'partner',id:w.id,name:w.name});
    const driving=Array.isArray(driver?.items)?driver.items.length:0;
    const pending=fw.filter((w:{state?:string})=>w.state==='PENDING').length+(Array.isArray(driver?.items)?driver.items.filter((x:{state?:string})=>x.state==='PENDING').length:0);
-   if(active)setData({account:access.accountId,contexts,pending,driving,complete:Array.isArray(fleet?.workspaces)&&Array.isArray(partner?.workspaces)});
-  })().finally(()=>clearTimeout(timer));
+   if(active)setData({account:access.accountId,contexts,pending,driving,complete:Array.isArray(fleet?.workspaces)&&Array.isArray(partner?.workspaces),fleetReady:Array.isArray(fleet?.workspaces),partnerReady:Array.isArray(partner?.workspaces)});
+  })().finally(()=>{clearTimeout(timer);if(active)setDiscovering(false);});
   return()=>{active=false;clearTimeout(timer);ctrl.abort();};
  },[access?.accountId,access?.token,enabled,retry]);
- return {context,current,choose:(c:FrontContext)=>{if(access){const key=contextKey(c);setChoice({account:access.accountId,key});writeChoice(access.accountId,key);}},refresh:()=>setRetry(n=>n+1)};
+ return {context,current,selectionState,choose:(c:FrontContext)=>{if(access){const key=contextKey(c);setChoice({account:access.accountId,key});writeChoice(access.accountId,key);}},refresh:()=>setRetry(n=>n+1)};
 }
 /** List title and context tabs occupy one heading row, not a second navigation card. */
 export function FrontContextBar({current,context,onChoose,onRefresh,action,onManage}:{current:Discovery|null;context:FrontContext;onChoose:(c:FrontContext)=>void;onRefresh:()=>void;action?:ReactNode;onManage?:()=>void}){

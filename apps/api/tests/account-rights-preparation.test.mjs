@@ -32,3 +32,16 @@ test('internal vehicle preparation reuses canonical scoped history without raw f
  const r=await prep(base)(subject,session,requestId,periodId);assert.equal(r.status,'prepared');assert.equal(r.history.rows[0].km,100);assert.equal('privateActor' in r.history.rows[0],false);
  assert.equal((await prep({...base,history:{...base.history,periodId:requestId}})(subject,session,requestId,periodId)).status,'unavailable');
 });
+
+const reviewScope={deviceLink:true,personalGps:true,vehicleGps:true,retainedEndpoint:true,gpsMileage:false,vehiclePolicies:true,notifications:true,providerAndDriverLinks:false,localDeviceReviewRequired:true,operatorReviewRequired:true,inventoryComplete:false};
+test('M102 extends scope without exposing raw data or claiming completion',async()=>{
+ const result={...exportResult,reviewScope:{...reviewScope,endpoint:'private',coordinates:[1,2]}};
+ const r=await handleAccountRightsPreparation('POST','Bearer fixture',{verify:async()=>({kind:'verified',subject,sessionId:session,providers:['google']}),readBody:async()=>({kind:'export',requestId}),prepare:reader(result)});
+ assert.equal(r.code,200);assert.deepEqual(r.body.reviewScope,reviewScope);assert.equal(r.body.completed,false);assert.equal(r.body.released,false);assert.equal('data' in r.body,false);
+ const d=await reader({...deleteResult,reviewScope})(subject,session,'delete',requestId);assert.equal(d.executionAllowed,false);assert.deepEqual(d.reviewScope,reviewScope);
+ for(const malformed of [{...reviewScope,inventoryComplete:true},{...reviewScope,localDeviceReviewRequired:false},{...reviewScope,deviceLink:'yes'}])assert.equal((await reader({...exportResult,reviewScope:malformed})(subject,session,'export',requestId)).status,'unavailable');
+});
+test('compatibility fallback is partial only on absent/closed function, never on denied session',async()=>{
+ for(const code of ['42883','42501']){let calls=0;const p=createAccountRightsPreparation({query:async(sql)=>{calls++;if(calls===1){assert.match(sql,/review_v1/);throw Object.assign(Error('fixture'),{code});}assert.doesNotMatch(sql,/review_v1/);return {rows:[{result:exportResult}]};}});const r=await p(subject,session,'export',requestId);assert.equal(calls,2);assert.equal(r.status,'prepared');assert.equal(r.completeness,'PARTIAL');assert.equal(r.reviewScope,undefined);}
+ let calls=0;const p=createAccountRightsPreparation({query:async()=>{calls++;return {rows:[{result:{status:'denied'}}]};}});assert.equal((await p(subject,session,'export',requestId)).status,'denied');assert.equal(calls,1);
+});

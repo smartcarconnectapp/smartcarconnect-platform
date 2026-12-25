@@ -29,19 +29,35 @@ function bools(v:unknown,keys:string[]){
  if(!obj(v)||!keys.every(k=>typeof v[k]==='boolean'))return null;
  return Object.fromEntries(keys.map(k=>[k,v[k]]));
 }
+const reviewKeys=['deviceLink','personalGps','vehicleGps','retainedEndpoint','gpsMileage','vehiclePolicies','notifications','providerAndDriverLinks'];
+function reviewScope(v:unknown){
+ if(!obj(v)||v.localDeviceReviewRequired!==true||v.operatorReviewRequired!==true||v.inventoryComplete!==false)return null;
+ const data=bools(v,reviewKeys);
+ return data?{...data,localDeviceReviewRequired:true,operatorReviewRequired:true,inventoryComplete:false}:null;
+}
 type Result={status:'prepared';kind:'export'|'delete';requestId:string;[key:string]:unknown}|{status:'invalid'|'denied'|'conflict'|'unavailable'};
 export function createAccountRightsPreparation(pool:Pick<Pool,'query'>){
  return async(subject:string,session:string,kind:'export'|'delete',requestId:string):Promise<Result>=>{
   if(!uuid.test(subject)||!uuid.test(session))return {status:'denied'};
   if((kind!=='export'&&kind!=='delete')||!uuid.test(requestId))return {status:'invalid'};
   try{
-   const {rows}=await pool.query('SELECT scc.a19_account_rights_prepare($1::uuid,$2::uuid,$3::text,$4::uuid) AS result',[subject,session,kind,requestId]);
+   const params=[subject,session,kind,requestId];
+   let rows;
+   try{({rows}=await pool.query('SELECT scc.a19_account_rights_prepare_review_v1($1::uuid,$2::uuid,$3::text,$4::uuid) AS result',params));}
+   catch(e){
+    // Old database during staged rollout remains explicitly PARTIAL. Never fallback on identity denial or generic failure.
+    const code=obj(e)?e.code:undefined;
+    if(code!=='42883'&&code!=='42501')throw e;
+    ({rows}=await pool.query('SELECT scc.a19_account_rights_prepare($1::uuid,$2::uuid,$3::text,$4::uuid) AS result',params));
+   }
    const r:unknown=rows[0]?.result;if(!obj(r))return {status:'unavailable'};
    if(r.status==='invalid'||r.status==='denied'||r.status==='conflict')return {status:r.status};
    if(r.status!=='prepared'||r.kind!==kind||r.requestId!==requestId.toLowerCase()||r.completed!==false)return {status:'unavailable'};
+   const scope=r.reviewScope===undefined?undefined:reviewScope(r.reviewScope);
+   if(r.reviewScope!==undefined&&!scope)return {status:'unavailable'};
    if(kind==='delete'){
     const deps=bools(r.dependencies,dependencyKeys);
-    return deps&&r.reviewRequired===true&&r.executionAllowed===false?{status:'prepared',kind,requestId:r.requestId,dependencies:deps,reviewRequired:true,executionAllowed:false,completed:false}:{status:'unavailable'};
+    return deps&&r.reviewRequired===true&&r.executionAllowed===false?{status:'prepared',kind,requestId:r.requestId,dependencies:deps,reviewRequired:true,executionAllowed:false,completed:false,...(scope?{reviewScope:scope}:{})}:{status:'unavailable'};
    }
    if(r.completeness!=='PARTIAL'||r.released!==false||!obj(r.data))return {status:'unavailable'};
    const p=project(r.data.profile,{displayName:nil,locale:str,createdAt:stamp}),truncated=bools(r.truncated,truncationKeys);
@@ -53,7 +69,7 @@ export function createAccountRightsPreparation(pool:Pick<Pool,'query'>){
     data[key]=safe;
    }
    // Preparation is internal to the candidate. No download, stored artifact or completion claim.
-   return {status:'prepared',kind,requestId:r.requestId,completeness:'PARTIAL',data,truncated,released:false,completed:false};
+   return {status:'prepared',kind,requestId:r.requestId,completeness:'PARTIAL',data,truncated,released:false,completed:false,...(scope?{reviewScope:scope}:{})};
   }catch{return {status:'unavailable'};}
  };
 }
@@ -71,7 +87,10 @@ export async function handleAccountRightsPreparation(method:string|undefined,aut
   const r=await dep.prepare(v.subject,v.sessionId,b.kind,b.requestId);
   const code=r.status==='prepared'?200:r.status==='invalid'?400:r.status==='denied'?403:r.status==='conflict'?409:503;
   // Public preflight must not return the internal personal-data preparation payload.
-  if(r.status==='prepared')return {code:200,body:r.kind==='export'?{status:'prepared',kind:r.kind,requestId:r.requestId,completeness:'PARTIAL',released:false,completed:false}:{status:'prepared',kind:r.kind,requestId:r.requestId,reviewRequired:true,executionAllowed:false,completed:false}};
+    if(r.status==='prepared'){
+   const scope=reviewScope(r.reviewScope);
+   return {code:200,body:r.kind==='export'?{status:'prepared',kind:r.kind,requestId:r.requestId,completeness:'PARTIAL',released:false,completed:false,...(scope?{reviewScope:scope}:{})}:{status:'prepared',kind:r.kind,requestId:r.requestId,reviewRequired:true,executionAllowed:false,completed:false,...(scope?{reviewScope:scope}:{})}};
+  }
   return {code,body:{error:'request_'+r.status}};
  }catch{return {code:503,body:{error:'preparation_unavailable'}};}
 }

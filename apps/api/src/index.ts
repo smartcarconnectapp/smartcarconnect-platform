@@ -1,3 +1,4 @@
+import {startRequestMetrics} from './request-metrics.js';
 import {createCaptureService} from './pending-capture.js';
 import {createDatabase} from './database.js';
 import {startOwnerRoutePush} from './owner-route-push.js';
@@ -11,5 +12,6 @@ const revision=process.env.RENDER_GIT_COMMIT??process.env.SCC_REVISION??'local';
 const store=createSupabaseEvidenceStore(process.env);
 const server=createApi({...db,ownerAndroidApk:readOwnerAndroidArtifact(process.env)},revision,createIdentity(process.env),store?createEvidenceService(db.temporaryEvidence,store):undefined,store&&process.env.SCC_A14_CAPTURE_ENABLED==='true'?createCaptureService(db.pendingCapture,store):undefined,createCommercePush(process.env));
 const stopRoutePush=startOwnerRoutePush(db.ownerRoutePush);
+const stopRequestMetrics=startRequestMetrics(server);
 server.listen(Number(process.env.PORT??3001),'0.0.0.0',()=>console.log('SmartCarConnect API listening'));
-for(const signal of ['SIGTERM','SIGINT'] as const)process.once(signal,()=>{stopRoutePush();server.close(()=>void db.close());});
+for(const signal of ['SIGTERM','SIGINT'] as const)process.once(signal,()=>{stopRequestMetrics();stopRoutePush();server.close(()=>void db.close());});

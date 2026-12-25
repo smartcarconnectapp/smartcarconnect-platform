@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {ownerReceiptKey,readOwnerReceipt,reserveOwnerReceipt,clearOwnerReceipt,hasReceiptRow} from './owner-write-receipt';
 import {Wrench,Plus} from 'lucide-react';
 import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
@@ -27,6 +28,8 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  useNavigationGuard(!!draft&&draftDirty.current);
  const locked=useRef(false),seq=useRef(0),abort=useRef<AbortController|null>(null),pending=useRef<Record<string,unknown>|null>(null),seen=useRef(refreshRevision);
  const choiceScope=JSON.stringify([access.accountId,access.token,vehicleId,fleetUseId]),choiceReceipt=useRef('');
+ const receiptKey=useRef<string|null>(null),receiptId=useRef<string|null>(null),receiptPeriod=useRef<string|null>(null),recoveredCommitted=useRef(false),receiptStorageUnavailable=useRef(false);
+ const receiptEligible=!readOnly&&!shared&&!captureEntry&&!fleetUseId;
  const planScope=JSON.stringify([choiceScope,data?.periodId,refreshRevision]);
  const defaults=planDefaults?.scope===planScope?planDefaults.values:{};
  useEffect(()=>{
@@ -42,28 +45,39 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  },[planScope,readOnly]);
  async function call(payload:Record<string,unknown>){
   if(locked.current)return false;if(!navigator.onLine){setError('ออฟไลน์ กรุณาเชื่อมต่อก่อนตรวจสอบ');return false;}
-  const read=payload.action==='list',n=++seq.current,c=new AbortController();abort.current=c;locked.current=true;setBusy(true);setError('');setNotice('');
+  const read=payload.action==='list',n=++seq.current,c=new AbortController();abort.current=c;locked.current=true;setBusy(true);setError('');setNotice('');const timer=setTimeout(()=>c.abort(),15000);
   try{const request=()=>fetch('/api/services/'+(read?'list':'record'),{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:{...payload,...(fleetUseId?{fleetUseId}:{})}}),signal:c.signal,cache:'no-store'});
    let r=await request();if(read&&[502,503,504].includes(r.status)&&!c.signal.aborted){await new Promise(resolve=>setTimeout(resolve,600));if(c.signal.aborted||n!==seq.current)return false;r=await request();}
    if(n!==seq.current)return false;
-   if(!r.ok){if(r.status===401||r.status===403){setData(null);setDraft(null);pending.current=null;throw Error('ไม่สามารถเข้าถึงข้อมูลรถ ('+r.status+')');}
+   if(!r.ok){if(r.status===401||r.status===403){receiptKey.current=null;receiptId.current=null;receiptPeriod.current=null;setData(null);setDraft(null);pending.current=null;throw Error('ไม่สามารถเข้าถึงข้อมูลรถ ('+r.status+')');}
     if(r.status===400){pending.current=null;throw Error('ตรวจสอบวันเวลา งาน เลขไมล์ และรายการค่าใช้จ่าย');}
     throw Error(read?'อ่านประวัติซ่อมบำรุงไม่ได้ ('+r.status+') กรุณาอัปเดต':'ยังไม่ยืนยันผล กรุณาลองรายการเดิม');}
    const d=await r.json() as Snapshot;if(n!==seq.current)return false;
    if(d.status!=='ready'||d.vehicleId!==vehicleId||!Array.isArray(d.entries)||!Array.isArray(d.eligible)||!Array.isArray(d.tasks))throw Error('ข้อมูลไม่พร้อม');
+   if(read&&receiptEligible&&d.periodId){
+    const key=await ownerReceiptKey({accountId:access.accountId,vehicleId,periodId:d.periodId,kind:'service'});if(n!==seq.current)return false;
+    receiptKey.current=key;receiptPeriod.current=d.periodId;receiptId.current=readOwnerReceipt(key);
+    if(receiptId.current&&hasReceiptRow(receiptId.current,d.entries)){
+     clearOwnerReceipt(key,receiptId.current);receiptId.current=null;recoveredCommitted.current=true;pending.current=null;setDraft(null);
+     setNotice('ตรวจสอบแล้ว รายการก่อนหน้าบันทึกสำเร็จ ไม่ต้องบันทึกซ้ำ');
+    }
+   }else if(!read&&receiptEligible&&receiptPeriod.current&&d.periodId!==receiptPeriod.current){
+    receiptKey.current=null;receiptId.current=null;receiptPeriod.current=null;pending.current=null;setData(null);setDraft(null);
+    throw Error('สิทธิ์รถเปลี่ยนแปลง กรุณากลับไปเลือกรถใหม่และตรวจประวัติ');
+   }
    choiceReceipt.current=choiceScope;setData(d);return true;
   }catch(e){if(n===seq.current)setError(e instanceof Error&&e.name!=='AbortError'?e.message:'ยังไม่ยืนยันผล');return false;}
-  finally{if(n===seq.current){locked.current=false;setBusy(false);}}
+  finally{clearTimeout(timer);if(n===seq.current){locked.current=false;setBusy(false);}}
  }
- useEffect(()=>{directStarted.current=false;setData(null);setDraft(null);pending.current=null;void call({action:'list'});return()=>{++seq.current;abort.current?.abort();locked.current=false;};},[access.accountId,access.token,vehicleId,fleetUseId]);
+ useEffect(()=>{directStarted.current=false;receiptKey.current=null;receiptId.current=null;receiptPeriod.current=null;recoveredCommitted.current=false;receiptStorageUnavailable.current=false;setData(null);setDraft(null);pending.current=null;void call({action:'list'});return()=>{++seq.current;abort.current?.abort();locked.current=false;};},[access.accountId,access.token,vehicleId,fleetUseId]);
  useEffect(()=>{if(seen.current!==refreshRevision&&!draft&&!busy){seen.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,busy]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  const update=(p:Partial<Draft>)=>{if(!pending.current){draftDirty.current=true;setDraft(d=>d?{...d,...p}:d);}};
- const begin=()=>{if(readOnly)return;autoTask.current=null;draftDirty.current=false;setDraft({id:crypto.randomUUID(),when:now(),work:'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:[],intervals:{},customCycle:false,customInterval:''});setError('');setNotice('');};
+ const begin=()=>{if(readOnly)return;autoTask.current=null;draftDirty.current=false;recoveredCommitted.current=false;setDraft({id:receiptId.current??crypto.randomUUID(),when:now(),work:'',provider:'',summary:'',km:'',amount:'',noPayment:false,lines:[],payments:[],warranties:[],tasks:[],intervals:{},customCycle:false,customInterval:''});setError('');setNotice(receiptId.current?'รายการก่อนหน้ายังไม่ยืนยันผล กรุณาตรวจประวัติ หรือกรอกข้อมูลเดิม ระบบจะใช้รหัสรายการเดิมเพื่อป้องกันการบันทึกซ้ำ':'');};
  const captureStarted=useRef(false);
  useEffect(()=>{if(captureEntry&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin();}},[captureEntry,data,busy,draft]);
  const directStarted=useRef(false);
- useEffect(()=>{if(!captureEntry&&data?.vehicleId===vehicleId&&!busy&&!draft&&!directStarted.current){directStarted.current=true;begin();}},[captureEntry,data,busy,draft,vehicleId]);
+ useEffect(()=>{if(!captureEntry&&data?.vehicleId===vehicleId&&!busy&&!draft&&!directStarted.current&&!recoveredCommitted.current){directStarted.current=true;begin();}},[captureEntry,data,busy,draft,vehicleId]);
  function selectTask(code:string,checked:boolean){
   if(!draft||pending.current)return;
   autoTask.current=null;
@@ -95,7 +109,10 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    if(draft.customCycle&&(!validMileage(draft.km.trim())||!validInterval(draft.customInterval.trim()))){setError('กรอกเลขไมล์จริงและระยะถึงรอบถัดไปของงานที่ระบุ');return;}
    pending.current={action:'record',requestId:draft.id,performedAt:paidAt,workType:draft.work.trim(),provider:draft.provider.trim()||null,summary:draft.summary.trim()||null,odometerKm:draft.km.trim()||null,lines:draft.lines.map(l=>({...l,brand:l.brand.trim()||null,code:l.code.trim()||null,quantity:l.quantity.trim()||null,unitCost:l.unitCost.trim()||null})),payments,noPayment:String(draft.noPayment),warranties:draft.warranties.map(w=>Object.fromEntries(Object.entries(w).map(([k,v])=>[k,v.trim()||null]))),tasks:draft.tasks,nextIntervalsKm,...(draft.customCycle?{customIntervalKm:draft.customInterval.trim()}:{})};
   }catch{setError('ตรวจสอบวันเวลา');return;}}
-  if(await call(pending.current)){const id=draft.id;pending.current=null;setDraft(null);setNotice('บันทึกงานซ่อมบำรุงสำเร็จ');onSaved(id);}
+  const requestId=draft.id,key=receiptKey.current;
+  if(receiptEligible){const result=reserveOwnerReceipt(key,requestId);if(result==='conflict'){setError('มีรายการเดิมจากหน้าต่างอื่นที่ยังไม่ยืนยัน กรุณาเปิดหน้าจอใหม่เพื่อตรวจสอบ');return;}receiptStorageUnavailable.current=result==='unavailable';if(result==='saved')receiptId.current=requestId;}
+  if(await call(pending.current)){const id=draft.id;clearOwnerReceipt(key,id);receiptId.current=null;pending.current=null;setDraft(null);setNotice('บันทึกงานซ่อมบำรุงสำเร็จ');onSaved(id);}
+  else if(receiptStorageUnavailable.current)setNotice('เครื่องนี้เก็บรหัสรายการหลังปิดแอปไม่ได้ กรุณาตรวจสอบประวัติก่อนสร้างรายการใหม่');
  }
  const disabled=busy||!!pending.current;
  const history=choiceReceipt.current===choiceScope&&data?.vehicleId===vehicleId?data.entries:[]; const quickTasks=(data?.tasks??[]).filter(t=>["ENGINE_OIL","OIL_FILTER","AIR_FILTER","TIRE_ROTATION","TRANSMISSION_FLUID","BRAKE_FLUID","TIRE_REPLACEMENT"].includes(t.code));
@@ -151,6 +168,7 @@ export function ServicePanel({access,vehicleId,vehicleName,refreshRevision,onSav
     </div></details>
    </fieldset>
    <Button type="submit" className="w-full" disabled={busy}>{pending.current?'ตรวจสอบ / บันทึกรายการเดิม':'บันทึกงานซ่อมบำรุง'}</Button><Button type="button" className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>{if(pending.current&&!window.confirm('ผลยังไม่ยืนยัน กรุณาตรวจประวัติก่อนสร้างรายการใหม่ ต้องการออกหรือไม่'))return;pending.current=null;setDraft(null);}}>ยกเลิก</Button>
+   {receiptId.current&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" type="button" disabled={busy} onClick={()=>{if(!window.confirm('ยืนยันว่าตรวจประวัติรายการเดิมแล้ว และต้องการเริ่มรายการใหม่? โปรดอย่าบันทึกซ้ำหากรายการเดิมสำเร็จแล้ว'))return;clearOwnerReceipt(receiptKey.current,receiptId.current!);receiptId.current=null;pending.current=null;setDraft(null);setNotice('ปิดการตรวจสอบรายการเดิมแล้ว');}}>ตรวจสอบแล้ว เริ่มรายการใหม่</Button>}
   </form>}
   <Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy||!!draft} onClick={()=>void call({action:'list'})}>อัปเดตประวัติซ่อมบำรุง</Button>
   {data&&<><h3 className="font-semibold">ประวัติงานซ่อมบำรุง</h3>{data.entries.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีประวัติซ่อมบำรุง</p>:data.entries.map(s=><article key={s.id} className="rounded-xl border border-border p-3 space-y-2"><h4 className="font-semibold break-words">{s.workType}</h4><p className="text-sm text-muted-foreground">{date(s.performedAt)}{s.odometerKm!==null?' · '+s.odometerKm.toLocaleString('th-TH')+' กม. (บันทึก ณ วันที่ทำงาน)':''}</p>{s.provider&&<p>{s.provider}</p>}{s.customIntervalKm&&<p className="text-sm">ระยะถึงรอบถัดไป {s.customIntervalKm.toLocaleString("th-TH")} กม.</p>}{s.nextIntervals?.map(n=><p key={n.code} className="text-sm">{n.name}: รอบถัดไป {n.dueKm===null?"รอตรวจเลขไมล์":n.dueKm.toLocaleString("th-TH")+" กม."}</p>)}{s.summary&&<p className="text-sm">{s.summary}</p>}

@@ -14,5 +14,12 @@ final class PersonalLocationLease {
         try {return Math.max(0,Math.min(28_800_000L,Math.subtractExact(Instant.parse(ends).toEpochMilli(),Instant.parse(now).toEpochMilli())));}
         catch(RuntimeException bad){return 0;}
     }
+    // A stopped/expired response is terminal; malformed 200 stays unavailable, not permission.
+    static boolean terminalPermit(int code,String state,String ends,String now){
+        if(code!=200)return false;
+        if("stopped".equals(state)||"expired".equals(state)||"revoked".equals(state)||"denied".equals(state))return true;
+        if(!"sharing".equals(state)||!canonical(ends)||!canonical(now))return false;
+        try{return !Instant.parse(ends).isAfter(Instant.parse(now));}catch(RuntimeException bad){return false;}
+    }
     private static boolean canonical(String s){return s!=null&&s.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z");}
 }

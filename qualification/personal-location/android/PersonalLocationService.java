@@ -83,6 +83,8 @@ public final class PersonalLocationService extends Service {
     private volatile boolean cancelled;
     private volatile boolean speedMonitoring;
     private String workChannel=CHANNEL;
+    // Bound to this notification, even if the process later dies.
+    private String notificationShareId;
     private volatile Thread worker;
     private volatile ProtectedTransport wire;
     private static final String[] SCOPE={"shareId","vehicleId","periodId","scopeId"};
@@ -242,7 +244,17 @@ public final class PersonalLocationService extends Service {
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int startId){
         if(i!=null&&STOP.equals(i.getAction())){
-            if(activeShareId!=null)recordExplicitStop(this,activeShareId);else invalidateResume(this);cancel();stopSelf();return START_NOT_STICKY;
+            String requested=i.getStringExtra("shareId");
+            String journalId=null;
+            try{journalId=new JSONObject(getSharedPreferences(PREFS,MODE_PRIVATE).getString(PENDING,"{}")).optString("shareId");}
+            catch(Exception malformed){/* no exact journal; never stop a different share */}
+            if(NotificationStopScope.matches(requested,activeShareId,journalId)){
+                recordExplicitStop(this,requested);
+                cancel();stopSelf();return START_NOT_STICKY;
+            }
+            // A stale notification must not revoke a newer active share.
+            if(active)return START_STICKY;
+            stopSelf();return START_NOT_STICKY;
         }
         if(active)return START_STICKY;
         final JSONObject selection;
@@ -297,6 +309,7 @@ public final class PersonalLocationService extends Service {
         nm.createNotificationChannel(new NotificationChannel(workChannel,channelLabel,NotificationManager.IMPORTANCE_LOW));
         NotificationChannel channel=nm.getNotificationChannel(workChannel);
         if(!nm.areNotificationsEnabled()||channel==null||channel.getImportance()==NotificationManager.IMPORTANCE_NONE||!permission()){invalidateResume(this);stopSelf();return START_NOT_STICKY;}
+        notificationShareId=selection.optString("shareId");
         try{startForeground(NOTE,notice("กำลังตรวจสิทธิ์ก่อนแชร์ตำแหน่ง"),ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);}
         catch(RuntimeException bad){invalidateResume(this);stopSelf();return START_NOT_STICKY;}
         lastStop=null;
@@ -307,7 +320,9 @@ public final class PersonalLocationService extends Service {
     }
     private boolean permission(){return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
     private Notification notice(String msg){
-        PendingIntent stop=PendingIntent.getService(this,946,new Intent(this,PersonalLocationService.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
+        Intent stopIntent=new Intent(this,PersonalLocationService.class).setAction(STOP)
+            .setData(android.net.Uri.parse("scc-internal://stop/"+notificationShareId)).putExtra("shareId",notificationShareId);
+        PendingIntent stop=PendingIntent.getService(this,946,stopIntent,PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this,workChannel).setContentTitle("SmartCarConnect").setContentText(speedMonitoring?msg+" · ตรวจความเร็ว":msg)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(new Notification.Action.Builder(null,"หยุดแชร์",stop).build()).build();
@@ -494,7 +509,7 @@ public final class PersonalLocationService extends Service {
                     prefs.edit().putInt("lastPermitHttp",permit.code).putLong("lastPermitTimeMs",System.currentTimeMillis()).apply();
                     android.util.Log.i("SccGpsCycle","cycle="+cycle+" permit http="+permit.code+" valid="+(permitLeft>0));
                     if(permitLeft==0){
-                        if(permit.retry()||permit.code==200){status("รอเชื่อมต่อเพื่อส่งตำแหน่ง");schedule.retry(SystemClock.elapsedRealtime(),generation,false);continue;}
+                        if(permit.retry()||(permit.code==200&&!PersonalLocationLease.terminalPermit(permit.code,permit.data.optString("sharingState"),permit.data.optString("endsAt"),permit.data.optString("serverNow")))){status("รอเชื่อมต่อเพื่อส่งตำแหน่ง");schedule.retry(SystemClock.elapsedRealtime(),generation,false);continue;}
                         exitReason="permit_http_"+permit.code;break;
                     }
                     deadline=Math.min(deadline,began+permitLeft);

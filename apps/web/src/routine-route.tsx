@@ -41,7 +41,7 @@ export function RoutineRoute({token,scope,roundKey}:{token:string;scope:VehicleL
  return <section className="space-y-3 rounded-xl border border-border p-3">
   <button className={button} type="button" onClick={()=>setOpen(x=>!x)}>{open?'ซ่อนเส้นทางประจำ':'เส้นทางประจำ / เตือนออกนอกเส้นทาง'}</button>
   {open&&<>
-   <p className="text-xs text-muted-foreground">บันทึกจากรอบเดินทางจริง เส้นทางยังอยู่แม้ประวัติ GPS บนเซิร์ฟเวอร์ครบ 7 วัน การเฝ้าระวังเริ่มเมื่อผู้ขับเปิดแชร์รอบใหม่และยินยอม</p>
+   <p className="text-xs text-muted-foreground">บันทึกจากรอบเดินทางจริง เส้นทางยังอยู่แม้ประวัติ GPS เก่าถูกล้างเมื่อครบ 7 วันที่รถมีข้อมูลตำแหน่งล่าสุด การเฝ้าระวังเริ่มเมื่อผู้ขับเปิดแชร์รอบใหม่และยินยอม</p>
    {msg&&<p role="status">{msg}</p>}
    {roundKey&&<button type="button" className={button} disabled={busy} onClick={()=>void run(async signal=>{setPreview(null);setMapReady(false);setMapError(false);const p=await call({action:'preview',roundKey},false,signal);if(!shape(p.alignment)||typeof p.shapeChecksum!=='string')throw Error('unavailable');if(!signal.aborted)setPreview(p);})}>บันทึกรอบนี้เป็นเส้นทางประจำ</button>}
    {preview&&<div className="space-y-2">

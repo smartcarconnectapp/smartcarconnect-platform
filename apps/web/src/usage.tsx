@@ -1,4 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {ownerReceiptKey,readOwnerReceipt,reserveOwnerReceipt,clearOwnerReceipt,hasReceiptRow} from './owner-write-receipt';
 import {readOwnerDraft,keepOwnerDraft,discardOwnerDraft,recoveryEpoch,clearOwnerDraft} from './owner-draft-recovery';
 import {Fuel,Gauge,History,Pencil} from 'lucide-react';
 import {useNavigationGuard} from './navigation';
@@ -32,7 +33,7 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
  const draftHasUserInput=!!draft&&(!!pendingPayload.current||draft.when!==today()||!!draft.amount.trim()||!!draft.quantity.trim()||!!draft.unitPrice.trim()||!!draft.km.trim()||!!draft.fuelType||!!draft.fullTank||!!draft.station.trim()||!!draft.note.trim()||!!draft.resetReason.trim()||!!draft.chargingMode||!!draft.correctionOfId);
  useNavigationGuard(draftHasUserInput);
  const recoveryScope=ownedPeriodId&&!shared&&!readOnly&&!captureEntry?{accountId:access.accountId,vehicleId,periodId:ownedPeriodId,kind:mode}:null;
- const admission=useRef(-1);
+ const admission=useRef(-1),receiptKey=useRef<string|null>(null),receiptId=useRef<string|null>(null),recoveredCommitted=useRef(false),receiptStorageUnavailable=useRef(false);
  function retain(d:Draft|null){keepOwnerDraft(recoveryScope,admission.current,d,pendingPayload.current);}
  function forget(){discardOwnerDraft(recoveryScope);admission.current=recoveryEpoch();}
  useLayoutEffect(()=>{if(draft)retain(draft);},[draft,busy,error]);
@@ -45,14 +46,23 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
    const response=await fetch(payload.action==='list'?'/api/usage/list':'/api/usage/record',{method:'POST',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},body:JSON.stringify({vehicleId,details:payload}),signal:ctrl.signal,cache:'no-store'});
    if(mine!==seq.current)return false;
    if(!response.ok){
-    if(response.status===401||response.status===403){if(recoveryScope)clearOwnerDraft();else forget();admission.current=-1;setSnapshot(null);setDraft(null);pendingPayload.current=null;throw Error('ไม่สามารถยืนยันสิทธิ์รถหรือบัญชี กรุณาตรวจสอบการเข้าสู่ระบบ');}
+    if(response.status===401||response.status===403){if(recoveryScope)clearOwnerDraft();else forget();admission.current=-1;receiptKey.current=null;receiptId.current=null;recoveredCommitted.current=false;receiptStorageUnavailable.current=false;setSnapshot(null);setDraft(null);pendingPayload.current=null;throw Error('ไม่สามารถยืนยันสิทธิ์รถหรือบัญชี กรุณาตรวจสอบการเข้าสู่ระบบ');}
     if(response.status===400){if(payload.action!=='list'&&!retry)pendingPayload.current=null;throw Error(retry?'ยังไม่สามารถยืนยันผลรายการเดิม กรุณาตรวจสอบประวัติ':'ตรวจสอบข้อมูล วันที่ หรือยอดเงินและปริมาณอีกครั้ง');}
     throw Error('ยังไม่สามารถยืนยันผล กรุณาตรวจสอบการเชื่อมต่อและลองรายการเดิม');
    }
    const data=await response.json() as Snapshot;
    if(mine!==seq.current)return false;
    if(data.status!=='ready'||data.vehicleId!==vehicleId||!Array.isArray(data.energy)||!Array.isArray(data.odometer)||!Array.isArray(data.estimates))throw Error('ข้อมูลการใช้งานยังไม่พร้อม');
-   if(recoveryScope&&data.periodId!==recoveryScope.periodId){if(recoveryScope)clearOwnerDraft();else forget();admission.current=-1;setDraft(null);pendingPayload.current=null;setSnapshot(null);throw Error('สิทธิ์รถเปลี่ยนแปลง กรุณากลับไปเลือกรถใหม่');}
+   if(recoveryScope&&data.periodId!==recoveryScope.periodId){if(recoveryScope)clearOwnerDraft();else forget();admission.current=-1;receiptKey.current=null;receiptId.current=null;recoveredCommitted.current=false;receiptStorageUnavailable.current=false;setDraft(null);pendingPayload.current=null;setSnapshot(null);throw Error('สิทธิ์รถเปลี่ยนแปลง กรุณากลับไปเลือกรถใหม่');}
+   if(payload.action==='list'&&recoveryScope){
+    const key=await ownerReceiptKey(recoveryScope);if(mine!==seq.current)return false;
+    receiptKey.current=key;receiptId.current=readOwnerReceipt(key);
+    if(receiptId.current&&hasReceiptRow(receiptId.current,[...data.energy,...data.odometer,...data.estimates,data.latestActual,data.latestEstimate])){
+     clearOwnerReceipt(key,receiptId.current);receiptId.current=null;recoveredCommitted.current=true;
+     discardOwnerDraft(recoveryScope);pendingPayload.current=null;setDraft(null);
+     setNotice('ตรวจสอบแล้ว รายการก่อนหน้าบันทึกสำเร็จ ไม่ต้องบันทึกซ้ำ');
+    }
+   }
    choiceReceipt.current=choiceScope;setSnapshot(data);
    if(payload.action==='list'&&recoveryScope){admission.current=recoveryEpoch();const recovered=readOwnerDraft<Draft>(recoveryScope);if(recovered){pendingPayload.current=recovered.pending;setDraft(recovered.draft);setNotice(recovered.pending?'ยังไม่ยืนยันผลรายการเดิม กรุณาตรวจสอบ / บันทึกรายการเดิม':'กู้คืนข้อมูลที่ยังไม่ได้ส่งแล้ว กรุณาตรวจสอบก่อนบันทึก');}}
    return true;
@@ -60,7 +70,7 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
   finally{clearTimeout(timer);if(mine===seq.current){locked.current=false;setBusy(false);}}
  }
  useEffect(()=>{
-  admission.current=-1;setSnapshot(null);setDraft(null);setEvidenceRecord(null);pendingPayload.current=null;void call({action:'list'});
+  admission.current=-1;receiptKey.current=null;receiptId.current=null;recoveredCommitted.current=false;receiptStorageUnavailable.current=false;setSnapshot(null);setDraft(null);setEvidenceRecord(null);pendingPayload.current=null;void call({action:'list'});
   return()=>{++seq.current;request.current?.abort();locked.current=false;};
  },[access.accountId,access.token,vehicleId,ownedPeriodId,mode]);
  useEffect(()=>{
@@ -68,19 +78,19 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
   window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);
  },[]);
  useEffect(()=>{if(seenRevision.current!==refreshRevision&&!draft&&!busy){seenRevision.current=refreshRevision;void call({action:'list'});}},[refreshRevision,draft,busy]);
- function begin(kind:Kind,record?:Odo){if(evidenceRecord||locked.current||readOnly||(shared&&(kind==='reset'||kind==='correction'||kind==='estimate')))return;pendingPayload.current=null;setDraft(fresh(kind,record));setAdvanced(false);setError('');setNotice('');}
+ function begin(kind:Kind,record?:Odo){if(evidenceRecord||locked.current||readOnly||(shared&&(kind==='reset'||kind==='correction'||kind==='estimate')))return;pendingPayload.current=null;const next=fresh(kind,record);if(receiptId.current)next.id=receiptId.current;recoveredCommitted.current=false;setDraft(next);setAdvanced(false);setError('');setNotice(receiptId.current?'รายการก่อนหน้ายังไม่ยืนยันผล กรุณาตรวจประวัติ หรือกรอกข้อมูลเดิม ระบบจะใช้รหัสรายการเดิมเพื่อป้องกันการบันทึกซ้ำ':'');}
  const autoStartEnergy=mode==='energy'&&!!ownedPeriodId&&!readOnly&&!shared&&!captureEntry;
  const [energyEntryStarted,setEnergyEntryStarted]=useState(false);
  useEffect(()=>{
   if(!autoStartEnergy||!snapshot||busy||energyEntryStarted)return;
   setEnergyEntryStarted(true);
-  if(!draft)begin('fuel');
+  if(!draft&&!recoveredCommitted.current)begin('fuel');
  },[autoStartEnergy,snapshot,busy,energyEntryStarted,draft]);
  const autoStartOdometer=mode==='odometer'&&!!ownedPeriodId&&!readOnly&&!captureEntry;
  const odometerStartedScope=useRef('');
  const odometerScope=JSON.stringify([access.accountId,vehicleId,ownedPeriodId]);
  useEffect(()=>{
-  if(!autoStartOdometer||!snapshot||snapshot.vehicleId!==vehicleId||busy||draft||choiceReceipt.current!==choiceScope||odometerStartedScope.current===odometerScope)return;
+  if(!autoStartOdometer||!snapshot||snapshot.vehicleId!==vehicleId||busy||draft||choiceReceipt.current!==choiceScope||odometerStartedScope.current===odometerScope||recoveredCommitted.current)return;
   odometerStartedScope.current=odometerScope;
   begin('odometer');
  },[autoStartOdometer,snapshot,busy,draft,vehicleId,choiceScope,odometerScope]);
@@ -102,7 +112,9 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
    }
    pendingPayload.current=payload;retain(draft);
   }
-  if(await call(payload,retry)){forget();pendingPayload.current=null;setDraft(null);setNotice('บันทึกการใช้งานสำเร็จ');onSaved?.(typeof payload.requestId==='string'?payload.requestId:undefined,payload.action==='fuel'||payload.action==='charging'?'expense':payload.action==='odometer'||payload.action==='reset'||payload.action==='correction'?'odometer':undefined);}
+  const id=String(payload.requestId??'');const key=receiptKey.current;
+  if(recoveryScope){const result=reserveOwnerReceipt(key,id);if(result==='conflict'){setError('มีรายการเดิมจากหน้าต่างอื่นที่ยังไม่ยืนยัน กรุณาเปิดหน้าจอใหม่เพื่อตรวจสอบ');return;}receiptStorageUnavailable.current=result==='unavailable';if(result==='saved')receiptId.current=id;}
+  if(await call(payload,retry)){clearOwnerReceipt(key,id);receiptId.current=null;forget();pendingPayload.current=null;setDraft(null);setNotice('บันทึกการใช้งานสำเร็จ');onSaved?.(typeof payload.requestId==='string'?payload.requestId:undefined,payload.action==='fuel'||payload.action==='charging'?'expense':payload.action==='odometer'||payload.action==='reset'||payload.action==='correction'?'odometer':undefined);} else if(receiptStorageUnavailable.current){setNotice("เครื่องนี้เก็บรหัสรายการหลังปิดแอปไม่ได้ กรุณาตรวจสอบประวัติก่อนสร้างรายการใหม่");}
  }
  const field=(label:string,key:keyof Draft,options:{required?:boolean;numeric?:boolean;maxLength?:number}={})=><label className="block space-y-1"><span className="text-sm">{label}</span><input className={inputClass} value={String(draft?.[key]??'')} required={options.required} maxLength={options.maxLength??120} inputMode={options.numeric?'decimal':'text'} disabled={busy||!!pendingPayload.current} onChange={e=>change(key,e.target.value)}/></label>;
  const isEnergy=draft?.kind==='fuel'||draft?.kind==='charging';
@@ -145,7 +157,8 @@ export function UsagePanel({access,vehicleId,vehicleName,onSaved,refreshRevision
      {field('สถานี','station')}{field('หมายเหตุ','note',{maxLength:240})}
     </>}
     <Button className="w-full" type="submit" disabled={busy}>{pendingPayload.current?'ตรวจสอบ / บันทึกรายการเดิม':'บันทึก'}</Button>
-    {!pendingPayload.current&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" type="button" disabled={busy} onClick={()=>{forget();setDraft(null);}}>ยกเลิก</Button>}
+        {!pendingPayload.current&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" type="button" disabled={busy} onClick={()=>{forget();setDraft(null);}}>ยกเลิก</Button>}
+    {receiptId.current&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" type="button" disabled={busy} onClick={()=>{if(!window.confirm('ยืนยันว่าตรวจประวัติรายการเดิมแล้ว และต้องการเริ่มรายการใหม่? โปรดอย่าบันทึกซ้ำหากรายการเดิมสำเร็จแล้ว'))return;clearOwnerReceipt(receiptKey.current,receiptId.current!);receiptId.current=null;pendingPayload.current=null;forget();setDraft(null);setNotice('ปิดการตรวจสอบรายการเดิมแล้ว');}}>ตรวจสอบแล้ว เริ่มรายการใหม่</Button>}
     {pendingPayload.current&&<p className="text-xs text-muted-foreground">ยังไม่ยืนยันผล อย่าเพิ่มรายการใหม่ ให้ลองรายการเดิม หากออกจากหน้านี้ ให้ตรวจประวัติก่อนกรอกใหม่</p>}
    </form>}
    {mode==='energy'&&<><div className="rounded-xl border border-border p-3 space-y-2"><h3 className="font-semibold">อัตราสิ้นเปลือง</h3>{snapshot.metrics?<><div className="grid grid-cols-2 gap-2"><div><p className="text-xs text-muted-foreground">กม./ลิตร</p><p className="text-xl font-bold">{number(snapshot.metrics.kmPerL)}</p></div><div><p className="text-xs text-muted-foreground">ค่าเชื้อเพลิง บาท/กม.</p><p className="text-xl font-bold">{number(snapshot.metrics.fuelCostPerKm)}</p></div></div><p className="text-xs text-muted-foreground">{number(snapshot.metrics.distanceKm)} กม. · {number(snapshot.metrics.litres)} ลิตร · {date(snapshot.metrics.from)} ถึง {date(snapshot.metrics.to)}{snapshot.metrics.derivedQuantity?' · มีปริมาณจากการคำนวณ':''}</p></>:<p className="text-sm text-muted-foreground">ยังมีข้อมูลไม่พอ ต้องมีการเติมเต็มถังสองครั้ง เลขไมล์และปริมาณเชื้อเพลิงครบ ไม่ประมาณค่าที่ขาด</p>}</div>

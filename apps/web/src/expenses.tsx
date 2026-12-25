@@ -1,4 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {ownerReceiptKey,readOwnerReceipt,reserveOwnerReceipt,clearOwnerReceipt,hasReceiptRow} from './owner-write-receipt';
 import {readOwnerDraft,keepOwnerDraft,discardOwnerDraft,recoveryEpoch,clearOwnerDraft} from './owner-draft-recovery';
 import {useNavigationGuard} from './navigation';
 import {Button} from './components/ui/button';
@@ -25,7 +26,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  const seenRevision=useRef(refreshRevision);
  const pending=useRef<Record<string,unknown>|null>(null),seq=useRef(0),lock=useRef(false),abort=useRef<AbortController|null>(null);
  const period=yearMode?month.slice(0,4):month;
- const admission=useRef(-1);
+ const admission=useRef(-1),receiptKey=useRef<string|null>(null),receiptId=useRef<string|null>(null),recoveredCommitted=useRef(false),receiptStorageUnavailable=useRef(false);
  function retain(d:Draft|null){keepOwnerDraft(recoveryScope,admission.current,d,pending.current,{month,yearMode,scope});}
  function forget(){discardOwnerDraft(recoveryScope);admission.current=recoveryEpoch();}
  useLayoutEffect(()=>{if(draft)retain(draft);},[draft,busy,error,month,yearMode,scope]);
@@ -53,7 +54,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    }
    if(n!==seq.current)return false;
    if(!r.ok){
-    if(r.status===401||r.status===403){if(recoveryScope)clearOwnerDraft();else forget();admission.current=-1;setData(null);setDraft(null);pending.current=null;throw Error(r.status===401?'เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง (401)':'ไม่สามารถเข้าถึงบัญชีค่าใช้จ่ายของรถนี้ (403)');}
+    if(r.status===401||r.status===403){if(recoveryScope)clearOwnerDraft();else forget();admission.current=-1;receiptKey.current=null;receiptId.current=null;recoveredCommitted.current=false;receiptStorageUnavailable.current=false;setData(null);setDraft(null);pending.current=null;throw Error(r.status===401?'เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง (401)':'ไม่สามารถเข้าถึงบัญชีค่าใช้จ่ายของรถนี้ (403)');}
     if(r.status===400){if(!read&&!retry)pending.current=null;throw Error(retry?'ยังไม่สามารถยืนยันผลรายการเดิม กรุณาตรวจสอบประวัติ':read?'ช่วงเวลาหรือขอบเขตไม่ถูกต้อง (400)':'ตรวจสอบหมวด วันที่ และยอดเงิน');}
     if(read){let reason='บริการตอบกลับไม่สำเร็จ';try{const body=await r.json();if(body?.error==='identity_unavailable')reason='ระบบยืนยันตัวตนไม่พร้อม';else if(body?.error==='expenses_unavailable')reason='ระบบอ่านบัญชีค่าใช้จ่ายไม่พร้อม';}catch{}throw Error(reason+' ('+r.status+') กรุณากดอัปเดตค่าใช้จ่าย');}
     throw Error('ยังไม่สามารถยืนยันผล กรุณาตรวจสอบและลองรายการเดิม');
@@ -61,23 +62,32 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    const d=await r.json() as Snapshot;
    if(n!==seq.current)return false;
    if(d.status!=='ready'||d.vehicleId!==vehicleId||d.period!==payload.period||d.scope!==payload.scope||!Array.isArray(d.entries)||!Array.isArray(d.totals)||!Array.isArray(d.categories)||!Array.isArray(d.byCategory)||!Array.isArray(d.byVehicle))throw Error('ข้อมูลค่าใช้จ่ายไม่พร้อม');
-   if(recoveryScope&&d.periodId!==recoveryScope.periodId){if(recoveryScope)clearOwnerDraft();else forget();admission.current=-1;setDraft(null);pending.current=null;setData(null);throw Error('สิทธิ์รถเปลี่ยนแปลง กรุณากลับไปเลือกรถใหม่');}
+   if(recoveryScope&&d.periodId!==recoveryScope.periodId){if(recoveryScope)clearOwnerDraft();else forget();admission.current=-1;receiptKey.current=null;receiptId.current=null;recoveredCommitted.current=false;receiptStorageUnavailable.current=false;setDraft(null);pending.current=null;setData(null);throw Error('สิทธิ์รถเปลี่ยนแปลง กรุณากลับไปเลือกรถใหม่');}
+   if(read&&recoveryScope){
+    const key=await ownerReceiptKey(recoveryScope);if(n!==seq.current)return false;
+    receiptKey.current=key;receiptId.current=readOwnerReceipt(key);
+    if(receiptId.current&&hasReceiptRow(receiptId.current,d.entries.filter(row=>row.vehicleId===vehicleId))){
+     clearOwnerReceipt(key,receiptId.current);receiptId.current=null;recoveredCommitted.current=true;
+     discardOwnerDraft(recoveryScope);pending.current=null;setDraft(null);
+     setNotice('ตรวจสอบแล้ว รายการก่อนหน้าบันทึกสำเร็จ ไม่ต้องบันทึกซ้ำ');
+    }
+   }
    choiceReceipt.current=choiceScope;setData(d);
    if(read&&recoveryScope){admission.current=recoveryEpoch();const recovered=readOwnerDraft<Draft>(recoveryScope);if(recovered&&recovered.view?.month===month&&recovered.view.yearMode===yearMode&&recovered.view.scope===scope){pending.current=recovered.pending;setDraft(recovered.draft);setNotice(recovered.pending?'ยังไม่ยืนยันผลรายการเดิม กรุณาตรวจสอบ / บันทึกรายการเดิม':'กู้คืนข้อมูลที่ยังไม่ได้ส่งแล้ว กรุณาตรวจสอบก่อนบันทึก');}}
    return true;
   }catch(e){if(n===seq.current)setError(e instanceof Error&&e.name!=='AbortError'&&e.name!=='TypeError'?e.message:payload.action==='list'?'ยังไม่สามารถตรวจสอบข้อมูล กรุณาลองใหม่':'ยังไม่สามารถยืนยันผล กรุณาตรวจสอบและลองรายการเดิม');return false;}
   finally{clearTimeout(timer);if(n===seq.current){lock.current=false;setBusy(false);}}
  }
- useEffect(()=>{admission.current=-1;setData(null);setDraft(null);pending.current=null;void call({action:'list',period,scope});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.accountId,access.token,vehicleId,period,scope,fleetUseId,ownedPeriodId]);
+ useEffect(()=>{admission.current=-1;receiptKey.current=null;receiptId.current=null;recoveredCommitted.current=false;receiptStorageUnavailable.current=false;setData(null);setDraft(null);pending.current=null;void call({action:'list',period,scope});return()=>{++seq.current;abort.current?.abort();lock.current=false;};},[access.accountId,access.token,vehicleId,period,scope,fleetUseId,ownedPeriodId]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(pending.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[]);
  useEffect(()=>{if(seenRevision.current!==refreshRevision&&!draft&&!busy){seenRevision.current=refreshRevision;void call({action:'list',period,scope});}},[refreshRevision,draft,busy,period,scope]);
- function begin(){if(!data||busy||!mayWrite)return;const when=now();draftDirty.current=false;draftStartedAt.current=when;setDraft({id:crypto.randomUUID(),category:data.categories.find(c=>c.code==='OTHER')?.code??'',amount:'',when,note:'',km:''});setNotice('');setError('');}
+ function begin(){if(!data||busy||!mayWrite)return;const when=now();draftDirty.current=false;draftStartedAt.current=when;recoveredCommitted.current=false;setDraft({id:receiptId.current??crypto.randomUUID(),category:data.categories.find(c=>c.code==='OTHER')?.code??'',amount:'',when,note:'',km:''});setNotice(receiptId.current?'รายการก่อนหน้ายังไม่ยืนยันผล กรุณาตรวจประวัติ หรือกรอกข้อมูลเดิม ระบบจะใช้รหัสรายการเดิมเพื่อป้องกันการบันทึกซ้ำ':'');setError('');}
  const captureStarted=useRef(false);
  useEffect(()=>{if(captureEntry&&data&&!busy&&!draft&&!captureStarted.current){captureStarted.current=true;begin();}},[captureEntry,data,busy,draft]);
  const directEntryScope=JSON.stringify([access.accountId,vehicleId,fleetUseId]);
  const directEntryStarted=useRef('');
  useEffect(()=>{
-  if(captureEntry||!mayWrite||!data||data.vehicleId!==vehicleId||busy||draft||choiceReceipt.current!==choiceScope||directEntryStarted.current===directEntryScope)return;
+  if(captureEntry||!mayWrite||!data||data.vehicleId!==vehicleId||busy||draft||choiceReceipt.current!==choiceScope||directEntryStarted.current===directEntryScope||recoveredCommitted.current)return;
   directEntryStarted.current=directEntryScope;
   begin();
  },[captureEntry,mayWrite,data,busy,draft,choiceScope,directEntryScope,vehicleId]);
@@ -85,7 +95,9 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
  async function save(e:React.FormEvent){e.preventDefault();if(!draft||lock.current||!mayWrite||!navigator.onLine){setError('กรุณาเชื่อมต่อก่อนบันทึก');return;}
   const retry=!!pending.current;if(!pending.current){const when=new Date(draft.when+':00+07:00');if(!Number.isFinite(when.valueOf())){setError('ตรวจสอบวันเวลา');return;}
   pending.current={action:'record',period,scope,requestId:draft.id,category:draft.category,amount:draft.amount.trim(),occurredAt:when.toISOString(),note:draft.note.trim()||null,...(draft.km.trim()?{odometerKm:draft.km.trim()}:{})};retain(draft);}
-  if(await call(pending.current,retry)){const id=draft.id;forget();pending.current=null;setDraft(null);setNotice('บันทึกค่าใช้จ่ายสำเร็จ (หากวันที่อยู่นอกช่วงที่เลือก ให้เปลี่ยนช่วงเวลา)');onSaved?.(id);}
+  const requestId=draft.id,key=receiptKey.current;
+  if(recoveryScope){const result=reserveOwnerReceipt(key,requestId);if(result==='conflict'){setError('มีรายการเดิมจากหน้าต่างอื่นที่ยังไม่ยืนยัน กรุณาเปิดหน้าจอใหม่เพื่อตรวจสอบ');return;}receiptStorageUnavailable.current=result==='unavailable';if(result==='saved')receiptId.current=requestId;}
+  if(await call(pending.current,retry)){const id=draft.id;clearOwnerReceipt(key,id);receiptId.current=null;forget();pending.current=null;setDraft(null);setNotice('บันทึกค่าใช้จ่ายสำเร็จ (หากวันที่อยู่นอกช่วงที่เลือก ให้เปลี่ยนช่วงเวลา)');onSaved?.(id);} else if(receiptStorageUnavailable.current){setNotice("เครื่องนี้เก็บรหัสรายการหลังปิดแอปไม่ได้ กรุณาตรวจสอบประวัติก่อนสร้างรายการใหม่");}
  }
  function download(){if(!data||data.truncated||busy||data.period!==period||data.scope!==scope)return;
   const rows=[['วันที่ (ไทย)','รถ','หมวด','ชนิด','ยอดเงิน','สกุลเงิน','หมายเหตุ','รหัสรายการ'],...data.entries.map(e=>[date(e.occurredAt),e.vehicleName,e.categoryName,e.kind,e.amount,e.currency,e.note??'',e.id])];
@@ -103,6 +115,7 @@ export function ExpensePanel({access,vehicleId,vehicleName,refreshRevision,onSav
    <p className="text-xs text-muted-foreground">บันทึกยอดจ่ายจริงครั้งเดียว เติมน้ำมัน/ชาร์จไฟให้ใช้ปุ่มเดิม ค่างวดรวมดอกเบี้ยแล้วไม่ต้องบันทึกดอกเบี้ยซ้ำ</p>
    <Button type="submit" className="w-full" disabled={busy}>{pending.current?'ตรวจสอบ / บันทึกค่าใช้จ่ายเดิม':'บันทึกค่าใช้จ่าย'}</Button>
    <Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} type="button" onClick={()=>{if(pending.current&&!window.confirm('ยังไม่ยืนยันผลรายการนี้ กรุณาตรวจประวัติก่อนสร้างรายการใหม่ ต้องการออกหรือไม่'))return;forget();pending.current=null;setDraft(null);}}>ยกเลิก</Button>
+   {receiptId.current&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" type="button" disabled={busy} onClick={()=>{if(!window.confirm('ยืนยันว่าตรวจประวัติรายการเดิมแล้ว และต้องการเริ่มรายการใหม่? โปรดอย่าบันทึกซ้ำหากรายการเดิมสำเร็จแล้ว'))return;clearOwnerReceipt(receiptKey.current,receiptId.current!);receiptId.current=null;pending.current=null;forget();setDraft(null);setNotice('ปิดการตรวจสอบรายการเดิมแล้ว');}}>ตรวจสอบแล้ว เริ่มรายการใหม่</Button>}
   </form>}
   <div className="grid grid-cols-2 gap-2">
    <label className="text-sm">ขอบเขต<select className={control} value={scope} disabled={busy||!!draft} onChange={e=>setScope(e.target.value==='all'?'all':'vehicle')}><option value="vehicle">รถที่เลือก</option>{!shared&&!captureEntry&&!companyPolicy&&<option value="all">{fleet?'รถทุกคันในบริษัท':'รถทุกคันของฉัน'}</option>}</select></label>

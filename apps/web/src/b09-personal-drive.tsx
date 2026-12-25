@@ -14,13 +14,14 @@ const time=(s:string)=>new Date(s).toLocaleString('th-TH',{timeZone:'Asia/Bangko
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const input='w-full rounded-xl border border-border bg-surface px-3 py-2';
 export function B09PersonalDrivePanel({access,vehicle,onOpenInbox}:{access:GarageAccess;vehicle?:OwnerVehicle;onOpenInbox?:()=>void}){
- const [rows,setRows]=useState<Invitation[]|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const [rows,setRows]=useState<Invitation[]|null>(null),[busy,setBusy]=useState(false),[writing,setWriting]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [recipient,setRecipient]=useState(''),[days,setDays]=useState('1');
  const [issuer,setIssuer]=useState<OwnerVehicle|null>(null);
  const canIssue=!!vehicle&&(!inviteTrial||!!issuer&&issuer.vehicleId===vehicle.vehicleId&&issuer.periodId===vehicle.periodId&&issuer.scopeId===vehicle.scopeId);
  const pending=useRef<{recipient:string;days:string;endsAt:string;id:string}|null>(null);
  const inFlight=useRef<AbortController|null>(null);
- useNavigationGuard(busy);
+ // Background reads are abortable; only a real invitation write guards navigation.
+ useNavigationGuard(writing);
  async function send(b:Record<string,unknown>,signal:AbortSignal){
   const r=await fetch('/api/b09/personal-drive',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+access.token},body:JSON.stringify(b),cache:'no-store',signal});
   if(!r.ok)throw Error(r.status===403?'บัญชีหรือรถไม่มีสิทธิ์สำหรับรายการนี้แล้ว':r.status===409?'มีคำเชิญเดิมอยู่ กรุณาตรวจสอบรายการปัจจุบัน':r.status===400?'ตรวจรหัสบัญชีและระยะเวลาอีกครั้ง':'ยังยืนยันผลไม่ได้ กรุณาลองอีกครั้ง');
@@ -28,15 +29,15 @@ export function B09PersonalDrivePanel({access,vehicle,onOpenInbox}:{access:Garag
  }
  async function run(body?:Record<string,unknown>,done?:()=>void){
   if(inFlight.current)return;
-  const c=new AbortController();inFlight.current=c;setBusy(true);setError('');setNotice('');
+  const c=new AbortController();inFlight.current=c;setBusy(true);setWriting(!!body);setError('');setNotice('');
   try{
    if(body){await send(body,c.signal);if(!c.signal.aborted){done?.();setNotice(body.action==='issue'?'บันทึกคำเชิญแล้ว ผู้รับตอบรับใน SmartCarConnect ได้':body.action==='accept'?'ตอบรับสิทธิ์ขับรถแล้ว':'เพิกถอนสิทธิ์แล้ว');}}
    const result=await send({action:'list'},c.signal);
    if(!c.signal.aborted){if(!Array.isArray(result.invitations))throw Error('ยังอ่านคำเชิญไม่ได้');setRows(result.invitations);setIssuer(result.issuerScope??null);}
   }catch(e){if(!c.signal.aborted){setRows(null);setIssuer(null);setError(e instanceof Error?e.message:'ยังยืนยันผลไม่ได้');}}
-  finally{if(inFlight.current===c){inFlight.current=null;if(!c.signal.aborted)setBusy(false);}}
+  finally{if(inFlight.current===c){inFlight.current=null;if(!c.signal.aborted){setBusy(false);setWriting(false);}}}
  }
- useEffect(()=>{setRows(null);setIssuer(null);setBusy(false);pending.current=null;void run();return()=>{const c=inFlight.current;inFlight.current=null;c?.abort();};},[access.token,vehicle?.vehicleId,vehicle?.periodId]);
+ useEffect(()=>{setRows(null);setIssuer(null);setBusy(false);setWriting(false);pending.current=null;void run();return()=>{const c=inFlight.current;inFlight.current=null;c?.abort();};},[access.token,vehicle?.vehicleId,vehicle?.periodId]);
  const visible=rows?.filter(row=>vehicle?row.direction==='outgoing'&&row.vehicleId===vehicle.vehicleId&&row.periodId===vehicle.periodId:row.direction==='incoming')??[];
  if(inviteTrial&&vehicle&&!canIssue)return null;
  if(onOpenInbox){const inbox=driverLinksEnabled?visible.filter(i=>!i.accepted):visible;if(!inbox.length)return null;return <section aria-label="รถที่ได้รับคำเชิญ" className="space-y-2 rounded-xl border border-border bg-surface p-4">

@@ -1,4 +1,5 @@
 import {useRecentReorders} from './recent-reorders';
+import {getSavedProductPending,retainSavedProductPending,clearSavedProductPending} from './saved-product-pending';
 import {PurchaseHistory} from './purchase-history';
 import {useContext,useEffect,useRef,useState} from 'react';
 import type {MouseEvent} from 'react';
@@ -39,8 +40,7 @@ const savedOrder=(a:Item,b:Item)=>{
  return Number(bPurchased)-Number(aPurchased)||(aPurchased?timestamp(b.lastPurchase)-timestamp(a.lastPurchase):0)||timestamp(b.createdAt)-timestamp(a.createdAt)||a.id.localeCompare(b.id);
 };
 // Only transient memory; never persist URLs or private mutations in web storage.
-let retained:{accountId:string;payload:Payload}|null=null;
-export function clearSavedProductPending(){retained=null;}
+export {clearSavedProductPending} from './saved-product-pending';
 const control='w-full rounded-xl border border-border bg-surface px-3 py-3 text-base';
 // Group existing free-text categories without changing stored user data.
 const categoryKey=(category:string|null)=> (category??'').trim().normalize('NFC').toLocaleLowerCase('th-TH');
@@ -76,7 +76,8 @@ function CategoryPicker({value,onChange,options,label,customLabel,required=false
  </div>;
 }
 export function SavedProducts({access,initialUrl='',shareError=false,onShareConsumed,compact=false,careContext,onCloseCare}:{access:GarageAccess;initialUrl?:string;shareError?:boolean;onShareConsumed?:()=>void;compact?:boolean;careContext?:CareContext;onCloseCare?:()=>void}){
- const [items,setItems]=useState<Item[]>([]),[url,setUrl]=useState(initialUrl||(retained?.accountId===access.accountId&&retained.payload.action==='save'?String(retained.payload.url):'')),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(()=>retained?.accountId===access.accountId?retained.payload:null);
+ const pendingAtRender=getSavedProductPending(access.accountId);
+ const [items,setItems]=useState<Item[]>([]),[url,setUrl]=useState(initialUrl||(pendingAtRender?.action==='save'?String(pendingAtRender.url):'')),[query,setQuery]=useState(''),[edit,setEdit]=useState<Item|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(shareError?'ไม่พบลิงก์สินค้าที่รองรับ กรุณาวางลิงก์เอง':''),[pending,setPending]=useState<Payload|null>(()=>getSavedProductPending(access.accountId));
  const [publicSubmissions,setPublicSubmissions]=useState<PublicSubmission[]|null>(null);
  const [autoIntake,setAutoIntake]=useState<{enabled:boolean;history:boolean}|null>(null);
  const [reading,setReading]=useState(false),[manual,setManual]=useState(false);
@@ -95,8 +96,8 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
  async function call(payload:Payload,onResolved?:(result:unknown)=>void){
   if(lock.current)return false;lock.current=true;setBusy(true);setMessage('');if(careContext&&payload.action==='list'){setCareReady(false);setShowVerified(false);}
   const mutation=!['list','export','compare','compareOpen'].includes(String(payload.action));
-  if(mutation){retained={accountId:access.accountId,payload};setPending(payload);}
-  const clearPending=()=>{if(retained?.accountId===access.accountId)retained=null;setPending(null);};
+  if(mutation){retainSavedProductPending(access.accountId,payload);setPending(payload);}
+  const clearPending=()=>{clearSavedProductPending(access.accountId);setPending(null);};
   const n=++generation.current,ctrl=new AbortController();controller.current=ctrl;
   const timer=setTimeout(()=>ctrl.abort(),15000);
   try{
@@ -159,8 +160,8 @@ export function SavedProducts({access,initialUrl='',shareError=false,onShareCons
   finally{clearTimeout(timer);if(n===generation.current){lock.current=false;setBusy(false);}}
  }
  // Keep the same account-scoped component mounted when moving between Home and Saved.
- useEffect(()=>{setAttemptedAffiliateIds(new Set());setReportConsentId(null);if(retained?.accountId===access.accountId)setMessage('มีคำขอก่อนหน้าที่ยังต้องตรวจผล');return()=>{generation.current++;controller.current?.abort();lock.current=false;clipboardLock.current=false;};},[access.accountId]);
- useEffect(()=>{if(!compact&&retained?.accountId!==access.accountId)void call({action:'list'});},[access.accountId,compact]);
+ useEffect(()=>{setAttemptedAffiliateIds(new Set());setReportConsentId(null);if(getSavedProductPending(access.accountId))setMessage('มีคำขอก่อนหน้าที่ยังต้องตรวจผล');return()=>{generation.current++;controller.current?.abort();lock.current=false;clipboardLock.current=false;};},[access.accountId]);
+ useEffect(()=>{if(!compact&&!getSavedProductPending(access.accountId))void call({action:'list'});},[access.accountId,compact]);
  async function readEditLink(){
   if(lock.current||clipboardLock.current||pending||!edit)return;
   clipboardLock.current=true;setReading(true);setMessage('');

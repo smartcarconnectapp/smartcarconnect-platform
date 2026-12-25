@@ -58,6 +58,7 @@ function ProfileCard({profile}:{profile:ProfileDisplay}){
 export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=false,onGarageAccess,onPhaseChange}:{profileOpen?:boolean;adminMode?:boolean;preferLine?:boolean;onGarageAccess?:(access:GarageAccess|null)=>void;onPhaseChange?:(phase:Phase)=>void}){
  const {canLeave}=useContext(NavigationContext);
  const [profile,setProfile]=useState<ProfileDisplay|null>(null);
+ const [hasLocalSession,setHasLocalSession]=useState(false);
  const [rightsAccess,setRightsAccess]=useState<GarageAccess|null>(null),[rightsRevision,setRightsRevision]=useState(0);
  const [phase,setPhaseState]=useState<Phase>('loading'),[config,setConfig]=useState<Config|null>(null),[linked,setLinked]=useState<Provider[]>([]),[notice,setNotice]=useState(callbackNotice),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
  const setPhase=(p:Phase)=>{setPhaseState(p);onPhaseChange?.(p);};
@@ -67,6 +68,7 @@ export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=fals
   let admitted:GarageAccess|null=null,checkingToken:string|null=null;
   function verify(session:Session|null){
    if(!active)return;
+   setHasLocalSession(!!session);
    if(session&&navigator.onLine&&checkingToken===session.access_token)return;
    const seq=++version.current;controller?.abort();checkingToken=null;
    const same=!!session&&admitted?.token===session.access_token&&navigator.onLine;
@@ -94,40 +96,56 @@ export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=fals
   }
   const offline=()=>{++version.current;controller?.abort();checkingToken=null;admitted=null;setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase('offline');};
   const online=()=>setRetry(n=>n+1);
-  window.addEventListener('offline',offline);window.addEventListener('online',online);
+  // Revalidate on return to the app, without adding background polling. A delayed
+  // session read must never undo a newer auth event or an offline transition.
+  const foreground=()=>{if(!active||document.visibilityState!=='visible'||!navigator.onLine||!client.current)return;
+   const seq=version.current;const c=client.current;
+   const failed=()=>{if(!active||seq!==version.current||!navigator.onLine)return;
+    ++version.current;controller?.abort();checkingToken=null;admitted=null;setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase('unavailable');
+   };
+   void c.auth.getSession().then(({data,error})=>{if(active&&seq===version.current&&navigator.onLine){if(error)failed();else verify(data.session);}}).catch(failed);
+  };
+  window.addEventListener('offline',offline);window.addEventListener('online',online);document.addEventListener('visibilitychange',foreground);
   if(navigator.onLine){setPhase('loading');void connect().then(({client:c,config:cfg})=>{
    if(!active)return;client.current=c;setConfig(cfg);
    const {data}=c.auth.onAuthStateChange((_event,session)=>{if(active)verify(session);});
    unsubscribe=()=>data.subscription.unsubscribe();
   }).catch(()=>{if(active)setPhase(navigator.onLine?'unavailable':'offline');});}else offline();
-  return()=>{active=false;++version.current;controller?.abort();unsubscribe?.();window.removeEventListener('offline',offline);window.removeEventListener('online',online);};
+  return()=>{active=false;++version.current;controller?.abort();unsubscribe?.();window.removeEventListener('offline',offline);window.removeEventListener('online',online);document.removeEventListener('visibilitychange',foreground);};
  },[retry,onGarageAccess,onPhaseChange]);
  async function login(p:Provider,link=false){
   if(!client.current||!navigator.onLine||!config?.providers.includes(p)||busy||(link&&(phase!=='verified'||!config.manualLinking||!profileOpen)))return;
   setBusy(true);setNotice('');
   try{
    if(link){
-    const {data}=await client.current.auth.getSession();
-    if(!data.session)throw new Error('session required');
-    const check=await fetch('/api/identity/session',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'});
+    const admitted=rightsAccess,expected=version.current,c=client.current;
+    if(!admitted)throw new Error('application admission required');
+    const {data,error}=await c.auth.getSession();
+    if(error||!data.session||data.session.access_token!==admitted.token||version.current!==expected)throw new Error('session changed');
+    const check=await fetch('/api/identity/session',{method:'POST',headers:{Authorization:'Bearer '+admitted.token},cache:'no-store',signal:AbortSignal.timeout(15000)});
     if(!check.ok)throw new Error('identity required');
+    const reply=await check.json();
+    if(reply.status!=='active'||reply.accountId!==admitted.accountId||version.current!==expected)throw new Error('account changed');
+    const latest=await c.auth.getSession();
+    if(latest.error||latest.data.session?.access_token!==admitted.token||version.current!==expected)throw new Error('session changed');
    }
    clearAdminReturn();if(!link)clearWorkspaceChoice();
-   const options={redirectTo:window.location.origin+'/',...(!link&&p==='google'?{queryParams:{prompt:'select_account'}}:{})};
+   const options={redirectTo:window.location.origin+'/',...(p==='google'?{queryParams:{prompt:'select_account'}}:{})};
    const r=link?await client.current.auth.linkIdentity({provider:p,options}):await client.current.auth.signInWithOAuth({provider:p,options});
    if(r.error)throw r.error;
   }catch(e){if(adminMode)clearAdminReturn();setNotice(e&&typeof e==='object'&&'code' in e&&e.code==='identity_already_exists'?identityConflictNotice:'ยังไม่สามารถเริ่มการยืนยันตัวตนได้ กรุณาลองใหม่');}
   finally{setBusy(false);}
  }
  async function logout(scope:'local'|'global'='global',switchAccount=false){
-  if(phase!=='verified'||!client.current||busy||!navigator.onLine||!profileOpen||!canLeave())return;
+  const recovery=scope==='local'&&hasLocalSession&&(phase==='unavailable'||phase==='guest');
+  if((!recovery&&(phase!=='verified'||!profileOpen))||!client.current||busy||!navigator.onLine||!canLeave())return;
   if(!window.confirm(scope==='global'?'ออกจากระบบทุกอุปกรณ์หรือไม่?':switchAccount?'ออกจากบัญชีนี้ในเบราว์เซอร์เพื่อเลือกบัญชีอื่นหรือไม่? อุปกรณ์อื่นยังใช้งานได้':'ออกจากระบบเฉพาะเซสชันของเบราว์เซอร์นี้หรือไม่?'))return;
   setBusy(true);setNotice('');
   try{
    clearOwnerDraft();clearAdminReturn();clearWorkspaceChoice();
    const {error}=await client.current.auth.signOut({scope});
    if(error)throw error;
-   clearWorkLocation();setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase('guest');
+   ++version.current;clearWorkLocation();setHasLocalSession(false);setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase('guest');
    if(switchAccount)setNotice('เลือกช่องทางเข้าสู่ระบบและบัญชีที่ต้องการใช้ ข้อมูลรถและสิทธิ์ยังอยู่กับบัญชีเดิม');
   }catch{setNotice('ยังไม่สามารถยืนยันการออกจากระบบได้ กรุณาตรวจสอบอีกครั้ง');}
   finally{setBusy(false);}
@@ -159,7 +177,7 @@ export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=fals
    <h3 className="pt-2 font-semibold">บัญชีที่เชื่อมต่อ</h3>
    <p className="text-sm">บัญชีที่เชื่อมต่อ: {choices.filter(x=>linked.includes(x.id)).map(x=>x.name).join(', ')}</p>
    {config?.manualLinking&&choices.filter(x=>config.providers.includes(x.id)&&!linked.includes(x.id)).map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={busy} onClick={()=>void login(x.id,true)}>เชื่อมบัญชี {x.name}</Button>)}
-   <p className="text-xs text-muted-foreground">ใช้ช่องทางที่เชื่อมไว้เพื่อกลับเข้าบัญชีเดิม หากเข้าใช้ช่องทางหนึ่งไม่ได้</p>
+   <p className="text-xs text-muted-foreground">เชื่อมช่องทางสำรองไว้ก่อนเปลี่ยนโทรศัพท์ เพื่อกลับเข้าบัญชีเดิมและเห็นรถคันเดิม หากช่องทางหนึ่งเข้าไม่ได้ อย่าเชื่อมบัญชีของผู้อื่น</p>
    <div className="border-t border-border pt-4 space-y-3"><h3 className="font-semibold">ความปลอดภัย</h3>
    <Button className="w-full" disabled={busy} onClick={()=>void logout('local',true)}><ArrowLeftRight size={17}/>สลับบัญชี</Button>
    <Button className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={busy} onClick={()=>void logout('local')}><LogOut size={17}/>ออกจากระบบเฉพาะอุปกรณ์นี้</Button>
@@ -170,7 +188,8 @@ export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=fals
    {profileOpen&&rightsAccess&&<AccountRequestStatus access={rightsAccess} refreshRevision={rightsRevision}/>}
   </>:<>
    {(preferLine?[choices[1],choices[0],choices[2]]:choices).map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={!ready||busy||!config?.providers.includes(x.id)} onClick={()=>void login(x.id)}>เข้าสู่ระบบด้วย {x.name}</Button>)}
-   <p className="text-xs text-muted-foreground">สำรวจแอปแบบผู้เยี่ยมชมได้โดยไม่ต้องสมัคร ยังไม่บันทึกข้อมูลส่วนตัว</p><p className="text-xs text-muted-foreground">หากเข้าใช้ไม่ได้ ให้กู้คืนบัญชีที่ผู้ให้บริการเดิม หรือใช้บัญชีที่เคยเชื่อมไว้</p>
+   <p className="text-xs text-muted-foreground">สำรวจแอปแบบผู้เยี่ยมชมได้โดยไม่ต้องสมัคร ยังไม่บันทึกข้อมูลส่วนตัว</p><p className="text-xs text-muted-foreground">หากเข้าใช้ไม่ได้ ให้กู้คืนบัญชีที่ผู้ให้บริการเดิม หรือใช้ช่องทางที่เคยเชื่อมไว้ หากเข้าผิดบัญชีและไม่พบรถเดิม ให้สลับกลับบัญชีเดิม ไม่ต้องเพิ่มรถซ้ำ</p>
+   {hasLocalSession&&(phase==='unavailable'||phase==='guest')&&<Button className="w-full bg-surface text-action-ink ring-1 ring-border" disabled={busy} onClick={()=>void logout('local',true)}>ออกจากบัญชีบนเครื่องนี้เพื่อเข้าสู่ระบบใหม่</Button>}
   </>}
   <PrivacyNotice/>
   {(phase==='unavailable'||phase==='guest')&&<button type="button" className="text-sm font-medium text-action-ink underline" onClick={()=>setRetry(n=>n+1)}>ตรวจสอบระบบสมาชิกอีกครั้ง</button>}

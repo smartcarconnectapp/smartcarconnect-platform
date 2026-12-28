@@ -1,3 +1,4 @@
+$code = @'
 import type {IncomingMessage, ServerResponse} from 'node:http';
 
 /** CORS allowlist parsed once at process start from SCC_CORS_ORIGINS. */
@@ -7,7 +8,7 @@ export type CorsConfig = {
 
 /**
  * Parse comma-separated origins. Rejects wildcards and non-http(s) values.
-  * Empty / missing env — empty set (no Access-Control-Allow-Origin emitted).
+ * Empty / missing env -> empty set (no Access-Control-Allow-Origin emitted).
  */
 export function parseCorsOrigins(raw: string | undefined): CorsConfig {
   const origins = new Set<string>();
@@ -15,21 +16,21 @@ export function parseCorsOrigins(raw: string | undefined): CorsConfig {
     const o = part.trim();
     if (!o) continue;
     if (o === '*') continue;
-    // Exact origin only: scheme://host[:port] — no path, no trailing slash
-    if (!/^https?:\/\/[A-Za-z0-9.-]+(?:\:\t+)?$/i.test(o)) continue;
+    // Exact origin only: scheme://host[:port] - no path, no trailing slash
+    if (!/^https?:\/\/[A-Za-z0-9.-]+(?::\d+)?$/i.test(o)) continue;
     origins.add(o);
   }
   return {origins};
 }
 
 /**
-  * Apply baseline security headers to every response, and CORS when Origin is allowlisted.
-  * Call at the very start of the request handler, before any early route returns.
-  *
-  * @returns 'preflight' when OPMIONS was answered with 204 (caller must return).
-  * @returns 'continue' when the request should proceed to route handling.
-  */
-�xport function applySecurityHeaders(
+ * Apply baseline security headers to every response, and CORS when Origin is allowlisted.
+ * Call at the very start of the request handler, before any early route returns.
+ *
+ * @returns 'preflight' when OPTIONS was answered with 204 (caller must return).
+ * @returns 'continue' when the request should proceed to route handling.
+ */
+export function applySecurityHeaders(
   req: IncomingMessage,
   res: ServerResponse,
   cors: CorsConfig,
@@ -70,3 +71,12 @@ export function parseCorsOrigins(raw: string | undefined): CorsConfig {
 
   return 'continue';
 }
+'@
+
+# ถ้า here-string ยังพังในคอนโซล: เปิด notepad แล้ววางเนื้อหาด้านบน บันทึกแทน
+$utf8 = New-Object System.Text.UTF8Encoding $false
+[System.IO.File]::WriteAllText("$PWD\apps\api\src\http-security.ts", $code, $utf8)
+
+# ตรวจว่าถูก
+Select-String -Path apps\api\src\http-security.ts -Pattern "export function applySecurityHeaders|\(\\?\:\\\\d\+\)\?"
+Get-Content apps\api\src\http-security.ts -TotalCount 3

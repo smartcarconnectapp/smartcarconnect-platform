@@ -1,4 +1,3 @@
-$code = @'
 import type {IncomingMessage, ServerResponse} from 'node:http';
 
 /** CORS allowlist parsed once at process start from SCC_CORS_ORIGINS. */
@@ -71,12 +70,3 @@ export function applySecurityHeaders(
 
   return 'continue';
 }
-'@
-
-# ถ้า here-string ยังพังในคอนโซล: เปิด notepad แล้ววางเนื้อหาด้านบน บันทึกแทน
-$utf8 = New-Object System.Text.UTF8Encoding $false
-[System.IO.File]::WriteAllText("$PWD\apps\api\src\http-security.ts", $code, $utf8)
-
-# ตรวจว่าถูก
-Select-String -Path apps\api\src\http-security.ts -Pattern "export function applySecurityHeaders|\(\\?\:\\\\d\+\)\?"
-Get-Content apps\api\src\http-security.ts -TotalCount 3

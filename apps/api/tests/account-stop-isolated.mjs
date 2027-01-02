@@ -34,6 +34,8 @@ try{
    ALTER TABLE scc.b09_owner_phone ENABLE ROW LEVEL SECURITY;
    ALTER TABLE scc.b09_owner_sample ENABLE ROW LEVEL SECURITY;
    SET LOCAL scc.legacy_fixture='1';`);
+  await query(await file('gps-offline.candidate.sql'));
+  await query('ALTER TABLE scc."PersonalLocationPoint" DISABLE TRIGGER route_watch_after_accepted_fix');
   await query(await file('account-gps-close.candidate.sql'));
   await query('UPDATE scc.gps_raw_retention_policy_v1 SET enabled=true,activated_at=statement_timestamp() WHERE singleton AND NOT enabled');
  }
@@ -74,6 +76,8 @@ try{
   }catch(e){await query('ROLLBACK TO scope_query');console.error('limited query error',e.code,e.message.slice(0,110));throw e;}
   finally{await query('RELEASE SAVEPOINT scope_query');}
  }};
+ const rc25=disable&&process.env.SCC_TEST_CLOSE_GPS==='1'
+   ?await (await import('./account-queued-share.mjs')).queuedShare({query,json,a}):null;
  const service=createAccountRightsService(limited,true,true,disable);
  assert.equal(createAccountRightsService(limited,true,true).disable,undefined);
  if(disable)assert.equal((await service.disable.act(a,{action:'preview',...(process.env.SCC_TEST_CLOSE_GPS==='1'?{clearServerGps:true}:{})})).body.reason,'vehicles');
@@ -207,8 +211,10 @@ try{
  assert.equal(await json('(SELECT count(*)::int FROM scc.account_stop_confirmation WHERE stopped_at IS NOT NULL)'),1);
  console.log('Mobile UI -> API -> restricted PostgreSQL: preview/back, explicit confirmation, two archived, history preserved, other car active, account not deleted, replay safe PASS');
  if(disable){
+  await rc25?.stopped();
   const {verifyDisabled}=await import('./account-disable-scenario.mjs');
   await verifyDisabled({page,query,json,post,a,b,deviceSession,token2,foreignToken,status,meter,logoutCount:()=>signedOut});
+  await rc25?.closed();
  }
 }finally{
  await browser?.close();

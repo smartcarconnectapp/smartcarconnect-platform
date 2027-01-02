@@ -87,7 +87,20 @@ BEGIN
  WHERE "shortUrl"=draft;
  INSERT INTO scc."FeatureRelease"(id,"featureKey",environment,version,state,"rolloutPercent","startsAt","endsAt","changedById","updatedAt")
  SELECT gen_random_uuid(),key,'DEV',1,'ACTIVE',100,now()-interval '1 minute',now()+interval '1 day',owner_op,now()
- FROM unnest(ARRAY['A11_PRIVATE_MATCHING','A11_AFFILIATE_HANDOFF']) AS fixture(key);
+ FROM unnest(ARRAY['A11_PRIVATE_MATCHING','A11_AFFILIATE_HANDOFF']) AS fixture(key)
+ -- The preceding A11 driver can leave identical, live synthetic flags.
+ -- Reuse only a fully matching fixture; do not overwrite a different policy.
+ WHERE NOT EXISTS (
+  SELECT 1 FROM scc."FeatureRelease" f
+  WHERE f."featureKey"=fixture.key AND f.environment='DEV' AND f.version=1
+   AND f.state='ACTIVE' AND f."rolloutPercent"=100
+   AND f."startsAt"<=now() AND f."endsAt">now()
+ );
+ IF (SELECT count(*) FROM scc."FeatureRelease" f
+     WHERE f."featureKey" IN ('A11_PRIVATE_MATCHING','A11_AFFILIATE_HANDOFF')
+       AND f.environment='DEV' AND f.version=1 AND f.state='ACTIVE' AND f."rolloutPercent"=100
+       AND f."startsAt"<=now() AND f."endsAt">now())<>2
+ THEN RAISE EXCEPTION 'incomplete A11 synthetic feature fixture'; END IF;
  result:=scc.a11_central_admin(owner_subject,owner_session,'{"action":"list"}');
  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(result->'links') AS l
                WHERE l->>'shortUrl'=draft AND l->>'savedBindingState'='LINKED_READY')

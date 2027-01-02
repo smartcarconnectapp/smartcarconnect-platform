@@ -471,16 +471,18 @@ test('unified login discovers roles, offers choice, preserves personal session a
   const update=page.getByRole('button',{name:'อัปเดตแอป',exact:true});await expect(update).toBeVisible({timeout:15000});
   const navigation=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()});await update.click();await navigation;
   await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();await expect(update).toHaveCount(0);
+  // Keep the updated script stable while switching sessions. Restoring it early
+  // installs a second worker while the next role is still navigating.
+  await page.getByRole('button',{name:'กลับ User App'}).click();await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
+  await page.evaluate(()=>localStorage.setItem('fixture-session','10000000-0000-4000-8000-000000000002'));await page.reload({waitUntil:'domcontentloaded',timeout:15000});await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม'})).toBeVisible();
+  for(const [r,label] of [['ADMIN','ผู้ดูแลสินค้า'],['STAFF','พนักงานจัดทำฉบับร่าง']]){
+   role=r;await page.evaluate(v=>localStorage.setItem('fixture-session',v),r);await page.goto('/',{waitUntil:'domcontentloaded',timeout:15000});
+   await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · '+label})).toBeVisible();
+  }
+  role=null;await page.reload({waitUntil:'domcontentloaded',timeout:15000});await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
+  unavailable=true;await page.reload({waitUntil:'domcontentloaded',timeout:15000});await expect(selector.getByText('ยังตรวจสอบสิทธิ์เพิ่มเติมไม่ได้')).toBeVisible();await expect(selector.getByRole('button',{name:/เข้าสู่ระบบหลังบ้าน/})).toHaveCount(0);
+  await selector.getByRole('button',{name:'ดูแลรถส่วนตัว'}).click();await expect(selector).toHaveCount(0);
  }finally{writeFileSync(swFile,originalSw);}
- await page.getByRole('button',{name:'กลับ User App'}).click();await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
- await page.evaluate(()=>localStorage.setItem('fixture-session','10000000-0000-4000-8000-000000000002'));await page.reload();await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม'})).toBeVisible();
- for(const [r,label] of [['ADMIN','ผู้ดูแลสินค้า'],['STAFF','พนักงานจัดทำฉบับร่าง']]){
-  role=r;await page.evaluate(v=>localStorage.setItem('fixture-session',v),r);await page.goto('/',{waitUntil:'domcontentloaded'});
-  await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · '+label})).toBeVisible();
- }
- role=null;await page.reload();await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
- unavailable=true;await page.reload();await expect(selector.getByText('ยังตรวจสอบสิทธิ์เพิ่มเติมไม่ได้')).toBeVisible();await expect(selector.getByRole('button',{name:/เข้าสู่ระบบหลังบ้าน/})).toHaveCount(0);
- await selector.getByRole('button',{name:'ดูแลรถส่วนตัว'}).click();await expect(selector).toHaveCount(0);
 });
 
 test('profile displays admitted account and switch signs out locally then requests Google account chooser',async({page})=>{

@@ -62,3 +62,50 @@ for(const scenario of ['absent','empty','invalid','completed'] as const){
   await expect(panel.getByText('รับคำขอแล้ว',{exact:true})).toHaveCount(2);
  });
 }
+
+test('two vehicle intentions do not transfer or erase; stale choice needs a fresh list',async({page})=>{
+ test.skip(process.env.VITE_SCC_ACCOUNT_VEHICLE_INTENT_ENABLED!=='true');
+ await setup(page);
+ const cars=[0,1].map(n=>({periodId:'30000000-0000-4000-8000-00000000000'+n,awaitingAcceptance:false,label:'รถจำลอง '+n,kind:'PERSONAL',choice:null as string|null,revision:0}));
+ let stale=false,transferred=0,unresolved=0;
+ await page.route('**/api/identity/requests/vehicles',async route=>{
+  const b=route.request().postDataJSON();
+  expect(b.requestId).toBe(deleteId);
+  if(b.periodId){
+   if(stale)return route.fulfill({status:409,json:{status:'conflict'}});
+   const car=cars.find(c=>c.periodId===b.periodId)!;
+   expect(car.revision).toBe(b.revision);
+   car.choice=b.choice;car.revision++;
+  }
+  return route.fulfill({json:{status:'review',requestId:deleteId,transferred,unresolved,historyReview:true,retentionReviewRequired:true,executionAllowed:false,completed:false,vehicles:cars}});
+ });
+ const panel=page.getByRole('region',{name:'สถานะคำขอข้อมูลบัญชี'});
+ await panel.getByRole('button',{name:'ตรวจสอบขอบเขตคำขอ'}).last().click();
+ const section=panel.getByRole('region',{name:'เลือกวิธีจัดการรถ'});
+ await expect(section.getByText(/เลือกแล้ว 0 จาก 2/)).toBeVisible();
+ await section.getByLabel('โอนสิทธิ์ให้ผู้อื่น').first().click();
+ await expect(section.getByText(/รอผู้รับยืนยัน/)).toBeVisible();
+ await section.getByLabel('ยกเลิกการบันทึกและเก็บประวัติเดิม').last().click();
+ await expect(section.getByText(/เลือกแล้ว 2 จาก 2 คัน · ยังไม่ได้ลบบัญชี/)).toBeVisible();
+ await expect(section.getByText(/รถคันนี้จะหยุดรับรายการใหม่และยุติการแชร์/)).toBeVisible();
+ expect(cars.map(c=>c.choice)).toEqual(['transfer','stop_recording']);
+ await expect(section.getByText(/ยังไม่มีคำเชิญที่ใช้งานได้/)).toBeVisible();
+ cars[0].awaitingAcceptance=true;
+ await section.getByText('ตรวจผลโอนล่าสุด').click();
+ await expect(section.getByText(/ส่งคำเชิญแล้ว รอผู้รับยืนยัน/)).toBeVisible();
+ await expect(section.getByText(/ยืนยันการโอนสำเร็จแล้ว/)).toHaveCount(0);
+ stale=true;await section.getByLabel('โอนสิทธิ์ให้ผู้อื่น').last().click();
+ await expect(panel.getByText(/สิทธิ์หรือข้อมูลรถเปลี่ยนแล้ว/)).toBeVisible();
+ await expect(section).toHaveCount(0);
+ cars.shift();unresolved=1;
+ await panel.getByRole('button',{name:'ตรวจรายการรถใหม่'}).click();
+ await expect(section.getByText(/เลือกแล้ว 1 จาก 1/)).toBeVisible();
+ await expect(section.getByLabel('ยกเลิกการบันทึกและเก็บประวัติเดิม')).toBeChecked();
+ await expect(section.getByText(/รอตรวจหลักฐานการเปลี่ยนสิทธิ์ 1 คัน/)).toBeVisible();
+ transferred=1;unresolved=0;
+ await section.getByText('ตรวจผลโอนล่าสุด').click();
+ await expect(section.getByText('ยืนยันการโอนสำเร็จแล้ว 1 คัน')).toBeVisible();
+ await expect(section.getByText(/ยังต้องตรวจประวัติรถ/)).toBeVisible();
+ await expect(section.getByText(/เมื่อยืนยันยกเลิกการบันทึก รถคันนี้จะหยุดรับรายการใหม่และยุติการแชร์ ประวัติเดิมจะยังอยู่/)).toBeVisible();
+ await expect(panel.getByText('รับคำขอแล้ว',{exact:true})).toHaveCount(2);
+});

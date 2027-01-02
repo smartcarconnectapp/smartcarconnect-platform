@@ -1,3 +1,4 @@
+import type {ParkedSandbox} from './parked-sandbox.js';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {Identity} from './identity.js';
 import type {GpsLiveDemand} from './gps-live-demand.js';
@@ -32,7 +33,7 @@ function safeResult(data:unknown,input:VehicleScope,reporterExpected=false) {
    ...(reporterExpected&&(p.reporterRole==='owner'||p.reporterRole==='guest')?{reporterRole:p.reporterRole}:{}),latest:q?{occurredAt:q.occurredAt,receivedAt:q.receivedAt,latitude:q.latitude,longitude:q.longitude,accuracyMeters:q.accuracyMeters}:null} as const;
 }
 export async function handleOwnerVehicleLocation(req:IncomingMessage,res:ServerResponse,identity:Identity|undefined,
- store:OwnerVehicleLocation|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:'existing'|'company'|'personal-guest'='existing',liveDemand?:GpsLiveDemand) {
+ store:OwnerVehicleLocation|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:'existing'|'company'|'personal-guest'='existing',liveDemand?:GpsLiveDemand,parking?:ParkedSandbox,contact?:import('./contact33.js').Contact33) {
  const path=kind==='personal-guest'?'/api/vehicles/personal-owner-guest-location':kind==='company'?'/api/vehicles/company-owner-location':'/api/vehicles/owner-location';
  if(req.url?.split('?')[0]!==path)return false;
  res.setHeader('Content-Type','application/json; charset=utf-8');
@@ -50,11 +51,16 @@ export async function handleOwnerVehicleLocation(req:IncomingMessage,res:ServerR
    const scope={vehicleId:p.vehicleId as string,periodId:p.periodId as string,scopeId:p.scopeId as string};
    const r=safeResult(await store(a.subject,a.sessionId,scope),scope,kind==='personal-guest');
    if(r.status==='ready'&&((kind==='company'&&r.scope.kind!=='COMPANY')||(kind==='personal-guest'&&r.scope.kind!=='PERSONAL')))return send(503,{status:'unavailable'});
+   const visible=contact&&r.status==='ready'&&r.sharingState==='sharing'&&r.scope.kind==='PERSONAL'?
+    {...r,...await contact.owner(a.subject,a.sessionId,scope,r.startedAt,r.endsAt,r.latest&&stamp(r.latest.occurredAt)?r.latest.occurredAt:undefined)}:
+    parking&&r.status==='ready'&&r.sharingState==='sharing'?
+    {...r,...(r.latest&&stamp(r.latest.occurredAt)?parking.owner(scope,r.startedAt,r.endsAt,r.latest.occurredAt):{}),
+      ...parking.signal?.owner(scope,r.startedAt,r.endsAt,r.latest&&stamp(r.latest.occurredAt)?r.latest.occurredAt:undefined)}:r;
    // Never accept a viewer lease from an unauthorized, inactive or malformed snapshot.
    // Old clients omit the optional header and keep the existing read-only contract.
    if(liveDemand&&req.headers['x-scc-live-view']==='1'&&r.status==='ready'&&r.sharingState==='sharing'&&
       (r.scope.kind==='PERSONAL'||r.scope.kind==='COMPANY')&&liveDemand.request(r.scope.kind,scope,r.endsAt))
-     return send(200,{...r,liveViewRequested:true});
-   return send(r.status==='ready'?200:r.status==='denied'?403:503,r);
+     return send(200,{...visible,liveViewRequested:true});
+   return send(r.status==='ready'?200:r.status==='denied'?403:503,visible);
  }catch{return send(503,{status:'unavailable'});}
 }

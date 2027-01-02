@@ -82,7 +82,16 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
   return()=>{active=false;pause();window.removeEventListener('pageshow',resume);window.removeEventListener('pagehide',conceal);document.removeEventListener('visibilitychange',visibility);};
  },[open,kind,token,scopeKey,vehicleId,periodId,scopeId,fleetUseId,companyCanonical,personalGuestCanonical,card,visible]);
  const current=value&&value.scopeKey===scopeKey&&value.token===token?value:null;
- const state=current?readOwnerLocation(current.raw,scope,current.at):null;
+ const [expiryClock,setExpiryClock]=useState(0);
+ const asOf=current?Math.max(current.at,expiryClock):0;
+ const state=current?readOwnerLocation(current.raw,scope,asOf):null;
+ useEffect(()=>{
+  if(!current||!state)return;
+  const until=Math.min(state.contactExpiry??Infinity,state.presence==='parked'?Date.parse((current.raw as {parkObservedAt:string}).parkObservedAt)+90000:Infinity);
+  if(!Number.isFinite(until))return;
+  const timer=window.setTimeout(()=>setExpiryClock(Date.now()),Math.max(1,until-Date.now()+5));
+  return()=>window.clearTimeout(timer);
+ },[current,state?.presence,state?.contactExpiry]);
  const lastMileageReceipt=useRef<{scope:string;token:string;received:string|null;emitted:number}|null>(null);
  useEffect(()=>{
   if(!state||state.kind==='unavailable')return;
@@ -105,15 +114,15 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
  const appLink=canLink?personalPhoneLink(scope,on?'stop':'start'):null;
  const button='inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
  const panel=showSaved?<OwnerSavedPosition key={scopeKey} token={token} scope={scope}/>:
-    current?<VehicleLocationPanel key={scopeKey} snapshot={current.raw} scope={scope} now={current.at} token={token}/>:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>;
+    current?<VehicleLocationPanel key={scopeKey} snapshot={current.raw} scope={scope} now={asOf} token={token}/>:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>;
  if(compact){
   const control=<button type="button" className={'relative z-10 inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-action-ink focus-visible:outline-2 focus-visible:outline-offset-2'+(open?' bg-accent':'')} aria-label={open?'ปิดแผนที่':'ตำแหน่งรถ'} title={open?'ปิดแผนที่':'ตำแหน่งรถ'} aria-expanded={open} onClick={()=>{setMapConfirmed(false);compact.onToggle();}}>
    <MapPin size={18} aria-hidden="true"/>
   </button>;
   return <section ref={visibilityRef} className="relative z-10 space-y-1" aria-label={'สถานะตำแหน่ง '+compact.vehicleName}>
    {compact.header?compact.header(control):<div className="flex justify-end">{control}</div>}
-   {state?.kind!=='off'&&<p className={'text-xs '+(state?.kind==='stale'?'text-error':'text-muted-foreground')} role="status">
-    {compactLabels[state?.kind??'pending']}
+   {state?.kind!=='off'&&<p className={'text-xs '+(state?.kind==='stale'&&!state.presence?'text-error':'text-muted-foreground')} role="status">
+    {state?.contactLabel?state.contactLabel:state?.presence==='parked'?'จอดอยู่ · ออนไลน์':state?.presence==='unknown'?'ยังยืนยันสถานะรถไม่ได้':compactLabels[state?.kind??'pending']}
     {state?.kind==='fresh'&&state.point&&<> · พิกัด <time dateTime={state.point.occurredAt}>{compactTime.format(new Date(state.point.occurredAt))}</time></>}
    </p>}
    {open&&(mapConfirmed?panel:<p role="status">กำลังตรวจสอบสถานะตำแหน่ง</p>)}
@@ -129,7 +138,9 @@ export function OwnerVehicleLocation({token,scope,accountId,pilot=false,fromAler
    {!hideShareControls&&kind==='PERSONAL'&&state?.kind!=='unavailable'&&state&&<p className="text-xs text-muted-foreground">{on?'เปิดแชร์ตำแหน่งอยู่':'ปิดแชร์ตำแหน่งอยู่'}</p>}
    {!fromAlert&&import.meta.env.VITE_SCC_OWNER_ROUTE_WATCH_ENABLED==='true'&&<OwnerRouteWatch key={scopeKey+':'+accountId} scope={scope} token={token} point={state?.point??null} onOpenMap={()=>setOpen(true)}/>}
    {!pilot&&!fromAlert&&!fleetUseId&&freshOwner&&<><SpeedPreference token={token} scope={scope}/><StationaryPreference token={token} scope={scope}/><MissionStops key={scopeKey} token={token} scope={scope} point={state?.point??null}/></>}
-   {!open&&state?.kind==='stale'&&<p role="alert" className="text-sm text-error">ยังไม่ได้รับตำแหน่งใหม่จากโทรศัพท์</p>}
+   {!open&&state?.contactLabel&&<p role="status">{state.contactLabel}</p>}
+   {!open&&!state?.contactLabel&&state?.presence&&<p role="status">{state.presence==='parked'?'จอดอยู่ · โทรศัพท์ออนไลน์':'ยังยืนยันสถานะรถไม่ได้'}</p>}
+   {!open&&!state?.contactLabel&&!state?.presence&&state?.kind==='stale'&&<p role="alert" className="text-sm text-error">ยังไม่ได้รับตำแหน่งใหม่จากโทรศัพท์</p>}
    {open&&panel}
  </section>;
 }

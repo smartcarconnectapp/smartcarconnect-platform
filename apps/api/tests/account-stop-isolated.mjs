@@ -7,6 +7,7 @@ import {createAccountRightsService} from '../dist/account-rights-route.js';
 import {chromium,devices} from '../../web/node_modules/playwright/index.mjs';
 import {preview} from '../../web/node_modules/vite/dist/node/index.js';
 import {fileURLToPath} from "node:url";
+const disable=process.env.SCC_TEST_DISABLE==='1';
 const port=Number(process.env.SCC_FIXTURE_PORT),tag=process.env.SCC_FIXTURE_PROOF;
 assert(port>1024&&port!==5432&&port<=65535&&/^[a-f0-9]{32}$/.test(tag??''));
 const db=new Client({host:'127.0.0.1',database:'scc',user:'scc',port,ssl:false,connectionTimeoutMillis:4000});
@@ -22,7 +23,14 @@ try{
  await query("SET LOCAL ROLE scc_migration_login");
  await query(await file('account-vehicle-intent.candidate.sql'));
  await query(await file('account-stop.candidate.sql'));
+ if(disable)await query(await file('account-deactivation.candidate.sql'));
  await query("RESET ROLE");
+ if(disable){
+  for(const role of ['scc_app_login','anon','authenticated','service_role']){
+   assert.equal(await json("has_function_privilege($1,'scc.account_deactivate_v1(uuid,uuid,text,uuid)','execute')",[role]),false);
+  }
+  await query('GRANT EXECUTE ON FUNCTION scc.account_deactivate_v1(uuid,uuid,text,uuid),scc.session_account_enabled_v1(uuid,uuid) TO scc_app_login');
+ }
  for(const role of ['scc_app_login','anon','authenticated','service_role']){
   assert.equal(await json("has_function_privilege($1,'scc.account_stop_v1(uuid,uuid,uuid,text,uuid)','execute')",[role]),false);
  }
@@ -53,7 +61,9 @@ try{
   }catch(e){await query('ROLLBACK TO scope_query');console.error('limited query error',e.code,e.message.slice(0,110));throw e;}
   finally{await query('RELEASE SAVEPOINT scope_query');}
  }};
- const service=createAccountRightsService(limited,true,true);
+ const service=createAccountRightsService(limited,true,true,disable);
+ assert.equal(createAccountRightsService(limited,true,true).disable,undefined);
+ if(disable)assert.equal((await service.disable.act(a,{action:'preview'})).body.reason,'vehicles');
  assert.equal(createAccountRightsService(limited,true).stop,undefined);
  const call=(action,who=a,rest={})=>service.stop(who,{action,requestId:a.requestId,...rest});
  const confirm=challenge=>call('confirm',a,{challenge,confirmed:true});
@@ -99,8 +109,11 @@ try{
  assert.equal(await status(a.vehicle),'ACTIVE');assert.equal(await status(extra),'ACTIVE');
  console.log('Preview binding: wrong account, injected identity, incomplete choices, expired, changed revision, replacement, cancelled request denied PASS');
  const token='fixture-'+randomUUID();
+ const deviceSession=randomUUID(),token2='other-'+randomUUID(),foreignToken='foreign-'+randomUUID();
+ if(disable)await query('INSERT INTO auth.sessions(id,user_id) VALUES($1,$2)',[deviceSession,a.subject]);
+ let signedOut=0;
  api=createApi({health:async()=>({status:'ready'}),accountRights:service},'isolated',{
-  verify:async header=>header==='Bearer '+token?a:{kind:'unauthorized'},config:()=>null
+  verify:async header=>header==='Bearer '+token?a:header==='Bearer '+token2?{...a,sessionId:deviceSession}:header==='Bearer '+foreignToken?b:{kind:'unauthorized'},config:()=>null
  });
  await new Promise(resolve=>api.listen(0,'127.0.0.1',resolve));
  const root=fileURLToPath(new URL('../../web/',import.meta.url));
@@ -114,6 +127,9 @@ try{
   method:body?'POST':'GET',headers:{Authorization:'Bearer '+session,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
  await page.route('**/*',async route=>{
   const q=route.request(),url=new URL(q.url()),path=url.pathname;
+  if(disable&&url.origin===auth&&path==='/auth/v1/logout'&&url.searchParams.get('scope')==='global'&&q.method()==='POST'){
+   signedOut++;return route.fulfill({status:process.env.SCC_TEST_LOGOUT_DENIED==='1'?400:204,headers:{'access-control-allow-origin':'http://127.0.0.1:4391'}});
+  }
   if(url.origin!=='http://127.0.0.1:4391')return route.abort();
   if(!path.startsWith('/api/'))return route.continue();
   if(path.startsWith('/api/identity/requests/')){
@@ -177,6 +193,10 @@ try{
  assert.equal(await json('(SELECT status FROM scc."AppUser" WHERE id=$1)',[a.id]),'ACTIVE');
  assert.equal(await json('(SELECT count(*)::int FROM scc.account_stop_confirmation WHERE stopped_at IS NOT NULL)'),1);
  console.log('Mobile UI -> API -> restricted PostgreSQL: preview/back, explicit confirmation, two archived, history preserved, other car active, account not deleted, replay safe PASS');
+ if(disable){
+  const {verifyDisabled}=await import('./account-disable-scenario.mjs');
+  await verifyDisabled({page,query,json,post,a,b,deviceSession,token2,foreignToken,status,meter,logoutCount:()=>signedOut});
+ }
 }finally{
  await browser?.close();
  if(web)await new Promise(resolve=>web.httpServer.close(resolve));

@@ -1,3 +1,4 @@
+import {DeactivateAccount} from './deactivate-account';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {UserRound,ArrowLeftRight,LogOut} from 'lucide-react';
 import {createClient,type SupabaseClient,type Session} from '@supabase/supabase-js';
@@ -150,6 +151,16 @@ export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=fals
   }catch{setNotice('ยังไม่สามารถยืนยันการออกจากระบบได้ กรุณาตรวจสอบอีกครั้ง');}
   finally{setBusy(false);}
  }
+ async function afterDeactivation(){
+  const auth=client.current?.auth;
+  ++version.current;setBusy(true);clearOwnerDraft();clearAdminReturn();clearWorkspaceChoice();clearWorkLocation();
+  setHasLocalSession(false);setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase('guest');
+  let signedOut=false;
+  try{signedOut=!!auth&&!(await auth.signOut({scope:'global'})).error;}catch{/* server denial is already active */}
+  if(!signedOut&&auth){try{await auth.signOut({scope:'local'});}catch{/* never show a global success */}}
+  setNotice(signedOut?'ปิดใช้งานบัญชีและออกจากระบบทุกอุปกรณ์แล้ว ประวัติรถยังอยู่':'ปิดสิทธิ์เข้าแอปแล้ว แต่ยังยืนยันการออกจากระบบของผู้ให้บริการทุกอุปกรณ์ไม่ได้');
+  setBusy(false);
+ }
  async function requestAccount(kind:'export'|'delete'){
   if(phase!=='verified'||!client.current||busy||!navigator.onLine||!profileOpen)return;
   if(kind==='delete'&&!window.confirm('ส่งคำขอลบบัญชีและข้อมูลส่วนตัวหรือไม่? การส่งคำขอยังไม่ลบข้อมูลทันที'))return;
@@ -185,6 +196,7 @@ export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=fals
    <Button className="w-full bg-surface text-error ring-1 ring-border" disabled={busy} onClick={()=>void logout()}>ออกจากระบบทุกอุปกรณ์</Button></div>
    <h3 className="border-t border-border pt-4 font-semibold">ความเป็นส่วนตัวและข้อมูล</h3>
    <div className="flex flex-wrap gap-4 pt-2 text-sm"><button type="button" disabled={busy} className="text-action-ink underline" onClick={()=>void requestAccount('export')}>ขอรับข้อมูลบัญชี</button><button type="button" disabled={busy} className="text-error underline" onClick={()=>void requestAccount('delete')}>ส่งคำขอลบบัญชี</button></div>
+   {profileOpen&&rightsAccess&&import.meta.env.VITE_SCC_ACCOUNT_DEACTIVATION_ENABLED==='true'&&<DeactivateAccount key={rightsAccess.token} token={rightsAccess.token} disabled={busy} finish={afterDeactivation}/>}
    {profileOpen&&rightsAccess&&<AccountRequestStatus access={rightsAccess} refreshRevision={rightsRevision}/>}
   </>:<>
    {(preferLine?[choices[1],choices[0],choices[2]]:choices).map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={!ready||busy||!config?.providers.includes(x.id)} onClick={()=>void login(x.id)}>เข้าสู่ระบบด้วย {x.name}</Button>)}

@@ -75,10 +75,13 @@ BEGIN
  THEN RAISE EXCEPTION 'original fallback was not preserved: %',result; END IF;
  IF scc.a11_saved_products(other_subject,other_session,jsonb_build_object('action','click','id',saved_id,'requestId',gen_random_uuid()))->>'status' IS DISTINCT FROM 'denied'
  THEN RAISE EXCEPTION 'cross-account read was permitted'; END IF;
+ -- EvidenceSource.observedAt is timestamptz(3). Rounding now() up can put newly
+ -- created evidence after this DO statement's eligibility cutoff. Truncate only
+ -- fixture observation times; preserve both the ambiguity and the positive checks.
  -- Positive route qualification is disposable-only. Both activation flags stay unchanged outside the fixture.
  INSERT INTO scc."EvidenceSource"(id,title,reference,"observedAt","reviewStatus","updatedAt")
- VALUES(account_evidence,'Synthetic authorization','https://example.test/scc138',now(),'VERIFIED',now()),
-       (link_evidence,'Synthetic exact link',draft,now(),'VERIFIED',now());
+ VALUES(account_evidence,'Synthetic authorization','https://example.test/scc138',date_trunc('milliseconds',statement_timestamp()),'VERIFIED',now()),
+       (link_evidence,'Synthetic exact link',draft,date_trunc('milliseconds',statement_timestamp()),'VERIFIED',now());
  UPDATE scc."AffiliateAccount" SET status='ACTIVE',"channelAuthorizationStatus"='VERIFIED',
   "channelRef"='scc138-fixture',"authorizationPolicyVersion"='scc138-v1',"authorizationEvidenceId"=account_evidence,
   "authorizationExpiresAt"=now()+interval '1 day' WHERE id=account_id;

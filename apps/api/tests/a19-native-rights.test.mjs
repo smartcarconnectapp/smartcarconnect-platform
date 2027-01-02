@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile,readdir} from 'node:fs/promises';
@@ -33,8 +34,14 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   const m40='20261216_m40_c01_verified_short_alias';
   const m41='20261216_m41_a12_analytics_reporting';
   const scc138='20261218_zz_scc138_saved_links_only';
-  assert.equal(dirs.length,44);
-  assert.deepEqual(dirs.slice(-13),[
+  // This is a historical fixture: validate the entire pinned prefix, not the size
+  // of the current repository. A later migration must never enter M33's baseline.
+  const baseline=dirs.slice(0,dirs.indexOf(scc138)+1);
+  assert.equal(baseline.length,44);
+  assert.equal(baseline.indexOf(m33),34);
+  assert.equal(createHash('sha256').update(baseline.join('\n')).digest('hex'),
+   '3ce210f560d5b6ee4fee530eb58b842ba0c91b8c94ccc49b04e0b3ea2215768a');
+  assert.deepEqual(baseline.slice(-13),[
    '20261214_m30b_pa03_partner_support',
    '20261214_m31_ux02_activity_recording',
    '20261214_m32_ux04_saved_link_replacement',
@@ -105,7 +112,18 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   const enqueue=async(subject,session,kind)=>(await client.query('SELECT scc.identity_account_request($1,$2,$3) AS r',[subject,session,kind])).rows[0].r.requestId;
   const e=await enqueue(a,sa,'export'),d=await enqueue(a,sa,'delete'),other=await enqueue(b,sb,'export');
   const verify=async h=>h==='Bearer a'?{kind:'verified',subject:a,sessionId:sa,providers:['google']}:h==='Bearer b'?{kind:'verified',subject:b,sessionId:sb,providers:['google']}:{kind:'unauthorized'};
-  const status=createAccountRequestStatus(client),cancel=createAccountRequestCancel(client),prepare=createAccountRightsPreparation(client),vehicle=createAccountVehicleRightsPreparation(client);
+  // Production pool queries are autocommitted. Inside this rollback-only fixture,
+  // isolate the actual missing post-M33 routine so the legacy read can run.
+  const pooled={query:async(sql,params)=>{
+   if(!sql.includes('scc.a19_account_rights_prepare_review_v1('))return client.query(sql,params);
+   await client.query('SAVEPOINT a19_optional_review');
+   try{return await client.query(sql,params);}
+   catch(error){
+    await client.query('ROLLBACK TO SAVEPOINT a19_optional_review');
+    assert.equal(error.code,'42883');throw error;
+   }finally{await client.query('RELEASE SAVEPOINT a19_optional_review');}
+  }};
+  const status=createAccountRequestStatus(client),cancel=createAccountRequestCancel(client),prepare=createAccountRightsPreparation(pooled),vehicle=createAccountVehicleRightsPreparation(client);
   const own=await handleAccountRequestStatus('GET','Bearer a',{verify,read:status});
   assert.equal(own.code,200);assert.deepEqual(own.body.exports.map(x=>x.id),[e]);assert.deepEqual(own.body.deletions.map(x=>x.id),[d]);
   assert.equal((await handleAccountRequestStatus('GET',undefined,{verify,read:status})).code,401);
@@ -127,7 +145,7 @@ test('A19 restricted native owner, two-account rights fixtures and actual driver
   assert.equal((await status(b,sb)).exports[0].id,other);assert.equal((await status(a,sa)).exports[0].state,'PENDING');
   // Actual shared application router and its own bounded JSON reader, using the
   // same restricted fixture connection and existing account-request writer.
-  const service=createAccountRightsService(client);
+  const service=createAccountRightsService(pooled);
   const server=createApi({
    health:async()=>({status:'ready'}),
    accountRights:service,

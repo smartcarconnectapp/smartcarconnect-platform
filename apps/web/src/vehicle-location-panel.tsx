@@ -38,7 +38,7 @@ export function VehicleLocationPanel({snapshot,scope,now,token}:{snapshot:unknow
     <p role={v.kind==='stale'&&!v.presence?'alert':'status'}>{v.contactLabel?v.contactLabel:v.presence==='parked'?'จอดอยู่ · โทรศัพท์ออนไลน์ · แสดงจุดจอดล่าสุด':v.presence==='unknown'?'ยังยืนยันสถานะรถไม่ได้ · แสดงพิกัดล่าสุด':liveWaiting?'รอพิกัดใหม่จากโทรศัพท์':label[v.kind]}</p>
     {v.reviewMetres!==undefined&&<p>ทบทวนช่วงขาด GPS · ประมาณ {v.reviewMetres} เมตร · ไม่นำไปบวกเลขไมล์</p>}
     {!v.contactLabel&&!v.presence&&(v.kind!=='off'&&v.kind!=='unavailable')&&<p className="text-xs text-muted-foreground">{liveRequested?'ติดตามสดเมื่อโทรศัพท์รองรับ · แสดงเฉพาะพิกัดที่ได้รับจริง':'แผนที่อัปเดตอัตโนมัติเมื่อได้รับพิกัดใหม่ · โทรศัพท์ส่งตำแหน่งเป็นระยะระหว่างแชร์'}</p>}
-    {token&&v.kind!=='off'&&v.kind!=='unavailable'&&import.meta.env.VITE_SCC_GPS_EDGE_HISTORY_ENABLED==='true'&&<PhoneStatusEntry token={token} scope={scope}/>}
+    {token&&scope.kind==='PERSONAL'&&(v.contactExpiry!==undefined||v.contactLabel!==undefined)&&v.kind!=='off'&&v.kind!=='unavailable'&&import.meta.env.VITE_SCC_GPS_EDGE_HISTORY_ENABLED==='true'&&<PhoneStatusEntry token={token} scope={scope}/>}
     {v.point&&<>
       <p className="text-xs text-muted-foreground">เวลาพิกัดล่าสุด <time dateTime={v.point.occurredAt}>{thaiTime.format(new Date(v.point.occurredAt))}</time></p>
       <p className="text-xs text-muted-foreground">ระบบได้รับ <time dateTime={v.point.receivedAt}>{thaiTime.format(new Date(v.point.receivedAt))}</time> · คลาดเคลื่อนประมาณ {Math.ceil(v.point.accuracyMeters).toLocaleString('th-TH')} ม.</p>

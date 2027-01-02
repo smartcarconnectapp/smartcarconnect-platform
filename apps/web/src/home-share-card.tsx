@@ -22,6 +22,14 @@ function ScopedHomeShareCard({scope,vehicleName,token,accountId,download,offline
  const [unavailable,setUnavailable]=useState(false),[pending,setPending]=useState<'start'|'stop'|null>(null);
  const [setup,setSetup]=useState<'install'|'pair'|'unknown'|null>(null),[href,setHref]=useState<string|null>(null),[message,setMessage]=useState('');
  const [disclose,setDisclose]=useState(false);
+ const [manualStop,setManualStop]=useState<string|null>(null);
+ useEffect(()=>{
+  setManualStop(null);
+  if(pending!=='stop'||!href)return;
+  // Keep the original signed hand-off. A repeat tap must not issue a replacement command.
+  const t=window.setTimeout(()=>setManualStop(href),2200);
+  return ()=>window.clearTimeout(t);
+ },[pending,href]);
  const currentToken=useRef(token);currentToken.current=token;
  const status=receipt?.token===token?receipt.status:null;
  const approvedRecipient=useRef<string|null>(null);
@@ -68,7 +76,7 @@ function ScopedHomeShareCard({scope,vehicleName,token,accountId,download,offline
  useEffect(()=>{
   if(!pending)return;
   if(online&&!unavailable&&status?.sharingState===(pending==='start'?'sharing':'stopped')){setPending(null);setHref(null);setMessage('');return;}
-  const t=window.setTimeout(()=>{setPending(null);setHref(null);if(pending==='start')setSetup('unknown');setMessage('ยังไม่ได้รับการยืนยันจากโทรศัพท์');},26_000);
+  const t=window.setTimeout(()=>{setPending(null);setHref(null);if(pending==='start')setSetup('unknown');setMessage(pending==='stop'?'ยังยืนยันการหยุดไม่ได้ ตรวจที่แถบแจ้งเตือนของโทรศัพท์':'ยังไม่ได้รับการยืนยันจากโทรศัพท์');},26_000);
   return()=>window.clearTimeout(t);
  },[pending,status?.sharingState,online,unavailable]);
  async function change(confirmedRecipient=false){
@@ -95,24 +103,28 @@ function ScopedHomeShareCard({scope,vehicleName,token,accountId,download,offline
  const unknown=!online||unavailable||!status||status.sharingState==='unavailable';
  const expectedStop=kind==='PERSONAL'?personalPhoneLink(scope,'stop'):kind==='PERSONAL_GUEST'?personalGuestPhoneLink(scope,'stop'):companyDriverPhoneLink(scope,'stop');
  const canLocalStop=unknown&&on&&!!status?.deviceId&&!!expectedStop&&offlineStopLink===expectedStop;
- const statusText=unknown?(!online||unavailable?(on?'ตรวจสถานะล่าสุดไม่ได้ · ครั้งล่าสุดกำลังแชร์':'ตรวจสถานะล่าสุดไม่ได้'):!status?'กำลังตรวจสอบสิทธิ์แชร์':'ยังระบุโทรศัพท์หรือรอบแชร์ไม่ได้'):pending?'รอโทรศัพท์ยืนยัน':on?'กำลังแชร์ตำแหน่ง':'ไม่ได้แชร์ตำแหน่ง';
- return <div className="relative z-10 shrink-0 self-start">
+ const statusText=unknown?(!online||unavailable?(on?'ตรวจสถานะล่าสุดไม่ได้ · ครั้งล่าสุดกำลังแชร์':'ตรวจสถานะล่าสุดไม่ได้'):!status?'กำลังตรวจสอบสิทธิ์แชร์':'ยังระบุโทรศัพท์หรือรอบแชร์ไม่ได้'):pending==='stop'?'กำลังหยุดแชร์ รอโทรศัพท์ยืนยัน':pending?'รอโทรศัพท์ยืนยัน':on?'กำลังแชร์ตำแหน่ง':'ไม่ได้แชร์ตำแหน่ง';
+ const handoff=pending==='stop'&&on&&!unknown&&href&&manualStop===href?href:null;
+ const fallback=canLocalStop?expectedStop:handoff;
+ return <div className="relative z-10 shrink-0 self-start" role="group" aria-label={'จัดการแชร์ '+vehicleName}>
+  {fallback?<a className={btn} href={fallback} rel="noreferrer" referrerPolicy="no-referrer">
+   {canLocalStop?'หยุดแชร์บนเครื่อง':'เปิดแอปเพื่อหยุดแชร์'}
+  </a>:(
   <button type="button" role="switch" aria-label={'แชร์ตำแหน่ง '+vehicleName} aria-checked={on} aria-description={statusText} className="inline-flex min-h-11 items-center gap-1 rounded-lg px-1 text-xs font-semibold text-action-ink disabled:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2"
    disabled={!status||!online||unavailable||pending!==null||(status.deviceId!==null&&status.sharingState==='unavailable')} onClick={()=>void change()}>
-   <span>แชร์</span>
+   <span>{pending==='stop'?'กำลังหยุด…':on&&!unknown?'หยุดแชร์':'แชร์'}</span>
    <span aria-hidden="true" className={'flex h-4 w-8 shrink-0 items-center rounded-full p-0.5 '+(unknown?'justify-start bg-slate-400':on?'justify-end bg-emerald-700':'justify-start bg-slate-500')}><span className="h-3 w-3 rounded-full bg-white"/></span>
   </button>
-  {(unknown||pending)&&<p role="status" className="max-w-40 text-xs text-muted-foreground break-words">{statusText}</p>}
-  {online&&unavailable&&!pending&&<button type="button" className="block min-h-11 text-left text-xs font-semibold text-action-ink underline" onClick={()=>void refresh()}>ตรวจสถานะแชร์อีกครั้ง</button>}
-  {canLocalStop&&<a className={btn} href={expectedStop!} rel="noreferrer" referrerPolicy="no-referrer">หยุดแชร์บนเครื่อง</a>}
-  {canLocalStop&&<p className="max-w-40 text-xs text-muted-foreground">ยังยืนยันผลหยุดกับระบบไม่ได้</p>}
-  {(disclose||setup||href||message)&&<div className="absolute right-0 top-full z-20 mt-1 grid w-52 max-w-[calc(100vw-2rem)] gap-2 rounded-xl border border-border bg-surface p-3 shadow-lg">
-  {disclose&&online&&!unavailable&&status&&<><p className="text-sm">แชร์ตำแหน่งรถคันนี้ให้ {status.recipient} เมื่อกดเปิด</p>
+  )}
+  {(unknown||pending)&&<p role="status" className="max-w-40 text-xs text-muted-foreground break-words">{canLocalStop?'ครั้งล่าสุดกำลังแชร์ · ยังยืนยันผลหยุดกับระบบไม่ได้':handoff?'หากแอปไม่เปิด ให้แตะอีกครั้ง':statusText}</p>}
+  {online&&unavailable&&!pending&&!canLocalStop&&<button type="button" className="block min-h-11 text-left text-xs font-semibold text-action-ink underline" onClick={()=>void refresh()}>ตรวจสถานะแชร์อีกครั้ง</button>}
+  {!canLocalStop&&pending!=='stop'&&((!on&&(disclose||setup||href))||message)&&<div className="absolute right-0 top-full z-20 mt-1 grid w-52 max-w-[calc(100vw-2rem)] gap-2 rounded-xl border border-border bg-surface p-3 shadow-lg">
+  {!on&&disclose&&online&&!unavailable&&status&&<><p className="text-sm">แชร์ตำแหน่งรถคันนี้ให้ {status.recipient} เมื่อกดเปิด</p>
    <button type="button" className={btn} onClick={acknowledge}>ยืนยันและแชร์</button>
    <button type="button" className={btn} onClick={()=>setDisclose(false)}>ยกเลิก</button></>}
-  {href&&!unknown&&<a className={btn} href={href} rel="noreferrer" referrerPolicy="no-referrer">เปิด SmartCarConnect บน Android</a>}
-  {(setup==='pair'||setup==='unknown')&&<ConnectPersonalPhone scope={scope} accountId={accountId}/>}
-  {(setup==='install'||setup==='unknown')&&download}
+  {!on&&href&&!unknown&&<a className={btn} href={href} rel="noreferrer" referrerPolicy="no-referrer">เปิด SmartCarConnect บน Android</a>}
+  {!on&&(setup==='pair'||setup==='unknown')&&<ConnectPersonalPhone scope={scope} accountId={accountId}/>}
+  {!on&&(setup==='install'||setup==='unknown')&&download}
   {message&&<p role="alert" className="text-sm">{message}</p>}
   {(!disclose||!online||unavailable)&&<button type="button" className="min-h-11 text-sm text-action-ink" onClick={()=>{setMessage('');setSetup(null);setHref(null);setDisclose(false);}}>ปิด</button>}
   </div>}

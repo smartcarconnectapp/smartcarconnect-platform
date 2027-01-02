@@ -34,19 +34,20 @@ test('home: failed or offline status is not a confirmed Stop; only earlier confi
  await page.route('**/api/b09/home-share/issue',async r=>{issues++;expect(r.request().postDataJSON()).toEqual({kind:'PERSONAL',vehicleId:first.id,periodId:first.periodId,scopeId:garageId,action:'stop',deviceId,audienceOwnerId:null,consent:false});await new Promise<void>(resolve=>{releaseIssue=resolve;});await r.fulfill({json:{status:'ready',requestId:'60000000-0000-4000-8000-000000000056'}}).catch(()=>{});settled=true;});
  await page.goto('https://smartcarconnect.vercel.app/');
  const sw=page.getByRole('switch',{name:'แชร์ตำแหน่ง Toyota Fortuner'}),other=page.getByRole('switch',{name:'แชร์ตำแหน่ง Mitsubishi Triton'});
- const card=sw.locator('..'),otherCard=other.locator('..');
+ const card=page.getByRole('group',{name:'จัดการแชร์ Toyota Fortuner'}),otherCard=other.locator('..');
  await expect(sw).toHaveAttribute('aria-checked','true');await expect(other).toBeDisabled();
  await expect(otherCard.getByText('ตรวจสถานะล่าสุดไม่ได้',{exact:true})).toBeVisible();
  await expect(otherCard.getByRole('link',{name:'หยุดแชร์บนเครื่อง'})).toHaveCount(0);
  const refresh=()=>page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
  mode='timeout';await refresh();
  await expect(card.getByText(/ครั้งล่าสุดกำลังแชร์/)).toBeVisible({timeout:12000});
- await expect(sw).toBeDisabled();
+ await expect(sw).toHaveCount(0);
+ await expect(card.getByRole('button')).toHaveCount(0);
  const stop=card.getByRole('link',{name:'หยุดแชร์บนเครื่อง'});
  await expect(stop).toHaveAttribute('href','https://smartcarconnect.vercel.app/gps/phone.html#vehicleId='+first.id+'&periodId='+first.periodId+'&scopeId='+garageId+'&action=stop');
  await expect(card.getByText('ยังยืนยันผลหยุดกับระบบไม่ได้')).toBeVisible();
- mode='ready';await card.getByRole('button',{name:'ตรวจสถานะแชร์อีกครั้ง'}).click();await expect(sw).toBeEnabled();expect(issues).toBe(0);
- await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false}));await refresh();await expect(stop).toBeVisible();await expect(sw).toBeDisabled();
+ mode='ready';await refresh();await expect(sw).toBeEnabled();expect(issues).toBe(0);
+ await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false}));await refresh();await expect(stop).toBeVisible();await expect(sw).toHaveCount(0);await expect(card.getByRole('link')).toHaveCount(1);
  await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>true}));await refresh();await expect(sw).toBeEnabled();
  mode='fail';await refresh();await expect(stop).toBeVisible();
  mode='denied';await refresh();await expect(stop).toHaveCount(0);
@@ -57,6 +58,33 @@ test('home: failed or offline status is not a confirmed Stop; only earlier confi
  mode='ready';await refresh();await expect(sw).toHaveAttribute('aria-checked','true');await sw.click();await expect.poll(()=>issues).toBe(1);
  mode='denied';await refresh();await expect(sw).toBeDisabled();await expect(card.getByText('ตรวจสถานะล่าสุดไม่ได้',{exact:true})).toBeVisible();
  releaseIssue();await expect.poll(()=>settled).toBe(true);await expect(card.getByRole('link',{name:'เปิด SmartCarConnect บน Android'})).toHaveCount(0);await expect(stop).toHaveCount(0);await expect(page).toHaveURL('https://smartcarconnect.vercel.app/');
+ await expect(card.getByRole('link')).toHaveCount(0);
+});
+test('home stop: one control, one command across manual handoff, pending and confirmation',async({page,isMobile,baseURL})=>{
+ test.skip(!isMobile||process.env.VITE_SCC_HOME_SHARE_ENABLED!=='true','Android Home share build');
+ await page.route('https://smartcarconnect.vercel.app/**',async r=>{const u=new URL(r.request().url());if(u.pathname.startsWith('/api/'))return r.fallback();return r.fulfill({response:await r.fetch({url:new URL(u.pathname+u.search,baseURL).href})});});
+ await fixture(page);
+ await page.route('**/api/garage',r=>r.fulfill({json:{status:'ready',garageId,vehicles:[first],selectedVehicleId:first.id,privateAvailable:true,catalog:{makes:[],models:[],variants:[]}}}));
+ let state='sharing',issues=0;
+ await page.route('**/api/b09/home-share/context',r=>r.fulfill({json:{status:'ready',recipient:'owner fixture',deviceId,audienceOwnerId:null,sharingState:state}}));
+ const id='60000000-0000-4000-8000-000000000056';
+ await page.route('**/api/b09/home-share/issue',r=>{
+  issues++;expect(r.request().postDataJSON()).toMatchObject({action:'stop',consent:false,vehicleId:first.id,deviceId});
+  return r.fulfill({json:{status:'ready',requestId:id}});
+ });
+ await page.goto('https://smartcarconnect.vercel.app/');
+ const card=page.getByRole('group',{name:'จัดการแชร์ Toyota Fortuner'}),toggle=card.getByRole('switch');
+ await expect(toggle).toBeChecked();await expect(toggle).toHaveText('หยุดแชร์');
+ await toggle.click();await expect(toggle).toBeDisabled();
+ await expect(card.getByText('ยืนยันและแชร์')).toHaveCount(0);
+ await expect(card.getByRole('link',{name:'เปิด SmartCarConnect บน Android'})).toHaveCount(0);
+ const fallback=card.getByRole('link',{name:'เปิดแอปเพื่อหยุดแชร์'});
+ await expect(fallback).toBeVisible();await expect(toggle).toHaveCount(0);
+ expect(await fallback.getAttribute('href')).toContain('#home='+id);
+ await fallback.evaluate(el=>el.addEventListener('click',e=>e.preventDefault()));
+ await fallback.click();await fallback.click();expect(issues).toBe(1);
+ state='stopped';await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
+ await expect(toggle).toBeEnabled();await expect(toggle).not.toBeChecked();await expect(fallback).toHaveCount(0);expect(issues).toBe(1);
 });
 test('garage offline submission race preserves mounted drafts and retries exactly once after connection returns',async({page})=>{
  await fixture(page);

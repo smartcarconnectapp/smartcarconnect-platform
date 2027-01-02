@@ -387,6 +387,7 @@ jobs:
           done
           npx --no-install prisma migrate deploy
           npx --no-install prisma migrate status
+          psql_ci < prisma/tests/ci-restricted-owner.sql
           psql_ci < prisma/tests/scc138-saved-links-only.sql
           # Exact M42 inventory; the historical predecessor stage remains 132.
           test "$(psql_ci -At -c "SELECT count(*) FROM pg_tables WHERE schemaname='scc';")" = 141
@@ -401,41 +402,7 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          set -euo pipefail
-          psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
-          # M45 is a separate, not activated feature. Preserve its file, not its runtime effects.
-          test "$(psql_ci -At -c "SELECT count(*) FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL")" = 49
-          psql_ci < prisma/migrations/20261218_zzzzzzzz_m43_b01_protected_android_writer/migration.sql
-          psql_ci < prisma/migrations/20261219_m44_canonical_owner_android_location/migration.sql
-          test -f prisma/migrations/20261220_m45_a07_in_app_notifications/migration.sql
-          # Same ownership parity as qualification/personal-location/Run-Isolated-M102.ps1.
-          psql_ci <<'SQL'
-          ALTER SCHEMA scc OWNER TO scc_migration_login;
-          DO $parity$ DECLARE q record; BEGIN
-           FOR q IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='scc' AND c.relkind='r' LOOP
-            EXECUTE format('ALTER TABLE scc.%I OWNER TO scc_migration_login',q.relname);
-           END LOOP;
-           FOR q IN SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='scc' AND t.typtype='e' LOOP
-            EXECUTE format('ALTER TYPE scc.%I OWNER TO scc_migration_login',q.typname);
-           END LOOP;
-           FOR q IN SELECT p.oid::regprocedure AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='scc' AND p.prokind='f' LOOP
-            EXECUTE format('ALTER FUNCTION %s OWNER TO scc_migration_login',q.signature);
-           END LOOP;
-          END $parity$;
-          SQL
-          applied=51
-          for dir in prisma/migrations/*/; do
-            [[ "$dir" > "prisma/migrations/20261220_m45_a07_in_app_notifications/" ]] || continue
-            test -f "$dir/migration.sql"
-            echo "Restricted replay: $dir"
-            psql_ci -c 'SET ROLE scc_migration_login' -f - < "$dir/migration.sql"
-            applied=$((applied+1))
-          done
-          test "$applied" = 108
-          test "$(psql_ci -At -c "SELECT count(*) FROM pg_tables WHERE schemaname='scc' AND rowsecurity")" = 214
-          test "$(psql_ci -At -c "SELECT count(*) FROM pg_tables WHERE schemaname='scc' AND NOT rowsecurity")" = 0
-          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U scc -d scc < qualification/personal-location/m102-account-rights-review.test.sql
-          git diff --exit-code -- package-lock.json prisma/migrations/
+          bash prisma/tests/ci-approved-suffix.sh
 
       # Scoped UX03 import proof on this candidate only; no hosted database connection.
       - name: Qualify UX03 exact starter import and replay in disposable PostgreSQL

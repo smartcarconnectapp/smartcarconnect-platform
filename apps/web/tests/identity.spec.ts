@@ -439,6 +439,7 @@ test('curated owner draft retry preserves exact request across page reload; ordi
 });
 
 test('unified login discovers roles, offers choice, preserves personal session and denies unknown privileges',async({page})=>{
+ test.setTimeout(90000); // Real worker activation and multiple fresh sessions, not a single navigation.
  await page.route('**/api/identity/config',r=>r.fulfill({json:{url:'https://dlgqnjsyseshrsetdvte.supabase.co',publishableKey:'sb_publishable_fixture_only',providers:['custom:line'],manualLinking:true}}));
  await page.route('https://dlgqnjsyseshrsetdvte.supabase.co/**',r=>r.abort());
  await page.route('**/api/identity/session',r=>r.fulfill({json:{status:'active',accountId:'workspace-fixture',providers:['custom:line']}}));
@@ -474,7 +475,7 @@ test('unified login discovers roles, offers choice, preserves personal session a
  await page.getByRole('button',{name:'กลับ User App'}).click();await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
  await page.evaluate(()=>localStorage.setItem('fixture-session','10000000-0000-4000-8000-000000000002'));await page.reload();await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม'})).toBeVisible();
  for(const [r,label] of [['ADMIN','ผู้ดูแลสินค้า'],['STAFF','พนักงานจัดทำฉบับร่าง']]){
-  role=r;await page.evaluate(v=>localStorage.setItem('fixture-session',v),r);await page.goto('/');
+  role=r;await page.evaluate(v=>localStorage.setItem('fixture-session',v),r);await page.goto('/',{waitUntil:'domcontentloaded'});
   await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · '+label})).toBeVisible();
  }
  role=null;await page.reload();await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
@@ -592,7 +593,7 @@ test('A16 owner reviews proposed service history and explicitly chooses existing
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 
-test('A17 company workspace invitation and assignment UI separates driver and manager controls',async({page})=>{
+test('A17 company workspace invitation and assignment UI separates driver and manager controls',async({page,isMobile})=>{
  const origin='https://dlgqnjsyseshrsetdvte.supabase.co',org='20000000-0000-4000-8000-000000000171',car='30000000-0000-4000-8000-000000000171',mid='40000000-0000-4000-8000-000000000171',account='50000000-0000-4000-8000-000000000171';
  await page.route('**/api/identity/config',r=>r.fulfill({json:{url:origin,publishableKey:'sb_publishable_fixture_only',providers:['google'],manualLinking:true}}));
  await page.route(origin+'/**',r=>r.abort());
@@ -756,8 +757,14 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  const partnerBox=page.getByRole('region',{name:'รถลูกค้า',exact:true});
  await expect(partnerBox.getByRole('button',{name:/Fixture Partner car 2010/})).toBeVisible();
  await expect(partnerBox.getByLabel('ระยะวันครบกำหนด')).toHaveValue('DUE90');
- await expect(partnerBox.getByRole('columnheader',{name:'เจ้าของรถ'})).toBeVisible();
- await expect(partnerBox.getByRole('cell',{name:'Fixture Owner',exact:true})).toBeVisible();
+ if(isMobile){
+  const card=partnerBox.getByRole('list',{name:'รายการรถลูกค้า'}).getByRole('button',{name:/Fixture Partner car 2010/});
+  await expect(card).toBeVisible();
+  await expect(card.getByText('Fixture Owner',{exact:true})).toBeVisible();
+ }else{
+  await expect(partnerBox.getByRole('columnheader',{name:'เจ้าของรถ'})).toBeVisible();
+  await expect(partnerBox.getByRole('cell',{name:'Fixture Owner',exact:true})).toBeVisible();
+ }
  await expect(partnerBox.getByRole('button',{name:'บันทึกประวัติซ่อมบำรุง'})).toHaveCount(0);
  await expect(partnerBox.getByLabel('รหัสรถที่เจ้าของส่งให้')).not.toBeVisible();
  await partnerBox.getByRole('button',{name:/Fixture Partner car 2010/}).click();

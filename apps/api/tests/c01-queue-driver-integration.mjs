@@ -75,7 +75,7 @@ async function startBrowserProof(destinations) {
 async function browserBuyAgain(actor,originalUrl,expectedSource,expectedUrl) {
  if(!browserEnabled)return;
  const {context,page}=browserPages.get(actor);
- const link=page.locator('a[aria-label^="ซื้อซ้ำ "][href='+JSON.stringify(originalUrl)+']');
+ const link=page.locator('a[href='+JSON.stringify(originalUrl)+']').and(page.getByRole('link',{name:/^ซื้อซ้ำ(?:ผ่าน Affiliate)? /}));
  await link.waitFor({state:'visible',timeout:15000});
  assert.equal(await link.count(),1);
  const response=page.waitForResponse(r=>r.url()===webOrigin+'/api/saved-products'&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='click');

@@ -335,6 +335,10 @@ jobs:
           npm run build --prefix apps/api
           node apps/api/tests/expense-driver-integration.mjs
           node apps/api/tests/service-driver-integration.mjs
+          # The current driver calls the M85 display function, which delegates to
+          # the original A17 access checks. Install its exact body for this early fixture.
+          test "$(psql_ci -At -c "SELECT to_regprocedure('scc.a17_fleet_vehicle_display(uuid,uuid,jsonb)') IS NULL")" = t
+          psql_ci < prisma/migrations/20261224_m85_company_vehicle_details/migration.sql
           node apps/api/tests/a13-family-driver-integration.mjs
           psql_ci < prisma/tests/maintenance-assess.sql
           psql_ci < prisma/tests/curated-drafts.sql
@@ -366,15 +370,39 @@ jobs:
         run: |
           set -euo pipefail
           psql_ci() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc "$@"; }
+          # Preserve exact B00 qualification before applying the later mobile schema.
+          pending="$(mktemp -d)"
+          boundary=prisma/migrations/20261218_zzzzzzz_m42_b00_telemetry_foundation
+          test -f "$boundary/migration.sql"
+          restore_suffix() {
+            for held in "$pending"/*; do
+              [[ -d "$held" ]] || continue
+              mv "$held" prisma/migrations/
+            done
+            rmdir "$pending"
+          }
+          trap restore_suffix EXIT
+          for dir in prisma/migrations/*; do
+            if [[ -d "$dir" && "$dir" > "$boundary" ]]; then mv "$dir" "$pending/"; fi
+          done
           npx --no-install prisma migrate deploy
           npx --no-install prisma migrate status
+          psql_ci < prisma/tests/ci-restricted-owner.sql
           psql_ci < prisma/tests/scc138-saved-links-only.sql
-          # Actual final candidate inventory; the historical predecessor stage remains 132.
+          # Exact M42 inventory; the historical predecessor stage remains 132.
           test "$(psql_ci -At -c "SELECT count(*) FROM pg_tables WHERE schemaname='scc';")" = 141
           psql_ci < prisma/tests/b00-closed-foundation.sql
           psql_ci < prisma/tests/b00-telemetry-scope.sql
           npx --no-install prisma migrate deploy
+          restore_suffix
+          trap - EXIT
           git diff --exit-code -- package-lock.json prisma/migrations/
+
+      - name: Verify approved post-B00 migrations with restricted owner in isolated PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          bash prisma/tests/ci-approved-suffix.sh
 
       # Scoped UX03 import proof on this candidate only; no hosted database connection.
       - name: Qualify UX03 exact starter import and replay in disposable PostgreSQL

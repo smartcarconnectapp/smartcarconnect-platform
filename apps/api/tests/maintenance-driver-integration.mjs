@@ -31,6 +31,8 @@ try{
  assert.equal((await post('/api/maintenance/record',target,'20000000-0000-4000-8000-000000000099')).status,403);
  const clear={action:'setPlan',requestId:'30000000-0000-4000-8000-000000000085',taskCode:'OIL_FILTER',expectedRevision:'1'};const cleared=await post('/api/maintenance/record',clear);assert.equal(cleared.status,200);assert.equal((await cleared.json()).items.find(x=>x.code==='OIL_FILTER').planMode,'NONE');
 
+ // Keep independent fixture groups within admission capacity; no retry or changed assertions.
+ await new Promise(resolve=>setTimeout(resolve,2750));
  assert.equal((await post('/api/maintenance/list',{action:'list'},vehicleId,false)).status,401);
  assert.equal((await post('/api/maintenance/list',{action:'list'},'20000000-0000-4000-8000-000000000099')).status,403);
  const doc={action:'record',requestId:'30000000-0000-4000-8000-000000000061',type:'ROAD_TAX',expiresOn:'2027-01-01',eventDate:'2025-04-05',amount:'100.25',paidOn:'2025-04-05'};
@@ -46,7 +48,9 @@ try{
  const adoption={action:'record',requestId:'30000000-0000-4000-8000-000000000065',type:'COMPULSORY_INSURANCE',existingExpenseId:oldId};
  assert.equal((await post('/api/maintenance/record',adoption)).status,200);assert.equal((await post('/api/maintenance/record',adoption)).status,200);
  assert.equal((await post('/api/maintenance/record',{...adoption,requestId:'30000000-0000-4000-8000-000000000066'})).status,400);
- assert.equal((await (await post('/api/expenses/list',{action:'list',period:'2025-04',scope:'vehicle'})).json()).totals[0].amount,'1299.70');
+ const monthResponse=await post('/api/expenses/list',{action:'list',period:'2025-04',scope:'vehicle'});
+ assert.equal(monthResponse.status,200);
+ assert.equal((await monthResponse.json()).totals[0].amount,'1299.70');
  const policy={action:'record',requestId:'30000000-0000-4000-8000-000000000067',type:'VOLUNTARY_INSURANCE',provider:'Fixture insurer',plan:'Fixture plan',insuredAmount:'250000.00',deductible:'0',coverageNotes:'Fixture terms'};
  const policyResponse=await post('/api/maintenance/record',policy);assert.equal(policyResponse.status,200);const saved=(await policyResponse.json()).documents.find(x=>x.id===policy.requestId);assert.equal(saved.insuredAmount,'250000.00');assert.equal(saved.deductible,'0.00');assert.equal(saved.coverageNotes,'Fixture terms');assert.equal(saved.state,'UNKNOWN');
  assert.equal((await post('/api/maintenance/record',{...policy,requestId:'30000000-0000-4000-8000-000000000068',insuredAmount:'-1'})).status,400);

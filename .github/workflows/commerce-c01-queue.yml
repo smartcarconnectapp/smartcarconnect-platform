@@ -65,6 +65,8 @@ jobs:
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < prisma/tests/identity-provider-fixture.sql
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U scc -d scc < scripts/a01-auth-provider-boundary.sql
       - name: Replay committed migrations
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
           test -f prisma/migrations/20261210_initial/migration.sql
@@ -75,9 +77,27 @@ jobs:
           test -f prisma/migrations/20261210_m06_identity_access/migration.sql
           test -f prisma/migrations/20261210_m07_personal_garage/migration.sql
           test -f prisma/migrations/migration_lock.toml
+          # Preserve exact B00 qualification before applying the later mobile schema.
+          pending="$(mktemp -d)"
+          boundary=prisma/migrations/20261218_zzzzzzz_m42_b00_telemetry_foundation
+          test -f "$boundary/migration.sql"
+          restore_suffix() {
+            for held in "$pending"/*; do
+              [[ -d "$held" ]] || continue
+              mv "$held" prisma/migrations/
+            done
+            rmdir "$pending"
+          }
+          trap restore_suffix EXIT
+          for dir in prisma/migrations/*; do
+            if [[ -d "$dir" && "$dir" > "$boundary" ]]; then mv "$dir" "$pending/"; fi
+          done
           npx --no-install prisma migrate deploy
           npx --no-install prisma migrate status
           npx --no-install prisma migrate deploy
+          restore_suffix
+          trap - EXIT
+          bash prisma/tests/ci-approved-suffix.sh
           git diff --exit-code -- package-lock.json prisma/migrations/
       - name: Verify Commerce queue through HTTP and restricted PostgreSQL driver
         env:

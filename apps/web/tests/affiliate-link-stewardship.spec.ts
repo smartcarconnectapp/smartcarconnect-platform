@@ -40,7 +40,7 @@ test('member sees two affiliate-readiness row highlights and can report a broken
  await expect(eligible.getByText('รายงานปัญหาลิงก์',{exact:true})).toHaveCount(0);
  await expect(ineligible.getByText('รายงานปัญหาลิงก์',{exact:true})).toHaveCount(0);
  const popupPromise=page.waitForEvent('popup');
- await eligible.getByRole('link',{name:'ซื้อซ้ำ Oil filter with eligible Affiliate Link',exact:true}).click();
+ await eligible.getByRole('link',{name:'ซื้อซ้ำผ่าน Affiliate Oil filter with eligible Affiliate Link',exact:true}).click();
  const popup=await popupPromise;
  // The popup first opens about:blank while the server resolves the current link.
  // Require the exact resolved destination and fixture response before closing it.

@@ -1,3 +1,7 @@
+import {setTimeout as wait} from 'node:timers/promises';
+// Allow the public fixture budget (40 burst / 15 per second) to refill only
+// between scenarios. Keep every concurrent batch and exact status assertion intact.
+const refillBetweenScenarios=()=>wait(2750);
 import assert from 'node:assert/strict';
 import {createDatabase} from '../dist/database.js';
 import {createApi} from '../dist/server.js';
@@ -49,6 +53,7 @@ try{
  assert.equal(final.entries.filter(x=>x.id===racing.requestId).length,race.status===200?1:0);
  await record('/api/maintenance/list',{action:'list'},'003',403);
  console.log('PASS A13 isolated HTTP family invitation, role isolation, concurrent canonical writers, retry and revocation');
+ await refillBetweenScenarios();
  // A15 real HTTP/PG through the same isolated app role; no hosted DEV account or writes.
  const car='20000000-0000-4000-8000-000000000151',odo='30000000-0000-4000-8000-000000000151',privateExpense='40000000-0000-4000-8000-000000000151';
  const t1='50000000-0000-4000-8000-000000000151',t2='50000000-0000-4000-8000-000000000152';
@@ -88,6 +93,7 @@ try{
  assert.equal((await history({periodId:next.periodId,includeExpenses:true},'003')).rows.length,0);
  console.log('PASS A15 isolated HTTP/PG transfer cancel, concurrent acceptance replay, exact period scope and in-car disclosure');
 
+ await refillBetweenScenarios();
  // A16: actual HTTP + native private functions, verified session fixtures only.
  const providerId='20000000-0000-4000-8000-000000000161',intakeId='30000000-0000-4000-8000-000000000161',proposalId='40000000-0000-4000-8000-000000000161';
  const partner=(path,body,actor='004',status=200)=>call('/api/partners/'+path,body,actor,status);
@@ -112,6 +118,7 @@ try{
  const services=await record('/api/services/list',{action:'list'},'003',200,intakeId);
  assert.equal(services.entries.filter(x=>x.workType===proposal.workType).length,1);
  await record('/api/services/list',{action:'list'},'004',403,intakeId);
+ await refillBetweenScenarios();
  const portfolio=await partner('workspace',{action:'portfolio',providerId,query:'A16'},'004');
  assert.equal(portfolio.links.length,1);
  const link=portfolio.links[0];assert.equal(link.serviceHistory.length,1);
@@ -128,6 +135,7 @@ try{
  assert.equal((await record('/api/services/list',{action:'list'},'003',200,intakeId)).entries.length,2);
  console.log('PASS A16 isolated HTTP/PG pre-claim service, concurrent claim/write retries, scoped read and revocation');
 
+ await refillBetweenScenarios();
  // A17 real HTTP/PG: role-scoped company workspace and explicit invitation.
  const org='20000000-0000-4000-8000-000000000171',fleetCar='30000000-0000-4000-8000-000000000171',fleetInvite='40000000-0000-4000-8000-000000000171',assignment='50000000-0000-4000-8000-000000000171';
  const fleet=(action,body={},actor='004',status=200)=>call('/api/fleet/workspace',{action,organizationId:org,...body},actor,status);
@@ -155,6 +163,7 @@ try{
  await fleet('members',{},'003',403);
  await record('/api/expenses/list',{action:'list',period:'2025-04',scope:'vehicle'},'003',403,fleetCar);
 
+ await refillBetweenScenarios();
  const at=new Date().toISOString(),month=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).formatToParts(new Date()).filter(x=>x.type==='year'||x.type==='month').map(x=>x.value);
  const fleetMonth=month[0].length===4?month.join('-'):month.reverse().join('-');
  const driverFuel={action:'fuel',requestId:'60000000-0000-4000-8000-000000000171',occurredAt:at,amount:'500',odometerKm:'1234'};
@@ -172,6 +181,7 @@ try{
  await record('/api/usage/record',driverFuel,'003',403,fleetCar);
  await record('/api/expenses/record',driverExpense,'003',403,fleetCar);
  assert.equal((await fleet('vehicles',{},'003')).vehicles.length,0);
+ await refillBetweenScenarios();
  const nextAssignment='50000000-0000-4000-8000-000000000172';
  await fleet('assign',{membershipId:mid,vehicleId:fleetCar,assignmentId:nextAssignment,endsAt:'2020-01-01T00:00:00Z'},'004',400);
  const end=new Date(Date.now()+3600000).toISOString();

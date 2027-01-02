@@ -29,9 +29,36 @@ test('owner account scope review lists relevant phone and GPS domains without ra
  await panel.getByRole('button',{name:'ตรวจสอบขอบเขตคำขอ'}).first().click();
  await expect(panel.getByText(/หมวดเพิ่มเติมที่ตรวจพบและต้องทบทวน.*อุปกรณ์ที่เชื่อมโยง.*พิกัดล่าสุดที่เก็บไว้สำหรับระยะทางสะสม/)).toBeVisible();
  await expect(panel.getByText(/ข้อมูลที่เก็บบนโทรศัพท์ต้องตรวจสอบแยกต่างหาก/)).toBeVisible();
+ await expect(panel.getByText('บัญชีและอุปกรณ์ของคุณ:',{exact:true})).toBeVisible();
+ await expect(panel.getByText('ข้อมูลรถที่ต้องตรวจผู้ถือสิทธิ์:',{exact:true})).toBeVisible();
+ await expect(panel.getByText(/แยกข้อมูลส่วนตัวของผู้อื่น/)).toBeVisible();
+ await panel.getByText('ใครถือสิทธิ์ข้อมูลรถ?').click();
+ await expect(panel.getByText(/การส่งคำเชิญยังไม่โอนสิทธิ์/)).toBeVisible();
+ await expect(panel.getByText(/เจ้าของรถถือสิทธิ์ข้อมูลรถเพียงผู้เดียว/)).toBeVisible();
+ await expect(panel.getByText(/เลขไมล์ ค่าใช้จ่าย หรือพิกัด/)).toBeVisible();
  await expect(panel.getByText(/PRIVATE_FIXTURE_ENDPOINT/)).toHaveCount(0);
  await panel.getByRole('button',{name:'ตรวจสอบขอบเขตคำขอ'}).last().click();
  await expect(panel.getByText(/ยังไม่ได้ลบบัญชีหรือประวัติรถ/)).toBeVisible();
  await expect(panel.getByText('รับคำขอแล้ว',{exact:true})).toHaveCount(2);
  expect(prepared).toEqual([{kind:'export',requestId:exportId},{kind:'delete',requestId:deleteId}]);
 });
+
+for(const scenario of ['absent','empty','invalid','completed'] as const){
+ test('account scope stays partial: '+scenario,async({page})=>{
+  await setup(page);
+  const panel=page.getByRole('region',{name:'สถานะคำขอข้อมูลบัญชี'});
+  const empty=Object.fromEntries(Object.keys(summary).map(k=>[k,false]));
+  const reviewScope=scenario==='absent'?undefined:scenario==='empty'?
+    {...empty,operatorReviewRequired:true,localDeviceReviewRequired:true}:
+    {...summary,inventoryComplete:true};
+  await page.route('**/api/identity/requests/prepare',route=>route.fulfill({json:{
+   status:'prepared',kind:'export',requestId:exportId,completed:scenario==='completed',
+   completeness:'PARTIAL',released:false,reviewScope
+  }}));
+  await panel.getByRole('button',{name:'ตรวจสอบขอบเขตคำขอ'}).first().click();
+  await expect(panel.getByText(scenario==='completed'?/ยังไม่สามารถตรวจสอบข้อมูลเบื้องต้นได้/:
+    scenario==='empty'?/ไม่ได้หมายความว่าไม่มีข้อมูล/:/ยังตรวจหมวดข้อมูลเพิ่มเติมได้ไม่ครบ/)).toBeVisible();
+  await expect(panel.getByText(/PRIVATE_FIXTURE_ENDPOINT|อุปกรณ์ที่เชื่อมโยง/)).toHaveCount(0);
+  await expect(panel.getByText('รับคำขอแล้ว',{exact:true})).toHaveCount(2);
+ });
+}

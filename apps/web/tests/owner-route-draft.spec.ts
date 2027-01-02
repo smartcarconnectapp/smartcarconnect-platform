@@ -37,6 +37,7 @@ test('owner previews road proposals and completed-trip drafts before saving',asy
  await page.route('https://tile.openstreetmap.org/**',r=>r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9wko0AAAAASUVORK5CYII=','base64')}));
  await page.goto('/');
  await page.getByRole('button',{name:/เลือกรถ Toyota Fortuner/}).click();
+ await page.getByText('ตำแหน่งและประวัติ',{exact:true}).click();
  const panel=page.getByRole('region',{name:'เฝ้าระวังเส้นทางรถ'});
  await panel.getByRole('button',{name:'ตั้งโหมดเที่ยวถัดไป'}).click();
  await panel.getByLabel('โหมด',{exact:true}).selectOption('routine');

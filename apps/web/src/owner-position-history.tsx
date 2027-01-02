@@ -1,3 +1,4 @@
+import {locationRequest,onHistoryDenied} from './history-access';
 import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import {History,MapPin} from 'lucide-react';
 import type {LocationPoint,VehicleLocationScope} from './vehicle-location-model';
@@ -96,15 +97,31 @@ function readRoadEstimate(raw:unknown,scope:VehicleLocationScope,through:string,
 export function OwnerPositionHistory({token,scope,showLatest=false}:{token:string;scope:VehicleLocationScope;showLatest?:boolean}){
  const [mode,setMode]=useState<'latest'|'history'|null>(null);
  const [edgeFallback,setEdgeFallback]=useState(false),[legacyTools,setLegacyTools]=useState(false);
- useEffect(()=>{setEdgeFallback(false);setLegacyTools(false);},[scope.vehicleId,scope.periodId,scope.scopeId,scope.kind,token]);
+ useEffect(()=>{setEdgeFallback(false);setLegacyTools(false);setMode(null);setExpired(false);},[scope.vehicleId,scope.periodId,scope.scopeId,scope.kind,token]);
+ const [expired,setExpired]=useState(false);
+ useEffect(()=>{
+  if(!mode)return;
+  const clear=()=>{setMode(null);setLegacyTools(false);setEdgeFallback(false);setExpired(true);};
+  const visibility=()=>{if(document.hidden)clear();};
+  const unsubscribe=onHistoryDenied(scope,token,clear);
+  window.addEventListener('pagehide',clear);
+  document.addEventListener('visibilitychange',visibility);
+  visibility();
+  return ()=>{
+   unsubscribe();
+   window.removeEventListener('pagehide',clear);
+   document.removeEventListener('visibilitychange',visibility);
+  };
+ },[mode,scope.kind,scope.scopeId,scope.vehicleId,scope.periodId,token]);
  const active=mode==='latest'&&!showLatest?null:mode;
  const button='inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
  if(import.meta.env.VITE_SCC_OWNER_POSITION_HISTORY_ENABLED!=='true')return null;
  return <section className="space-y-2" aria-label="ประวัติตำแหน่งรถ">
   <div className="flex flex-wrap items-center gap-2">
-   {showLatest&&<button className={button} type="button" aria-expanded={active==='latest'} onClick={()=>setMode(x=>x==='latest'?null:'latest')}><MapPin size={16} aria-hidden="true"/>ตำแหน่งรถ</button>}
-   <button className={button} type="button" aria-expanded={active==='history'} onClick={()=>setMode(x=>x==='history'?null:'history')}><History size={16} aria-hidden="true"/>{active==='history'?'ปิดประวัติตำแหน่ง':'ดูประวัติตำแหน่ง'}</button>
+   {showLatest&&<button className={button} type="button" aria-expanded={active==='latest'} onClick={()=>{setExpired(false);setMode(x=>x==='latest'?null:'latest');}}><MapPin size={16} aria-hidden="true"/>ตำแหน่งรถ</button>}
+   <button className={button} type="button" aria-expanded={active==='history'} onClick={()=>{setExpired(false);setMode(x=>x==='history'?null:'history');}}><History size={16} aria-hidden="true"/>{active==='history'?'ปิดประวัติตำแหน่ง':'ดูประวัติตำแหน่ง'}</button>
   </div>
+  {expired&&!active&&<p role="status">ซ่อนข้อมูลตำแหน่งแล้ว เปิดอีกครั้งเพื่อตรวจสิทธิ์</p>}
   {active==='history'&&import.meta.env.VITE_SCC_GPS_EDGE_HISTORY_ENABLED==='true'&&!edgeFallback?<><Suspense fallback={<p role="status">กำลังเปิดประวัติ</p>}><EdgeRoundHistory token={token} scope={scope} onFallback={()=>setEdgeFallback(true)}/></Suspense><button type='button' className='text-sm text-muted-foreground' onClick={()=>setLegacyTools(x=>!x)}>เครื่องมือเส้นทางเดิม</button>{legacyTools&&<PositionHistoryBody key='legacy' token={token} scope={scope} latest={false}/>}</>:active&&<PositionHistoryBody key={active} token={token} scope={scope} latest={active==='latest'}/>}
  </section>;
 }
@@ -156,7 +173,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
   void(async()=>{let points:Point[]|null=null;
    let rounds:ShareRound[]|undefined;
    try{
-    const r=await fetch('/api/vehicles/owner-position-history',{method:'POST',cache:'no-store',
+    const r=await locationRequest(scope,token,'/api/vehicles/owner-position-history',{method:'POST',cache:'no-store',
      headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(s),
      signal:AbortSignal.any([c.signal,AbortSignal.timeout(7000)])});
     if(r.ok){const data:unknown=await r.json();points=readPositionHistory(data,s);rounds=readShareRounds(data,points);}
@@ -207,7 +224,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
   setDraft({key:draftKey,status:'loading',view:shownDraft?.view});
   const s={vehicleId,periodId,scopeId,kind};
   try{
-   const r=await fetch('/api/vehicles/owner-position-history-routine-draft',{method:'POST',cache:'no-store',redirect:'error',
+   const r=await locationRequest(scope,token,'/api/vehicles/owner-position-history-routine-draft',{method:'POST',cache:'no-store',redirect:'error',
     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
     body:JSON.stringify({...s,round:{number:roundNumber,startedAt:roundStart},...(via.length?{via}:{})}),
     signal:AbortSignal.any([c.signal,AbortSignal.timeout(12000)])});
@@ -220,7 +237,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
  }
  async function draftFetch(path:string,body:Record<string,unknown>,signal:AbortSignal){
   const s={vehicleId,periodId,scopeId,kind};
-  const res=await fetch('/api/vehicles/owner-position-history'+path,{method:'POST',cache:'no-store',redirect:'error',
+  const res=await locationRequest(scope,token,'/api/vehicles/owner-position-history'+path,{method:'POST',cache:'no-store',redirect:'error',
    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({...s,...body}),
    signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});
   const value=obj(await res.json()),returned=obj(value?.scope);
@@ -272,7 +289,7 @@ function PositionHistoryBody({token,scope,latest}:{token:string;scope:VehicleLoc
   const load=async()=>{
    let data:Road|null=null;
    try{
-    const r=await fetch('/api/vehicles/owner-position-history-road-estimate',{method:'POST',cache:'no-store',
+    const r=await locationRequest(scope,token,'/api/vehicles/owner-position-history-road-estimate',{method:'POST',cache:'no-store',
      headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({...s,through,...(roundNumber&&roundStart?{round:{number:roundNumber,startedAt:roundStart}}:{})}),
      signal:AbortSignal.any([c.signal,AbortSignal.timeout(8000)])});
     if(r.ok)data=readRoadEstimate(await r.json(),s,through,roundKey);

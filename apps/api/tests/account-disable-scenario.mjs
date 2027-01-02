@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 export async function verifyDisabled({page,query,json,post,a,b,deviceSession,token2,foreignToken,status,meter,logoutCount}){
+ const clearing=process.env.SCC_TEST_CLOSE_GPS==='1';
+ const consent=clearing?{clearServerGps:true}:{};
  const endpoint='/api/identity/requests/deactivate';
  const read='/api/identity/requests/status';
  const device=randomUUID(),otherDevice=randomUUID();
@@ -25,11 +27,12 @@ export async function verifyDisabled({page,query,json,post,a,b,deviceSession,tok
  await query(`INSERT INTO scc."PersonalLocationShare"(id,"vehicleId","periodId","garageId","userId","deviceId","startedAt","endsAt")
   SELECT $1,"vehicleId",id,"garageId",$2,$3,now(),now()+interval '1 hour' FROM scc."VehicleOwnershipPeriod"
   WHERE "vehicleId"=$4 AND "endedAt" IS NULL`,[otherId,a.id,device,b.vehicle]);
+ const gps=process.env.SCC_TEST_CLOSE_GPS==='1'?await (await import('./account-gps-close.mjs')).seed({query,json,a,b,otherId,device,otherDevice}):null;
  await query('SAVEPOINT org');
  const org=randomUUID();
  await query(`INSERT INTO scc."Garage"(id,kind,name,"createdById","updatedAt") VALUES($1,'ORGANIZATION','Test company',$2,now())`,[org,a.id]);
  await query(`INSERT INTO scc."GarageMembership"(id,"garageId","userId",role,status,"updatedAt") VALUES(gen_random_uuid(),$1,$2,'OWNER','ACTIVE',now())`,[org,a.id]);
- const orgHold=await post(endpoint,{action:'preview'});
+ const orgHold=await post(endpoint,{action:'preview',...consent});
  assert.equal(orgHold.status,409);assert.equal((await orgHold.json()).reason,'organization');
  await query('ROLLBACK TO org');
  console.log('Organization controller without succession is held PASS');
@@ -38,21 +41,28 @@ export async function verifyDisabled({page,query,json,post,a,b,deviceSession,tok
  assert.equal((await post(read,null,token2)).status,200);
  assert.equal((await json('scc.identity_admit($1,$2)',[a.subject,deviceSession])).status,'active');
  assert.equal((await post(endpoint,{action:'preview',userId:b.id})).status,400);
- const first=await (await post(endpoint,{action:'preview'})).json();
+ const first=await (await post(endpoint,{action:'preview',...consent})).json();
  assert.equal(first.status,'preview');
- const accept=challenge=>({action:'confirm',confirmed:true,challenge});
+ if(clearing){
+  assert.equal((await post(endpoint,{action:'preview'})).status,403);
+  assert.equal((await post(endpoint,{action:'confirm',confirmed:true,challenge:first.challenge})).status,403);
+  assert.equal((await post(endpoint,{action:'confirm',confirmed:true,challenge:first.challenge,clearServerGps:false})).status,400);
+  console.log('Old client and declined GPS intent cannot authorize purge PASS');
+ }
+ const accept=challenge=>({action:'confirm',confirmed:true,challenge,...consent});
  assert.equal((await post(endpoint,accept(first.challenge),token2)).status,409);
  assert.equal((await post(endpoint,accept(first.challenge),foreignToken)).status,409);
  assert.equal((await post(endpoint,{...accept(first.challenge),confirmed:false})).status,400);
  await query("UPDATE scc.account_deactivation SET valid_until=now()-interval '1 second'");
  assert.equal((await post(endpoint,accept(first.challenge))).status,409);
  assert.equal(await actorState(),'ACTIVE');
- const fresh=await (await post(endpoint,{action:'preview'})).json();
+ const fresh=await (await post(endpoint,{action:'preview',...consent})).json();
  await query('SAVEPOINT new_car');
  assert.equal((await json("scc.personal_garage($1,$2,'create',$3,$4)",[a.subject,a.sessionId,randomUUID(),{nickname:'New car'}])).status,'ready');
  const blocked=await post(endpoint,accept(fresh.challenge));
  assert.equal(blocked.status,409);assert.equal((await blocked.json()).reason,'vehicles');
  await query('ROLLBACK TO new_car');
+ if(gps)await gps.failure(()=>post(endpoint,accept(fresh.challenge)));
  await query('SAVEPOINT fail_second');
  await query(`CREATE FUNCTION pg_temp.fail_last_stage() RETURNS trigger LANGUAGE plpgsql AS $block$
  BEGIN IF NEW.status='DISABLED' THEN RAISE EXCEPTION 'isolated failure at last step'; END IF; RETURN NEW; END $block$;
@@ -70,14 +80,16 @@ export async function verifyDisabled({page,query,json,post,a,b,deviceSession,tok
  await panel.getByRole('button',{name:'ยังไม่ปิดบัญชี'}).click();
  assert.equal(await actorState(),'ACTIVE');
  await start.click();
+ if(clearing)await panel.getByText(/ไม่ลบข้อมูลในโทรศัพท์/).waitFor();
  await panel.getByLabel('ฉันต้องการปิดบัญชีนี้ทุกอุปกรณ์').check();
  await confirm.click();
  await page.getByText(process.env.SCC_TEST_LOGOUT_DENIED==='1'?/ยังยืนยันการออกจากระบบของผู้ให้บริการทุกอุปกรณ์ไม่ได้/:/ปิดใช้งานบัญชีและออกจากระบบทุกอุปกรณ์แล้ว/).first().waitFor();
  assert.equal(logoutCount(),1);
  assert.equal(await actorState(),'DISABLED');
+ if(gps)await gps.done();
  for(const sig of [undefined,token2]){
   assert.equal((await post(read,null,sig)).status,401);
-  assert.equal((await post(endpoint,{action:'preview'},sig)).status,401);
+  assert.equal((await post(endpoint,{action:'preview',...consent},sig)).status,401);
  }
  assert.equal((await post(read,null,foreignToken)).status,200);
  const later=randomUUID();

@@ -16,11 +16,13 @@ export function createDeactivation(db:DB){
   }}),
   act:async(who:IdentityResult,b:unknown)=>{
    if(who.kind!=='verified')return {code:who.kind==='unauthorized'?401:503,body:{status:'unavailable'}};
-   if(!object(b)||!((b.action==='preview'&&Object.keys(b).length===1)||
-    (b.action==='confirm'&&b.confirmed===true&&uuid(b.challenge)&&Object.keys(b).length===3)))
+   const gps=object(b)&&Object.hasOwn(b,'clearServerGps')&&b.clearServerGps===true;
+   const extra=gps?1:0;
+   if(!object(b)||!((b.action==='preview'&&Object.keys(b).length===1+extra)||
+    (b.action==='confirm'&&b.confirmed===true&&uuid(b.challenge)&&Object.keys(b).length===3+extra)))
     return {code:400,body:{status:'invalid'}};
    const {rows}=await db.query('SELECT scc.account_deactivate_v1($1,$2,$3,$4) AS result',
-     [who.subject,who.sessionId,b.action,b.action==='confirm'?b.challenge:null]);
+     [who.subject,who.sessionId,gps?b.action+'_gps':b.action,b.action==='confirm'?b.challenge:null]);
    const result:unknown=rows[0]?.result;
    if(!object(result)||rows.length!==1)throw Error('deactivation unavailable');
    if(result.status==='denied')return {code:403,body:{status:'denied'}};

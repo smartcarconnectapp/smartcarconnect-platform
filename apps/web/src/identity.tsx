@@ -1,3 +1,5 @@
+import {retryDelay} from './connection-recovery';
+import {DeactivateAccount} from './deactivate-account';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {UserRound,ArrowLeftRight,LogOut} from 'lucide-react';
 import {createClient,type SupabaseClient,type Session} from '@supabase/supabase-js';
@@ -26,8 +28,8 @@ function callbackNotice(){
 let authPromise:Promise<Connected>|undefined;
 function connect(){
  if(!authPromise)authPromise=(async()=>{
-  const r=await fetch('/api/identity/config',{cache:'no-store'});
-  if(!r.ok)throw new Error('unconfigured');
+  const r=await fetch('/api/identity/config',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+  if(!r.ok)throw Object.assign(new Error('unconfigured'),{status:r.status,wait:retryDelay(r.headers.get('Retry-After'))});
   const c=await r.json() as Config;
   if(c.url!=='https://dlgqnjsyseshrsetdvte.supabase.co'||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(c.publishableKey)||!Array.isArray(c.providers)||!c.providers.every(p=>choices.some(x=>x.id===p)))throw new Error('invalid config');
   return {config:c,client:createClient(c.url,c.publishableKey,{auth:{flowType:'pkce',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}})};
@@ -62,19 +64,33 @@ export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=fals
  const [rightsAccess,setRightsAccess]=useState<GarageAccess|null>(null),[rightsRevision,setRightsRevision]=useState(0);
  const [phase,setPhaseState]=useState<Phase>('loading'),[config,setConfig]=useState<Config|null>(null),[linked,setLinked]=useState<Provider[]>([]),[notice,setNotice]=useState(callbackNotice),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0);
  const setPhase=(p:Phase)=>{setPhaseState(p);onPhaseChange?.(p);};
+ const failures=useRef(0);
  const client=useRef<SupabaseClient|null>(null),version=useRef(0);
  useEffect(()=>{
   let active=true;let unsubscribe:(()=>void)|undefined;let controller:AbortController|undefined;
+  let again:number|undefined;
+  function cancelPending(){window.clearTimeout(again);again=undefined;}
+  function retryLater(delay=0){
+   cancelPending();
+   if(!active||!navigator.onLine)return;
+   const seq=version.current;
+   const wait=Math.max(delay,Math.min(60000,2000*2**Math.min(failures.current++,5)))+Math.floor(Math.random()*300);
+   if(wait>2147483647)return;
+   again=window.setTimeout(()=>{
+    again=undefined;
+    if(active&&seq===version.current&&navigator.onLine&&!document.hidden)setRetry(n=>n+1);
+   },wait);
+  }
   let admitted:GarageAccess|null=null,checkingToken:string|null=null;
   function verify(session:Session|null){
    if(!active)return;
-   setHasLocalSession(!!session);
+   cancelPending();setHasLocalSession(!!session);
    if(session&&navigator.onLine&&checkingToken===session.access_token)return;
    const seq=++version.current;controller?.abort();checkingToken=null;
    const same=!!session&&admitted?.token===session.access_token&&navigator.onLine;
    if(!same){admitted=null;setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);}
    if(!navigator.onLine){setPhase('offline');return;}
-   if(!session){clearOwnerDraft();clearWorkLocation();setPhase('guest');return;}
+   if(!session){failures.current=0;clearOwnerDraft();clearWorkLocation();setPhase('guest');return;}
    if(!same)setPhase('verifying');
    // Re-admit every distinct auth event; a same-token check keeps the previously
    // admitted view mounted. All business requests still use verified server scope.
@@ -83,7 +99,7 @@ export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=fals
    const deny=(p:Phase)=>{admitted=null;setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase(p);};
    void fetch('/api/identity/session',{method:'POST',headers:{Authorization:'Bearer '+session.access_token},cache:'no-store',signal:controller.signal}).then(async r=>{
     if(!active||seq!==version.current)return;
-    if(!r.ok){if(r.status===401||r.status===403){clearOwnerDraft();clearWorkLocation();}deny(r.status===401?'guest':'unavailable');if(r.status===401)setNotice('เซสชันไม่ผ่านการตรวจสอบ กรุณาเข้าสู่ระบบอีกครั้ง');return;}
+    if(!r.ok){if(r.status===401||r.status===403){clearOwnerDraft();clearWorkLocation();}deny(r.status===401?'guest':'unavailable');if([408,425,429,500,502,503,504].includes(r.status))retryLater(retryDelay(r.headers.get('Retry-After')));if(r.status===401)setNotice('เซสชันไม่ผ่านการตรวจสอบ กรุณาเข้าสู่ระบบอีกครั้ง');return;}
     const j=await r.json();
     if(!active||seq!==version.current)return;
     if(j.status!=='active'||typeof j.accountId!=='string'||!Array.isArray(j.providers)){deny('unavailable');return;}
@@ -91,17 +107,18 @@ export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=fals
     admitOwnerDraftAccount(next.accountId);
     if(admitted&&admitted.accountId!==next.accountId)clearWorkLocation();
     const unchanged=admitted?.accountId===next.accountId&&admitted?.token===next.token;
-    admitted=next;setRightsAccess(next);setProfile(ownProfile(session,next.accountId));setLinked(j.providers.filter((p:unknown)=>choices.some(x=>x.id===p)));setPhase('verified');if(!unchanged)onGarageAccess?.(next);
-   }).catch(()=>{if(active&&seq===version.current)deny(navigator.onLine?'unavailable':'offline');}).finally(()=>{clearTimeout(timer);if(seq===version.current)checkingToken=null;});
+    failures.current=0;admitted=next;setRightsAccess(next);setProfile(ownProfile(session,next.accountId));setLinked(j.providers.filter((p:unknown)=>choices.some(x=>x.id===p)));setPhase('verified');if(!unchanged)onGarageAccess?.(next);
+   }).catch(()=>{if(active&&seq===version.current){deny(navigator.onLine?'unavailable':'offline');retryLater();}}).finally(()=>{clearTimeout(timer);if(seq===version.current)checkingToken=null;});
   }
-  const offline=()=>{++version.current;controller?.abort();checkingToken=null;admitted=null;setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase('offline');};
-  const online=()=>setRetry(n=>n+1);
+  const offline=()=>{cancelPending();++version.current;controller?.abort();checkingToken=null;admitted=null;setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase('offline');};
+  const online=()=>{cancelPending();failures.current=0;setRetry(n=>n+1);};
   // Revalidate on return to the app, without adding background polling. A delayed
   // session read must never undo a newer auth event or an offline transition.
-  const foreground=()=>{if(!active||document.visibilityState!=='visible'||!navigator.onLine||!client.current)return;
+  const foreground=()=>{if(!active||document.visibilityState!=='visible'||!navigator.onLine||again!==undefined)return;
+   if(!client.current){setRetry(n=>n+1);return;}
    const seq=version.current;const c=client.current;
    const failed=()=>{if(!active||seq!==version.current||!navigator.onLine)return;
-    ++version.current;controller?.abort();checkingToken=null;admitted=null;setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase('unavailable');
+    ++version.current;controller?.abort();checkingToken=null;admitted=null;setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase('unavailable');retryLater();
    };
    void c.auth.getSession().then(({data,error})=>{if(active&&seq===version.current&&navigator.onLine){if(error)failed();else verify(data.session);}}).catch(failed);
   };
@@ -110,8 +127,11 @@ export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=fals
    if(!active)return;client.current=c;setConfig(cfg);
    const {data}=c.auth.onAuthStateChange((_event,session)=>{if(active)verify(session);});
    unsubscribe=()=>data.subscription.unsubscribe();
-  }).catch(()=>{if(active)setPhase(navigator.onLine?'unavailable':'offline');});}else offline();
-  return()=>{active=false;++version.current;controller?.abort();unsubscribe?.();window.removeEventListener('offline',offline);window.removeEventListener('online',online);document.removeEventListener('visibilitychange',foreground);};
+  }).catch(e=>{if(active){
+   setPhase(navigator.onLine?'unavailable':'offline');
+   if(e instanceof TypeError||e?.name==='TimeoutError'||[408,425,429,500,502,503,504].includes(e?.status))retryLater(e?.wait??0);
+  }});}else offline();
+  return()=>{cancelPending();active=false;++version.current;controller?.abort();unsubscribe?.();window.removeEventListener('offline',offline);window.removeEventListener('online',online);document.removeEventListener('visibilitychange',foreground);};
  },[retry,onGarageAccess,onPhaseChange]);
  async function login(p:Provider,link=false){
   if(!client.current||!navigator.onLine||!config?.providers.includes(p)||busy||(link&&(phase!=='verified'||!config.manualLinking||!profileOpen)))return;
@@ -150,6 +170,16 @@ export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=fals
   }catch{setNotice('ยังไม่สามารถยืนยันการออกจากระบบได้ กรุณาตรวจสอบอีกครั้ง');}
   finally{setBusy(false);}
  }
+ async function afterDeactivation(){
+  const auth=client.current?.auth;
+  ++version.current;setBusy(true);clearOwnerDraft();clearAdminReturn();clearWorkspaceChoice();clearWorkLocation();
+  setHasLocalSession(false);setProfile(null);setRightsAccess(null);setLinked([]);onGarageAccess?.(null);setPhase('guest');
+  let signedOut=false;
+  try{signedOut=!!auth&&!(await auth.signOut({scope:'global'})).error;}catch{/* server denial is already active */}
+  if(!signedOut&&auth){try{await auth.signOut({scope:'local'});}catch{/* never show a global success */}}
+  setNotice(signedOut?'ปิดใช้งานบัญชีและออกจากระบบทุกอุปกรณ์แล้ว ประวัติรถยังอยู่':'ปิดสิทธิ์เข้าแอปแล้ว แต่ยังยืนยันการออกจากระบบของผู้ให้บริการทุกอุปกรณ์ไม่ได้');
+  setBusy(false);
+ }
  async function requestAccount(kind:'export'|'delete'){
   if(phase!=='verified'||!client.current||busy||!navigator.onLine||!profileOpen)return;
   if(kind==='delete'&&!window.confirm('ส่งคำขอลบบัญชีและข้อมูลส่วนตัวหรือไม่? การส่งคำขอยังไม่ลบข้อมูลทันที'))return;
@@ -185,6 +215,7 @@ export function IdentityPanel({profileOpen=false,adminMode=false,preferLine=fals
    <Button className="w-full bg-surface text-error ring-1 ring-border" disabled={busy} onClick={()=>void logout()}>ออกจากระบบทุกอุปกรณ์</Button></div>
    <h3 className="border-t border-border pt-4 font-semibold">ความเป็นส่วนตัวและข้อมูล</h3>
    <div className="flex flex-wrap gap-4 pt-2 text-sm"><button type="button" disabled={busy} className="text-action-ink underline" onClick={()=>void requestAccount('export')}>ขอรับข้อมูลบัญชี</button><button type="button" disabled={busy} className="text-error underline" onClick={()=>void requestAccount('delete')}>ส่งคำขอลบบัญชี</button></div>
+   {profileOpen&&rightsAccess&&import.meta.env.VITE_SCC_ACCOUNT_DEACTIVATION_ENABLED==='true'&&<DeactivateAccount key={rightsAccess.token} token={rightsAccess.token} disabled={busy} finish={afterDeactivation}/>}
    {profileOpen&&rightsAccess&&<AccountRequestStatus access={rightsAccess} refreshRevision={rightsRevision}/>}
   </>:<>
    {(preferLine?[choices[1],choices[0],choices[2]]:choices).map(x=><Button key={x.id} className="w-full bg-surface text-action-ink ring-1 ring-action-ink" disabled={!ready||busy||!config?.providers.includes(x.id)} onClick={()=>void login(x.id)}>เข้าสู่ระบบด้วย {x.name}</Button>)}

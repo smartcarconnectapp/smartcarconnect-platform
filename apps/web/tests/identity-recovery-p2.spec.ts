@@ -57,3 +57,26 @@ test('verified account switch requires confirmation, clears private profile and 
  page.once('dialog',d=>d.accept());await change.click();await expect.poll(()=>f.localLogout).toBe(1);await expect(page.getByText('Fixture private profile')).toHaveCount(0);
  await page.getByRole('button',{name:'เข้าสู่ระบบด้วย Google'}).click();await expect.poll(()=>authorization?.searchParams.get('prompt')).toBe('select_account');
 });
+
+test('auto reconnect after transient session failure without refreshing or repeating writes',async({page})=>{
+ const f=await setup(page,503);
+ let navs=0,writes=0;
+ page.on('framenavigated',frame=>{if(frame===page.mainFrame())navs++;});
+ page.on('request',req=>{if(req.method()==='POST'&&req.postData()?.includes('"action":"record"'))writes++;});
+ await page.goto('/');
+ await expect.poll(()=>f.admissions).toBeGreaterThan(0);
+ const before=navs;
+ f.setStatus(200);
+ await expect(page.getByRole('heading',{name:'ยังไม่มีรถส่วนตัวของคุณ'})).toBeVisible({timeout:12000});
+ expect(f.admissions).toBeGreaterThan(1);expect(navs).toBe(before);expect(writes).toBe(0);expect(f.localLogout).toBe(0);
+});
+test('no automatic session replay after a definitive rejection',async({page})=>{
+ const f=await setup(page,401);
+ await page.goto('/');
+ await expect.poll(()=>f.admissions).toBeGreaterThan(0);
+ await page.waitForTimeout(450);
+ const n=f.admissions;f.setStatus(200);
+ await page.waitForTimeout(3000);
+ expect(f.admissions).toBe(n);
+ await expect(page.getByText('Fixture private profile')).toHaveCount(0);
+});

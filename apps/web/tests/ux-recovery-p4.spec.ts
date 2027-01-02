@@ -46,3 +46,22 @@ test('customer read times out, unlocks retry and never automatically repeats a r
  await page.route('**/api/partners/workspace',async r=>{const p=r.request().postDataJSON();if(p.action==='workspaces')return r.fulfill({json:{status:'ready',workspaces:[{id:provider,name:'สถานบริการจำลอง'}]}});if(p.action==='customerRows'){calls++;if(calls===1){await new Promise<void>(resolve=>release=resolve);return r.abort().catch(()=>{});}return r.fulfill({json:{status:'ready',rows:[],today:'2026-12-25',next:null}});}return r.fulfill({json:{status:'ready',grants:[]}});});
  try{await page.goto('/');const box=page.getByRole('region',{name:'รถลูกค้า',exact:true});await expect.poll(()=>calls).toBe(1);await page.clock.fastForward(16_000);await expect(box.getByText('ระบบยังไม่ตอบกลับ กรุณาตรวจผลรายการเดิมก่อนลองใหม่')).toBeVisible();expect(calls).toBe(1);release();const retry=box.getByRole('button',{name:'โหลดรายการรถลูกค้าอีกครั้ง'});await expect(retry).toBeEnabled();await retry.click();await expect.poll(()=>calls).toBe(2);await expect(retry).toHaveCount(0);expect(f.mutations).toBe(0);}finally{release();}
 });
+
+test('busy probe respects Retry-After, recovers automatically and does not replay a mutation',async({page})=>{
+ const f=await fixture(page);const times:number[]=[];
+ let navigations=0;
+ page.on('framenavigated',frame=>{if(frame===page.mainFrame())navigations++;});
+ await page.route('**/api/health/ready',async r=>{
+  expect(r.request().method()).toBe('GET');times.push(Date.now());
+  if(times.length===1)return r.fulfill({status:503,headers:{'Retry-After':'2'},json:{error:'temporarily_busy'}});
+  return r.fulfill({json:{status:'ready',revision:'recovered'}});
+ });
+ await page.goto('/');
+ const banner=page.getByRole('region',{name:'การเชื่อมต่อระบบ'});
+ await expect(banner.getByRole('status')).toContainText('กำลังตรวจการเชื่อมต่ออีกครั้ง');
+ const initial=navigations;
+ await expect.poll(()=>times.length,{timeout:8000}).toBe(2);
+ await expect(banner).toHaveCount(0);
+ expect(times[1]-times[0]).toBeGreaterThanOrEqual(1950);
+ expect(navigations).toBe(initial);expect(f.mutations).toBe(0);
+});

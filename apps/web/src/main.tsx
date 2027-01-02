@@ -1,3 +1,4 @@
+import {observeConnection,type ConnectionState} from './connection-recovery';
 import {EvidenceWorkQueue} from './evidence-work-queue';
 import {AccountantInviteEntry} from './accountant-invitation';
 import React,{useEffect,useState,useRef,useCallback} from 'react';
@@ -38,7 +39,7 @@ const FleetWorkspace=React.lazy(()=>import('./fleet-workspace').then(m=>({defaul
 const PartnerWorkspace=React.lazy(()=>import('./partner-ecosystem').then(m=>({default:m.PartnerWorkspace})));
 const GaragePanel=React.lazy(()=>import('./garage').then(m=>({default:m.GaragePanel})));
 const SupportCases=React.lazy(()=>import('./support-cases').then(m=>({default:m.SupportCases})));
-type Status='checking'|'ready'|'unavailable'|'offline';
+type Status=ConnectionState;
 // Both ordinary and privileged accounts use the same verified login entry.
 const adminPath=/^\/admin\/?$/.test(window.location.pathname);
 // Only the dedicated share fragment is consumed; OAuth callback fragments remain untouched.
@@ -146,17 +147,8 @@ function App(){
   if(waiting){updateRequested.current=true;waiting.postMessage({type:'ACTIVATE_UPDATE'});}
  }
  const updateBanner=(admin=false)=>(waiting||updateActive)?<section aria-label="เวอร์ชันแอป" className={admin?'rounded-xl border border-border bg-accent p-3 text-sm':'rounded-2xl border border-border bg-accent p-4'}><p className="font-semibold">มีเวอร์ชันใหม่พร้อมใช้งาน</p>{updateActive&&<p className="mt-1 text-sm">พร้อมเปิดเวอร์ชันใหม่ในหน้านี้เมื่อคุณสะดวก</p>}{updateNotice&&<p role="status" className="mt-1 text-sm">{updateNotice}</p>}<Button className="mt-3" onClick={applyUpdate}>อัปเดตแอป</Button></section>:null;
- useEffect(()=>{
-  let current=true;const ctrl=new AbortController();
-  const check=async()=>{if(!navigator.onLine){setStatus('offline');return;}setStatus('checking');const timer=setTimeout(()=>ctrl.abort(),15000);
-   try{const r=await fetch('/api/health/ready',{cache:'no-store',signal:ctrl.signal});const j=await r.json();if(current&&!ctrl.signal.aborted&&navigator.onLine){setStatus(r.ok&&j.status==='ready'?'ready':'unavailable');setRevision(typeof j.revision==='string'?j.revision.slice(0,12):'');}}
-   catch{if(current)setStatus(navigator.onLine?'unavailable':'offline');}finally{clearTimeout(timer);}
-  };
-  const online=()=>setAttempt(a=>a+1);const offline=()=>{ctrl.abort();setStatus('offline');};
-  window.addEventListener('online',online);window.addEventListener('offline',offline);void check();
-  return()=>{current=false;ctrl.abort();window.removeEventListener('online',online);window.removeEventListener('offline',offline);};
- },[attempt]);
- const copy={checking:'กำลังตรวจสอบการเชื่อมต่อ',ready:'เชื่อมต่อฐานข้อมูลแล้ว',unavailable:'ยังเชื่อมต่อระบบไม่ได้',offline:'ออฟไลน์ — เปิดหน้าจอที่บันทึกไว้'};
+ useEffect(()=>observeConnection((next,build)=>{setStatus(next);setRevision(build);}),[attempt]);
+ const copy={retrying:'กำลังตรวจการเชื่อมต่ออีกครั้ง ไม่ต้องรีเฟรชหน้า',checking:'กำลังตรวจสอบการเชื่อมต่อ',ready:'เชื่อมต่อฐานข้อมูลแล้ว',unavailable:'ยังตรวจการเชื่อมต่อไม่ได้ กรุณาลองอีกครั้ง',offline:'ออฟไลน์ — เปิดหน้าจอที่บันทึกไว้'};
  if(adminPath)return <NavigationContext.Provider value={{register,canLeave,canReload:()=>applyAllowed.current()}}><div className="admin-shell scc-shell bg-background"><SkipToContent/>
  <header className="border-b border-border bg-surface"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-7">
  <div className="scc-home-brand flex min-w-0 items-center gap-3"><div className="scc-home-brand-mark grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><CarFront size={23}/></div><div className="min-w-0"><p className="text-sm font-bold tracking-tight sm:text-base">SmartCarConnect</p><p className="text-xs text-muted-foreground">จัดการแพลตฟอร์ม</p></div></div>
@@ -178,7 +170,7 @@ function App(){
   <AccountantInviteEntry key={garageAccess?.accountId??'anonymous'} access={garageAccess}/>
    {navNotice&&<ScreenStatus tone="error" className="sticky top-2 z-20">{navNotice}</ScreenStatus>}
    {updateBanner()}
-   {garageAccess&&!profileOpen&&status==='unavailable'&&<section aria-label="การเชื่อมต่อระบบ" className="rounded-xl border border-border bg-accent p-3 text-sm"><p role="status">ยังตรวจสอบการเชื่อมต่อระบบไม่ได้ รายการที่ส่งไปแล้วให้ตรวจผลก่อนส่งซ้ำ</p><Button type="button" className="mt-2 w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>setAttempt(a=>a+1)}>ตรวจสอบการเชื่อมต่ออีกครั้ง</Button></section>}
+   {garageAccess&&!profileOpen&&(status==='unavailable'||status==='retrying')&&<section aria-label="การเชื่อมต่อระบบ" className="rounded-xl border border-border bg-accent p-3 text-sm"><p role="status">{status==='retrying'?'กำลังตรวจการเชื่อมต่ออีกครั้ง':'ยังตรวจสอบการเชื่อมต่อระบบไม่ได้'} รายการที่ส่งไปแล้วให้ตรวจผลก่อนส่งซ้ำ</p><Button type="button" className="mt-2 w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>setAttempt(a=>a+1)}>ตรวจสอบการเชื่อมต่ออีกครั้ง</Button></section>}
    {profileOpen?<ScreenHeader title="โปรไฟล์ของฉัน" backLabel="กลับหน้าหลัก" onBack={()=>navigate(false)}/>:null}
    <div className="scc-home-only contents"><InstallApp visible={!resolving&&(profileOpen||!garageAccess||(!selectWorkspace&&!savedOpen&&!moreOpen&&!alertsOpen))} openSignal={installGuideSignal}/></div>
    <IdentityPanel preferLine={ownerInvitePending||providerShareOpened} profileOpen={profileOpen} onGarageAccess={setGarageAccess} onPhaseChange={setIdentityPhase}/>

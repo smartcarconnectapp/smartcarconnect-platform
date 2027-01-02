@@ -34,7 +34,11 @@ function pointAt(line:Coord[],d:number):Coord{
 export function onRoad(paths:Coord[][],start:Observation,guides:Observation[],prior?:Observation,end?:Observation){
  const unknown={kind:'unknown' as const};
  if(!paths.length||paths.length>32||guides.length<3||start.accuracy>30||end&&end.accuracy>30)return unknown;
+ // A close return lane can cause one guide to snap far ahead and reject only
+ // one of two practically indistinguishable alternatives. Check the winning
+ // span against all paths, even the ones rejected by the progress filter.
  const choices=[];
+ const sources=new Map<Coord[],Coord[]>();
  for(const line of paths){
   if(line.length<2||line.length>384||length(line[0],start.p)>Math.max(30,start.accuracy))continue;
   const a=project(line,start.p);
@@ -73,10 +77,25 @@ export function onRoad(paths:Coord[][],start:Observation,guides:Observation[],pr
    target=b.offset;score+=b.error/Math.max(5,end.accuracy);
   }
   const estimated=matches.map(m=>({at:m.at,point:pointAt(line,Math.min(target,m.offset))}));
+  const span=clipped(line,origin,target);
+  sources.set(span,line);
   choices.push({kind:'estimated' as const,estimated,metres:Math.round(target-origin),score:score/matches.length,
-    final:!!end,point:pointAt(line,target),at:when,road:clipped(line,origin,target)});
+    final:!!end,point:pointAt(line,target),at:when,road:span});
  }
  choices.sort((a,b)=>a.score-b.score);
  if(!choices.length||choices.length>1&&choices[1].score-choices[0].score<.35)return unknown;
- return choices[0];
+ const best=choices[0],source=sources.get(best.road);
+ const tolerance=Math.min(3,start.accuracy,end?.accuracy??Infinity,...guides.map(g=>g.accuracy));
+ for(const other of paths){
+   if(other===source||other.length<2||other.length>384)continue;
+   if(length(other[0],start.p)>Math.max(30,start.accuracy))continue;
+   let indistinguishable=true;
+   for(let i=0;i<=16;i++){
+     if(project(other,pointAt(best.road,best.metres*i/16)).error>tolerance){
+       indistinguishable=false;break;
+     }
+   }
+   if(indistinguishable)return unknown;
+ }
+ return best;
 }

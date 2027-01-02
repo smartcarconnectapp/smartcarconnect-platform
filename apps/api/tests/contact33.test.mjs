@@ -28,6 +28,16 @@ test('watchdog sleeps when idle, resumes only after negotiated contact',async()=
  await a.permit(s,id(),'test',ends,'v1',pulse);await a.sweep();assert.equal(sweeps,1);
  await a.permit(s,device,'test',ends,'v1',pulse);await a.sweep();assert.equal(sweeps,2);
 });
+test('a close return lane cannot break a tie when one projection jumps ahead',async()=>{
+ const {onRoad}=await import('../dist/continuity-road.js');
+ const m=(x,y)=>[y/111195,x/111195];
+ const paths=[0,1].map(x=>[m(x,0),m(x,800),m(x+10,800),m(x+10,-10)]);
+ const gps={p:m(0,0),accuracy:5,at:0};
+ const hints=[150,300,450,600].map((d,i)=>({at:15000*(i+1),accuracy:30,p:m(i===2?5.3:1,d)}));
+ assert.equal(onRoad([paths[1]],gps,hints).kind,'estimated');
+ assert.equal(onRoad(paths,gps,hints).kind,'unknown');
+ assert.equal(onRoad(paths.reverse(),gps,hints).kind,'unknown');
+});
 test('local router restrictions and alternatives',async()=>{
  let calls=0;
  const paths=await localRoads({p:[0,0]},{p:[0,.007]},async(url,init)=>{
@@ -60,7 +70,7 @@ test('route shown only with authorized view, distinct choices and valid observat
    assert.equal(!!view.contact32.estimate,!ambiguous);
    if(!ambiguous)assert.equal(view.contact32.estimate.road.at(-1)[0],0);
    assert.ok(!JSON.stringify(view).includes(s.shareId)&&!('latest' in view));
-   const back={...fix,occurredAt:iso(t+69900),longitude:.0075,latitude:midpoint?.0000375:0,accuracyMeters:midpoint?5:3};
+   const back={...fix,occurredAt:iso(t+69900),longitude:.0075,latitude:midpoint ? .0000375 : 0,accuracyMeters:midpoint?5:3};
    a.fixes(s,device,[back]);status='gps';await turn();
    const after=await a.owner(subject,sid,s,starts,ends,back.occurredAt);
    assert.equal(after.contact32.estimate,undefined);

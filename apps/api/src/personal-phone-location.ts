@@ -1,4 +1,6 @@
 import {createHash} from 'node:crypto';
+import {pulseOK} from './signal-sandbox.js';
+import type {ParkedSandbox} from './parked-sandbox.js';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 import type {GpsLiveDemand} from './gps-live-demand.js';
 import type {EdgeDiagnostics} from './gps-edge-diagnostics.js';
@@ -75,7 +77,7 @@ function validBatch(events:unknown,speed=false): events is Body[] {
  }
  return true;
 }
-export async function handlePersonalPhoneLocation(req:IncomingMessage,res:ServerResponse,store:PersonalPhoneLocationStore|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:LocationKind='personal',liveDemand?:GpsLiveDemand,diagnostics?:EdgeDiagnostics){
+export async function handlePersonalPhoneLocation(req:IncomingMessage,res:ServerResponse,store:PersonalPhoneLocationStore|undefined,readBody:(req:IncomingMessage)=>Promise<Body|null>,kind:LocationKind='personal',liveDemand?:GpsLiveDemand,diagnostics?:EdgeDiagnostics,parking?:ParkedSandbox,contact?:import('./contact33.js').Contact33){
  const path=kind==='personal-guest'?'/api/vehicles/personal-guest-phone-location':kind==='company'?'/api/vehicles/company-phone-location':'/api/vehicles/personal-phone-location';
  if(req.url?.split('?')[0]!==path)return false;
  res.setHeader('Content-Type','application/json; charset=utf-8');
@@ -101,11 +103,15 @@ export async function handlePersonalPhoneLocation(req:IncomingMessage,res:Server
    if(action!=='start'||p.watchPolicy!=='OWNER_WATCH_V1')return send(400,{status:'invalid'});
    actionFields.push('watchPolicy');
   }
-  const all:string[]=['action',...keys,...actionFields];
+  const withContact=Object.hasOwn(p,'contact32');
+  if(withContact&&(action!=='permit'||(!parking?.signal&&!contact)||!pulseOK(p.contact32)))return send(400,{status:'invalid'});
+  const all:string[]=['action',...keys,...actionFields,...(withContact?['contact32']:[])];
   if(Object.keys(p).length!==all.length||!all.every(k=>Object.hasOwn(p,k)))return send(400,{status:'invalid'});
   if(isStart&&(p.consent!==true||p.permission!==true||(kind==='personal-guest'&&(typeof p.audienceOwnerId!=='string'||!uuid.test(p.audienceOwnerId)))))return send(403,{status:'denied'});
   const s=Object.fromEntries(keys.map(k=>[k,p[k]])) as Selection;
   const edgeAvailable=store.batchEnabled===true&&(store.edgeAllowed?.(match[2],s)??true);
+  if(withContact&&contact&&!contact.allows(match[2],s))return send(400,{status:'invalid'});
+  if(withContact&&!edgeAvailable)return send(403,{status:'denied'});
   if((action==='batch-v1'||action==='batch-speed-v1'||action==='start-edge-v1')&&(!edgeAvailable||(action==='batch-speed-v1'&&store.speedEnabled!==true)))return send(404,{status:'unavailable'});
   if(action==='start-edge-v1'&&p.archiveConsent!==true)return send(403,{status:'denied'});
   if(action==='backfill-v1'&&(!edgeAvailable||!store.offlineEnabled))return send(404,{status:'unavailable'});
@@ -123,17 +129,25 @@ export async function handlePersonalPhoneLocation(req:IncomingMessage,res:Server
   if(!data||typeof data.status!=='string'||!Object.hasOwn(codes,data.status))return send(503,{status:'unavailable'});
   if(data.status!=='ready')return send(codes[data.status as keyof typeof codes],{status:data.status});
   if(action==='audience'&&kind==='personal-guest'&&typeof data.audienceOwnerId==='string'&&uuid.test(data.audienceOwnerId)&&typeof data.ownerLabel==='string'&&data.ownerLabel===data.ownerLabel.trim()&&data.ownerLabel.length>0&&data.ownerLabel.length<=120&&!/[\x00-\x1f\x7f\u202a-\u202e]/.test(data.ownerLabel))return send(200,{status:'ready',audienceOwnerId:data.audienceOwnerId,ownerLabel:data.ownerLabel});
-  if(action==='stop')return send(200,{status:'ready',sharingState:'stopped'});
+  if(action==='stop'){parking?.stop(s,match[2]);contact?.stop(s,match[2]);return send(200,{status:'ready',sharingState:'stopped'});}
   if((action==='backfill-v1'||action==='batch-v1'||action==='batch-speed-v1')&&validBatch(p.events,action==='batch-speed-v1')&&Array.isArray(data.eventIds)&&data.eventIds.length===p.events.length&&
     data.eventIds.every((id,i)=>id===(p.events as Body[])[i].eventId)&&Number.isInteger(data.accepted)&&Number.isInteger(data.replayed)&&
-    Number(data.accepted)>=0&&Number(data.replayed)>=0&&Number(data.accepted)+Number(data.replayed)===p.events.length)
+    Number(data.accepted)>=0&&Number(data.replayed)>=0&&Number(data.accepted)+Number(data.replayed)===p.events.length){
+   if(contact&&action!=='backfill-v1'&&Number(data.accepted)>0)contact.fixes(s,match[2],p.events);
+   if(parking&&action!=='backfill-v1'&&Number(data.accepted)>0){
+    parking.batch(s,match[2],p.events[p.events.length-1]);
+    parking.signal?.fixes(s,match[2],p.events);
+   }
    return send(200,{status:'ready',eventIds:data.eventIds,accepted:data.accepted,replayed:data.replayed});
+  }
   if(action==='ingest'&&typeof data.replayed==='boolean')return send(200,{status:'ready',replayed:data.replayed});
   if((isStart||action==='permit')&&iso(data.endsAt)&&iso(data.serverNow)&&Date.parse(data.endsAt)>Date.parse(data.serverNow)){
+   const contactResult=contact&&action==='permit'&&edgeAvailable?
+    await contact.permit(s,match[2],digest,data.endsAt,req.headers['x-scc-park'],p.contact32):{};
    const interval=action==='permit'&&edgeAvailable&&req.headers['x-scc-edge-live-capable']==='1'?
       liveDemand?.interval(kind==='company'?'COMPANY':'PERSONAL',s,data.endsAt):undefined;
    if(diag&&action==='permit')diagnostics?.log(match[2],action,'ready',req.headers['x-scc-edge-diagnostic'],0,Boolean(interval));
-   return send(200,{status:'ready',sharingState:'sharing',endsAt:data.endsAt,serverNow:data.serverNow,...(action==='permit'&&edgeAvailable?{edgeBatchVersion:1,...(store.offlineEnabled?{edgeOfflineVersion:1}:{})}:{}),...(interval?{edgeLiveIntervalSeconds:interval}:{}),...(action==='permit'&&edgeAvailable&&store.speedEnabled&&data.edgeSpeedVersion===1?{edgeSpeedVersion:1}:{}),...(diag&&action==='permit'?{edgeDiagnosticVersion:1}:{})});
+   return send(200,{status:'ready',sharingState:'sharing',endsAt:data.endsAt,serverNow:data.serverNow,...(action==='permit'&&edgeAvailable?{...contactResult,...parking?.permit(s,match[2],data.endsAt,req.headers['x-scc-park']),...parking?.signal?.update(s,match[2],data.endsAt,p.contact32),edgeBatchVersion:1,...(store.offlineEnabled?{edgeOfflineVersion:1}:{})}:{}),...(interval?{edgeLiveIntervalSeconds:interval}:{}),...(action==='permit'&&edgeAvailable&&store.speedEnabled&&data.edgeSpeedVersion===1?{edgeSpeedVersion:1}:{}),...(diag&&action==='permit'?{edgeDiagnosticVersion:1}:{})});
   }
   return send(503,{status:'unavailable'});
  }catch{return send(503,{status:'unavailable'});}

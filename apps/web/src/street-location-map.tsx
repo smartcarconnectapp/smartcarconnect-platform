@@ -14,8 +14,8 @@ export type KnownSource=keyof typeof tileSources;
 export type HistoryMapSample=Pick<LocationPoint,'latitude'|'longitude'|'accuracyMeters'|'occurredAt'>&{sequence:number};
 const historyTime=new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'medium',timeZone:'Asia/Bangkok'});
 const precisionLimit=85.05112878;
-export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,onChoose,anchors,fitRoute,onReady,historyPoints,historySamples,historyTrace,historyRoad,routineGapRoad,liveTrail=false}:{point:Pick<LocationPoint,'latitude'|'longitude'|'accuracyMeters'>|null;fresh:boolean;source:KnownSource;onUnavailable:()=>void;
- route?:[number,number][];trace?:[number,number][][];onChoose?:(point:[number,number])=>void;anchors?:[number,number][];fitRoute?:boolean;onReady?:()=>void;historyPoints?:[number,number][];historySamples?:HistoryMapSample[];historyTrace?:[number,number][][];historyRoad?:[number,number][][];routineGapRoad?:[number,number][][];liveTrail?:boolean}){
+export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,onChoose,anchors,fitRoute,onReady,historyPoints,historySamples,historyTrace,historyRoad,routineGapRoad,estimatedRoad,liveTrail=false}:{point:Pick<LocationPoint,'latitude'|'longitude'|'accuracyMeters'>|null;fresh:boolean;source:KnownSource;onUnavailable:()=>void;
+ route?:[number,number][];trace?:[number,number][][];onChoose?:(point:[number,number])=>void;anchors?:[number,number][];fitRoute?:boolean;onReady?:()=>void;historyPoints?:[number,number][];historySamples?:HistoryMapSample[];historyTrace?:[number,number][][];historyRoad?:[number,number][][];routineGapRoad?:[number,number][][];liveTrail?:boolean;estimatedRoad?:[number,number][]}){
  const host=useRef<HTMLDivElement>(null);
  const view=useRef<{map:Map;pin:CircleMarker;accuracy:Circle;route:Polyline;trace:Polyline;historyLine:Polyline;historyRoad:Polyline;routineGap:Polyline;stops:CircleMarker[];samples:CircleMarker[];denseRenderer?:Canvas}|null>(null);
  const position=useRef(point);position.current=point;
@@ -93,6 +93,13 @@ export function StreetLocationMap({point,fresh,source,onUnavailable,route,trace,
   if(visible.length>1&&(!liveTrail||showWhole))v.map.fitBounds(latLngBounds(visible),{padding:[24,24],maxZoom:16,animate:false});
   else if(samples&&visible.length===1)v.map.setView(visible[0],15,{animate:false});
  },[historyPoints,historySamples,source,liveTrail,showWhole]);
+ useEffect(()=>{
+  const v=view.current;if(!v||!estimatedRoad?.length)return;
+  const dashed=polyline(estimatedRoad,{color:'#7c3aed',weight:4,dashArray:'5 8',interactive:false}).addTo(v.map);
+  const tip=circleMarker(estimatedRoad[estimatedRoad.length-1],{color:'#7c3aed',weight:3,radius:9,fillOpacity:.25,interactive:false}).addTo(v.map);
+  if(!v.map.getBounds().contains(tip.getLatLng()))v.map.fitBounds(dashed.getBounds(),{padding:[24,24],animate:false,maxZoom:16});
+  return ()=>{tip.remove();dashed.remove()};
+ },[estimatedRoad,source]);
  useEffect(()=>{view.current?.route.setLatLngs(route??[]);},[route,source]);
  useEffect(()=>{view.current?.trace.setLatLngs(trace??[]);},[trace,source]);
  useEffect(()=>{const v=view.current;if(!v)return;if(!historyTrace?.some(line=>line.length>1)){v.historyLine.remove();return;}v.historyLine.setLatLngs(historyTrace);if(!v.map.hasLayer(v.historyLine))v.historyLine.addTo(v.map);},[historyTrace,source]);

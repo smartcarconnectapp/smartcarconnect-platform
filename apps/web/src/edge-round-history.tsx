@@ -1,4 +1,5 @@
 import {locationRequest} from './history-access';
+import {PhoneStatusEntry} from './phone-status-entry';
 import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import type {VehicleLocationScope} from './vehicle-location-model';
 import type {HistoryPoint} from './owner-position-history';
@@ -46,8 +47,8 @@ export function accurateEdgeTrace(points:readonly HistoryPoint[]){
 export function EdgeRoundHistory({token,scope,onFallback}:{token:string;scope:VehicleLocationScope;onFallback:()=>void}){
  const {kind,vehicleId,periodId,scopeId}=scope;
  const [catalog,setCatalog]=useState<Page|null>(null),[round,setRound]=useState<Round|null>(null);
- const [points,setPoints]=useState<HistoryPoint[]>([]),[page,setPage]=useState<Page|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[mapUnavailable,setMapUnavailable]=useState(false),[archiveBusy,setArchiveBusy]=useState(false);
- const request=useRef<AbortController|null>(null),archiveRequest=useRef<AbortController|null>(null);
+ const [points,setPoints]=useState<HistoryPoint[]>([]),[page,setPage]=useState<Page|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[mapUnavailable,setMapUnavailable]=useState(false);
+ const request=useRef<AbortController|null>(null);
  const identityKey=[kind,vehicleId,periodId,scopeId].join(':');
  const call=async(key:string|null,after:string|null,snapshotAt:string|null,c:AbortController)=>{
   const r=await locationRequest(scope,token,'/api/vehicles/owner-position-history-edge-page',{method:'POST',cache:'no-store',redirect:'error',
@@ -63,7 +64,7 @@ export function EdgeRoundHistory({token,scope,onFallback}:{token:string;scope:Ve
    if(p==='closed'){onFallback();return;}if(!p){setMessage('ยังโหลดประวัติไม่ได้');return;}setCatalog(p);
   }catch{if(!c.signal.aborted)setMessage('ยังโหลดประวัติไม่ได้');}finally{if(!c.signal.aborted)setBusy(false);}
  };
- useEffect(()=>{void refresh();return()=>{request.current?.abort();archiveRequest.current?.abort();};},[identityKey,token]);
+ useEffect(()=>{void refresh();return()=>{request.current?.abort();};},[identityKey,token]);
  const loadRound=async(r:Round,more=false)=>{
   if(!catalog)return;
   request.current?.abort();const c=new AbortController();request.current=c;
@@ -80,16 +81,6 @@ export function EdgeRoundHistory({token,scope,onFallback}:{token:string;scope:Ve
   try{const p=await call(null,catalog.nextAfter,catalog.snapshotAt,c);if(!c.signal.aborted&&p&&p!=='closed')setCatalog({...p,rounds:[...catalog.rounds,...p.rounds]});}
   catch{if(!c.signal.aborted)setMessage('ยังโหลดรอบเพิ่มเติมไม่ได้');}finally{if(!c.signal.aborted)setBusy(false);}
  };
- const openArchive=async()=>{
-  archiveRequest.current?.abort();const c=new AbortController();archiveRequest.current=c;setArchiveBusy(true);setMessage('');
-  try{
-   const r=await locationRequest(scope,token,'/api/vehicles/owner-edge-archive-issue',{method:'POST',cache:'no-store',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-    body:JSON.stringify({kind,vehicleId,periodId,scopeId,deviceId:null}),signal:AbortSignal.any([c.signal,AbortSignal.timeout(8000)])});
-   if(!r.ok){setMessage('ไม่พบโทรศัพท์เจ้าของรถที่พร้อมเปิดประวัติ โปรดใช้เครื่องที่เชื่อมบัญชีไว้');return;}
-   const b=obj(await r.json());if(b?.status!=='ready'||typeof b.requestId!=='string'||!/^[a-f0-9-]{36}$/.test(b.requestId)){setMessage('ยังเปิดประวัติบนเครื่องไม่ได้');return;}
-   if(!c.signal.aborted)window.location.assign('https://smartcarconnect.vercel.app/gps/phone.html?historyRequest='+b.requestId);
-  }catch{if(!c.signal.aborted)setMessage('ยังเปิดประวัติบนเครื่องไม่ได้');}finally{if(!c.signal.aborted)setArchiveBusy(false);}
- };
  const trace=useMemo(()=>accurateEdgeTrace(points),[points]),summary=round&&page&&!page.hasMore?confirmedRoundSummary(points.map(p=>({...p,accuracyMeters:p.accuracyMeters<=30?p.accuracyMeters:10000})),round.startedAt,round.endedAt):null;
  const speedSummary=useMemo(()=>import.meta.env.VITE_SCC_OWNER_SPEED_ALERTS_ENABLED==='true'&&round&&page&&!page.hasMore?summarizeDisplaySpeed(points):null,[round,page,points]);
  const minutes=(seconds:number)=>Math.round(seconds/60);
@@ -97,7 +88,7 @@ export function EdgeRoundHistory({token,scope,onFallback}:{token:string;scope:Ve
  const btn='min-h-11 rounded-lg border border-border px-3 py-2 text-sm font-medium text-action-ink';
  return <div className="space-y-3 rounded-xl border border-border p-3">
   <div className="flex flex-wrap gap-2"><button type="button" className={btn} onClick={()=>void refresh()} disabled={busy}>อัปเดต</button>
-   {/Android/i.test(navigator.userAgent)&&<button type="button" className={btn} onClick={()=>void openArchive()} disabled={archiveBusy}>ประวัติบนโทรศัพท์</button>}
+   <PhoneStatusEntry scope={scope} token={token} history/>
   </div>
   <p className="text-xs text-muted-foreground">ประวัติบนระบบ: เก็บ 7 วันที่รถมีข้อมูลตำแหน่งล่าสุด (วันที่ไม่ได้ส่งตำแหน่งไม่นับ)</p>
   {message&&<p role="status" className="text-sm text-muted-foreground">{message}</p>}

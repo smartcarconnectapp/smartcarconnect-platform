@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
  test.skip(process.env.VITE_SCC_GPS_EDGE_HISTORY_ENABLED!=='true','Requires closed edge history candidate build');
- test('edge round catalog is lazy and pages only selected round',async({page})=>{
+ for(const scenario of ['normal','denied','expired','hidden','background'] as const){
+ test('edge round catalog and history: '+scenario,async({page})=>{
  await page.route('**/api/**',r=>r.fulfill({status:404,json:{error:'not_in_fixture'}}));
  await page.route('**/api/admin/team',r=>r.fulfill({status:403,json:{error:'team_denied'}}));
  // Isolated UI fixture: no real OAuth credentials or live account writes.
@@ -26,9 +27,9 @@ import {test,expect} from '@playwright/test';
  const key='a'.repeat(64),other='b'.repeat(64),snapshotAt='2026-12-24T08:00:00.000Z';
  const point=(n:number)=>({occurredAt:new Date(Date.parse('2026-12-24T04:00:00.000Z')+n*15000).toISOString(),receivedAt:new Date(Date.parse('2026-12-24T04:00:00.000Z')+n*15000+1000).toISOString(),latitude:15.7+n*.0001,longitude:100.1,accuracyMeters:n===1?500:12,segmentStart:n===0});
  const catalog=[{roundKey:key,startedAt:point(0).occurredAt,endedAt:point(8).occurredAt,state:'stopped',edge:true,partial:false},{roundKey:other,startedAt:'2026-12-23T04:00:00.000Z',endedAt:'2026-12-23T05:00:00.000Z',state:'stopped',edge:true,partial:false}];
- let calls:any[]=[];
+ const calls:any[]=[];let denied=false;
  await page.route('**/api/vehicles/owner-position-history-edge-page',async route=>{
-  const b=route.request().postDataJSON();calls.push(b);expect(b.vehicleId).toBe(scope.vehicleId);
+  const b=route.request().postDataJSON();calls.push(b);if(denied)return route.fulfill({status:scenario==='expired'?401:403,json:{status:'denied'}});expect(b.vehicleId).toBe(scope.vehicleId);
   if(b.roundKey===null)return route.fulfill({json:{status:'ready',scope,snapshotAt,roundKey:null,rounds:catalog,points:[],hasMore:false,nextAfter:null}});
   expect(b.snapshotAt).toBe(snapshotAt);
   if(b.roundKey===key&&b.after===null)return route.fulfill({json:{status:'ready',scope,snapshotAt,roundKey:key,rounds:[],points:[point(0),point(1)],hasMore:true,nextAfter:point(1).occurredAt}});
@@ -44,6 +45,27 @@ import {test,expect} from '@playwright/test';
  await expect(page.getByLabel('เลือกรอบเดินทาง')).toBeVisible();expect(calls.length).toBe(1);expect(calls[0].roundKey).toBeNull();
  await page.getByLabel('เลือกรอบเดินทาง').selectOption(key);
  await expect(page.getByText('โหลดแล้ว 2 จุด (ยังไม่ครบรอบ)',{exact:true})).toBeVisible();
+ if(scenario!=='normal'){
+  denied=true;
+  if(scenario==='denied'||scenario==='expired')await page.getByRole('button',{name:'โหลดพิกัดถัดไป'}).click();
+  else if(scenario==='background')await page.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+   Reflect.deleteProperty(document,'hidden');
+   document.dispatchEvent(new Event('visibilitychange'));
+  });
+  else await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+  await expect(history.getByText('ซ่อนข้อมูลตำแหน่งแล้ว',{exact:false})).toBeVisible();
+  await expect(page.getByLabel('เลือกรอบเดินทาง')).toHaveCount(0);
+  await expect(history.getByText(/โหลดแล้ว 2 จุด/)).toHaveCount(0);
+  const before=calls.length;
+  await history.getByRole('button',{name:'ดูประวัติตำแหน่ง'}).click();
+  await expect.poll(()=>calls.length).toBe(before+1);
+  await expect(history.getByText('ซ่อนข้อมูลตำแหน่งแล้ว',{exact:false})).toBeVisible();
+  await expect(page.getByLabel('เลือกรอบเดินทาง')).toHaveCount(0);
+  expect(calls.at(-1).roundKey).toBeNull();
+  return;
+ }
  await page.getByRole('button',{name:'โหลดพิกัดถัดไป'}).click();
  await expect(page.getByText('โหลดแล้ว 4 จุด',{exact:true})).toBeVisible();
  if(process.env.VITE_SCC_OWNER_SPEED_ALERTS_ENABLED==='true')await expect(page.getByText('ความเร็วสูงสุดจากพิกัด ไม่ทราบ',{exact:false})).toBeVisible();
@@ -53,3 +75,4 @@ import {test,expect} from '@playwright/test';
  expect(calls[3].roundKey).toBe(other);expect(calls[3].after).toBeNull();
  if(/Android/i.test(await page.evaluate(()=>navigator.userAgent)))await expect(page.getByRole('button',{name:'ประวัติบนโทรศัพท์'})).toBeVisible();
 });
+}

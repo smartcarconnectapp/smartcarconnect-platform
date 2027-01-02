@@ -1,3 +1,4 @@
+import {locationRequest} from './history-access';
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import type {VehicleLocationScope} from './vehicle-location-model';
 import {RoutinePushToggle} from './routine-push-toggle';
@@ -18,7 +19,7 @@ export function RoutineRoute({token,scope,roundKey}:{token:string;scope:VehicleL
  const abort=useRef<AbortController|null>(null);
  const {kind,vehicleId,periodId,scopeId}=scope;
  const call=async(details:object,policyCall=false,signal:AbortSignal)=>{
-  const r=await fetch('/api/vehicles/owner-position-history-routine-'+(policyCall?'policy':'route'),{method:'POST',cache:'no-store',redirect:'error',
+  const r=await locationRequest(scope,token,'/api/vehicles/owner-position-history-routine-'+(policyCall?'policy':'route'),{method:'POST',cache:'no-store',redirect:'error',
    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({scope:{kind,vehicleId,periodId,scopeId},details}),signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});
   const j=await r.json();if(!r.ok||j.status!=='ready')throw Error(j.status??'unavailable');
   if(!j.scope||j.scope.kind!==kind||j.scope.vehicleId!==vehicleId||j.scope.periodId!==periodId||j.scope.scopeId!==scopeId)throw Error('unavailable');return j;

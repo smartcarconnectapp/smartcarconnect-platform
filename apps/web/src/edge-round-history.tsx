@@ -1,3 +1,4 @@
+import {locationRequest} from './history-access';
 import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import type {VehicleLocationScope} from './vehicle-location-model';
 import type {HistoryPoint} from './owner-position-history';
@@ -49,7 +50,7 @@ export function EdgeRoundHistory({token,scope,onFallback}:{token:string;scope:Ve
  const request=useRef<AbortController|null>(null),archiveRequest=useRef<AbortController|null>(null);
  const identityKey=[kind,vehicleId,periodId,scopeId].join(':');
  const call=async(key:string|null,after:string|null,snapshotAt:string|null,c:AbortController)=>{
-  const r=await fetch('/api/vehicles/owner-position-history-edge-page',{method:'POST',cache:'no-store',redirect:'error',
+  const r=await locationRequest(scope,token,'/api/vehicles/owner-position-history-edge-page',{method:'POST',cache:'no-store',redirect:'error',
    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({kind,vehicleId,periodId,scopeId,roundKey:key,after,snapshotAt}),
    signal:AbortSignal.any([c.signal,AbortSignal.timeout(8000)])});
   if(r.status===404)return 'closed' as const;
@@ -82,7 +83,7 @@ export function EdgeRoundHistory({token,scope,onFallback}:{token:string;scope:Ve
  const openArchive=async()=>{
   archiveRequest.current?.abort();const c=new AbortController();archiveRequest.current=c;setArchiveBusy(true);setMessage('');
   try{
-   const r=await fetch('/api/vehicles/owner-edge-archive-issue',{method:'POST',cache:'no-store',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+   const r=await locationRequest(scope,token,'/api/vehicles/owner-edge-archive-issue',{method:'POST',cache:'no-store',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
     body:JSON.stringify({kind,vehicleId,periodId,scopeId,deviceId:null}),signal:AbortSignal.any([c.signal,AbortSignal.timeout(8000)])});
    if(!r.ok){setMessage('ไม่พบโทรศัพท์เจ้าของรถที่พร้อมเปิดประวัติ โปรดใช้เครื่องที่เชื่อมบัญชีไว้');return;}
    const b=obj(await r.json());if(b?.status!=='ready'||typeof b.requestId!=='string'||!/^[a-f0-9-]{36}$/.test(b.requestId)){setMessage('ยังเปิดประวัติบนเครื่องไม่ได้');return;}

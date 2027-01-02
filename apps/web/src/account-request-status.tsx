@@ -1,3 +1,4 @@
+import {AccountScopeReview,reviewGroups} from './account-scope-review';
 import {useEffect,useRef,useState} from 'react';
 import {useNavigationGuard} from './navigation';
 import type {GarageAccess} from './identity';
@@ -13,21 +14,13 @@ function valid(v:unknown):v is Snapshot{
  const r=v as Record<string,unknown>;
  return r.status==='ready'&&validItems(r.exports)&&validItems(r.deletions)&&typeof r.moreExports==='boolean'&&typeof r.moreDeletions==='boolean';
 }
-const reviewLabels:Record<string,string>={deviceLink:'อุปกรณ์ที่เชื่อมโยง',personalGps:'การแชร์พิกัดของคุณ',vehicleGps:'ประวัติตำแหน่งรถที่คุณมีสิทธิ์เป็นเจ้าของ',retainedEndpoint:'พิกัดล่าสุดที่เก็บไว้สำหรับระยะทางสะสม',gpsMileage:'ข้อมูลเลขไมล์ที่คำนวณจาก GPS',vehiclePolicies:'แผนเส้นทาง จุดจอด ความเร็ว และแจ้งเตือนซ่อมบำรุง',notifications:'การสมัครและรับทราบแจ้งเตือน',providerAndDriverLinks:'การเชื่อมโยงคนขับและสถานบริการ'};
-function reviewMessage(v:unknown){
- if(!v||typeof v!=='object')return '';
- const r=v as Record<string,unknown>;
- if(r.localDeviceReviewRequired!==true||r.operatorReviewRequired!==true||r.inventoryComplete!==false||Object.keys(reviewLabels).some(k=>typeof r[k]!=='boolean'))return '';
- const found=Object.keys(reviewLabels).filter(k=>r[k]===true).map(k=>reviewLabels[k]);
- return ' หมวดเพิ่มเติมที่ตรวจพบและต้องทบทวน: '+(found.length?found.join(' · '):'ยังไม่พบจากการตรวจเบื้องต้น')+' ข้อมูลที่เก็บบนโทรศัพท์ต้องตรวจสอบแยกต่างหาก และผลนี้ไม่ยืนยันว่าคำขอเสร็จสิ้น';
-}
 function format(v:string){return new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Bangkok'}).format(new Date(v));}
 export function AccountRequestStatus(props:{access:GarageAccess;refreshRevision?:number}){
  return <RequestStatus key={JSON.stringify([props.access.accountId,props.access.token])} {...props}/>;
 }
 function RequestStatus({access,refreshRevision=0}:{access:GarageAccess;refreshRevision?:number}){
  const [attempt,setAttempt]=useState(0),[pending,setPending]=useState(false),[notice,setNotice]=useState('');
- const [summary,setSummary]=useState<{requestId:string;kind:'export'|'delete';message:string}|null>(null);
+ const [summary,setSummary]=useState<{requestId:string;kind:'export'|'delete';groups:ReturnType<typeof reviewGroups>}|null>(null);
  const operation=useRef<AbortController|null>(null);
  useNavigationGuard(pending);
  useEffect(()=>()=>{operation.current?.abort();operation.current=null;},[access.accountId,access.token]);
@@ -74,16 +67,15 @@ function RequestStatus({access,refreshRevision=0}:{access:GarageAccess;refreshRe
    if(result.status!=='prepared'||result.kind!==kind||result.requestId!==r.id||result.completed!==false)throw Error();
    if(kind==='export'){
     if(result.completeness!=='PARTIAL'||result.released!==false||result.data!==undefined)throw Error();
-    setSummary({requestId:r.id,kind,message:'ตรวจสอบขอบเขตข้อมูลบัญชีเบื้องต้นแล้ว ยังต้องตรวจสอบข้อมูลรถ ข้อมูลอื่น และการส่งมอบคำขอ ขณะนี้ยังไม่มีการส่งสำเนาข้อมูล'+reviewMessage(result.reviewScope)});
    }else{
     if(result.reviewRequired!==true||result.executionAllowed!==false)throw Error();
-    setSummary({requestId:r.id,kind,message:'ตรวจสอบความสัมพันธ์เบื้องต้นแล้ว ต้องทบทวนสิทธิ์และการเก็บรักษาข้อมูลก่อนดำเนินการ ยังไม่ได้ลบบัญชีหรือประวัติรถ'+reviewMessage(result.reviewScope)});
    }
+   setSummary({requestId:r.id,kind,groups:reviewGroups(result.reviewScope)});
   }catch{if(operation.current===c)setNotice('ยังไม่สามารถตรวจสอบข้อมูลเบื้องต้นได้ คำขอเดิมไม่ได้ถูกยืนยันว่าเสร็จสิ้น');}
   finally{clearTimeout(timer);if(operation.current===c){operation.current=null;setPending(false);}}
  }
  function group(kind:'export'|'delete',title:string,rows:Item[],more:boolean){return <section className="space-y-2"><h4 className="font-medium">{title}</h4>
- {rows.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีคำขอประเภทนี้</p>:<ul className="space-y-2">{rows.map(r=><li key={r.id} className="rounded-xl border border-border p-3"><p className="font-medium">{labels[r.state]}</p><p className="text-sm">ส่งคำขอ {format(r.requestedAt)}</p>{r.completedAt&&<p className="text-sm">เวลาที่ระบบบันทึกว่าดำเนินการเสร็จ {format(r.completedAt)}</p>}<p className="text-xs text-muted-foreground break-all">เลขอ้างอิง {r.id}</p>{r.state==='PENDING'&&<><Button type="button" disabled={pending} className="mt-2 w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>void prepare(kind,r)}>ตรวจสอบขอบเขตคำขอ</Button><Button type="button" disabled={pending} className="mt-2 w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>void cancel(kind,r)}>ยกเลิกคำขอ</Button>{summary?.requestId===r.id&&summary.kind===kind&&<p role="status" className="mt-2 text-sm">{summary.message}</p>}</>}</li>)}</ul>}
+ {rows.length===0?<p className="text-sm text-muted-foreground">ยังไม่มีคำขอประเภทนี้</p>:<ul className="space-y-2">{rows.map(r=><li key={r.id} className="rounded-xl border border-border p-3"><p className="font-medium">{labels[r.state]}</p><p className="text-sm">ส่งคำขอ {format(r.requestedAt)}</p>{r.completedAt&&<p className="text-sm">เวลาที่ระบบบันทึกว่าดำเนินการเสร็จ {format(r.completedAt)}</p>}<p className="text-xs text-muted-foreground break-all">เลขอ้างอิง {r.id}</p>{r.state==='PENDING'&&<><Button type="button" disabled={pending} className="mt-2 w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>void prepare(kind,r)}>ตรวจสอบขอบเขตคำขอ</Button><Button type="button" disabled={pending} className="mt-2 w-full bg-surface text-action-ink ring-1 ring-border" onClick={()=>void cancel(kind,r)}>ยกเลิกคำขอ</Button>{summary?.requestId===r.id&&summary.kind===kind&&<AccountScopeReview kind={kind} groups={summary.groups}/>}</>}</li>)}</ul>}
  {more&&<p className="text-xs text-muted-foreground">แสดง 20 รายการล่าสุด ยังมีคำขอก่อนหน้านี้</p>}</section>;}
  return <section aria-label="สถานะคำขอข้อมูลบัญชี" className="rounded-xl border border-border p-3 space-y-3">
  <h3 className="font-semibold">สถานะคำขอข้อมูลบัญชี</h3>

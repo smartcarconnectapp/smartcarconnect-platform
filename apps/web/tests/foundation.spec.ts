@@ -23,16 +23,20 @@ test('responsive Thai shell and actual API readiness, offline and reconnect',asy
  await page.reload();await expect(page.getByRole('heading',{name:'ดูแลรถในที่เดียว'})).toBeVisible();await expect(page.getByRole('region',{name:'สถานะการเชื่อมต่อ'}).getByRole('status')).toHaveText('เชื่อมต่อฐานข้อมูลแล้ว',{timeout:20000});await sample('warm guest');
 });
 
-test('new service worker waits for explicit update and reloads the controlled app',async({page})=>{
+test('new worker activation waits for explicit approval before reloading the document',async({page})=>{
  const {readFileSync,writeFileSync}=await import('node:fs');
  const file='dist/sw.js';const original=readFileSync(file,'utf8');
  try{
   await page.goto('/');await expect.poll(()=>page.evaluate(()=>Boolean(navigator.serviceWorker.controller))).toBe(true);
   await page.evaluate(()=>{sessionStorage.setItem('scc-update-proof','before');});
+  const oldController=await page.evaluateHandle(()=>navigator.serviceWorker.controller);
   writeFileSync(file,original+'\n// isolated update fixture '+Date.now()+'\n');
   await page.evaluate(async()=>{const r=await navigator.serviceWorker.ready;await r.update();});
   await expect(page.getByRole('button',{name:'อัปเดตแอป'})).toBeVisible({timeout:15000});
-  expect(await page.evaluate(async()=>Boolean((await navigator.serviceWorker.ready).waiting))).toBe(true);
+  // Since the online-first release the worker activates immediately, but only
+  // the user may reload the document. Prove the controller really changed.
+  await expect.poll(()=>page.evaluate(old=>!!navigator.serviceWorker.controller&&navigator.serviceWorker.controller!==old,oldController)).toBe(true);
+  await expect(page.getByText('พร้อมเปิดเวอร์ชันใหม่ในหน้านี้เมื่อคุณสะดวก')).toBeVisible();
   const navigation=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()});
   await page.getByRole('button',{name:'อัปเดตแอป'}).click();await navigation;
   await expect(page.getByRole('heading',{name:'ดูแลรถในที่เดียว'})).toBeVisible();

@@ -134,20 +134,23 @@ test('verified session keeps account controls out of home and accessible in prof
  await expect(page.getByRole('region',{name:'ข้อมูลจากรุ่นย่อยที่เลือก'})).toHaveCount(0);
  await page.getByLabel('ปีรถ (พ.ศ. หรือ ค.ศ.)').fill('2551');
  const firstUse=page.getByRole('region',{name:'เริ่มใช้งานรถคันแรก'});
- // UX12: actual waiting SW activation cannot discard this unsaved form, including
+ // UX12: actual SW activation cannot discard this unsaved form, including
  // controllerchange caused by a separate client rather than this tab's consent.
  const {readFileSync,writeFileSync}=await import('node:fs');const swFile='dist/sw.js',originalSw=readFileSync(swFile,'utf8');
  try{
   await expect.poll(()=>page.evaluate(()=>Boolean(navigator.serviceWorker.controller))).toBe(true);
   expect(await page.getByLabel('ยี่ห้อ',{exact:true}).evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
   await page.evaluate(()=>{document.documentElement.dataset.ux12CurrentPage='dirty';});
+  const oldController=await page.evaluateHandle(()=>navigator.serviceWorker.controller);
   writeFileSync(swFile,originalSw+'\n// UX12 isolated dirty form update '+Date.now()+'\n');
   await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update();});
   const update=page.getByRole('button',{name:'อัปเดตแอป',exact:true});await expect(update).toBeVisible({timeout:15000});
   await update.click();await expect(page.getByText('กรุณาบันทึกหรือยกเลิกรายการเดิมก่อนอัปเดต')).toBeVisible();
-  expect(await page.evaluate(async()=>Boolean((await navigator.serviceWorker.ready).waiting))).toBe(true);
-  await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;reg.waiting?.postMessage({type:'ACTIVATE_UPDATE'});});
+  // Since the online-first release the worker activates immediately, but only
+  // the user may reload the document. Prove the controller really changed.
+  await expect.poll(()=>page.evaluate(old=>!!navigator.serviceWorker.controller&&navigator.serviceWorker.controller!==old,oldController)).toBe(true);
   await expect(page.getByText('พร้อมเปิดเวอร์ชันใหม่ในหน้านี้เมื่อคุณสะดวก')).toBeVisible();
+
   await expect(page.locator('html')).toHaveAttribute('data-ux12-current-page','dirty');
   await expect(page.getByLabel('ยี่ห้อ',{exact:true})).toHaveValue('Toyota');await expect(page.getByLabel('รุ่น',{exact:true})).toHaveValue('Fortuner');
   await update.click();await expect(page.getByText('กรุณาบันทึกหรือยกเลิกรายการเดิมก่อนอัปเดต')).toBeVisible();
@@ -168,7 +171,7 @@ test('verified session keeps account controls out of home and accessible in prof
  const back=async()=>{await page.getByRole('button',{name:'กลับเมนูรถ'}).click();await expect(menu).toBeVisible();};
  const home=async()=>{await page.getByRole('button',{name:'หน้าหลัก',exact:true}).click();await expect(first).toBeVisible();};
  summaryFixture=true;await home();
- await expect(first.getByTestId('vehicle-summary-เลขไมล์')).toContainText('420,000 กม.');await expect(first.getByTestId('vehicle-summary-น้ำมันเครื่อง')).toContainText('อีก 5,000 กม.');await expect(first.getByTestId('vehicle-summary-ภาษีรถ')).toContainText('17 วัน');await expect(first.getByTestId('vehicle-summary-ประกันภัย')).toContainText('ยังไม่ระบุ');await expect(second.getByTestId('vehicle-summary-เลขไมล์')).toContainText('ยังไม่ระบุ');
+ await expect(page.getByRole('article').filter({has:first}).getByTestId('vehicle-summary-เลขไมล์')).toContainText('420,000 กม.');await expect(page.getByRole('article').filter({has:first}).getByTestId('vehicle-summary-น้ำมันเครื่อง')).toContainText('อีก 5,000 กม.');await expect(page.getByRole('article').filter({has:first}).getByTestId('vehicle-summary-ภาษีรถ')).toContainText('17 วัน');await expect(page.getByRole('article').filter({has:first}).getByTestId('vehicle-summary-ประกันภัย')).toContainText('ยังไม่ระบุ');await expect(page.getByRole('article').filter({has:second}).getByTestId('vehicle-summary-เลขไมล์')).toContainText('ยังไม่ระบุ');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  summaryFixture=false;
  await expect(menu).toHaveCount(0);
@@ -267,8 +270,8 @@ test('verified session keeps account controls out of home and accessible in prof
  await usage.getByRole('button',{name:'บันทึก',exact:true}).click();await expect(usage.getByRole('alert')).toBeVisible();
  await page.getByRole('button',{name:'หน้าหลัก',exact:true}).click();await expect(usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'})).toBeVisible();await expect(menu).toHaveCount(0);
  await repeatAdmission();await expect(usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'})).toBeVisible();
- await context.setOffline(true);await expect(usage).toHaveCount(0);await context.setOffline(false);await expect(usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'})).toBeVisible();await expect(usage.getByLabel('ยอดเงิน (บาท)')).toHaveValue('500');expect(usageWrites).toBe(1);
- await usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'}).click();await expect(usage.getByText('บันทึกการใช้งานสำเร็จ')).toBeVisible();await expect(usage.getByText('500.00 บาท')).toHaveCount(1);
+ await expect(usage.getByLabel('ยอดเงิน (บาท)')).toHaveValue('500');await context.setOffline(true);await expect(usage).toHaveCount(0);await context.setOffline(false);
+ await expect(usage.getByRole('status')).toContainText('ตรวจสอบแล้ว รายการก่อนหน้าบันทึกสำเร็จ ไม่ต้องบันทึกซ้ำ');expect(usageWrites).toBe(1);await expect(usage.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'})).toHaveCount(0);await expect(usage.getByText('500.00 บาท')).toHaveCount(1);
  await usage.getByRole('button',{name:'เติมน้ำมันรายการใหม่',exact:true}).click();await expect(usage.getByLabel('ยอดเงิน (บาท)')).toHaveValue('');
  await usage.getByRole('group',{name:'ชนิดเชื้อเพลิงที่เคยใช้'}).getByRole('button',{name:'ดีเซล',exact:true}).click();
  await expect(usage.getByRole('combobox',{name:/^ชนิดเชื้อเพลิง/})).toHaveValue('DIESEL');await expect(usage.getByLabel('สถานี',{exact:true})).toHaveValue('');
@@ -289,7 +292,7 @@ test('verified session keeps account controls out of home and accessible in prof
  await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย'}).click();await expect(expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)')).toHaveValue('');
  await expenses.getByRole('group',{name:'หมวดที่ใช้บ่อยในช่วงที่เลือก'}).getByRole('button',{name:'ล้างรถ'}).click();await expect(expenses.getByRole('combobox',{name:/^หมวดค่าใช้จ่าย/})).toHaveValue('CAR_WASH');await expenses.getByRole('button',{name:'ยกเลิก',exact:true}).click();await back();console.log('UX_DIRECT_ENTRY_PROGRESS: expense recovery and cancel complete');
  await go('ซ่อมบำรุง');const services=page.getByRole('region',{name:'ประวัติซ่อมบำรุง'});
- await expect(services.getByLabel('งานที่ทำ',{exact:true})).toBeVisible();await services.getByLabel('งานที่ทำ',{exact:true}).fill('เปลี่ยนถ่ายน้ำมันเครื่อง');await services.getByLabel('ยอดจ่ายใหม่ (บาท)').fill('250.00');await services.getByText('รายละเอียดเพิ่มเติม / เชื่อมค่าใช้จ่ายเดิม',{exact:true}).click();await services.getByLabel('อู่ / ศูนย์บริการ',{exact:true}).fill('อู่ทดสอบ');await services.getByRole('button',{name:'บันทึกงานซ่อมบำรุง',exact:true}).click();await expect(services.getByRole('alert')).toBeVisible();await services.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'}).click();await expect(services.getByText('บันทึกงานซ่อมบำรุงสำเร็จ')).toBeVisible();await expect(services.getByRole('heading',{name:'เปลี่ยนถ่ายน้ำมันเครื่อง'})).toBeVisible();
+ await expect(services.getByLabel('งานที่ทำ',{exact:true})).toBeVisible();await services.getByLabel('งานที่ทำ',{exact:true}).fill('เปลี่ยนถ่ายน้ำมันเครื่อง');await services.getByLabel('ยอดจ่ายใหม่ (บาท)').fill('250.00');await services.getByText('รายละเอียดเพิ่มเติม / เชื่อมค่าใช้จ่ายเดิม',{exact:true}).click();await services.getByLabel('อู่ / ศูนย์บริการ',{exact:true}).fill('อู่ทดสอบ');await services.getByLabel('เลขไมล์จริง ณ วันที่ทำงาน').fill('420001');await services.getByLabel(/ระยะถึงรอบถัดไป/).fill('7500');await services.getByRole('button',{name:'บันทึกงานซ่อมบำรุง',exact:true}).click();await expect(services.getByRole('alert')).toBeVisible();await services.getByRole('button',{name:'ตรวจสอบ / บันทึกรายการเดิม'}).click();await expect(services.getByText('บันทึกงานซ่อมบำรุงสำเร็จ')).toBeVisible();await expect(services.getByRole('heading',{name:'เปลี่ยนถ่ายน้ำมันเครื่อง'})).toBeVisible();
  await services.getByRole('button',{name:'บันทึกงานซ่อมบำรุง'}).click();await expect(services.getByLabel('งานที่ทำ',{exact:true})).toHaveValue('');
  await services.getByRole('group',{name:'งานที่เคยบันทึก'}).getByRole('button',{name:'เปลี่ยนถ่ายน้ำมันเครื่อง'}).click();await expect(services.getByLabel('งานที่ทำ',{exact:true})).toHaveValue('เปลี่ยนถ่ายน้ำมันเครื่อง');
  await services.getByText('รายละเอียดเพิ่มเติม / เชื่อมค่าใช้จ่ายเดิม',{exact:true}).click();await services.getByRole('group',{name:'อู่ / ศูนย์บริการที่เคยใช้'}).getByRole('button',{name:'อู่ทดสอบ'}).click();await expect(services.getByLabel('อู่ / ศูนย์บริการ',{exact:true})).toHaveValue('อู่ทดสอบ');await expect(services.getByLabel('เลขไมล์จริง ณ วันที่ทำงาน')).toHaveValue('');await expect(services.getByLabel('ยอดจ่ายใหม่ (บาท)')).toHaveValue('');await services.getByRole('button',{name:'ยกเลิก',exact:true}).click();await back();console.log('UX_DIRECT_ENTRY_PROGRESS: service recovery and cancel complete');
@@ -305,7 +308,12 @@ test('verified session keeps account controls out of home and accessible in prof
  await context.route('https://shopee.co.th/**',r=>r.fulfill({body:'original care fixture'}));
  await page.route('**/api/saved-products',async r=>{const p=r.request().postDataJSON();careCalls.push(p);const item=careItems.find(i=>i.id===p.id);await r.fulfill({json:{status:'ready',items:careAdmitted?careItems:careItems.map(i=>({...i,vehiclePeriodId:i.vehiclePeriodId==='period-'+cars[0].id?null:i.vehiclePeriodId})),ownedVehicles:careAdmitted?[{periodId:'period-'+cars[0].id,title:'รถหลัก'},{periodId:'period-'+cars[1].id,title:'รถคันที่สอง'}]:[{periodId:'period-'+cars[1].id,title:'รถคันที่สอง'}],categories:[],...(p.action==='click'&&item?{reorder:{originalUrl:item.url,effectiveUrl:item.url,source:'ORIGINAL',disclosure:null}}:{})}});});
  await go('แผนดูแลรถ');await expect(plan.getByText('รอบส่วนตัว · 7,500 กม.')).toBeVisible();expect(careCalls).toHaveLength(0);expect(offerPulls).toBe(1);
- // The menu opens the plan editor for direct entry; close it before view-only product management.
+ // Enter the current editor explicitly before checking cancellation and view-only management.
+ const openPlanEditor=async()=>{
+  await plan.getByRole('button',{name:'ตั้งแผนส่วนตัว',exact:true}).first().click();
+  await expect(oilChoice).toHaveValue('7500');
+ };
+ await openPlanEditor();
  await plan.getByRole('button',{name:'ยกเลิก',exact:true}).click();console.log('UX_DIRECT_ENTRY_PROGRESS: plan editor canceled before viewing saved products');
  await plan.getByRole('button',{name:'ดูสินค้าที่บันทึกสำหรับงานนี้'}).click();console.log('UX_CARE_PROGRESS: opened saved products');
  const care=page.getByRole('region',{name:'สินค้าที่บันทึกสำหรับงานดูแลรถ'});
@@ -318,7 +326,7 @@ test('verified session keeps account controls out of home and accessible in prof
  await care.getByRole('button',{name:'ตรวจสินค้าที่มีหลักฐานตรงรุ่น'}).click();expect(offerPulls).toBe(1);
  await care.getByRole('button',{name:'ค้นหาสินค้าสำหรับรถคันนี้'}).click();await expect(care.getByText('ยังไม่เปิดรายการแนะนำจนกว่าการตรวจหลักฐานรถและสินค้าจริงจะครบ')).toBeVisible();console.log('UX_CARE_PROGRESS: saved item checks complete');expect(offerPulls).toBe(2);
  await care.getByRole('button',{name:'กลับแผนดูแลรถ'}).click();await expect(plan.getByText('รอบส่วนตัว · 7,500 กม.')).toBeVisible();
- careAdmitted=false;await plan.getByRole('button',{name:'ยกเลิก',exact:true}).click();console.log('UX_CARE_PROGRESS: canceled reopened plan editor before denied view');await plan.getByRole('button',{name:'ดูสินค้าที่บันทึกสำหรับงานนี้'}).click();await expect(care.getByText('ไม่สามารถยืนยันสิทธิ์รถคันนี้ในปัจจุบัน')).toBeVisible();await expect(care.getByRole('button',{name:/^ซื้อซ้ำ /})).toHaveCount(0);await expect(care.getByRole('button',{name:'ตรวจสินค้าที่มีหลักฐานตรงรุ่น'})).toHaveCount(0);console.log('UX_CARE_PROGRESS: denied read verified');
+ careAdmitted=false;await openPlanEditor();await plan.getByRole('button',{name:'ยกเลิก',exact:true}).click();console.log('UX_CARE_PROGRESS: canceled reopened plan editor before denied view');await plan.getByRole('button',{name:'ดูสินค้าที่บันทึกสำหรับงานนี้'}).click();await expect(care.getByText('ไม่สามารถยืนยันสิทธิ์รถคันนี้ในปัจจุบัน')).toBeVisible();await expect(care.getByRole('button',{name:/^ซื้อซ้ำ /})).toHaveCount(0);await expect(care.getByRole('button',{name:'ตรวจสินค้าที่มีหลักฐานตรงรุ่น'})).toHaveCount(0);console.log('UX_CARE_PROGRESS: denied read verified');
  await care.getByRole('button',{name:'กลับแผนดูแลรถ'}).click();await expect(plan.getByText('รอบส่วนตัว · 7,500 กม.')).toBeVisible();await back();await page.unroute('**/api/saved-products');console.log('UX_DIRECT_ENTRY_PROGRESS: plan product checks complete');
  await go('ภาษีและ พ.ร.บ.');const tax=page.getByRole('region',{name:'ภาษีและ พ.ร.บ.'});await expect(plan).toHaveCount(0);
  await expect(tax.getByRole('combobox',{name:'ประเภท',exact:true})).toBeVisible();await tax.getByRole('combobox',{name:'ประเภท',exact:true}).selectOption('COMPULSORY_INSURANCE');await tax.getByRole('button',{name:'บันทึกข้อมูล',exact:true}).click();await expect(tax.getByRole('article').filter({hasText:'พ.ร.บ.'})).toBeVisible();await expect(tax.getByText('หมดอายุ ไม่ทราบ',{exact:true})).toBeVisible();await back();
@@ -379,7 +387,7 @@ test('curated owner draft retry preserves exact request across page reload; ordi
  });
  await page.goto('/');
  // Wait for the unified ordinary-user admission and real rendered garage before opening profile.
- await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();
  await expect.poll(()=>teamCalls).toBeGreaterThan(0);
  await expect(page.getByRole('region',{name:'เลือกพื้นที่ใช้งาน'})).toHaveCount(0);
  await page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true}).click();await page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true}).click();
@@ -449,7 +457,7 @@ test('unified login discovers roles, offers choice, preserves personal session a
  await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม'})).toBeVisible();
  await expect(page.getByRole('button',{name:'เพิ่มสินค้า',exact:true})).toHaveCount(0);
  await selector.getByRole('button',{name:'ดูแลรถส่วนตัว'}).click();await expect(selector).toHaveCount(0);
- await page.reload();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
+ await page.reload();await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
  await page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true}).click();await page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true}).click();await expect(page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน',exact:true}).click();await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();
  // The personal workspace selector is not active on /admin. A clean admin
@@ -463,13 +471,13 @@ test('unified login discovers roles, offers choice, preserves personal session a
   const navigation=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()});await update.click();await navigation;
   await expect(page).toHaveURL(/\/admin$/);await expect(page.getByText('เจ้าของแพลตฟอร์ม',{exact:true})).toBeVisible();await expect(update).toHaveCount(0);
  }finally{writeFileSync(swFile,originalSw);}
- await page.getByRole('button',{name:'กลับ User App'}).click();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
+ await page.getByRole('button',{name:'กลับ User App'}).click();await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
  await page.evaluate(()=>localStorage.setItem('fixture-session','10000000-0000-4000-8000-000000000002'));await page.reload();await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · เจ้าของแพลตฟอร์ม'})).toBeVisible();
  for(const [r,label] of [['ADMIN','ผู้ดูแลสินค้า'],['STAFF','พนักงานจัดทำฉบับร่าง']]){
   role=r;await page.evaluate(v=>localStorage.setItem('fixture-session',v),r);await page.goto('/');
   await expect(selector.getByRole('button',{name:'เข้าสู่ระบบหลังบ้าน · '+label})).toBeVisible();
  }
- role=null;await page.reload();await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
+ role=null;await page.reload();await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();await expect(selector).toHaveCount(0);
  unavailable=true;await page.reload();await expect(selector.getByText('ยังตรวจสอบสิทธิ์เพิ่มเติมไม่ได้')).toBeVisible();await expect(selector.getByRole('button',{name:/เข้าสู่ระบบหลังบ้าน/})).toHaveCount(0);
  await selector.getByRole('button',{name:'ดูแลรถส่วนตัว'}).click();await expect(selector).toHaveCount(0);
 });
@@ -501,7 +509,7 @@ test('profile displays admitted account and switch signs out locally then reques
   localStorage.setItem('sb-dlgqnjsyseshrsetdvte-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_at:exp,expires_in:3600,user:{id,email:'recipient@example.test',aud:'authenticated',role:'authenticated',app_metadata:{provider:'google'},user_metadata:{full_name:'Family Recipient',avatar_url:'https://lh3.googleusercontent.com/avatar-fixture'},created_at:'2026-01-01T00:00:00Z'}}));
  });
  await page.goto('/');
- await expect(page.getByRole('heading',{name:'รถของฉัน',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'รถส่วนตัว',exact:true})).toBeVisible();
  await expect(page.getByText('recipient@example.test')).toHaveCount(0);
  await page.locator('header').getByRole('button',{name:'เพิ่มเติม',exact:true}).click();await page.getByRole('button',{name:'โปรไฟล์และบัญชีของฉัน',exact:true}).click();
  await expect(page.getByText('Family Recipient',{exact:true})).toBeVisible();
@@ -749,7 +757,7 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await expect(partnerBox.getByRole('button',{name:/Fixture Partner car 2010/})).toBeVisible();
  await expect(partnerBox.getByLabel('ระยะวันครบกำหนด')).toHaveValue('DUE90');
  await expect(partnerBox.getByRole('columnheader',{name:'เจ้าของรถ'})).toBeVisible();
- await expect(partnerBox.getByText('Fixture Owner',{exact:true})).toBeVisible();
+ await expect(partnerBox.getByRole('cell',{name:'Fixture Owner',exact:true})).toBeVisible();
  await expect(partnerBox.getByRole('button',{name:'บันทึกประวัติซ่อมบำรุง'})).toHaveCount(0);
  await expect(partnerBox.getByLabel('รหัสรถที่เจ้าของส่งให้')).not.toBeVisible();
  await partnerBox.getByRole('button',{name:/Fixture Partner car 2010/}).click();
@@ -761,6 +769,9 @@ test('A17 company workspace invitation and assignment UI separates driver and ma
  await expect(partnerBox.getByRole('button',{name:/Fixture Partner car 2010/})).toBeVisible();
  providerActive=false;
  await page.reload();
+ await expect(page.getByRole('heading',{name:'ไม่พบสิทธิ์พื้นที่เดิม'})).toBeVisible();
+ await expect(partnerBox).toHaveCount(0);
+ await page.getByRole('button',{name:'กลับรถส่วนตัว',exact:true}).click();
  await expect(personalTab).toHaveAttribute('aria-current','page');
  await expect(partnerBox).toHaveCount(0);
  await expect(providerTab).toHaveCount(0);

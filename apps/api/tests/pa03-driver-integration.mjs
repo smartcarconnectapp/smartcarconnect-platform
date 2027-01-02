@@ -62,6 +62,8 @@ try{
  assert.equal((await post(adminPath,'owner',claim)).item.state,'IN_PROGRESS');
  await post(adminPath,'owner',transition('claim','OPEN'),409);
  // Existing dormant grants: resolving the explicitly submitted case revokes only its own grants.
+ // Keep independent fixture groups within admission capacity; no retry or changed assertions.
+ await new Promise(resolve=>setTimeout(resolve,2750));
  const vehicle=await one('SELECT v.id AS vehicle,p.id AS period FROM scc."Vehicle" v JOIN scc."VehicleOwnershipPeriod" p ON p."vehicleId"=v.id WHERE v.id=$1 ORDER BY p."startedAt" DESC LIMIT 1',['20000000-0000-4000-8000-000000000004']);
  assert.ok(vehicle);
  const grant=randomUUID(),legacyGrant=randomUUID();

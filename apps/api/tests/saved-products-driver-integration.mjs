@@ -23,6 +23,8 @@ try{
  const deferred=await post('/api/admin/affiliate',{action:'recordObservation',requestId:'a1100000-0000-4000-8000-000000000011',accountId:'00000000-0000-4000-8000-000000000099',reportRef:'fixture-report',orderKey:'fixture-order',lineKey:'fixture-line',eventKey:'fixture-event',orderStatus:'pending',commissionStatus:'PENDING',amount:'12.34',occurredAt:'2026-01-01T00:00:00Z',confirmed:true});
  assert.equal(deferred.status,400);assert.deepEqual(await deferred.json(),{error:'invalid_affiliate'});
  assert.equal((await post('/api/admin/affiliate',{action:'draftAccount',requestId:'a1100000-0000-4000-8000-000000000010',externalAccountRef:'denied-fixture'},'other')).status,403);
+ // Keep independent fixture groups within admission capacity; no retry or changed assertions.
+ await new Promise(resolve=>setTimeout(resolve,2750));
  const pull=await post(offers,{action:'pull',vehicleId:'20000000-0000-4000-8000-000000000004',category:'ENGINE_OIL'});assert.equal(pull.status,200);const result=await pull.json();assert.equal(result.releaseReady,false);assert.deepEqual(result.items,[]);
  assert.equal((await post(offers,{action:'pull',vehicleId:'20000000-0000-4000-8000-000000000099',category:'ENGINE_OIL'})).status,403);
  const categoryId='c5500000-0000-4000-8000-000000000071';

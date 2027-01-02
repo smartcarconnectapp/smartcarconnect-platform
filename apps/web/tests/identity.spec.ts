@@ -161,7 +161,8 @@ test('verified session keeps account controls out of home and accessible in prof
   const reloaded=page.waitForEvent('framenavigated',{predicate:f=>f===page.mainFrame()});await update.click();await reloaded;
   await expect(page.getByRole('heading',{name:'Toyota Fortuner'})).toBeVisible();
   await expect(page.locator('html')).not.toHaveAttribute('data-ux12-current-page','dirty');
- }finally{writeFileSync(swFile,originalSw);}expect(cars[0]).toMatchObject({makeId:'make-toyota',modelId:'model-fortuner',variantId:null,modelYear:2008,engine:''});
+ // Keep the updated worker stable across both reloads; restoring early can trigger a second install.
+ expect(cars[0]).toMatchObject({makeId:'make-toyota',modelId:'model-fortuner',variantId:null,modelYear:2008,engine:''});
  await page.getByRole('button',{name:'เพิ่มรถ'}).click();await page.getByText('ตั้งชื่อรถ / ข้อมูลเพิ่มเติม (ไม่บังคับ)',{exact:true}).click();await page.getByLabel('ชื่อรถ').fill('รถคันที่สอง');await page.getByRole('button',{name:'บันทึกข้อมูลรถ'}).click();
  await expect(page.getByRole('heading',{name:'รถคันที่สอง'})).toBeVisible();await expect(firstUse).toHaveCount(0);
  const first=page.getByRole('button',{name:'เลือกรถ Toyota Fortuner',exact:true});
@@ -346,13 +347,14 @@ test('verified session keeps account controls out of home and accessible in prof
  await go('ซ่อมบำรุง');await expect(services.getByText('ยังไม่มีประวัติซ่อมบำรุง')).toBeVisible();await back();await go('ภาษีและ พ.ร.บ.');await expect(tax.getByText('ยังไม่มีข้อมูลวันหมดอายุ')).toBeVisible();await home();
  await first.click();await go('เติมน้ำมัน / ชาร์จไฟ');await expect(usage.getByText('500.00 บาท')).toHaveCount(1);await back();
  await go('ข้อมูลรถ');await page.getByRole('button',{name:'ข้อมูลส่วนตัว'}).click();await page.getByLabel('ทะเบียนรถ').fill('TEST-123');await page.getByLabel('เลขตัวถัง / VIN').fill('TESTVIN123');await page.getByRole('button',{name:'บันทึกข้อมูลส่วนตัว'}).click();await expect(page.getByRole('region',{name:'ข้อมูลรถ'})).toBeVisible();await expect(page.getByText('TEST-123')).toHaveCount(0);
- await page.reload();await expect(page.getByRole('region',{name:'ข้อมูลรถ'})).toBeVisible();await expect(menu).toHaveCount(0);await expect(first).toHaveCount(0);await page.getByRole('button',{name:'ข้อมูลส่วนตัว'}).click();await expect(page.getByLabel('ทะเบียนรถ')).toHaveValue('TEST-123');
+ await page.reload({waitUntil:'domcontentloaded',timeout:15000});await expect(page.getByRole('region',{name:'ข้อมูลรถ'})).toBeVisible();await expect(menu).toHaveCount(0);await expect(first).toHaveCount(0);await expect(page.getByLabel('ทะเบียนรถ')).toHaveCount(0);await page.getByRole('button',{name:'ข้อมูลส่วนตัว'}).click();await expect(page.getByLabel('ทะเบียนรถ')).toHaveValue('TEST-123');
  await context.setOffline(true);await expect(page.getByText(/ออฟไลน์ — สำรวจหน้าแอปได้/)).toBeVisible();await expect(page.getByLabel('ทะเบียนรถ')).toHaveCount(0);await expect(first).toHaveCount(0);await expect(page.getByRole('button',{name:'ออกจากระบบทุกอุปกรณ์'})).toHaveCount(0);
  await context.setOffline(false);await expect(page.getByRole('region',{name:'ข้อมูลรถ'})).toBeVisible();await expect(page.getByLabel('ทะเบียนรถ')).toHaveCount(0);
- await home();await page.reload();await expect(first).toBeVisible();await expect(menu).toHaveCount(0);
+ await home();await page.reload({waitUntil:'domcontentloaded',timeout:15000});await expect(first).toBeVisible();await expect(menu).toHaveCount(0);
  await first.click();await go('ค่าใช้จ่าย');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();await expenses.getByRole('button',{name:'บันทึกค่าใช้จ่าย'}).click();await expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)').fill('987.65');admissionStatus=401;await repeatAdmission();await expect(expenses).toHaveCount(0);await expect(page.getByText(/เซสชันไม่ผ่านการตรวจสอบ/)).toBeVisible();expect(await page.evaluate(()=>sessionStorage.getItem('scc-work-location-v1'))).toBeNull();
  // A later successful admission of the same account must not resurrect a revoked draft.
  admissionStatus=200;await context.setOffline(true);await context.setOffline(false);await expect(first).toBeVisible();await first.click();await go('ค่าใช้จ่าย');await expect(expenses.getByText('900.25 บาท',{exact:true})).toBeVisible();await expect(expenses.getByLabel('ยอดค่าใช้จ่าย (บาท)')).toHaveValue('');
+ }finally{writeFileSync(swFile,originalSw);}
 });
 
 test('curated owner draft retry preserves exact request across page reload; ordinary owner hidden',async({page})=>{

@@ -59,11 +59,14 @@ final class EdgeCaptureSession implements AutoCloseable {
         permitted=hasPermission;archive=new EdgeGpsArchive(c.getApplicationContext());
         thread=new HandlerThread("scc-edge-gps");thread.start();handler=new Handler(thread.getLooper());
     }
-    /** Called only after an authenticated permit. 90s local upper bound is independent of share expiry. */
-    void renewPermit(long remaining,long requestStarted,long authenticatedServerNow){
+    /** Offline capture is bounded by the already confirmed share. Upload always needs a fresh permit. */
+    private boolean offline=false;
+    private long lastLive=-1,lastHistory=-1,watermark=0;
+    void renewPermit(long remaining,long requestStarted,long authenticatedServerNow,boolean allowOffline){
+        offline=allowOffline;
         long now=SystemClock.elapsedRealtime();
         if(measuredClock==null&&authenticatedServerNow>0)measuredClock=new EdgeObservedFixTime(authenticatedServerNow,now);
-        leaseEnd=EdgeCapturePolicy.leaseEnd(requestStarted,remaining);
+        leaseEnd=OfflineShare.until(requestStarted,remaining,offline);
         if(leaseEnd<=now){pause();return;}
         handler.post(()->{handler.removeCallbacks(watchdog);watchdog.run();});
         handler.removeCallbacks(leaseCheck);
@@ -153,11 +156,13 @@ final class EdgeCaptureSession implements AutoCloseable {
             diagnosticStored=EdgeDiagnosticSnapshot.increment(diagnosticStored);
         }catch(Exception localFailure){failed=true;pause();}
     }
-    JSONArray pending()throws Exception{
+    boolean hasBacklog()throws Exception{return offline&&watermark>0&&pending(true).length()>0;}
+    boolean historyTurn(){return offline&&OfflineShare.historyTurn(SystemClock.elapsedRealtime(),lastLive,lastHistory,watermark);}
+    JSONArray pending(boolean history)throws Exception{
         EdgeObservedFixTime clock=measuredClock;
         if(closed||!mayCapture()||clock==null)return new JSONArray();
         android.util.Log.i("SccGpsCycle","edge_measured_time selected="+diagnosticSelected+" rejected="+diagnosticTimeRejected+" provider_clock_mismatch="+diagnosticProviderTimeMismatch);
-        return archive.pendingForActiveShare(scopeHash,share,clock.now(SystemClock.elapsedRealtime()));
+        return archive.pendingForActiveShare(scopeHash,share,clock.now(SystemClock.elapsedRealtime()),offline,history,watermark);
     }
     void speedAllowed(boolean allowed){speed.enable(allowed);}
     JSONArray measuredEvents(JSONArray base)throws Exception{
@@ -170,13 +175,18 @@ final class EdgeCaptureSession implements AutoCloseable {
         }
         return any?result:null;
     }
-    void acknowledge(JSONArray expected,JSONObject receipt)throws Exception{
+    void acknowledge(JSONArray expected,JSONObject receipt,boolean history)throws Exception{
         JSONArray ids=receipt.optJSONArray("eventIds");
         if(!"ready".equals(receipt.optString("status"))||ids==null||ids.length()!=expected.length()||
           receipt.optInt("accepted",-1)<0||receipt.optInt("replayed",-1)<0||
           receipt.optInt("accepted",-1)+receipt.optInt("replayed",-1)!=expected.length())throw new IllegalStateException("Invalid batch receipt");
         for(int i=0;i<ids.length();i++)if(!expected.getJSONObject(i).getString("eventId").equals(ids.getString(i)))throw new IllegalStateException("Batch receipt scope mismatch");
         archive.acknowledge(share,ids);for(int i=0;i<ids.length();i++)speed.remove(ids.getString(i));
+        if(history)lastHistory=SystemClock.elapsedRealtime();
+        else{
+            lastLive=SystemClock.elapsedRealtime();
+            watermark=Math.max(watermark,java.time.Instant.parse(expected.getJSONObject(expected.length()-1).getString("occurredAt")).toEpochMilli());
+        }
     }
     void suspend(){pause();}
     void discardUpload(JSONArray events)throws Exception{

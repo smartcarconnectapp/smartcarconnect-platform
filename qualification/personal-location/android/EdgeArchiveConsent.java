@@ -3,7 +3,7 @@ import android.content.Context;
 
 /** Local retention choice, version- and handset-credential-bound. No token or coordinates. */
 final class EdgeArchiveConsent {
- private static final String PREFS="scc_edge_archive_consent_v1";
+ private static final String PREFS="scc_edge_archive_consent_v2_offline";
  private EdgeArchiveConsent(){}
  static Boolean read(Context context,String prefix){
   if(!valid(prefix))return null;

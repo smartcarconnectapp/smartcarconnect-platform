@@ -205,7 +205,7 @@ public final class PersonalLocationConsentActivity extends Activity {
         TextView line=new TextView(this);line.setTextSize(16);box.addView(line);
         Button done=new Button(this);done.setText("กลับ SmartCarConnect");done.setOnClickListener(v->finish());box.addView(done);setContentView(box);
         if(PersonalLocationService.isSharing()){line.setText("หยุดแชร์ก่อนเปลี่ยนการเก็บประวัติบนเครื่อง");return;}
-        line.setText("เลือกการเก็บประวัติสำหรับรอบแชร์ครั้งต่อไป ไม่ลบประวัติเดิม");
+        line.setText("เมื่อยืนยันแชร์สำเร็จ มือถือจะเก็บ GPS แบบเข้ารหัสไม่เกิน 30 วัน แม้เน็ตหลุดจะเก็บต่อเฉพาะรอบที่เปิดไว้ ไม่เกิน 8 ชั่วโมง หรือจนหยุดแชร์ หากมีการถอนสิทธิ์จากที่อื่น เครื่องอาจยังไม่ทราบจนต่อเน็ตได้ ระบบจะตรวจสิทธิ์ก่อนส่งประวัติอัตโนมัติ การเปลี่ยนตัวเลือกไม่ลบประวัติเดิม");
         new Thread(()->{
             String p=null;try{p=DurableDeviceRenewal.prefix(new ProtectedDeviceVault(this).readDurable());}catch(Exception ignored){}
             final String prefix=p;final Intent target=getIntent();
@@ -322,7 +322,7 @@ public final class PersonalLocationConsentActivity extends Activity {
             final String prefix=homeEdgeDevice;
             new android.app.AlertDialog.Builder(this)
                 .setTitle("เก็บประวัติตำแหน่งบนโทรศัพท์")
-                .setMessage("เมื่อเปิดแชร์ ระบบจะเก็บพิกัดแบบเข้ารหัสบนเครื่องไม่เกิน 30 วัน และส่งข้อมูลขึ้นระบบตามสิทธิ์เดิม เจ้าของรถที่มีสิทธิ์จึงสามารถดูประวัติได้เมื่อรองรับ หากไม่ต้องการเก็บเพิ่ม คุณยังแชร์ตำแหน่งแบบเดิมได้")
+                .setMessage("เมื่อยืนยันแชร์สำเร็จ มือถือจะเก็บ GPS แบบเข้ารหัสไม่เกิน 30 วัน แม้เน็ตหลุดจะเก็บต่อเฉพาะรอบที่เปิดไว้ ไม่เกิน 8 ชั่วโมง หรือจนหยุดแชร์ หากมีการถอนสิทธิ์จากที่อื่น เครื่องอาจยังไม่ทราบจนต่อเน็ตได้ ระบบจะตรวจสิทธิ์ก่อนส่งประวัติอัตโนมัติ")
                 .setPositiveButton("เก็บ 30 วัน",(dialog,which)->{
                     if(pendingHome!=c||isFinishing()||isDestroyed())return;
                     if(!EdgeArchiveConsent.save(this,prefix,true))homeEdgeOffered=false;

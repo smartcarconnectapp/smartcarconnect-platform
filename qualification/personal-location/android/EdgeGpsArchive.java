@@ -64,12 +64,15 @@ final class EdgeGpsArchive extends SQLiteOpenHelper {
             prune(db,now);db.setTransactionSuccessful();
         } finally {db.endTransaction();}
     }
-    synchronized JSONArray pendingForActiveShare(String hash,String share,long now)throws Exception{
+    synchronized JSONArray pendingForActiveShare(String hash,String share,long now,boolean offline,boolean history,long watermark)throws Exception{
         if(!PersonalLocationLease.uuid(share))throw new IllegalArgumentException("Invalid share");
         SQLiteDatabase db=getWritableDatabase();prune(db,now);
         JSONArray events=new JSONArray();
+        long oldest=now-(offline?(history?OfflineShare.MAX:OfflineShare.LIVE):EdgeCapturePolicy.UPLOAD_MAX_AGE_MS);
+        long newest=history?Math.min(now,watermark-1):now;
+        if(offline&&!history)oldest=Math.max(oldest,watermark);
         try(Cursor c=db.rawQuery("SELECT event,captured,sealed FROM point WHERE scope_hash=? AND share=? AND pending=1 AND captured>? AND captured<=? ORDER BY captured,event LIMIT 16",
-                new String[]{hash,share,Long.toString(now-EdgeCapturePolicy.UPLOAD_MAX_AGE_MS),Long.toString(now)})){
+                new String[]{hash,share,Long.toString(oldest),Long.toString(newest)})){
             while(c.moveToNext()){
                 String event=c.getString(0);long captured=c.getLong(1);
                 JSONObject p=new JSONObject(new String(EdgeArchiveCipher.open(key(false),binding(hash,share,event,captured),c.getBlob(2)),StandardCharsets.UTF_8));

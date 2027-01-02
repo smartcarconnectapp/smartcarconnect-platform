@@ -24,6 +24,19 @@ try{
  await query(await file('account-vehicle-intent.candidate.sql'));
  await query(await file('account-stop.candidate.sql'));
  if(disable)await query(await file('account-deactivation.candidate.sql'));
+ if(disable&&process.env.SCC_TEST_CLOSE_GPS==='1'){
+  if(!(await json("to_regclass('scc.b09_owner_sample') IS NOT NULL")))await query(`
+   -- Minimal legacy join keys only, never installed on a real database.
+   CREATE TABLE scc.b09_owner_trial(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES scc."AppUser"(id));
+   CREATE TABLE scc.b09_owner_phone(id uuid PRIMARY KEY,trial_id uuid NOT NULL REFERENCES scc.b09_owner_trial(id));
+   CREATE TABLE scc.b09_owner_sample(phone_id uuid NOT NULL REFERENCES scc.b09_owner_phone(id),event_id uuid PRIMARY KEY);
+   ALTER TABLE scc.b09_owner_trial ENABLE ROW LEVEL SECURITY;
+   ALTER TABLE scc.b09_owner_phone ENABLE ROW LEVEL SECURITY;
+   ALTER TABLE scc.b09_owner_sample ENABLE ROW LEVEL SECURITY;
+   SET LOCAL scc.legacy_fixture='1';`);
+  await query(await file('account-gps-close.candidate.sql'));
+  await query('UPDATE scc.gps_raw_retention_policy_v1 SET enabled=true,activated_at=statement_timestamp() WHERE singleton AND NOT enabled');
+ }
  await query("RESET ROLE");
  if(disable){
   for(const role of ['scc_app_login','anon','authenticated','service_role']){
@@ -63,7 +76,7 @@ try{
  }};
  const service=createAccountRightsService(limited,true,true,disable);
  assert.equal(createAccountRightsService(limited,true,true).disable,undefined);
- if(disable)assert.equal((await service.disable.act(a,{action:'preview'})).body.reason,'vehicles');
+ if(disable)assert.equal((await service.disable.act(a,{action:'preview',...(process.env.SCC_TEST_CLOSE_GPS==='1'?{clearServerGps:true}:{})})).body.reason,'vehicles');
  assert.equal(createAccountRightsService(limited,true).stop,undefined);
  const call=(action,who=a,rest={})=>service.stop(who,{action,requestId:a.requestId,...rest});
  const confirm=challenge=>call('confirm',a,{challenge,confirmed:true});

@@ -1,0 +1,15 @@
+# GPS history when voluntarily closing an account (test branch)
+
+Base: PR 208. No automatic migration, deployment, permanent account deletion, device wipe, export, backfill or independent hardware erasure.
+
+## Contract
+* A preview and explicit confirmation carry clearServerGps:true. Only the session actor may authorize. The salted challenge invalidates #208 previews. The replacement database function accepts only preview_gps/confirm_gps. An old tab, missing flag or a mixed rollout cannot silently erase. Existing deactivation conditions still apply. Merely stopping recording, suspending an account administratively, or revoking a driver does not initiate this purge.
+* Inside the confirmed transaction remove the actor's PersonalLocationPoint, mileage endpoint, mobile-session TelemetryObservation and (if installed) trial samples. Never infer deletion scope from vehicle ID alone. Keep independently supplied hardware data, other users' points, the vehicle and posted mileage, non-coordinate aggregates and the disabled account mapping. Excludes user-defined routes, system backups and copies on handsets. A driver gains no vehicle-wide action. An archived car needs no final distance estimate. Preserve an active third party's pending mileage using M99 measurement logic before removing points.
+* A row-level account lock fences concurrent raw writes. A delayed endpoint seed must not restore a closed sender. A failure rolls back the confirmation and data changes together. No new executable application grants.
+* A rollout would require explicit approval. Deploy compatible API first, install SQL transactionally with #208 already installed, then enable VITE_SCC_CLOSE_SERVER_GPS for web. Block confirmations during switch. Rollback via original #208 function definition, remove only new triggers/function and disable new UI. No restoration of purged data or access as a side effect of rollback.
+* Suggested pre-release checks: rehearse on an isolated production-shaped schema including legacy RLS, verify lock overhead on concurrent writers, review any out-of-band replicas or backups and notice text. An already closed account is not retroactively purged.
+
+## Isolated tests
+Build API and web with #208 flags and VITE_SCC_CLOSE_SERVER_GPS=true. Run account-stop-isolated.mjs with SCC_TEST_DISABLE=1 and SCC_TEST_CLOSE_GPS=1 on disposable loopback PostgreSQL with the synthetic proof and #208 prerequisites. No production connection. Test environment uses a mock login provider. Optional legacy branch uses only synthetic trial/phone/sample relation keys if the old tables are absent. B00 fixture exercises independent hardware vs driver phone. Rehearse a failure and inspect rollback before the successful UI flow. A successful result here is not proof of deployment or testing on a physical device.
+
+Local result: account unit tests 15 passed, 0 skipped. Web/API build and isolated mobile–API–PostgreSQL exercise passed, including rollback, old client denial, endpoint re-seed denial, independent device retention and trial-key simulation.
